@@ -1,0 +1,312 @@
+//! The Keyboard Shortcuts overlay (`?`, F10): every key CodeOS knows, grouped, and
+//! filtered as you type.
+
+use crate::app::App;
+use crate::keymap::Action;
+
+pub struct Help {
+    pub query: String,
+    pub scroll: usize,
+    /// Headings (by prefix) of the sections for where `?` was pressed, shown first.
+    pub context: &'static [&'static str],
+}
+
+/// One row: a section heading (no keys) or keys with what they do.
+pub struct Row {
+    pub keys: String,
+    pub what: String,
+    pub heading: bool,
+}
+
+impl Help {
+    pub fn new(context: &'static [&'static str]) -> Help {
+        Help { query: String::new(), scroll: 0, context }
+    }
+
+    /// The sections that matter where the user is now.
+    pub fn context_of(app: &App) -> &'static [&'static str] {
+        use crate::app::Focus;
+        use crate::vim::Mode;
+        if app.palette.is_some() {
+            return &["Command Palette", "Find"];
+        }
+        if app.focus == Focus::Explorer {
+            return &["Explorer", "View and Tabs", "Files"];
+        }
+        if app.tabs.is_empty() {
+            return &["Files", "Go to and Commands", "Explorer"];
+        }
+        match app.vim.as_ref().map(|v| v.mode) {
+            Some(Mode::Normal) => &["Vim: Space", "Vim: Moving", "Vim: Changing", "Vim: Modes"],
+            Some(Mode::Visual | Mode::VisualLine) => &["Vim: Visual", "Vim: Text Objects", "Vim: Moving"],
+            Some(Mode::Insert) => &["Editing", "Selection and", "Vim: Modes"],
+            None => &["Editing", "Selection and", "Go to and Commands", "Find"],
+        }
+    }
+}
+
+fn heading(rows: &mut Vec<Row>, title: &str) {
+    rows.push(Row { keys: String::new(), what: title.to_string(), heading: true });
+}
+
+fn row(rows: &mut Vec<Row>, keys: &str, what: &str) {
+    rows.push(Row { keys: keys.to_string(), what: what.to_string(), heading: false });
+}
+
+/// The section an action is listed under.
+fn section(action: Action) -> &'static str {
+    let id = action.id();
+    match id.split('.').next().unwrap_or("") {
+        "file" | "editor" | "app" => "Files",
+        "palette" | "go" | "help" | "vim" => "Go to and Commands",
+        "find" => "Find",
+        "edit" => "Editing",
+        "selection" => "Selection and Multiple Cursors",
+        "cursor" => "Moving the Cursor",
+        "select" => "Selecting",
+        _ => "View and Tabs",
+    }
+}
+
+const SECTIONS: &[&str] = &[
+    "Files",
+    "Go to and Commands",
+    "Find",
+    "Editing",
+    "Selection and Multiple Cursors",
+    "Moving the Cursor",
+    "Selecting",
+    "View and Tabs",
+];
+
+fn vim_rows(rows: &mut Vec<Row>) {
+    heading(rows, "Vim: Space Commands (Normal mode)");
+    for (key, action) in crate::vim::LEADER {
+        let key = if *key == ' ' { "Space".to_string() } else { key.to_string() };
+        row(rows, &format!("Space {key}"), action.title());
+    }
+    row(rows, "Space r", "Rename Symbol (with language servers)");
+    row(rows, "Space a", "Refactor / Quick Fix (with language servers)");
+
+    heading(rows, "Vim: Modes");
+    row(rows, "i  a", "Type before / after the cursor");
+    row(rows, "I  A", "Type at the line start / end");
+    row(rows, "o  O", "Open a new line below / above");
+    row(rows, "v  V", "Select characters / whole lines (Visual)");
+    row(rows, "Esc  ⌃[  ⌃C", "Back to Normal mode");
+    row(rows, ":", "Go to Line (type a number)");
+
+    heading(rows, "Vim: Moving");
+    row(rows, "h j k l  ← ↓ ↑ →", "Left, down, up, right");
+    row(rows, "w  b  e", "Next word, previous word, end of word");
+    row(rows, "W  B  E", "The same over WORDS (split by spaces only)");
+    row(rows, "0  ^  $", "Line start, first character, line end");
+    row(rows, "gg  G", "First line, last line (5G: line 5)");
+    row(rows, "{  }", "Previous / next blank line");
+    row(rows, "%", "Matching bracket");
+    row(rows, "f t F T + char", "To (or before) a character on the line");
+    row(rows, ";  ,", "Repeat the last f t F T, forward / back");
+    row(rows, "Enter  +", "First character of the next line");
+    row(rows, "⌃D  ⌃U", "Half a page down / up");
+    row(rows, "zz  zt  zb", "Scroll the line to the middle / top / bottom");
+    row(rows, "gt  gT", "Next / previous tab");
+    row(rows, "3j  5w ...", "A number repeats a move");
+
+    heading(rows, "Vim: Changing Text");
+    row(rows, "d + move", "Delete (dw, d$, dj, dgg, dt) ...)");
+    row(rows, "c + move", "Change: delete, then type (cw, c$ ...)");
+    row(rows, "y + move", "Copy (yw, y$ ...)");
+    row(rows, ">  < + move", "Indent / outdent lines");
+    row(rows, "gc + move", "Toggle line comments");
+    row(rows, "dd cc yy >> << gcc", "The operator on the whole line (3dd: three lines)");
+    row(rows, "x  X", "Delete the character under / before the cursor");
+    row(rows, "D  C  Y", "Delete / change to line end, copy the line");
+    row(rows, "s  S", "Change one character / the whole line");
+    row(rows, "r + char", "Replace the character under the cursor");
+    row(rows, "J", "Join the next line onto this one");
+    row(rows, "~", "Switch upper / lower case");
+    row(rows, "p  P", "Paste after / before (lines go below / above)");
+    row(rows, "u  ⌃R", "Undo, redo");
+    row(rows, ".", "Repeat the last change");
+
+    heading(rows, "Vim: Text Objects (after d c y, or in Visual)");
+    row(rows, "iw  aw", "Inside a word / a word with its space");
+    row(rows, "i\"  a\"  i'  i`", "Inside / around quotes");
+    row(rows, "i(  i[  i{  i<", "Inside brackets (ib = i(, iB = i{)");
+    row(rows, "a(  a[  a{  a<", "Brackets included");
+    row(rows, "ip  ap", "A paragraph");
+
+    heading(rows, "Vim: Visual Mode");
+    row(rows, "any move", "Grow the selection");
+    row(rows, "d  x  c  y", "Delete, delete, change, copy the selection");
+    row(rows, ">  <", "Indent / outdent the selected lines");
+    row(rows, "~  u  U", "Switch case, lower case, upper case");
+    row(rows, "p", "Replace the selection with the clipboard");
+    row(rows, "o", "Jump to the other end of the selection");
+    row(rows, "iw  i( ...", "Select a text object");
+
+    heading(rows, "Vim: Find");
+    row(rows, "/", "Find in file");
+    row(rows, "n  N", "Next / previous match");
+    row(rows, "*  #", "Find the word under the cursor, forward / back");
+}
+
+/// Moves the sections whose heading starts with one of `first` to the top, in that order.
+pub fn lift(rows: Vec<Row>, first: &[&str]) -> Vec<Row> {
+    let mut sections: Vec<Vec<Row>> = Vec::new();
+    for r in rows {
+        if r.heading || sections.is_empty() {
+            sections.push(Vec::new());
+        }
+        sections.last_mut().unwrap().push(r);
+    }
+    let rank = |s: &Vec<Row>| first.iter().position(|p| s[0].what.starts_with(p)).unwrap_or(first.len());
+    // A stable sort keeps every other section in its usual place.
+    sections.sort_by_key(rank);
+    sections.into_iter().flatten().collect()
+}
+
+/// Every row of the overlay, the sections for where the user is first.
+pub fn rows(app: &App) -> Vec<Row> {
+    let context = app.help.as_ref().map_or(&[][..], |h| h.context);
+    lift(all_rows(app), context)
+}
+
+fn all_rows(app: &App) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let vim = app.vim_enabled();
+    if vim {
+        vim_rows(&mut rows);
+    }
+
+    for title in SECTIONS {
+        let mut part = Vec::new();
+        for &action in Action::ALL {
+            if section(action) != *title {
+                continue;
+            }
+            let keys: Vec<String> = app.keymap.all_shortcuts(action).iter().map(|c| c.to_string()).collect();
+            let keys = if keys.is_empty() { "palette".to_string() } else { keys.join("  ") };
+            let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
+            row(&mut part, &keys, what);
+        }
+        if !part.is_empty() {
+            let name = if vim { format!("{title} (Insert mode, and ⌃ / ⌘ keys in Normal)") } else { title.to_string() };
+            heading(&mut rows, &name);
+            rows.extend(part);
+        }
+    }
+
+    heading(&mut rows, "Command Palette and Go to File");
+    row(&mut rows, "type", "Filter by fuzzy match");
+    row(&mut rows, "↑ ↓  Enter", "Choose, open");
+    row(&mut rows, "@ name", "In Go to File: jump to a symbol in this file");
+    row(&mut rows, ": number", "In Go to File: go to line (12 or 12:5 for a column)");
+    row(&mut rows, "Enter  ⇧Enter", "In Find: next / previous match");
+    row(&mut rows, "Esc", "Close (Go to Symbol puts the cursor back)");
+
+    heading(&mut rows, "Explorer");
+    row(&mut rows, "↑ ↓", "Move");
+    row(&mut rows, "← →", "Collapse / expand a folder");
+    row(&mut rows, "Enter  Space", "Open the file, or open / close the folder");
+    row(&mut rows, "Home  End", "First / last entry");
+    row(&mut rows, "Esc", "Back to the Editor");
+    row(&mut rows, "?", "This help");
+
+    heading(&mut rows, "Mouse");
+    row(&mut rows, "click", "Place the cursor, pick a file or tab");
+    row(&mut rows, "⇧click  drag", "Select");
+    row(&mut rows, "wheel", "Scroll");
+    row(&mut rows, "× or middle click", "Close a tab");
+
+    if !vim {
+        heading(&mut rows, "Vim Mode");
+        row(&mut rows, "palette: Vim Mode: Toggle", "Turn vim keys on (or mode = \"vim\" in config.toml)");
+        row(&mut rows, "why", "Space commands need no ⌘, which Rex and iTerm2 keep for themselves");
+        vim_rows(&mut rows);
+    }
+
+    heading(&mut rows, "This Help");
+    row(&mut rows, "type", "Filter");
+    row(&mut rows, "↑ ↓  PgUp PgDn", "Scroll");
+    row(&mut rows, "Esc  F10", "Close");
+
+    heading(&mut rows, "Settings (~/.config/codeos)");
+    row(&mut rows, "config.toml", "mode = \"vim\" | \"default\", icons = \"nerd\" | \"none\"");
+    row(&mut rows, "keybindings.toml", "[bindings] \"ctrl+e\" = \"go.toFile\", or \"none\" to unbind");
+    rows
+}
+
+/// The rows matching the filter: a heading stays when anything under it matches, and
+/// matching a heading keeps its whole section.
+pub fn filtered(rows: Vec<Row>, query: &str) -> Vec<Row> {
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    if words.is_empty() {
+        return rows;
+    }
+    let hit = |text: &str| {
+        let text = text.to_lowercase();
+        words.iter().all(|w| text.contains(w.as_str()))
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        // One section: a heading and its rows.
+        let start = i;
+        i += 1;
+        while i < rows.len() && !rows[i].heading {
+            i += 1;
+        }
+        let section = &rows[start..i];
+        let whole = section[0].heading && hit(&section[0].what);
+        let matching: Vec<usize> = (start..i)
+            .filter(|&r| !rows[r].heading && (whole || hit(&format!("{} {} {}", rows[r].keys, rows[r].what, rows[start].what))))
+            .collect();
+        if matching.is_empty() {
+            continue;
+        }
+        out.push(start);
+        out.extend(matching);
+    }
+    let mut rows: Vec<Option<Row>> = rows.into_iter().map(Some).collect();
+    out.into_iter().filter_map(|r| rows[r].take()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_keeps_heading_of_matches() {
+        let mut rows = Vec::new();
+        heading(&mut rows, "Files");
+        row(&mut rows, "⌃S", "Save");
+        row(&mut rows, "⌃N", "New File");
+        heading(&mut rows, "Find");
+        row(&mut rows, "⌃F", "Find in File");
+        let out = filtered(rows, "save");
+        let names: Vec<&str> = out.iter().map(|r| r.what.as_str()).collect();
+        assert_eq!(names, ["Files", "Save"]);
+    }
+
+    #[test]
+    fn lift_puts_context_first() {
+        let mut rows = Vec::new();
+        heading(&mut rows, "Files");
+        row(&mut rows, "⌃S", "Save");
+        heading(&mut rows, "Explorer");
+        row(&mut rows, "↑ ↓", "Move");
+        heading(&mut rows, "Mouse");
+        let out = lift(rows, &["Explorer"]);
+        let names: Vec<&str> = out.iter().map(|r| r.what.as_str()).collect();
+        assert_eq!(names, ["Explorer", "Move", "Files", "Save", "Mouse"]);
+    }
+
+    #[test]
+    fn every_action_is_listed() {
+        // Each action falls in a listed section, so the overlay shows them all.
+        for &a in Action::ALL {
+            assert!(SECTIONS.contains(&section(a)), "{a:?}");
+        }
+    }
+}

@@ -58,6 +58,26 @@ codeos src/main.rs  # open a file
 | `⌘B`, `⌘⇧E` | Toggle Explorer, Focus Explorer |
 | `⌘1` to `⌘9`, `⌃PgDn`, `⌃PgUp` | Switch Tab |
 
+Press `?` (or `F10` while typing) for every key, with the ones for where you are listed first.
+
+### Vim mode
+
+Rex and iTerm2 keep `⌘` keys for themselves, so `⌘P` never reaches CodeOS there. Vim mode
+gives every command a key that no terminal takes: `Space` then a letter in Normal mode.
+Turn it on with `mode = "vim"` in `config.toml`, or **Vim Mode: Toggle** in the Command Palette.
+
+| Key | Action |
+|---|---|
+| `Space p`, `Space Space`, `Space o` | Go to File, Command Palette, Go to Symbol |
+| `Space /`, `Space e`, `Space w`, `Space q` | Find, Explorer, Save, Close Editor |
+| `i a I A o O`, `v V`, `Esc` | Type, select, back to Normal |
+| `h j k l w b e 0 ^ $ gg G { } % f t ; ,` | Moves, with counts (`3j`) |
+| `d c y > < gc` + move or `iw i" i( ap ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`) |
+| `x D C s S r J ~ p P u ⌃R .` | Edits, paste, undo, repeat |
+| `/ n N * #`, `:` | Find, Go to Line |
+
+Insert mode is the ordinary editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
+
 `⌘` keys need a terminal that sends them to programs through the kitty keyboard protocol
 (kitty, Ghostty, WezTerm). Every `⌘` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...),
 and the Command Palette shows the keys that work in your terminal.
@@ -79,6 +99,7 @@ Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
 ```toml
 icons = "none"   # when your terminal font has no Nerd Font glyphs
+mode = "vim"     # vim keys, with Space for commands
 ```
 
 ## Design

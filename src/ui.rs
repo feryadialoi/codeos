@@ -53,6 +53,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.palette.is_some() {
         draw_palette(frame, app, main);
     }
+    if app.help.is_some() {
+        draw_help(frame, app, body);
+    }
 }
 
 // ---- Explorer ----------------------------------------------------------------------------
@@ -164,7 +167,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
 // ---- Editor ------------------------------------------------------------------------------
 
 fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focused = app.focus == Focus::Editor && app.palette.is_none();
+    let focused = app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
     let follow = app.follow_cursor;
     let crumbs = match app.current().and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
@@ -196,7 +199,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
         editor.reveal_cursor(text.height as usize, text.width as usize);
     }
     let editor = &*editor;
-    let cursor_line = editor.line_of(editor.cursor);
+    // Vim's Visual mode draws its cursor on the last selected character.
+    let shown_cursor = editor.display_cursor.unwrap_or(editor.cursor);
+    let cursor_line = editor.line_of(shown_cursor);
     let height = inner.height as usize;
 
     let mut numbers = Vec::with_capacity(height);
@@ -225,7 +230,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
 
     app.layout.text = text;
     if focused {
-        let (line, col) = (cursor_line, editor.screen_col(editor.cursor));
+        let (line, col) = (cursor_line, editor.screen_col(shown_cursor));
         if line >= editor.scroll_line && col >= editor.scroll_col {
             let (y, x) = ((line - editor.scroll_line) as u16, (col - editor.scroll_col) as u16);
             if y < text.height && x < text.width {
@@ -338,7 +343,8 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
     let block = card(Line::from(" Welcome "), false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let rows: [(&str, Action); 6] = [
+    let rows: [(&str, Action); 7] = [
+        ("Keyboard Shortcuts", Action::ShowShortcuts),
         ("Go to File", Action::GoToFile),
         ("Show All Commands", Action::CommandPalette),
         ("New File", Action::NewFile),
@@ -354,7 +360,10 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
     for (label, action) in rows {
         lines.push(Line::from(vec![
             Span::styled(format!("{label:<22}"), Style::default().fg(Color::Gray)),
-            Span::styled(format!("{:>8}", app.keymap.shortcut_label(action)), Style::default().fg(ACCENT)),
+            Span::styled(
+                format!("{:>8}", if action == Action::ShowShortcuts { "?".into() } else { app.keymap.shortcut_label(action) }),
+                Style::default().fg(ACCENT),
+            ),
         ]));
     }
     let height = lines.len() as u16;
@@ -370,6 +379,15 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let dim = Style::default().fg(DIM);
     let mut left = vec![Span::raw(" ")];
+    if let Some(vim) = &app.vim {
+        let color = match vim.mode {
+            crate::vim::Mode::Normal => ACCENT,
+            crate::vim::Mode::Insert => Color::Green,
+            _ => Color::Magenta,
+        };
+        left.push(Span::styled(format!(" {} ", vim.mode.label()), Style::default().fg(Color::Black).bg(color).bold()));
+        left.push(Span::raw("  "));
+    }
     if let Some(branch) = &app.branch {
         left.push(Span::styled(format!("{} {branch}", app.icons.branch()), Style::default().fg(Color::Magenta)));
         left.push(Span::raw("   "));
@@ -385,8 +403,13 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     }
 
     let mut right = Vec::new();
+    if let Some(vim) = app.vim.as_ref().filter(|v| !v.pending.is_empty()) {
+        right.push(Span::styled(format!("{}   ", vim.pending.replace(' ', "␣")), Style::default().fg(Color::Yellow)));
+    }
+    let help_key = if app.vim.as_ref().is_some_and(|v| v.mode != crate::vim::Mode::Insert) { "?" } else { "F10" };
+    right.push(Span::styled(format!("{help_key} keys   "), dim));
     if let Some(e) = app.current() {
-        let (line, col) = e.line_col(e.cursor);
+        let (line, col) = e.line_col(e.display_cursor.unwrap_or(e.cursor));
         if !e.extra.is_empty() {
             right.push(Span::styled(format!("{} cursors   ", e.extra.len() + 1), Style::default().fg(ACCENT)));
         } else if let Some((a, b)) = e.selection() {
@@ -517,4 +540,58 @@ fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, 
     let before: String = input.chars().take(cursor).collect();
     let x = (area.x + 3 + before.width() as u16).min(area.right().saturating_sub(1));
     frame.set_cursor_position(Position::new(x, area.y));
+}
+
+// ---- Keyboard Shortcuts ------------------------------------------------------------------
+
+fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
+    let query = app.help.as_ref().map(|h| h.query.clone()).unwrap_or_default();
+    let rows = crate::help::filtered(crate::help::rows(app), &query);
+    let width = 96.min(area.width.saturating_sub(2)).max(20);
+    let height = area.height.saturating_sub(2).max(5);
+    let rect = Rect::new(area.x + area.width.saturating_sub(width) / 2, area.y + 1, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(" Keyboard Shortcuts ").bold(), true)
+        .title(Line::from(" type to filter · Esc to close ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    draw_input(frame, &query, query.chars().count(), "Filter: save, cursor, vim, delete ...", Rect { height: 1, ..inner });
+    let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+
+    let visible = list.height as usize;
+    let max_scroll = rows.len().saturating_sub(visible);
+    let Some(h) = app.help.as_mut() else { return };
+    h.scroll = h.scroll.min(max_scroll);
+    let scroll = h.scroll;
+
+    let keys_width = 24usize;
+    let mut lines = Vec::new();
+    if rows.is_empty() {
+        lines.push(Line::styled("  Nothing matches", Style::default().fg(DIM)));
+    }
+    for r in rows.iter().skip(scroll).take(visible) {
+        if r.heading {
+            lines.push(Line::styled(format!(" {}", r.what), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)));
+        } else {
+            let pad = keys_width.saturating_sub(r.keys.width());
+            lines.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(r.keys.clone(), Style::default().fg(Color::Yellow)),
+                Span::raw(" ".repeat(pad + 1)),
+                Span::styled(r.what.clone(), Style::default().fg(Color::Gray)),
+            ]));
+        }
+    }
+    frame.render_widget(Paragraph::new(lines), list);
+    if rows.len() > visible {
+        let mut state = ScrollbarState::new(max_scroll).position(scroll).viewport_content_length(visible);
+        let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("│"))
+            .track_style(Style::default().fg(DIM))
+            .thumb_symbol("┃")
+            .thumb_style(Style::default().fg(Color::Gray));
+        frame.render_stateful_widget(bar, rect.inner(Margin::new(0, 1)), &mut state);
+    }
 }

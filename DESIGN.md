@@ -90,7 +90,24 @@ own copy and paste. So:
 - `F1` opens the Command Palette too, because many terminals cannot tell `Ctrl+Shift+P`
   from `Ctrl+P` without the kitty protocol.
 
-Unverified: whether Rex forwards `⌘` keys. Test this with the first build.
+Tested: `⌘P` reaches CodeOS in Ghostty, but not in Rex or iTerm2, which keep `⌘` keys for
+themselves. That is why vim mode exists.
+
+### Vim mode (opt-in)
+
+`mode = "vim"` in config.toml, or **Vim Mode: Toggle**. The non-modal keys stay the default.
+
+- Normal mode commands use a `Space` leader (`Space p` Go to File, `Space Space` Command
+  Palette, ...), so nothing depends on keys a terminal may keep.
+- Motions, operators with counts and text objects, Visual and Visual Line, `.` repeat.
+  A change and the typing after it undo as one step.
+- Insert mode is the ordinary editor: `⌘C`, `⌘V`, `⌘D` and the rest still work.
+
+### Keyboard Shortcuts overlay
+
+`?` (in vim Normal mode, the Explorer and the welcome screen) or `F10` shows every key,
+filtered as you type. It is context aware: the sections for where you pressed it come
+first (Explorer keys in the Explorer, Visual mode keys in Visual mode, ...).
 
 ### Remapping
 
