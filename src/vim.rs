@@ -43,6 +43,13 @@ pub struct Vim {
     /// The cursor in Visual mode; the Editor's own cursor sits one past it in a forward
     /// selection.
     vcursor: usize,
+    /// q, @, m, ' or ` typed, waiting for its register or mark letter; with @, its count.
+    wait: Option<(char, usize)>,
+    /// The macro being recorded: its register and the keys so far.
+    pub macro_rec: Option<(char, Vec<KeyEvent>)>,
+    macros: std::collections::HashMap<char, Vec<KeyEvent>>,
+    last_macro: Option<char>,
+    pub macro_playing: bool,
 }
 
 impl Vim {
@@ -57,6 +64,11 @@ impl Vim {
             last_find: None,
             visual_anchor: 0,
             vcursor: 0,
+            wait: None,
+            macro_rec: None,
+            macros: std::collections::HashMap::new(),
+            last_macro: None,
+            macro_playing: false,
         }
     }
 }
@@ -740,6 +752,67 @@ impl App {
         self.palette.is_none() && self.vim.as_ref().is_some_and(|v| v.mode != Mode::Insert)
     }
 
+    /// The letter after q, @, m, ' or `.
+    fn vim_register(&mut self, w: char, c: char, count: usize) {
+        let Some(vim) = self.vim.as_mut() else { return };
+        match w {
+            'q' if c.is_ascii_alphanumeric() => {
+                vim.macro_rec = Some((c, Vec::new()));
+            }
+            '@' => {
+                let reg = if c == '@' { vim.last_macro } else { Some(c) };
+                let Some(reg) = reg else {
+                    self.message = Some("No macro played yet".into());
+                    return;
+                };
+                // A macro that plays itself would never end.
+                if vim.macro_playing {
+                    return;
+                }
+                let Some(keys) = vim.macros.get(&reg).cloned() else {
+                    self.message = Some(format!("Register {reg} has no macro (record one with q{reg})"));
+                    return;
+                };
+                vim.last_macro = Some(reg);
+                vim.macro_playing = true;
+                for _ in 0..count.max(1) {
+                    for ev in &keys {
+                        self.handle(ratatui::crossterm::event::Event::Key(*ev));
+                    }
+                }
+                if let Some(v) = self.vim.as_mut() {
+                    v.macro_playing = false;
+                }
+            }
+            'm' if c.is_ascii_alphabetic() => {
+                if let Some(e) = self.editor() {
+                    let at = e.cursor;
+                    e.marks.insert(c, at);
+                }
+            }
+            '\'' | '`' => {
+                let Some(e) = self.editor() else { return };
+                let Some(&at) = e.marks.get(&c) else {
+                    self.message = Some(format!("Mark {c} is not set (set it with m{c})"));
+                    return;
+                };
+                let at = at.min(e.len());
+                if w == '`' {
+                    e.set_cursor(at);
+                } else {
+                    // ' goes to the line's first non-blank character.
+                    let line = e.line_of(at);
+                    let start = e.line_start(line);
+                    let text = e.file.text.slice(start..e.line_end(line)).to_string();
+                    let indent = text.chars().take_while(|ch| *ch == ' ' || *ch == '\t').count();
+                    e.set_cursor(start + indent);
+                }
+                self.follow_cursor = true;
+            }
+            _ => {}
+        }
+    }
+
     /// Handles a key in vim mode. Returns false to let the ordinary editor have it (Insert
     /// mode, ⌘ keys, and Ctrl keys vim does not use).
     pub fn vim_key(&mut self, ev: KeyEvent) -> bool {
@@ -837,6 +910,29 @@ impl App {
             _ => return false,
         };
         let vim = self.vim.as_mut().unwrap();
+        // Macros (q, @) and marks (m, ', `) take a letter after them.
+        if !matches!(vim.mode, Mode::Visual | Mode::VisualLine) {
+            if let Some((w, count)) = vim.wait.take() {
+                self.vim_register(w, c, count);
+                return true;
+            }
+            let digits = vim.pending.chars().all(|d| d.is_ascii_digit());
+            if c == 'q' && vim.pending.is_empty() && vim.macro_rec.is_some() {
+                // The q that stops is not part of the macro.
+                if let Some((reg, mut keys)) = vim.macro_rec.take() {
+                    keys.pop();
+                    vim.macros.insert(reg, keys);
+                    self.message = Some(format!("Recorded @{reg}"));
+                }
+                return true;
+            }
+            if matches!(c, 'q' | 'm' | '\'' | '`') && vim.pending.is_empty() || c == '@' && digits {
+                let count = vim.pending.parse().unwrap_or(1);
+                vim.pending.clear();
+                vim.wait = Some((c, count));
+                return true;
+            }
+        }
         if vim.pending.is_empty() && !vim.replaying {
             vim.recording.clear();
         }
@@ -2029,6 +2125,35 @@ mod tests {
         // Each choice is one undo step.
         a.editor().unwrap().undo();
         assert!(a.current().unwrap().file.text.to_string().contains("<<<<<<< HEAD\nx"));
+    }
+
+    #[test]
+    fn macros_record_and_replay_with_counts() {
+        let mut a = app("a\nb\nc\nd\n", 0);
+        // qa: append ! to the line and go down; q stops.
+        keys(&mut a, "qaA!<esc>jq");
+        assert!(a.vim.as_ref().unwrap().macro_rec.is_none());
+        keys(&mut a, "@a");
+        keys(&mut a, "@@");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "a!\nb!\nc!\nd\n");
+        keys(&mut a, "gg");
+        keys(&mut a, "qbx<esc>q");
+        keys(&mut a, "2@b");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "\nb!\nc!\nd\n");
+    }
+
+    #[test]
+    fn marks_jump_and_follow_edits() {
+        let mut a = app("one\n  two\nthree\n", 0);
+        keys(&mut a, "jllmagg");
+        // An edit above the mark moves it with its text.
+        keys(&mut a, "Ixx<esc>");
+        keys(&mut a, "`a");
+        let e = a.current().unwrap();
+        assert_eq!(e.file.text.slice(e.cursor..e.cursor + 2).to_string(), "tw");
+        keys(&mut a, "gg'a");
+        let e = a.current().unwrap();
+        assert_eq!(e.file.text.slice(e.cursor..e.cursor + 3).to_string(), "two");
     }
 
     #[test]

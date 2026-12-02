@@ -115,31 +115,13 @@ fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
     let Some(at) = app.layout.cursor else { return };
     let width = 80.min(area.width.saturating_sub(2)).max(20);
     let inner_width = width.saturating_sub(2) as usize;
-    // Wrap by width, keeping the server's line breaks.
-    let mut lines: Vec<String> = Vec::new();
-    for raw in popup.text.lines() {
-        let raw = raw.trim_end();
-        if raw.starts_with("```") {
-            continue;
-        }
-        let mut current = String::new();
-        for word in raw.split(' ') {
-            if !current.is_empty() && current.width() + 1 + word.width() > inner_width {
-                lines.push(std::mem::take(&mut current));
-            }
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-        }
-        lines.push(current);
-    }
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
+    let language = app.current().and_then(|e| e.file.language);
+    let lines = markdown_lines(&popup.text, language);
+    // Rows once wrapped (code is not expected to wrap, prose may).
+    let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner_width.max(1))).sum();
     let below = area.bottom().saturating_sub(at.y + 1);
     let above = at.y.saturating_sub(area.y);
-    let wanted = lines.len() as u16 + 2;
+    let wanted = rows as u16 + 2;
     let (y, height) = if below >= wanted.min(12) || below >= above {
         (at.y + 1, wanted.min(below).max(3))
     } else {
@@ -152,8 +134,99 @@ fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
     let block = card(Line::from(format!(" {} ", popup.title)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, Style::default().fg(Color::Gray))).collect();
-    frame.render_widget(Paragraph::new(text), inner);
+    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
+}
+
+/// A language server's Markdown as styled lines: code fences highlighted in their language
+/// (or the file's, when the fence names none) without the ``` lines, `---` as a rule,
+/// headings bold, and inline `code`, **bold**, *italic* and links as the docs view draws them.
+fn markdown_lines(text: &str, file_language: Option<crate::syntax::Language>) -> Vec<Line<'static>> {
+    let mut out: Vec<Line<'static>> = Vec::new();
+    let mut fence: Option<(Option<crate::syntax::Language>, Vec<String>)> = None;
+    for raw in text.lines() {
+        let raw = raw.trim_end();
+        if let Some(info) = raw.trim_start().strip_prefix("```") {
+            match fence.take() {
+                Some((lang, code)) => out.extend(code_lines(&code, lang)),
+                None => {
+                    let name = info.trim();
+                    let lang = if name.is_empty() { file_language } else { fence_language(name).or(file_language) };
+                    fence = Some((lang, Vec::new()));
+                }
+            }
+            continue;
+        }
+        if let Some((_, code)) = fence.as_mut() {
+            code.push(raw.to_string());
+            continue;
+        }
+        let t = raw.trim();
+        if t == "---" || t == "***" || t == "___" {
+            out.push(Line::styled("─".repeat(40), Style::default().fg(DIM)));
+        } else if let Some(h) = t.strip_prefix('#') {
+            out.push(Line::styled(h.trim_start_matches('#').trim().to_string(), Style::default().fg(theme().strong).bold()));
+        } else {
+            out.push(Line::from(crate::docs::inline(raw, Style::default().fg(Color::Gray))));
+        }
+    }
+    if let Some((lang, code)) = fence {
+        out.extend(code_lines(&code, lang));
+    }
+    // No blank lines at either end.
+    while out.last().is_some_and(|l| l.width() == 0) {
+        out.pop();
+    }
+    while out.first().is_some_and(|l| l.width() == 0) {
+        out.remove(0);
+    }
+    out
+}
+
+/// A fence's language name (rust, ts, python, ...) as a grammar.
+fn fence_language(name: &str) -> Option<crate::syntax::Language> {
+    let ext = match name.to_ascii_lowercase().as_str() {
+        "rust" => "rs".to_string(),
+        "python" => "py".into(),
+        "javascript" => "js".into(),
+        "typescript" => "ts".into(),
+        "golang" => "go".into(),
+        "bash" | "shell" | "zsh" => "sh".into(),
+        "yaml" => "yml".into(),
+        "c++" => "cpp".into(),
+        other => other.to_string(),
+    };
+    crate::syntax::Language::detect(std::path::Path::new(&format!("x.{ext}")))
+}
+
+/// Code lines, highlighted when the language has a grammar.
+fn code_lines(code: &[String], language: Option<crate::syntax::Language>) -> Vec<Line<'static>> {
+    let source = code.join("\n");
+    let spans = language.and_then(|l| crate::syntax::highlight(l, source.as_bytes()));
+    let mut out = Vec::with_capacity(code.len());
+    let mut offset = 0;
+    for line in code {
+        let (start, end) = (offset, offset + line.len());
+        offset = end + 1;
+        let Some(spans) = &spans else {
+            out.push(Line::styled(line.clone(), Style::default().fg(Color::Gray)));
+            continue;
+        };
+        let mut parts: Vec<Span<'static>> = Vec::new();
+        let mut at = start;
+        for sp in spans.iter().filter(|s| s.end > start && s.start < end) {
+            let (s, e) = (sp.start.max(start), sp.end.min(end));
+            if s > at {
+                parts.push(Span::raw(source[at..s].to_string()));
+            }
+            parts.push(Span::styled(source[s..e].to_string(), syntax::style(sp.highlight)));
+            at = e;
+        }
+        if at < end {
+            parts.push(Span::raw(source[at..end].to_string()));
+        }
+        out.push(Line::from(parts));
+    }
+    out
 }
 
 // ---- Explorer ----------------------------------------------------------------------------
@@ -792,6 +865,10 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         };
         left.push(Span::styled(format!(" {} ", vim.mode.label()), Style::default().fg(Color::Black).bg(color).bold()));
         left.push(Span::raw("  "));
+        if let Some((reg, _)) = &vim.macro_rec {
+            left.push(Span::styled(format!("recording @{reg}"), Style::default().fg(Color::Red).bold()));
+            left.push(Span::raw("  "));
+        }
     }
     if let Some(branch) = &app.branch {
         left.push(Span::styled(format!("{} {branch}", app.icons.branch()), Style::default().fg(Color::Magenta)));
@@ -1342,4 +1419,24 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hover_markdown_highlights_code_and_drops_markers() {
+        let text = "```rust\ncore::option\n```\n\n```rust\npub enum Option<T> {\n    None,\n}\n```\n\n---\n\nThe `Option` type. See [the module level documentation](https://doc.rust-lang.org/x.html) for more.";
+        let lines = markdown_lines(text, None);
+        let plain: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert!(!plain.iter().any(|l| l.contains("```")), "{plain:?}");
+        assert!(plain.iter().any(|l| l.starts_with("─")));
+        let prose = plain.last().unwrap();
+        assert!(prose.contains("the module level documentation") && !prose.contains("https://"), "{prose}");
+        // `pub` in the code block has the keyword's color, not plain text.
+        let code = lines.iter().find(|l| l.spans.iter().any(|s| s.content == "pub")).expect("pub span");
+        let pub_span = code.spans.iter().find(|s| s.content == "pub").unwrap();
+        assert_ne!(pub_span.style, Style::default());
+    }
 }

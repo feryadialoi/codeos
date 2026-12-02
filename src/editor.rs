@@ -54,6 +54,8 @@ pub struct Editor {
     pub folds: Vec<(usize, usize)>,
     /// Inlay hints from the language server: text drawn before the character at `pos`.
     pub inlay: Vec<(usize, String)>,
+    /// Vim marks (m a): character positions, moved by edits before them.
+    pub marks: std::collections::HashMap<char, usize>,
     /// Word wrap's width in columns, set when the view draws; None without wrap.
     pub wrap_width: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
@@ -109,6 +111,7 @@ impl Editor {
             folds: Vec::new(),
             wrap_width: None,
             inlay: Vec::new(),
+            marks: std::collections::HashMap::new(),
             expansions: Vec::new(),
         }
     }
@@ -900,6 +903,17 @@ impl Editor {
     }
 
     fn replace(&mut self, start: usize, end: usize, text: &str) {
+        // Marks after the edit move with the text; ones inside it go to its start.
+        if !self.marks.is_empty() {
+            let added = text.chars().count() as isize - (end - start) as isize;
+            for m in self.marks.values_mut() {
+                if *m >= end {
+                    *m = (*m as isize + added) as usize;
+                } else if *m > start {
+                    *m = start;
+                }
+            }
+        }
         // Inlay hints after the edit move with the text; ones inside it go.
         if !self.inlay.is_empty() {
             let added = text.chars().count() as isize - (end - start) as isize;

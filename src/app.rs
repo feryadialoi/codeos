@@ -1261,7 +1261,16 @@ impl App {
 
     pub fn handle(&mut self, event: Event) {
         match event {
-            Event::Key(ev) if ev.kind != KeyEventKind::Release => self.key(ev),
+            Event::Key(ev) if ev.kind != KeyEventKind::Release => {
+                // A vim macro being recorded keeps every key, Insert mode typing included.
+                if let Some(v) = self.vim.as_mut()
+                    && !v.macro_playing
+                    && let Some((_, keys)) = v.macro_rec.as_mut()
+                {
+                    keys.push(ev);
+                }
+                self.key(ev)
+            }
             Event::Paste(text) => self.paste_text(&text),
             Event::Mouse(ev) => self.mouse(ev),
             _ => {}

@@ -547,6 +547,20 @@ a bundled theme; dark, light and auto never paint it. Settings goes auto, dark, 
 one-dark, gruvbox-dark, gruvbox-light. Verified from styled captures: backgrounds #282c34,
 #282828 and #fbf1c7, `let` in #c678dd, #fb4934 and #9d0006.
 
+Built: **vim macros and marks**. `q{reg}` records every key from then on (Insert mode
+typing and `:` commands too) until `q`; `@{reg}` plays them through the ordinary key
+handling, `@@` repeats the last, and a count repeats the whole macro. The status bar shows
+`recording @a`. A macro that plays itself is not started again. `m{a-z}` sets a mark in the
+file; `'` jumps to its line's first non-blank and `` ` `` to the spot. Marks move with edits
+before them, and one inside deleted text moves to where it was. (Marks are jumps only, not
+yet motions for operators such as `d'a`.)
+
+Built: **hover as Markdown**. The hover popup draws the server's Markdown: code fences
+highlighted in their language (or the file's), without the ``` lines and with their
+indentation kept; `---` as a rule; headings bold; and inline code, bold, italic and links
+as the docs view draws them. The old popup wrapped by splitting on spaces, which dropped
+code indentation.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

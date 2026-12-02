@@ -81,6 +81,8 @@ Settings (`⌃,`), or **Vim Mode: Toggle** in the Command Palette.
 | `h j k l w b e 0 ^ $ gg G { } % f t ; ,` | Moves, with counts (`3j`) |
 | `d c y > < gc` + move or `iw i" i( ap ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`) |
 | `x D C s S r J ~ p P u ⌃R .` | Edits, paste, undo, repeat |
+| `qa` … `q`, `@a`, `@@`, `3@a` | Record a macro into a register, play it (with a count) |
+| `ma`, `'a`, `` `a `` | Set a mark; jump to its line or its exact spot |
 | `/ n N * #`, `:` | Find, Go to Line |
 
 Insert mode is the ordinary editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
