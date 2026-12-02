@@ -40,7 +40,7 @@ codeos src/main.rs  # open a file
 - Language servers for Rust, Go, Python, JavaScript/TypeScript, HTML, Java, Swift and Bend:
   Completion, Problems, Go to Definition, Find References, Hover, Rename Symbol and
   Refactor / Quick Fix
-- `codeos rename` renames a symbol from the command line, for scripts and AI agents
+- `codeos rename`, `refs`, `def`, `hover`, `symbols` and `diagnostics` ask the language server from the command line, for scripts and AI agents
 
 ## Keys
 
@@ -169,6 +169,28 @@ Not renamed: 1 mentions the language server does not track
 ```
 
 `--dry-run` changes nothing, `--json` prints the result for a program to read.
+
+### Ask the language server from the command line
+
+For AI agents and scripts: what the compiler knows, instead of what grep finds. Each
+command starts the file's language server, waits for it to load, and prints one result per
+line as `path:line:column` (counting from 1, like grep), or one JSON object with `--json`.
+
+```
+$ codeos refs src/review.rs:175:8          # every reference to the symbol there
+src/review.rs:175:8  pub fn hunk_key(rel: &str, hunk: &[String]) -> u64 {
+src/review.rs:184:5  hunk_key(&f.rel, &f.header)
+$ codeos def src/review.rs:248:32          # where it is defined
+src/review.rs:82:8  pub fn sources(top: &Path) -> Vec<Source> {
+$ codeos hover src/review.rs:175:8         # its type and docs
+$ codeos symbols src/review.rs             # the file's symbols
+$ codeos symbols src/review.rs --query open_review   # symbols across the project
+src/review.rs:275:12  function open_review  (in App)
+$ codeos diagnostics src/main.rs a.ts      # errors and warnings once the server has checked
+src/main.rs:3:18  error E0308  mismatched types [rustc]
+```
+
+A result-less query prints `nothing found` on stderr and exits 0; a failure exits 1.
 
 ## Settings
 

@@ -670,6 +670,19 @@ newest work again without showing them twice. The agent's tree is never written 
 yet: remembering decisions across restarts, conflicts when a hunk no longer applies (it
 reports the error), and binary files (copied by hand).
 
+Built: **language server answers on the command line** (`src/query.rs`): `codeos refs`,
+`def`, `hover`, `symbols` (`--query` for the whole project) and `diagnostics`, next to
+`codeos rename`. Agents otherwise find code with grep, which cannot tell a definition from
+a comment or one `new` from another. Every command goes through `cli::Session`, which
+`rename` now uses too: it starts the file's server, opens the files, waits until loading
+($/progress) has ended and the server has been quiet, asks, and asks again when an early
+answer was empty or "content modified". `diagnostics` waits for 3 quiet seconds so checks
+that start after loading (cargo check, tsc) report, takes pushed diagnostics and pulls
+them where the server offers it, and shares one server between files of the same
+language and project. Output is `path:line:column` per result, relative to the project and
+counted from 1, or `--json`. Checked against rust-analyzer (refs in about 7 s with a cold
+start) and the TypeScript server.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

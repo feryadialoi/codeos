@@ -31,6 +31,7 @@ mod keymap;
 mod language;
 mod lsp;
 mod palette;
+mod query;
 mod syntax;
 mod testrun;
 mod ui;
@@ -60,6 +61,9 @@ CodeOS, a code editor for the terminal
 
 Usage: codeos [PATH]
        codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
+       codeos refs | def | hover <file>:<line>:<column> [--json]
+       codeos symbols <file> [--query <text>] [--json]
+       codeos diagnostics <file>... [--json]
        codeos lsp status | install <name>...
        codeos config check [FILE]
 
@@ -78,6 +82,7 @@ fn main() -> io::Result<()> {
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
+        Some(c @ ("refs" | "def" | "hover" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         _ => {}
     }
