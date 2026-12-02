@@ -96,6 +96,8 @@ pub struct App {
     pub transparent: bool,
     /// Line numbers count from the cursor's line.
     pub relative_numbers: bool,
+    /// The most severe diagnostic of a line is drawn at its end.
+    pub inline_diagnostics: bool,
     /// The last :s, as `s/old/new/flags`, for vim's &.
     pub last_substitute: Option<String>,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
@@ -188,6 +190,7 @@ impl App {
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
+            inline_diagnostics: config.inline_diagnostics,
             last_substitute: None,
             scm: Default::default(),
             show_scm: false,
@@ -1177,6 +1180,9 @@ impl App {
             Action::RenameSymbol => self.start_rename(),
             Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
+            Action::NextProblem => self.jump_diagnostic(true, 1, false),
+            Action::PreviousProblem => self.jump_diagnostic(false, 1, false),
+            Action::ShowLineDiagnostics => self.show_line_diagnostics(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::GoToLine => {
