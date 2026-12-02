@@ -494,6 +494,26 @@ Shift is now kept on unshifted keys (`` ` ``, digits, `- = [ ] \ ; ' , . /`); th
 the existing `⌃⇧[`/`⌃⇧]` fold bindings match. Verified live: two tabs, switching, `exit` in
 one leaving the other, clicks on a tab and on `+`.
 
+Built: **merge conflicts**, inline in the file (兴来大人 chose inline over a 3-pane merge
+editor). Markers are found as the file is drawn, including the base section that
+`merge.conflictstyle=zdiff3` (兴来大人's setting) adds after `|||||||`; markers out of
+order, such as a Markdown `=======` underline, are not taken for a conflict. Each part gets
+a full-row background (yours green, base gray, theirs blue), and the part holding the
+cursor is brighter with a `▶` in the gutter, as lazygit marks the selected side. The
+`<<<<<<<` line carries the hint (`conflict 1 of 2 · ⌥1 yours ⌥2 theirs ⌥3 both ⌥0 base ·
+⌥⏎ this part · F7 next`) instead of a header row of its own, which would have needed
+virtual rows in scrolling and clicks. `⌥1` `⌥2` `⌥3` `⌥0` and `⌥⏎` act only with the cursor
+in a conflict, and `F7`/`⇧F7` only in a file that has one; elsewhere they keep their jobs
+(tabs, Code Actions, Run Test). Vim has `]x` and `[x`. Each choice is one undo step.
+
+Source Control lists unmerged files (UU, AA, DD, AU, UA, DU, UD) under MERGE CHANGES with
+`!`; Enter opens the file at its first conflict. Staging one marks it resolved, and is
+refused while it is unsaved or still has markers; so are stage all and commit while
+MERGE CHANGES has files. The commit box starts with the first line of git's MERGE_MSG.
+Verified with a real `git merge` with zdiff3: the colors in a styled capture, a staging
+refused too early, ⌥2 and ⌥⏎ resolving both conflicts, then stage and commit
+`Merge branch 'feature'` leaving a clean tree.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

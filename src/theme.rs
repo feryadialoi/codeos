@@ -16,6 +16,8 @@ pub struct Theme {
     pub exec: Color,
     /// Text that stands out: titles, the active tab, the cursor's line number.
     pub strong: Color,
+    /// Merge conflict rows: yours, the base, theirs; each plain and with the cursor in it.
+    pub conflict: [(Color, Color); 3],
 }
 
 pub const DARK: Theme = Theme {
@@ -32,6 +34,11 @@ pub const DARK: Theme = Theme {
     ],
     exec: Color::Rgb(62, 54, 20),
     strong: Color::White,
+    conflict: [
+        (Color::Rgb(28, 56, 38), Color::Rgb(42, 96, 58)),
+        (Color::Rgb(44, 44, 50), Color::Rgb(74, 74, 84)),
+        (Color::Rgb(28, 44, 76), Color::Rgb(42, 68, 122)),
+    ],
 };
 
 pub const LIGHT: Theme = Theme {
@@ -48,6 +55,11 @@ pub const LIGHT: Theme = Theme {
     ],
     exec: Color::Rgb(250, 236, 170),
     strong: Color::Black,
+    conflict: [
+        (Color::Rgb(218, 242, 222), Color::Rgb(168, 226, 180)),
+        (Color::Rgb(234, 234, 236), Color::Rgb(206, 206, 214)),
+        (Color::Rgb(218, 230, 250), Color::Rgb(168, 198, 242)),
+    ],
 };
 
 static CURRENT: OnceLock<&'static Theme> = OnceLock::new();

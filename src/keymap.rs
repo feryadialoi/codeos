@@ -66,6 +66,12 @@ actions! {
     GitPull = "git.pull", "Git: Pull";
     GitPush = "git.push", "Git: Push";
     ReplaceInProject = "search.replaceInProject", "Replace in Project";
+    ConflictYours = "merge.acceptYours", "Merge: Keep Yours (⌥1 in a conflict)";
+    ConflictTheirs = "merge.acceptTheirs", "Merge: Keep Theirs (⌥2 in a conflict)";
+    ConflictBoth = "merge.acceptBoth", "Merge: Keep Both (⌥3 in a conflict)";
+    ConflictBase = "merge.acceptBase", "Merge: Keep the Base (⌥0 in a conflict)";
+    NextConflict = "merge.next", "Merge: Next Conflict (F7 in a file with conflicts)";
+    PreviousConflict = "merge.previous", "Merge: Previous Conflict";
     Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
     StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
     Fold = "fold.fold", "Fold";

@@ -15,6 +15,8 @@ use crate::palette::{Mode, Palette};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Header { staged: bool, count: usize },
+    /// MERGE CHANGES: files with conflicts, above the others.
+    Merge { count: usize },
     File { rel: String, staged: bool, status: char },
 }
 
@@ -62,6 +64,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 
 /// The rows for `git status --porcelain=v1 -z` output: staged files, then the rest.
 pub fn rows(status: &[u8]) -> Vec<Row> {
+    let mut merge = Vec::new();
     let mut staged = Vec::new();
     let mut changes = Vec::new();
     let mut parts = status.split(|b| *b == 0).filter(|p| p.len() > 3);
@@ -75,6 +78,11 @@ pub fn rows(status: &[u8]) -> Vec<Row> {
             changes.push(Row::File { rel, staged: false, status: 'U' });
             continue;
         }
+        // Unmerged: both sides changed it (UU, AA, DD, AU, UA, DU, UD).
+        if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+            merge.push(Row::File { rel, staged: false, status: '!' });
+            continue;
+        }
         if x != ' ' {
             staged.push(Row::File { rel: rel.clone(), staged: true, status: x });
         }
@@ -83,6 +91,10 @@ pub fn rows(status: &[u8]) -> Vec<Row> {
         }
     }
     let mut out = Vec::new();
+    if !merge.is_empty() {
+        out.push(Row::Merge { count: merge.len() });
+        out.extend(merge);
+    }
     if !staged.is_empty() {
         out.push(Row::Header { staged: true, count: staged.len() });
         out.extend(staged);
@@ -96,7 +108,7 @@ impl Scm {
     pub fn selected_file(&self) -> Option<(&str, bool, char)> {
         match self.rows.get(self.selected)? {
             Row::File { rel, staged, status } => Some((rel, *staged, *status)),
-            Row::Header { .. } => None,
+            Row::Header { .. } | Row::Merge { .. } => None,
         }
     }
 
@@ -158,6 +170,13 @@ impl App {
     pub fn scm_open_diff(&mut self) {
         let Some(top) = self.git_top() else { return };
         let Some((rel, staged, status)) = self.scm.selected_file().map(|(r, s, c)| (r.to_string(), s, c)) else { return };
+        // A conflicted file opens itself, at its first conflict.
+        if status == '!' {
+            self.open(&top.join(&rel));
+            self.focus = Focus::Editor;
+            self.jump_conflict(true);
+            return;
+        }
         self.show_diff(&top, &rel, staged, status);
     }
 
@@ -360,6 +379,10 @@ impl App {
             self.message = Some("Staged changes are kept: unstage them first (s), then discard".into());
             return;
         }
+        if status == '!' {
+            self.message = Some(format!("{rel} is in a merge: resolve its conflicts instead (⏎ opens it)"));
+            return;
+        }
         let path = top.join(&rel);
         let canon = std::fs::canonicalize(&path).unwrap_or(path.clone());
         if self.tabs.iter().any(|e| e.file.is_dirty() && e.file.path.as_deref() == Some(canon.as_path())) {
@@ -398,10 +421,28 @@ impl App {
         self.scm_refresh();
     }
 
+    /// A conflicted file may be staged (marked resolved) once it is saved with no markers.
+    fn resolved_on_disk(&mut self, top: &Path, rel: &str) -> bool {
+        let path = top.join(rel);
+        let canon = std::fs::canonicalize(&path).unwrap_or(path.clone());
+        if self.tabs.iter().any(|e| e.file.is_dirty() && e.file.path.as_deref() == Some(canon.as_path())) {
+            self.message = Some(format!("{rel} has unsaved edits: save it, then stage it to mark it resolved"));
+            return false;
+        }
+        if crate::conflict::has_conflicts(&path) {
+            self.message = Some(format!("{rel} still has conflict markers: resolve them first (⏎ opens it)"));
+            return false;
+        }
+        true
+    }
+
     /// Stages a file from Changes, or unstages one from Staged.
     pub fn scm_toggle_stage(&mut self) {
         let Some(top) = self.git_top() else { return };
-        let Some((rel, staged, _)) = self.scm.selected_file().map(|(r, s, c)| (r.to_string(), s, c)) else { return };
+        let Some((rel, staged, status)) = self.scm.selected_file().map(|(r, s, c)| (r.to_string(), s, c)) else { return };
+        if status == '!' && !self.resolved_on_disk(&top, &rel) {
+            return;
+        }
         let result = if staged { git(&top, &["restore", "--staged", "--", &rel]) } else { git(&top, &["add", "--", &rel]) };
         match result {
             Ok(_) => self.message = Some(format!("{} {rel}", if staged { "Unstaged" } else { "Staged" })),
@@ -412,6 +453,15 @@ impl App {
 
     pub fn scm_stage_all(&mut self) {
         let Some(top) = self.git_top() else { return };
+        let conflicted: Vec<String> = self.scm.rows.iter().filter_map(|r| match r {
+            Row::File { rel, status: '!', .. } => Some(rel.clone()),
+            _ => None,
+        }).collect();
+        for rel in conflicted {
+            if !self.resolved_on_disk(&top, &rel) {
+                return;
+            }
+        }
         match git(&top, &["add", "-A"]) {
             Ok(_) => self.message = Some("Staged all changes".into()),
             Err(e) => self.message = Some(format!("Can't stage: {e}")),
@@ -425,7 +475,14 @@ impl App {
             self.message = Some("Nothing staged: stage files with s, or all with a".into());
             return;
         }
-        self.palette = Some(Palette::new(Mode::Commit, Vec::new(), String::new()));
+        if self.scm.rows.iter().any(|r| matches!(r, Row::Merge { .. })) {
+            self.message = Some("Resolve and stage the files under MERGE CHANGES first".into());
+            return;
+        }
+        // Finishing a merge: git's own message to start from.
+        let merge_msg = self.git_top().and_then(|t| std::fs::read_to_string(t.join(".git/MERGE_MSG")).ok());
+        let first = merge_msg.as_deref().and_then(|m| m.lines().next()).unwrap_or("").to_string();
+        self.palette = Some(Palette::new(Mode::Commit, Vec::new(), first));
     }
 
     pub fn scm_commit(&mut self, message: &str) {
@@ -625,5 +682,17 @@ mod tests {
             ]
         );
         assert_eq!(rows(b""), vec![Row::Header { staged: false, count: 0 }]);
+        // Conflicts get their own section first, and are not also listed as changes.
+        let m = rows(b"UU a.rs\0AA b.rs\0 M c.rs\0");
+        assert_eq!(
+            m,
+            vec![
+                Row::Merge { count: 2 },
+                f("a.rs", false, '!'),
+                f("b.rs", false, '!'),
+                Row::Header { staged: false, count: 1 },
+                f("c.rs", false, 'M'),
+            ]
+        );
     }
 }

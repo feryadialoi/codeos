@@ -234,10 +234,11 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
                 format!(" {} ({count})", if *staged { "STAGED" } else { "CHANGES" }),
                 Style::default().fg(DIM).bold(),
             )]),
+            Row::Merge { count } => Line::from(vec![Span::styled(format!(" MERGE CHANGES ({count})"), Style::default().fg(Color::Red).bold())]),
             Row::File { rel, status, .. } => {
                 let color = match status {
                     'A' | 'U' => Color::Green,
-                    'D' => Color::Red,
+                    'D' | '!' => Color::Red,
                     'R' | 'C' => Color::Cyan,
                     _ => Color::Yellow,
                 };
@@ -427,6 +428,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     // Each screen row: its line and the first column it shows.
     let mut rows: Vec<(usize, usize)> = Vec::with_capacity(height);
     let w = text.width as usize;
+    let conflicts = crate::conflict::find(&editor.file.text);
+    let cursor_conflict = conflicts.iter().find(|c| c.contains(cursor_line)).copied();
     for line in editor.view_lines(height) {
         if rows.len() >= height {
             break;
@@ -439,12 +442,28 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             None => Style::default().fg(DIM),
         };
         let folded = editor.fold_at(line);
+        // A conflict's rows: a background per part, brighter in the part the cursor is in.
+        let conflict = conflicts.iter().position(|c| c.contains(line)).map(|i| (i, conflicts[i]));
+        let conflict_bg = conflict.map(|(_, c)| {
+            use crate::conflict::Part;
+            let part = c.part(line);
+            let here = cursor_conflict == Some(c) && c.part(cursor_line) == part;
+            let (plain, bright) = match part {
+                Part::Yours => theme().conflict[0],
+                Part::Base => theme().conflict[1],
+                Part::Theirs => theme().conflict[2],
+                Part::Separator => (theme().row, theme().row),
+            };
+            (if here { bright } else { plain }, here && part != Part::Separator)
+        });
         let (mark, mark_style) = if exec_line == Some(line) {
             ("▶", Style::default().fg(Color::Yellow).bold())
         } else if marks.contains(&line) {
             ("●", Style::default().fg(Color::Red))
         } else if folded.is_some() {
             ("▸", Style::default().fg(theme().accent))
+        } else if conflict_bg.is_some_and(|b| b.1) {
+            ("▶", Style::default().fg(theme().strong).bold())
         } else {
             (" ", Style::default())
         };
@@ -480,8 +499,22 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             if let Some((s, e)) = folded.filter(|_| k == segments - 1) {
                 shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(theme().row)));
             }
+            // A conflict's first line says how to resolve it.
+            if let Some((i, c)) = conflict.filter(|(_, c)| c.start == line && k == segments - 1) {
+                let base = if c.base.is_some() { " ⌥0 base" } else { "" };
+                shown.spans.push(Span::styled(
+                    format!("   conflict {} of {} · ⌥1 yours ⌥2 theirs ⌥3 both{base} · ⌥⏎ this part · F7 next", i + 1, conflicts.len()),
+                    Style::default().fg(theme().strong).add_modifier(Modifier::ITALIC),
+                ));
+            }
             // The line the debugger stopped on.
-            lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(theme().exec)) } else { shown });
+            lines.push(if exec_line == Some(line) {
+                shown.style(Style::default().bg(theme().exec))
+            } else if let Some((bg, _)) = conflict_bg {
+                shown.style(Style::default().bg(bg))
+            } else {
+                shown
+            });
             rows.push((line, left));
         }
     }

@@ -120,6 +120,8 @@ $ codeos lsp install python typescript html
 | `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
 | `s` in a diff tab | Stage the hunk under the cursor (unstage it in a staged diff) |
 | `d` in a diff tab | Discard the hunk under the cursor (asks first, keeps a copy in the Trash) |
+| `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |
+| `F7` / `⇧F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
 | `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |

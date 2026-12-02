@@ -103,6 +103,8 @@ enum Kind {
     Replace(char),
     Leader(char),
     Z(char),
+    /// ]x [x: the next and previous merge conflict.
+    Bracket(char, char),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -253,6 +255,10 @@ fn parse(text: &str) -> Parsed {
         },
         'z' => match s.get(i) {
             Some(&k) => done(Kind::Z(k)),
+            None => Parsed::Need,
+        },
+        ']' | '[' => match s.get(i) {
+            Some(&k) => done(Kind::Bracket(c, k)),
             None => Parsed::Need,
         },
         'x' | 'X' | 'D' | 'C' | 's' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
@@ -1039,6 +1045,12 @@ impl App {
                 }
                 false
             }
+            Kind::Bracket(dir, k) => {
+                if k == 'x' && !self.jump_conflict(dir == ']') {
+                    self.message = Some("No merge conflicts in this file".into());
+                }
+                false
+            }
             Kind::G(k) => {
                 match k {
                     't' => self.run(Action::NextTab),
@@ -1571,7 +1583,7 @@ impl App {
             // The operator keys arrive here as an incomplete operator: d, c, y, >, < act on
             // the selection right away.
             Kind::Operator(op, _) => self.vim_visual_operator(op),
-            Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Replace(_) => {
+            Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Replace(_) => {
                 self.vim_escape();
                 self.vim_normal(command);
             }
@@ -1992,6 +2004,31 @@ mod tests {
         // Null: out of the call.
         a.on_signature(&serde_json::Value::Null);
         assert!(a.signature.is_none());
+    }
+
+    #[test]
+    fn conflicts_resolve_with_alt_keys_and_jump_with_f7() {
+        use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+        let text = "a\n<<<<<<< HEAD\nmine\n||||||| base\nold\n=======\ntheirs\n>>>>>>> b\nmid\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n";
+        let mut a = app(text, 0);
+        a.vim = None;
+        let key = |a: &mut crate::app::App, code, m| a.handle(Event::Key(KeyEvent::new(code, m)));
+        // Outside a conflict ⌥2 keeps its usual job and changes nothing.
+        key(&mut a, KeyCode::Char('2'), KeyModifiers::ALT);
+        assert!(a.current().unwrap().file.text.to_string().contains("<<<<<<<"));
+        key(&mut a, KeyCode::F(7), KeyModifiers::NONE);
+        assert_eq!(a.current().unwrap().line_of(a.current().unwrap().cursor), 1);
+        key(&mut a, KeyCode::Char('2'), KeyModifiers::ALT);
+        assert_eq!(a.current().unwrap().file.text.to_string(), "a\ntheirs\nmid\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n");
+        // ⌥⏎ keeps the part the cursor is in.
+        key(&mut a, KeyCode::F(7), KeyModifiers::NONE);
+        key(&mut a, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut a, KeyCode::Enter, KeyModifiers::ALT);
+        assert_eq!(a.current().unwrap().file.text.to_string(), "a\ntheirs\nmid\nx\n");
+        assert!(a.message.as_deref().unwrap_or("").starts_with("No conflicts left"));
+        // Each choice is one undo step.
+        a.editor().unwrap().undo();
+        assert!(a.current().unwrap().file.text.to_string().contains("<<<<<<< HEAD\nx"));
     }
 
     #[test]

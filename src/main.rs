@@ -12,6 +12,7 @@ mod editor;
 mod explorer;
 mod files;
 mod git;
+mod conflict;
 mod replace;
 mod scm;
 mod session;

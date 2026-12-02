@@ -1018,6 +1018,23 @@ impl App {
                 self.open_palette(Mode::Search);
             }
             Action::ReplaceInProject => self.replace_in_project(),
+            Action::ConflictYours | Action::ConflictTheirs | Action::ConflictBoth | Action::ConflictBase => {
+                use crate::conflict::Choice;
+                let choice = match action {
+                    Action::ConflictYours => Choice::Yours,
+                    Action::ConflictTheirs => Choice::Theirs,
+                    Action::ConflictBoth => Choice::Both,
+                    _ => Choice::Base,
+                };
+                if !self.resolve_conflict(Some(choice)) {
+                    self.message = Some("The cursor is not in a merge conflict".into());
+                }
+            }
+            Action::NextConflict | Action::PreviousConflict => {
+                if !self.jump_conflict(action == Action::NextConflict) {
+                    self.message = Some("No merge conflicts in this file".into());
+                }
+            }
             Action::NewPath => self.new_path(),
             Action::FormatDocument => self.format_document(),
             Action::Fold => self.with_editor(Editor::fold),
@@ -1293,6 +1310,12 @@ impl App {
                 'r' => Action::RenamePath,
                 _ => Action::DeletePath,
             });
+            return;
+        }
+        // Merge conflicts: in a conflict ⌥1 ⌥2 ⌥3 ⌥0 ⌥⏎ choose (they go to tabs and Code
+        // Actions elsewhere); in a file with conflicts F7 and ⇧F7 move between them.
+        if self.focus == Focus::Editor && self.conflict_key(chord) {
+            self.confirm = None;
             return;
         }
         // Source Control or a diff tab: d discards (asking first, so it keeps the confirm).
