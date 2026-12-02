@@ -76,7 +76,7 @@ Settings (`⌃,`), or **Vim Mode: Toggle** in the Command Palette.
 | Key | Action |
 |---|---|
 | `Space p`, `Space Space`, `Space o` | Go to File, Command Palette, Go to Symbol |
-| `Space /`, `Space e`, `Space w`, `Space q` | Find, Explorer, Save, Close Editor |
+| `Space /`, `Space e`, `Space b`, `Space w`, `Space q` | Find, Focus Explorer, Show/Hide Explorer, Save, Close Editor |
 | `i a I A o O`, `v V`, `Esc` | Type, select, back to Normal |
 | `h j k l w b e 0 ^ $ gg G { } % f t ; ,` | Moves, with counts (`3j`) |
 | `d c y > < gc` + move or `iw i" i( ap ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`) |
