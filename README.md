@@ -35,6 +35,9 @@ codeos src/main.rs  # open a file
 - Undo and Redo, Move Line, Duplicate Line, Delete Line, Toggle Comment, Indent and Outdent
 - Auto-indent on Enter, indent guides, mouse clicks, drag to select and wheel scrolling
 - Every key can be remapped
+- Language servers for Rust, Go, Python, JavaScript/TypeScript, HTML, Java, Swift and Bend:
+  Problems, Go to Definition, Find References, Hover and Rename Symbol across files
+- `codeos rename` renames a symbol from the command line, for scripts and AI agents
 
 ## Keys
 
@@ -81,6 +84,43 @@ Insert mode is the ordinary editor, so `⌘C`, `⌘V` and `⌘D` keep working th
 `⌘` keys need a terminal that sends them to programs through the kitty keyboard protocol
 (kitty, Ghostty, WezTerm). Every `⌘` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...),
 and the Command Palette shows the keys that work in your terminal.
+
+## Language servers
+
+CodeOS knows a server for each language and starts the one on your PATH.
+
+```
+$ codeos lsp status
+$ codeos lsp install python typescript html
+```
+
+| Key | Action |
+|---|---|
+| `F12`, vim `gd` | Go to Definition |
+| `⇧F12`, vim `gr` | Find All References |
+| `F9`, vim `K` | Hover |
+| `F2`, vim `Space r` | Rename Symbol |
+| `F8`, vim `Space x` | Problems |
+
+Use another server for a language in `config.toml`:
+
+```toml
+[lsp.java]
+command = ["my-java-server", "--stdio"]
+```
+
+### Rename from the command line
+
+```
+$ codeos rename src/editor.rs:200:12 word_around
+Renamed word_at → word_around with rust-analyzer: 4 edits in 2 files
+  src/editor.rs    3
+  src/language.rs  1
+Not renamed: 1 mentions the language server does not track
+  README.md:12  `word_at`
+```
+
+`--dry-run` changes nothing, `--json` prints the result for a program to read.
 
 ## Settings
 

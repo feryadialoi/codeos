@@ -1,6 +1,7 @@
 //! CodeOS: a code editor for the terminal.
 
 mod app;
+mod cli;
 mod clipboard;
 mod config;
 mod editor;
@@ -9,6 +10,8 @@ mod file;
 mod help;
 mod icons;
 mod keymap;
+mod language;
+mod lsp;
 mod palette;
 mod syntax;
 mod ui;
@@ -37,6 +40,8 @@ const USAGE: &str = "\
 CodeOS, a code editor for the terminal
 
 Usage: codeos [PATH]
+       codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
+       codeos lsp status | install <name>...
 
 PATH is a folder to open as the project, or a file to open in it.
 Without PATH, the current folder is the project.
@@ -49,6 +54,12 @@ Options:
   -V, --version    Show the version";
 
 fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
+        Some("rename") => std::process::exit(cli::rename(&args[1..])),
+        _ => {}
+    }
     let mut path = None;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
@@ -101,7 +112,21 @@ fn main() -> io::Result<()> {
 
     let result = (|| -> io::Result<()> {
         let mut block = false;
+        let mut dirty = true;
         while !app.quit {
+            app.lsp_sync();
+            if app.lsp_poll() {
+                dirty = true;
+            }
+            if !dirty {
+                // Wait for a key, a little at a time, so language server replies show up.
+                if event::poll(std::time::Duration::from_millis(50))? {
+                    app.handle(event::read()?);
+                    dirty = true;
+                }
+                continue;
+            }
+            dirty = false;
             term.draw(|frame| ui::draw(frame, &mut app))?;
             // A block cursor in vim Normal and Visual modes, a bar while typing.
             if app.block_cursor() != block {
@@ -109,7 +134,6 @@ fn main() -> io::Result<()> {
                 let style = if block { SetCursorStyle::SteadyBlock } else { SetCursorStyle::SteadyBar };
                 execute!(out, style)?;
             }
-            app.handle(event::read()?);
         }
         Ok(())
     })();

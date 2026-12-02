@@ -1,0 +1,424 @@
+//! What the editor does with language servers: keeping them in step with open files,
+//! and Go to Definition, References, Hover, Rename Symbol and Problems.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender};
+
+use serde_json::{Value, json};
+
+use crate::app::App;
+use crate::lsp::{self, Diagnostic, Incoming, Pending, Server};
+use crate::palette::{Item, Mode, Palette, Target};
+
+/// The language servers of a project, and what they reported.
+pub struct Lsp {
+    pub servers: HashMap<&'static str, Server>,
+    /// Servers that are missing or failed to start: not tried again.
+    tried: HashSet<&'static str>,
+    tx: Sender<Incoming>,
+    rx: Receiver<Incoming>,
+    pub diagnostics: HashMap<PathBuf, Vec<Diagnostic>>,
+    pub overrides: HashMap<String, Vec<String>>,
+    /// Off in tests and the headless CLI, which start servers themselves.
+    pub enabled: bool,
+}
+
+impl Lsp {
+    pub fn new(overrides: HashMap<String, Vec<String>>) -> Lsp {
+        let (tx, rx) = lsp::channel_pair();
+        Lsp {
+            servers: HashMap::new(),
+            tried: HashSet::new(),
+            tx,
+            rx,
+            diagnostics: HashMap::new(),
+            overrides,
+            enabled: true,
+        }
+    }
+
+    /// Errors and warnings in all files.
+    pub fn counts(&self) -> (usize, usize) {
+        let all = self.diagnostics.values().flatten();
+        all.fold((0, 0), |(e, w), d| match d.severity {
+            1 => (e + 1, w),
+            2 => (e, w + 1),
+            _ => (e, w),
+        })
+    }
+}
+
+/// A popup next to the cursor (Hover).
+pub struct Popup {
+    pub title: String,
+    pub text: String,
+}
+
+impl App {
+    /// Starts servers for open files and sends them every change. Called before each draw.
+    pub fn lsp_sync(&mut self) {
+        if !self.lsp.enabled {
+            return;
+        }
+        for i in 0..self.tabs.len() {
+            let (Some(path), Some(language)) = (self.tabs[i].file.path.clone(), self.tabs[i].file.language) else {
+                continue;
+            };
+            let Some(spec) = lsp::spec_for(language) else { continue };
+            if !self.lsp.servers.contains_key(spec.name) {
+                if self.lsp.tried.contains(spec.name) {
+                    continue;
+                }
+                self.lsp.tried.insert(spec.name);
+                let Some(command) = lsp::command_for(spec, &self.lsp.overrides) else {
+                    self.message = Some(format!(
+                        "No {} language server. Install it: codeos lsp install {}   ({})",
+                        language.name(),
+                        spec.name,
+                        spec.install
+                    ));
+                    continue;
+                };
+                match Server::start(spec, &command, &self.root, self.lsp.tx.clone()) {
+                    Ok(server) => {
+                        self.lsp.servers.insert(spec.name, server);
+                    }
+                    Err(e) => {
+                        self.message = Some(format!("Can't start {}: {e}", command[0]));
+                        continue;
+                    }
+                }
+            }
+            let server = self.lsp.servers.get_mut(spec.name).unwrap();
+            let file = &self.tabs[i].file;
+            let revision = file.revision();
+            let uri = lsp::path_to_uri(&path);
+            match server.versions.get(&path).copied() {
+                None => {
+                    server.versions.insert(path.clone(), (1, revision));
+                    server.notify(
+                        "textDocument/didOpen",
+                        json!({ "textDocument": {
+                            "uri": uri, "languageId": lsp::language_id(language), "version": 1, "text": file.text.to_string()
+                        }}),
+                    );
+                }
+                Some((version, sent)) if sent != revision => {
+                    let version = version + 1;
+                    server.versions.insert(path.clone(), (version, revision));
+                    server.notify(
+                        "textDocument/didChange",
+                        json!({
+                            "textDocument": { "uri": uri, "version": version },
+                            "contentChanges": [{ "text": file.text.to_string() }]
+                        }),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn lsp_saved(&mut self, path: &Path) {
+        let uri = lsp::path_to_uri(path);
+        for server in self.lsp.servers.values_mut() {
+            if server.versions.contains_key(path) {
+                server.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri } }));
+            }
+        }
+    }
+
+    pub fn lsp_closed(&mut self, path: &Path) {
+        let uri = lsp::path_to_uri(path);
+        for server in self.lsp.servers.values_mut() {
+            if server.versions.remove(path).is_some() {
+                server.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }));
+            }
+        }
+    }
+
+    /// Handles what servers sent. Returns whether anything changed on screen.
+    pub fn lsp_poll(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(Incoming { server, message }) = self.lsp.rx.try_recv() {
+            changed = true;
+            let method = message["method"].as_str().map(String::from);
+            match (message.get("id"), method) {
+                // A request from the server: answer it.
+                (Some(id), Some(method)) => {
+                    if let Some(s) = self.lsp.servers.get_mut(server) {
+                        s.reply(id, &method, &message["params"]);
+                    }
+                }
+                // A notification.
+                (None, Some(method)) => match method.as_str() {
+                    "textDocument/publishDiagnostics" => {
+                        if let Some((path, list)) = lsp::diagnostics(&message["params"]) {
+                            if list.is_empty() {
+                                self.lsp.diagnostics.remove(&path);
+                            } else {
+                                self.lsp.diagnostics.insert(path, list);
+                            }
+                        }
+                    }
+                    "window/showMessage" if message["params"]["type"].as_u64() == Some(1) => {
+                        self.message = message["params"]["message"].as_str().map(|m| format!("{server}: {m}"));
+                    }
+                    _ => {}
+                },
+                // A response to our request.
+                (Some(id), None) => {
+                    let Some(id) = id.as_i64() else { continue };
+                    let Some(s) = self.lsp.servers.get_mut(server) else { continue };
+                    let Some(pending) = s.pending.remove(&id) else { continue };
+                    if let Some(error) = message.get("error") {
+                        if !matches!(pending, Pending::Initialize) {
+                            self.message = Some(format!(
+                                "{}: {}",
+                                server,
+                                error["message"].as_str().unwrap_or("request failed")
+                            ));
+                        }
+                        continue;
+                    }
+                    let utf8 = s.utf8;
+                    let result = &message["result"];
+                    match pending {
+                        Pending::Initialize => s.initialized(result),
+                        Pending::Definition => self.on_definition(result, utf8),
+                        Pending::References => self.on_references(result, utf8),
+                        Pending::Hover => self.on_hover(result),
+                        Pending::Rename { new_name } => self.on_rename(result, utf8, &new_name),
+                    }
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+
+    /// The server for the current file and the cursor's position for it.
+    fn lsp_here(&mut self) -> Option<(&mut Server, Value)> {
+        let e = self.tabs.get(self.active)?;
+        let path = e.file.path.clone();
+        let language = e.file.language;
+        let Some(spec) = language.and_then(lsp::spec_for) else {
+            self.message = Some("No language server for this file type".into());
+            return None;
+        };
+        if path.is_none() {
+            self.message = Some("Save the file first, so the language server can see it".into());
+            return None;
+        }
+        self.lsp_sync();
+        let e = self.tabs.get(self.active)?;
+        let server = self.lsp.servers.get_mut(spec.name)?;
+        let position = lsp::to_position(&e.file.text, e.cursor, server.utf8);
+        let params = json!({
+            "textDocument": { "uri": lsp::path_to_uri(path.as_deref()?) },
+            "position": position
+        });
+        Some((server, params))
+    }
+
+    pub fn go_to_definition(&mut self) {
+        if let Some((server, params)) = self.lsp_here() {
+            server.request("textDocument/definition", params, Pending::Definition);
+            self.message = Some("Finding the definition...".into());
+        }
+    }
+
+    pub fn find_references(&mut self) {
+        if let Some((server, mut params)) = self.lsp_here() {
+            params["context"] = json!({ "includeDeclaration": true });
+            server.request("textDocument/references", params, Pending::References);
+            self.message = Some("Finding references...".into());
+        }
+    }
+
+    pub fn hover(&mut self) {
+        if let Some((server, params)) = self.lsp_here() {
+            server.request("textDocument/hover", params, Pending::Hover);
+        }
+    }
+
+    /// Opens the Rename Symbol prompt with the word under the cursor.
+    pub fn start_rename(&mut self) {
+        let Some(e) = self.current() else { return };
+        let (a, b) = e.word_at(e.cursor);
+        if a == b {
+            self.message = Some("Put the cursor on a name to rename it".into());
+            return;
+        }
+        let word = e.file.text.slice(a..b).to_string();
+        self.palette = Some(Palette::new(Mode::Rename, Vec::new(), word));
+    }
+
+    pub fn rename(&mut self, new_name: &str) {
+        let new_name = new_name.trim().to_string();
+        if new_name.is_empty() {
+            return;
+        }
+        if let Some((server, mut params)) = self.lsp_here() {
+            params["newName"] = json!(new_name);
+            server.request("textDocument/rename", params, Pending::Rename { new_name });
+            self.message = Some("Renaming...".into());
+        }
+    }
+
+    /// Opens a file at an LSP position.
+    pub fn open_at(&mut self, path: &Path, position: &Value, utf8: bool) {
+        self.open(path);
+        if let Some(e) = self.editor()
+            && e.file.path.as_deref() == Some(path)
+        {
+            let pos = lsp::from_position(&e.file.text, position, utf8);
+            e.place(pos, false);
+        }
+        self.focus = crate::app::Focus::Editor;
+        self.follow_cursor = true;
+    }
+
+    fn on_definition(&mut self, result: &Value, utf8: bool) {
+        let found = lsp::locations(result);
+        match found.as_slice() {
+            [] => self.message = Some("No definition found".into()),
+            [(path, position)] => {
+                self.message = None;
+                self.open_at(&path.clone(), &position.clone(), utf8);
+            }
+            _ => {
+                self.message = None;
+                self.location_list(Mode::References, found, utf8);
+            }
+        }
+    }
+
+    fn on_references(&mut self, result: &Value, utf8: bool) {
+        let found = lsp::locations(result);
+        if found.is_empty() {
+            self.message = Some("No references found".into());
+            return;
+        }
+        self.message = Some(format!("{} references", found.len()));
+        self.location_list(Mode::References, found, utf8);
+    }
+
+    /// A palette list of places, each with its line of code.
+    fn location_list(&mut self, mode: Mode, found: Vec<(PathBuf, Value)>, utf8: bool) {
+        let mut cache: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        let items = found
+            .into_iter()
+            .map(|(path, position)| {
+                let line = position["line"].as_u64().unwrap_or(0) as usize;
+                let lines = cache.entry(path.clone()).or_insert_with(|| self.file_lines(&path));
+                let code = lines.get(line).map(|l| l.trim().to_string()).unwrap_or_default();
+                Item {
+                    label: code,
+                    detail: format!("{}:{}", self.relative(&path), line + 1),
+                    target: Target::Location(path, position, utf8),
+                }
+            })
+            .collect();
+        self.palette = Some(Palette::new(mode, items, String::new()));
+    }
+
+    /// A file's lines: the open text when it is open, else the saved file.
+    fn file_lines(&self, path: &Path) -> Vec<String> {
+        match self.tabs.iter().find(|e| e.file.path.as_deref() == Some(path)) {
+            Some(e) => e.file.text.lines().map(|l| l.to_string().trim_end_matches(['\n', '\r']).to_string()).collect(),
+            None => std::fs::read_to_string(path).unwrap_or_default().lines().map(String::from).collect(),
+        }
+    }
+
+    fn on_hover(&mut self, result: &Value) {
+        let text = lsp::hover_text(result);
+        if text.is_empty() {
+            self.message = Some("Nothing to show here".into());
+        } else {
+            self.popup = Some(Popup { title: "Hover".into(), text });
+        }
+    }
+
+    fn on_rename(&mut self, result: &Value, utf8: bool, new_name: &str) {
+        let changes = lsp::workspace_edits(result);
+        if changes.is_empty() {
+            self.message = Some("The language server found nothing to rename".into());
+            return;
+        }
+        match self.apply_workspace_edit(&changes, utf8) {
+            Ok(edits) => {
+                self.message = Some(format!("Renamed to {new_name}: {edits} edits in {} files", changes.len()));
+            }
+            Err(e) => self.message = Some(format!("Rename stopped: {e}")),
+        }
+    }
+
+    /// Applies edits to open files (one undo step each) and writes the others to disk.
+    /// Returns the number of edits.
+    pub fn apply_workspace_edit(&mut self, changes: &[(PathBuf, Vec<lsp::TextEdit>)], utf8: bool) -> std::io::Result<usize> {
+        let mut count = 0;
+        for (path, edits) in changes {
+            count += edits.len();
+            if let Some(e) = self.tabs.iter_mut().find(|e| e.file.path.as_deref() == Some(path.as_path())) {
+                e.apply_lsp_edits(edits, utf8);
+            } else {
+                let mut file = crate::file::File::open(path)?;
+                lsp::apply_edits(&mut file.text, edits, utf8);
+                file.changed();
+                file.save()?;
+            }
+        }
+        self.follow_cursor = true;
+        Ok(count)
+    }
+
+    pub fn show_problems(&mut self) {
+        let mut found: Vec<(PathBuf, &Diagnostic)> =
+            self.lsp.diagnostics.iter().flat_map(|(p, list)| list.iter().map(move |d| (p.clone(), d))).collect();
+        if found.is_empty() {
+            self.message = Some("No problems".into());
+            return;
+        }
+        found.sort_by_key(|(p, d)| (d.severity, p.clone(), d.start["line"].as_u64()));
+        let items = found
+            .into_iter()
+            .map(|(path, d)| {
+                let line = d.start["line"].as_u64().unwrap_or(0) + 1;
+                let mark = match d.severity {
+                    1 => "✖",
+                    2 => "⚠",
+                    _ => "ℹ",
+                };
+                let utf8 = self
+                    .lsp
+                    .servers
+                    .values()
+                    .find(|s| s.versions.contains_key(&path))
+                    .is_some_and(|s| s.utf8);
+                Item {
+                    label: format!("{mark} {}", d.message.lines().next().unwrap_or("")),
+                    detail: format!("{}:{line}", self.relative(&path)),
+                    target: Target::Location(path, d.start.clone(), utf8),
+                }
+            })
+            .collect();
+        self.palette = Some(Palette::new(Mode::Problems, items, String::new()));
+    }
+
+    /// Diagnostics of the current file as char ranges with severity, for drawing.
+    pub fn file_diagnostics(&self) -> Vec<(usize, usize, u8, String)> {
+        let Some(e) = self.current() else { return Vec::new() };
+        let Some(path) = e.file.path.as_ref() else { return Vec::new() };
+        let Some(list) = self.lsp.diagnostics.get(path) else { return Vec::new() };
+        let utf8 = self.lsp.servers.values().find(|s| s.versions.contains_key(path)).is_some_and(|s| s.utf8);
+        list.iter()
+            .map(|d| {
+                let a = lsp::from_position(&e.file.text, &d.start, utf8);
+                let b = lsp::from_position(&e.file.text, &d.end, utf8).max(a + 1).min(e.len().max(a));
+                (a, b, d.severity, d.message.clone())
+            })
+            .collect()
+    }
+}

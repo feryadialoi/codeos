@@ -11,6 +11,7 @@ use crate::editor::Editor;
 use crate::explorer::Explorer;
 use crate::file::File;
 use crate::help::Help;
+use crate::language::{Lsp, Popup};
 use crate::icons::Icons;
 use crate::keymap::{ALT, Action, CMD, CTRL, Chord, Keymap, SHIFT};
 use crate::palette::{self, Item, Mode, Palette, Target};
@@ -31,6 +32,8 @@ pub struct Layout {
     pub tab_close: Vec<(Rect, usize)>,
     pub explorer: Rect,
     pub palette_list: Rect,
+    /// Where the Editor's cursor was drawn, for popups.
+    pub cursor: Option<Position>,
 }
 
 pub struct App {
@@ -45,6 +48,10 @@ pub struct App {
     pub help: Option<Help>,
     /// Vim keys, when vim mode is on.
     pub vim: Option<Vim>,
+    /// Language servers and their diagnostics.
+    pub lsp: Lsp,
+    /// Hover text next to the cursor; any key closes it.
+    pub popup: Option<Popup>,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -77,6 +84,8 @@ impl App {
             palette: None,
             help: None,
             vim: config.vim.then(Vim::new),
+            lsp: Lsp::new(config.lsp.clone()),
+            popup: None,
             keymap,
             icons: config.icons,
             clipboard: Clipboard::new(),
@@ -149,8 +158,14 @@ impl App {
             return;
         }
         let name = editor.file.name();
+        let path = editor.file.path.clone();
         match editor.file.save() {
-            Ok(()) => self.message = Some(format!("Saved {name}")),
+            Ok(()) => {
+                self.message = Some(format!("Saved {name}"));
+                if let Some(path) = path {
+                    self.lsp_saved(&path);
+                }
+            }
             Err(e) => self.message = Some(format!("Can't save {name}: {e}")),
         }
         self.explorer.refresh();
@@ -183,7 +198,10 @@ impl App {
             self.confirm = Some(Action::CloseEditor);
             return;
         }
-        self.tabs.remove(self.active);
+        let closed = self.tabs.remove(self.active);
+        if let Some(path) = closed.file.path {
+            self.lsp_closed(&path);
+        }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
         if self.tabs.is_empty() {
             self.focus = Focus::Explorer;
@@ -240,6 +258,11 @@ impl App {
                 input = ":".into();
                 Vec::new()
             }
+            Mode::Rename => {
+                self.start_rename();
+                return;
+            }
+            Mode::References | Mode::Problems => Vec::new(),
         };
         self.palette_origin = self.current().map(|e| (e.cursor, e.anchor, e.scroll_line));
         self.palette = Some(Palette::new(mode, items, input));
@@ -392,11 +415,17 @@ impl App {
                 self.palette = None;
                 self.save_as(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Symbols => {
+            Mode::Rename => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.rename(&input);
+            }
+            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
                     Target::Position(pos) => Target::Position(*pos),
+                    Target::Location(p, at, utf8) => Target::Location(p.clone(), at.clone(), *utf8),
                 });
                 self.palette = None;
                 match target {
@@ -408,6 +437,7 @@ impl App {
                         }
                         self.follow_cursor = true;
                     }
+                    Some(Target::Location(path, at, utf8)) => self.open_at(&path, &at, utf8),
                     None => {}
                 }
             }
@@ -520,6 +550,11 @@ impl App {
                 self.help = Some(Help::new(context));
             }
             Action::ToggleVimMode => self.toggle_vim(),
+            Action::GoToDefinition => self.go_to_definition(),
+            Action::FindReferences => self.find_references(),
+            Action::Hover => self.hover(),
+            Action::RenameSymbol => self.start_rename(),
+            Action::ShowProblems => self.show_problems(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
@@ -669,6 +704,10 @@ impl App {
     fn key(&mut self, ev: KeyEvent) {
         let chord = Chord::from_event(&ev);
         self.message = None;
+        // A popup closes on any key; Esc does nothing else.
+        if self.popup.take().is_some() && ev.code == KeyCode::Esc {
+            return;
+        }
         if self.help.is_some() {
             self.help_key(chord, &ev);
             return;

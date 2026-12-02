@@ -1,0 +1,577 @@
+//! Language servers: which server each language uses, starting them, and talking to them
+//! with JSON-RPC over stdin and stdout.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use ropey::Rope;
+use serde_json::{Value, json};
+
+use crate::syntax::Language;
+
+// ---- the built-in servers ----------------------------------------------------------------
+
+/// A language server CodeOS knows how to start and install.
+pub struct Spec {
+    /// Short name used in config.toml and `codeos lsp`.
+    pub name: &'static str,
+    /// Commands to try, in order: the first one found on PATH runs.
+    pub commands: &'static [&'static [&'static str]],
+    pub languages: &'static [Language],
+    /// The shell command that installs it.
+    pub install: &'static str,
+}
+
+pub const SPECS: &[Spec] = &[
+    Spec {
+        name: "rust",
+        commands: &[&["rust-analyzer"]],
+        languages: &[Language::Rust],
+        install: "rustup component add rust-analyzer",
+    },
+    Spec {
+        name: "go",
+        commands: &[&["gopls"]],
+        languages: &[Language::Go],
+        install: "go install golang.org/x/tools/gopls@latest",
+    },
+    Spec {
+        name: "python",
+        commands: &[&["pyright-langserver", "--stdio"], &["basedpyright-langserver", "--stdio"], &["pylsp"]],
+        languages: &[Language::Python],
+        install: "npm install -g pyright",
+    },
+    Spec {
+        name: "typescript",
+        commands: &[&["typescript-language-server", "--stdio"]],
+        languages: &[Language::JavaScript, Language::TypeScript, Language::Tsx],
+        install: "npm install -g typescript typescript-language-server",
+    },
+    Spec {
+        name: "html",
+        commands: &[&["vscode-html-language-server", "--stdio"]],
+        languages: &[Language::Html],
+        install: "npm install -g vscode-langservers-extracted",
+    },
+    Spec {
+        name: "java",
+        commands: &[&["jdtls"]],
+        languages: &[Language::Java],
+        install: "brew install jdtls",
+    },
+    Spec {
+        name: "swift",
+        commands: &[&["sourcekit-lsp"]],
+        languages: &[Language::Swift],
+        install: "xcode-select --install",
+    },
+    Spec {
+        name: "bend",
+        commands: &[&["bend-language-server"]],
+        languages: &[Language::Bend],
+        install: "cargo install bend-language-server",
+    },
+];
+
+pub fn spec_for(language: Language) -> Option<&'static Spec> {
+    SPECS.iter().find(|s| s.languages.contains(&language))
+}
+
+pub fn spec_named(name: &str) -> Option<&'static Spec> {
+    let name = name.to_ascii_lowercase();
+    let alias = match name.as_str() {
+        "javascript" | "js" | "ts" | "tsx" => "typescript",
+        "py" => "python",
+        "rs" => "rust",
+        other => other,
+    };
+    SPECS.iter().find(|s| s.name == alias)
+}
+
+/// Where a program is on PATH.
+pub fn which(program: &str) -> Option<PathBuf> {
+    if program.contains('/') {
+        let p = PathBuf::from(program);
+        return p.is_file().then_some(p);
+    }
+    let path = std::env::var_os("PATH")?;
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    // Tools installed by go and cargo are often not on PATH in a GUI-started terminal.
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join("go/bin"));
+        dirs.push(home.join(".cargo/bin"));
+    }
+    dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file())
+}
+
+/// The command line that starts the server: the user's override from config.toml, or
+/// the first built-in command found on PATH.
+pub fn command_for(spec: &Spec, overrides: &HashMap<String, Vec<String>>) -> Option<Vec<String>> {
+    if let Some(cmd) = overrides.get(spec.name) {
+        return (!cmd.is_empty()).then(|| cmd.clone());
+    }
+    spec.commands
+        .iter()
+        .find(|c| which(c[0]).is_some())
+        .map(|c| c.iter().map(|s| s.to_string()).collect())
+}
+
+/// The language id LSP expects in didOpen.
+pub fn language_id(language: Language) -> &'static str {
+    match language {
+        Language::Rust => "rust",
+        Language::Go => "go",
+        Language::Python => "python",
+        Language::JavaScript => "javascript",
+        Language::TypeScript => "typescript",
+        Language::Tsx => "typescriptreact",
+        Language::Html => "html",
+        Language::Java => "java",
+        Language::Swift => "swift",
+        Language::Bend => "bend",
+        _ => "plaintext",
+    }
+}
+
+// ---- URIs and positions ------------------------------------------------------------------
+
+pub fn path_to_uri(path: &Path) -> String {
+    let mut out = String::from("file://");
+    for b in path.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&rest[i + 1..i + 3], 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    Some(PathBuf::from(String::from_utf8(out).ok()?))
+}
+
+/// An LSP position (line, character) for a char index. `utf8` counts bytes, otherwise
+/// UTF-16 code units, as the server agreed.
+pub fn to_position(text: &Rope, pos: usize, utf8: bool) -> Value {
+    let pos = pos.min(text.len_chars());
+    let line = text.char_to_line(pos);
+    let start = text.line_to_char(line);
+    let character: usize = text
+        .slice(start..pos)
+        .chars()
+        .map(|c| if utf8 { c.len_utf8() } else { c.len_utf16() })
+        .sum();
+    json!({ "line": line, "character": character })
+}
+
+/// The char index of an LSP position, clamped to the text.
+pub fn from_position(text: &Rope, position: &Value, utf8: bool) -> usize {
+    let line = position["line"].as_u64().unwrap_or(0) as usize;
+    let character = position["character"].as_u64().unwrap_or(0) as usize;
+    if line >= text.len_lines() {
+        return text.len_chars();
+    }
+    let start = text.line_to_char(line);
+    let mut units = 0;
+    let mut pos = start;
+    for c in text.line(line).chars() {
+        if units >= character || c == '\n' || c == '\r' {
+            break;
+        }
+        units += if utf8 { c.len_utf8() } else { c.len_utf16() };
+        pos += 1;
+    }
+    pos
+}
+
+// ---- edits -------------------------------------------------------------------------------
+
+/// One text replacement, in LSP positions.
+#[derive(Clone, Debug)]
+pub struct TextEdit {
+    pub start: Value,
+    pub end: Value,
+    pub text: String,
+}
+
+/// The edits of a WorkspaceEdit, per file.
+pub fn workspace_edits(edit: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
+    let mut out: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
+    let mut push = |uri: &str, edits: &Value| {
+        let Some(path) = uri_to_path(uri) else { return };
+        let list: Vec<TextEdit> = edits
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| TextEdit {
+                start: e["range"]["start"].clone(),
+                end: e["range"]["end"].clone(),
+                text: e["newText"].as_str().unwrap_or("").to_string(),
+            })
+            .collect();
+        match out.iter_mut().find(|(p, _)| *p == path) {
+            Some((_, existing)) => existing.extend(list),
+            None => out.push((path, list)),
+        }
+    };
+    if let Some(changes) = edit["documentChanges"].as_array() {
+        for change in changes {
+            if let Some(uri) = change["textDocument"]["uri"].as_str() {
+                push(uri, &change["edits"]);
+            }
+        }
+    } else if let Some(changes) = edit["changes"].as_object() {
+        for (uri, edits) in changes {
+            push(uri, edits);
+        }
+    }
+    out
+}
+
+/// Applies edits to a text, last first so earlier positions stay valid. Returns each
+/// edit's original char range and the length of its new text, in text order.
+pub fn apply_edits(text: &mut Rope, edits: &[TextEdit], utf8: bool) -> Vec<(usize, usize, usize)> {
+    let mut resolved: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .map(|e| {
+            let start = from_position(text, &e.start, utf8);
+            (start, from_position(text, &e.end, utf8).max(start), e.text.as_str())
+        })
+        .collect();
+    resolved.sort_by_key(|(s, e, _)| (*s, *e));
+    for &(start, end, new) in resolved.iter().rev() {
+        text.remove(start..end);
+        text.insert(start, new);
+    }
+    resolved.iter().map(|&(s, e, new)| (s, e, new.chars().count())).collect()
+}
+
+/// Where a char position moves to after edits returned by `apply_edits`.
+pub fn shift_position(pos: usize, applied: &[(usize, usize, usize)]) -> usize {
+    let mut delta: isize = 0;
+    for &(s, e, len) in applied {
+        if e <= pos {
+            delta += len as isize - (e - s) as isize;
+        } else if s < pos {
+            // Inside a replaced range: the start of its new text.
+            return (s as isize + delta) as usize;
+        }
+    }
+    (pos as isize + delta).max(0) as usize
+}
+
+// ---- the connection ----------------------------------------------------------------------
+
+/// A message from a server, tagged with the server's name.
+pub struct Incoming {
+    pub server: &'static str,
+    pub message: Value,
+}
+
+/// What a request was for, so its response can be handled.
+#[derive(Clone, Debug)]
+pub enum Pending {
+    Initialize,
+    Definition,
+    References,
+    Hover,
+    Rename { new_name: String },
+}
+
+pub struct Server {
+    child: Child,
+    stdin: ChildStdin,
+    next_id: i64,
+    pub pending: HashMap<i64, Pending>,
+    /// Whether the server answered initialize; requests wait until then.
+    pub ready: bool,
+    queued: Vec<Value>,
+    /// Positions count UTF-8 bytes (when the server agreed), else UTF-16 units.
+    pub utf8: bool,
+    pub capabilities: Value,
+    /// The version last sent for each open file.
+    pub versions: HashMap<PathBuf, (i32, u64)>,
+}
+
+impl Server {
+    /// Starts a server for a project and sends initialize.
+    pub fn start(spec: &'static Spec, command: &[String], root: &Path, tx: Sender<Incoming>) -> std::io::Result<Server> {
+        let program = which(&command[0]).unwrap_or_else(|| PathBuf::from(&command[0]));
+        let mut child = Command::new(program)
+            .args(&command[1..])
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let stdin = child.stdin.take().expect("piped stdin");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let name = spec.name;
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            while let Some(message) = read_message(&mut reader) {
+                if tx.send(Incoming { server: name, message }).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut server = Server {
+            child,
+            stdin,
+            next_id: 1,
+            pending: HashMap::new(),
+            ready: false,
+            queued: Vec::new(),
+            utf8: false,
+            capabilities: Value::Null,
+            versions: HashMap::new(),
+        };
+        let params = json!({
+            "processId": std::process::id(),
+            "rootUri": path_to_uri(root),
+            "workspaceFolders": [{ "uri": path_to_uri(root), "name": root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }],
+            "clientInfo": { "name": "codeos", "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": {
+                "general": { "positionEncodings": ["utf-8", "utf-16"] },
+                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true },
+                "window": { "workDoneProgress": true },
+                "textDocument": {
+                    "synchronization": { "didSave": true },
+                    "publishDiagnostics": { "relatedInformation": false },
+                    "hover": { "contentFormat": ["plaintext", "markdown"] },
+                    "definition": { "linkSupport": false },
+                    "references": {},
+                    "rename": { "prepareSupport": false }
+                }
+            }
+        });
+        let id = server.next_id;
+        server.next_id += 1;
+        server.pending.insert(id, Pending::Initialize);
+        server.write(&json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": params }))?;
+        Ok(server)
+    }
+
+    fn write(&mut self, message: &Value) -> std::io::Result<()> {
+        let body = message.to_string();
+        write!(self.stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
+        self.stdin.flush()
+    }
+
+    /// Sends now, or after initialize when the server is not ready yet.
+    fn send(&mut self, message: Value) {
+        if self.ready {
+            let _ = self.write(&message);
+        } else {
+            self.queued.push(message);
+        }
+    }
+
+    pub fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    pub fn request(&mut self, method: &str, params: Value, pending: Pending) -> i64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.pending.insert(id, pending);
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        id
+    }
+
+    /// Handles the initialize response: sends initialized and everything that waited.
+    pub fn initialized(&mut self, result: &Value) {
+        self.capabilities = result["capabilities"].clone();
+        self.utf8 = self.capabilities["positionEncoding"].as_str() == Some("utf-8");
+        self.ready = true;
+        let _ = self.write(&json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+        for message in std::mem::take(&mut self.queued) {
+            let _ = self.write(&message);
+        }
+    }
+
+    /// Answers a request the server sent us (configuration, progress, ...) so it never waits.
+    pub fn reply(&mut self, id: &Value, method: &str, params: &Value) {
+        let result = match method {
+            "workspace/configuration" => {
+                let n = params["items"].as_array().map_or(0, |a| a.len());
+                Value::Array(vec![Value::Null; n])
+            }
+            _ => Value::Null,
+        };
+        let _ = self.write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+    }
+
+    pub fn shutdown(&mut self) {
+        if self.ready {
+            let _ = self.write(&json!({ "jsonrpc": "2.0", "id": 0, "method": "shutdown" }));
+            let _ = self.write(&json!({ "jsonrpc": "2.0", "method": "exit" }));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Reads one Content-Length framed message. None when the stream ends.
+pub fn read_message(reader: &mut impl BufRead) -> Option<Value> {
+    loop {
+        let mut length = None;
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).ok()? == 0 {
+                return None;
+            }
+            let header = header.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            if let Some(v) = header.strip_prefix("Content-Length:") {
+                length = v.trim().parse::<usize>().ok();
+            }
+        }
+        let Some(length) = length else { continue };
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).ok()?;
+        if let Ok(value) = serde_json::from_slice(&body) {
+            return Some(value);
+        }
+    }
+}
+
+/// The plain text of a hover result: markdown fences and markup kept as text.
+pub fn hover_text(result: &Value) -> String {
+    fn part(v: &Value) -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Object(o) => o.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            Value::Array(a) => a.iter().map(part).collect::<Vec<_>>().join("\n\n"),
+            _ => String::new(),
+        }
+    }
+    part(&result["contents"]).trim().to_string()
+}
+
+/// The locations of a definition or references result.
+pub fn locations(result: &Value) -> Vec<(PathBuf, Value)> {
+    let list = match result {
+        Value::Array(a) => a.clone(),
+        Value::Null => Vec::new(),
+        other => vec![other.clone()],
+    };
+    list.iter()
+        .filter_map(|l| {
+            let uri = l["uri"].as_str().or_else(|| l["targetUri"].as_str())?;
+            let range = if l["range"].is_null() { &l["targetSelectionRange"] } else { &l["range"] };
+            Some((uri_to_path(uri)?, range["start"].clone()))
+        })
+        .collect()
+}
+
+/// A diagnostic, in char positions of the text it was reported for.
+#[derive(Clone, Debug)]
+pub struct Diagnostic {
+    pub start: Value,
+    pub end: Value,
+    /// 1 error, 2 warning, 3 information, 4 hint.
+    pub severity: u8,
+    pub message: String,
+}
+
+pub fn diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
+    let path = uri_to_path(params["uri"].as_str()?)?;
+    let list = params["diagnostics"]
+        .as_array()?
+        .iter()
+        .map(|d| Diagnostic {
+            start: d["range"]["start"].clone(),
+            end: d["range"]["end"].clone(),
+            severity: d["severity"].as_u64().unwrap_or(1) as u8,
+            message: d["message"].as_str().unwrap_or("").to_string(),
+        })
+        .collect();
+    Some((path, list))
+}
+
+pub fn channel_pair() -> (Sender<Incoming>, Receiver<Incoming>) {
+    channel()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uri_round_trip() {
+        let p = PathBuf::from("/tmp/a b/ü.rs");
+        let uri = path_to_uri(&p);
+        assert_eq!(uri, "file:///tmp/a%20b/%C3%BC.rs");
+        assert_eq!(uri_to_path(&uri).unwrap(), p);
+    }
+
+    #[test]
+    fn positions_in_utf16_and_utf8() {
+        let text = Rope::from_str("a😀b\nxy");
+        // 😀 is two UTF-16 units and four UTF-8 bytes.
+        assert_eq!(to_position(&text, 2, false), json!({"line": 0, "character": 3}));
+        assert_eq!(to_position(&text, 2, true), json!({"line": 0, "character": 5}));
+        assert_eq!(from_position(&text, &json!({"line": 0, "character": 3}), false), 2);
+        assert_eq!(from_position(&text, &json!({"line": 1, "character": 1}), false), 5);
+        assert_eq!(from_position(&text, &json!({"line": 9, "character": 0}), false), 6);
+    }
+
+    #[test]
+    fn edits_apply_last_first() {
+        let mut text = Rope::from_str("let foo = foo + 1;\n");
+        let at = |c: u64| json!({"line": 0, "character": c});
+        let edits = vec![
+            TextEdit { start: at(4), end: at(7), text: "bar".into() },
+            TextEdit { start: at(10), end: at(13), text: "bar".into() },
+        ];
+        apply_edits(&mut text, &edits, false);
+        assert_eq!(text.to_string(), "let bar = bar + 1;\n");
+    }
+
+    #[test]
+    fn reads_framed_messages() {
+        let body = r#"{"jsonrpc":"2.0","id":1,"result":null}"#;
+        let input = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
+        let mut reader = std::io::Cursor::new(input.into_bytes());
+        let v = read_message(&mut reader).unwrap();
+        assert_eq!(v["id"], 1);
+        assert!(read_message(&mut reader).is_none());
+    }
+
+    #[test]
+    fn workspace_edit_shapes() {
+        let a = json!({"changes": {"file:///x.rs": [{"range": {"start": {"line":0,"character":0}, "end": {"line":0,"character":1}}, "newText": "y"}]}});
+        assert_eq!(workspace_edits(&a)[0].0, PathBuf::from("/x.rs"));
+        let b = json!({"documentChanges": [{"textDocument": {"uri": "file:///x.rs", "version": 1}, "edits": []}]});
+        assert_eq!(workspace_edits(&b).len(), 1);
+    }
+}

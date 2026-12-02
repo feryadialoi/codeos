@@ -56,6 +56,11 @@ actions! {
     GoToFile = "go.toFile", "Go to File...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
+    GoToDefinition = "go.toDefinition", "Go to Definition";
+    FindReferences = "go.toReferences", "Find All References";
+    Hover = "editor.hover", "Show Hover";
+    RenameSymbol = "refactor.rename", "Rename Symbol";
+    ShowProblems = "view.problems", "View: Problems";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";
@@ -315,6 +320,13 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+shift+p", Action::CommandPalette),
     ("f1", Action::CommandPalette),
     ("f10", Action::ShowShortcuts),
+    ("f12", Action::GoToDefinition),
+    ("shift+f12", Action::FindReferences),
+    ("f9", Action::Hover),
+    ("f2", Action::RenameSymbol),
+    ("f8", Action::ShowProblems),
+    ("cmd+shift+m", Action::ShowProblems),
+    ("ctrl+shift+m", Action::ShowProblems),
     ("cmd+b", Action::ToggleExplorer),
     ("ctrl+b", Action::ToggleExplorer),
     ("cmd+shift+e", Action::FocusExplorer),

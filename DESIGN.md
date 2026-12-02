@@ -170,7 +170,15 @@ the 2 MiB cap, incremental parsing comes later); Find and Go to File rescan on e
 - Tabs close with the `×` on the tab or a middle click.
 - Indent detection takes the most common indent step, not the smallest indent.
 
-### v0.3: code intelligence and refactoring (LSP)
+### v0.3: code intelligence and refactoring (LSP) (in progress)
+
+Built: server table with PATH detection and `codeos lsp status|install`, config override per
+server, full-text sync, Problems (underlines, gutter colors, counts, list), Go to Definition,
+Find References, Hover, Rename Symbol (open files get one undo step each, others are written),
+headless `codeos rename` that waits for the server to finish loading ($/progress) and reports
+leftover mentions. Verified with rust-analyzer and gopls. Not yet: completion, code actions.
+
+Planned
 - LSP client: Problems, Go to Definition, Find References, completion, hover
 - **Rename Symbol** (`F2`): every reference in the project, through the language server
 - **Refactor / Quick Fix** (`⌘.`): the server's code actions (extract function or variable,

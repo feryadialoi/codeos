@@ -13,6 +13,9 @@ pub enum Mode {
     Line,
     Find,
     SaveAs,
+    Rename,
+    References,
+    Problems,
 }
 
 impl Mode {
@@ -24,6 +27,9 @@ impl Mode {
             Mode::Line => "Go to Line",
             Mode::Find => "Find",
             Mode::SaveAs => "Save As",
+            Mode::Rename => "Rename Symbol",
+            Mode::References => "References",
+            Mode::Problems => "Problems",
         }
     }
 
@@ -35,6 +41,9 @@ impl Mode {
             Mode::Line => "Line number, or line:column",
             Mode::Find => "Find in file",
             Mode::SaveAs => "Path of the new file",
+            Mode::Rename => "New name",
+            Mode::References => "Filter references",
+            Mode::Problems => "Filter problems",
         }
     }
 
@@ -49,7 +58,7 @@ impl Mode {
 
     /// Whether the mode lists items to pick from.
     pub fn has_list(self) -> bool {
-        matches!(self, Mode::Commands | Mode::Files | Mode::Symbols)
+        matches!(self, Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems)
     }
 }
 
@@ -58,6 +67,8 @@ pub enum Target {
     File(PathBuf),
     /// A place in the current file, as a character index.
     Position(usize),
+    /// A place in any file, as an LSP position, and whether it counts UTF-8 bytes.
+    Location(PathBuf, serde_json::Value, bool),
 }
 
 pub struct Item {

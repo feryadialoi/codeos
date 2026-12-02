@@ -137,6 +137,11 @@ impl File {
             .unwrap_or_else(|| "Untitled".into())
     }
 
+    /// Changes with every edit, so a language server can be sent only new text.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
     }

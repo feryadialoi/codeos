@@ -31,6 +31,7 @@ pub enum Language {
     Dockerfile,
     Makefile,
     Bend,
+    Swift,
 }
 
 impl Language {
@@ -65,6 +66,7 @@ impl Language {
             "sql" => Language::Sql,
             "mk" => Language::Makefile,
             "bend" => Language::Bend,
+            "swift" => Language::Swift,
             _ => return None,
         })
     }
@@ -91,6 +93,7 @@ impl Language {
             Language::Dockerfile => "Dockerfile",
             Language::Makefile => "Makefile",
             Language::Bend => "Bend",
+            Language::Swift => "Swift",
         }
     }
 
@@ -105,6 +108,7 @@ impl Language {
             | Language::C
             | Language::Cpp
             | Language::Java
+            | Language::Swift
             | Language::Json => Some("//"),
             Language::Python
             | Language::Shell

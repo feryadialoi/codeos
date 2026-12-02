@@ -85,8 +85,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
         let key = if *key == ' ' { "Space".to_string() } else { key.to_string() };
         row(rows, &format!("Space {key}"), action.title());
     }
-    row(rows, "Space r", "Rename Symbol (with language servers)");
-    row(rows, "Space a", "Refactor / Quick Fix (with language servers)");
+    row(rows, "gd  gr  K", "Go to Definition, References, Hover");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");

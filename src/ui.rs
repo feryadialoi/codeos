@@ -33,6 +33,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.explorer = Rect::default();
     app.layout.text = Rect::default();
     app.layout.palette_list = Rect::default();
+    app.layout.cursor = None;
 
     let main = if app.show_explorer && body.width > 40 {
         let width = (body.width / 4).clamp(24, 40);
@@ -53,9 +54,62 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.palette.is_some() {
         draw_palette(frame, app, main);
     }
+    if app.popup.is_some() {
+        draw_popup(frame, app, main);
+    }
+    if let Some((key, keys)) = app.vim.as_ref().and_then(|v| crate::vim::follow_ups(&v.pending)) {
+        draw_follow_ups(frame, key, &keys, main);
+    }
     if app.help.is_some() {
         draw_help(frame, app, body);
     }
+}
+
+/// Hover text in a card under the cursor (above it near the bottom).
+fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(popup) = &app.popup else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let width = 80.min(area.width.saturating_sub(2)).max(20);
+    let inner_width = width.saturating_sub(2) as usize;
+    // Wrap by width, keeping the server's line breaks.
+    let mut lines: Vec<String> = Vec::new();
+    for raw in popup.text.lines() {
+        let raw = raw.trim_end();
+        if raw.starts_with("```") {
+            continue;
+        }
+        let mut current = String::new();
+        for word in raw.split(' ') {
+            if !current.is_empty() && current.width() + 1 + word.width() > inner_width {
+                lines.push(std::mem::take(&mut current));
+            }
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        lines.push(current);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let below = area.bottom().saturating_sub(at.y + 1);
+    let above = at.y.saturating_sub(area.y);
+    let wanted = lines.len() as u16 + 2;
+    let (y, height) = if below >= wanted.min(12) || below >= above {
+        (at.y + 1, wanted.min(below).max(3))
+    } else {
+        let h = wanted.min(above).max(3);
+        (at.y - h, h)
+    };
+    let x = at.x.min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(format!(" {} ", popup.title)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, Style::default().fg(Color::Gray))).collect();
+    frame.render_widget(Paragraph::new(text), inner);
 }
 
 // ---- Explorer ----------------------------------------------------------------------------
@@ -168,6 +222,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
+    let diags = app.file_diagnostics();
     let follow = app.follow_cursor;
     let crumbs = match app.current().and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
@@ -207,9 +262,15 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     let mut numbers = Vec::with_capacity(height);
     let mut lines = Vec::with_capacity(height);
     for line in editor.scroll_line..(editor.scroll_line + height).min(editor.line_count()) {
-        let style = if line == cursor_line { Style::default().fg(Color::White) } else { Style::default().fg(DIM) };
+        let (ls, le) = (editor.line_start(line), editor.line_end(line));
+        let worst = diags.iter().filter(|d| d.0 >= ls && d.0 <= le).map(|d| d.2).min();
+        let style = match worst {
+            Some(sev) => Style::default().fg(severity_color(sev)),
+            None if line == cursor_line => Style::default().fg(Color::White),
+            None => Style::default().fg(DIM),
+        };
         numbers.push(Line::styled(format!("{:>w$}  ", line + 1, w = digits as usize), style));
-        lines.push(render_line(editor, line, text.width as usize));
+        lines.push(render_line(editor, line, text.width as usize, &diags));
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
@@ -235,13 +296,23 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
             let (y, x) = ((line - editor.scroll_line) as u16, (col - editor.scroll_col) as u16);
             if y < text.height && x < text.width {
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
+                app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
             }
         }
     }
 }
 
 /// One line of text, with colors, the selection and indent guides.
-fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
+/// The color of a diagnostic severity: 1 error, 2 warning, else information.
+fn severity_color(severity: u8) -> Color {
+    match severity {
+        1 => Color::Red,
+        2 => Color::Yellow,
+        _ => Color::Blue,
+    }
+}
+
+fn render_line(editor: &Editor, line: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
     let text = &editor.file.text;
     let start = editor.line_start(line);
     let end = editor.line_end(line);
@@ -285,6 +356,9 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
             if si < sp.len() && sp[si].start <= byte {
                 style = syntax::style(sp[si].highlight);
             }
+        }
+        if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
+            style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
         }
         if in_selection(pos) {
             style = style.bg(SELECTION);
@@ -427,8 +501,21 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         left.push(Span::styled(format!("{} {branch}", app.icons.branch()), Style::default().fg(Color::Magenta)));
         left.push(Span::raw("   "));
     }
+    let (errors, warnings) = app.lsp.counts();
+    if errors + warnings > 0 {
+        left.push(Span::styled(format!("✖ {errors}"), Style::default().fg(if errors > 0 { Color::Red } else { DIM })));
+        left.push(Span::styled(format!(" ⚠ {warnings}"), Style::default().fg(if warnings > 0 { Color::Yellow } else { DIM })));
+        left.push(Span::raw("   "));
+    }
+    // The problem under the cursor, when there is no other message.
+    let here = app.current().and_then(|e| {
+        let c = e.cursor;
+        app.file_diagnostics().into_iter().filter(|d| c >= d.0 && c <= d.1).min_by_key(|d| d.2)
+    });
     if let Some(message) = &app.message {
         left.push(Span::styled(message.clone(), Style::default().fg(Color::Yellow)));
+    } else if let Some((_, _, sev, message)) = here {
+        left.push(Span::styled(message.lines().next().unwrap_or("").to_string(), Style::default().fg(severity_color(sev))));
     } else if let Some(e) = app.current() {
         let path = e.file.path.as_deref().map(|p| app.relative(p)).unwrap_or_else(|| "Untitled".into());
         left.push(Span::styled(path, Style::default().fg(Color::Gray)));
@@ -631,4 +718,35 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
             .thumb_style(Style::default().fg(Color::Gray));
         frame.render_stateful_widget(bar, rect.inner(Margin::new(0, 1)), &mut state);
     }
+}
+
+/// After Space (or g, z) in vim Normal mode: the keys that can come next, in a small
+/// window at the bottom.
+fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area: Rect) {
+    let cell = keys.iter().map(|(k, w)| k.width() + w.width() + 4).max().unwrap_or(10) as u16;
+    let inner_width = area.width.saturating_sub(4).max(cell);
+    let columns = (inner_width / cell).max(1) as usize;
+    let rows = keys.len().div_ceil(columns);
+    let height = (rows as u16 + 2).min(area.height);
+    let rect = Rect::new(area.x + 1, area.bottom().saturating_sub(height), area.width.saturating_sub(2), height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(format!(" {key} … ")).bold(), true).title(Line::from(" Esc to cancel ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let mut lines = Vec::new();
+    for r in 0..rows {
+        let mut spans = Vec::new();
+        // Column-major, so the list reads top to bottom.
+        for c in 0..columns {
+            let Some((k, what)) = keys.get(c * rows + r) else { continue };
+            let used = k.width() + what.width() + 3;
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(k.clone(), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled(" → ", Style::default().fg(DIM)));
+            spans.push(Span::styled(what.clone(), Style::default().fg(Color::Gray)));
+            spans.push(Span::raw(" ".repeat((cell as usize).saturating_sub(used + 1))));
+        }
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
 }

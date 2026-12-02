@@ -256,7 +256,7 @@ fn parse(text: &str) -> Parsed {
             None => Parsed::Need,
         },
         'x' | 'X' | 'D' | 'C' | 's' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
-        | 'O' | 'v' | 'V' | 'n' | 'N' | '*' | '#' | '.' | ':' | '/' | '?' => done(Kind::Simple(c)),
+        | 'O' | 'v' | 'V' | 'n' | 'N' | 'K' | '*' | '#' | '.' | ':' | '/' | '?' => done(Kind::Simple(c)),
         _ => match parse_motion(c, &s, &mut i) {
             MotionParse::Need => Parsed::Need,
             MotionParse::No => Parsed::Bad,
@@ -286,7 +286,44 @@ pub const LEADER: &[(char, Action)] = &[
     ('[', Action::PreviousTab),
     ('?', Action::ShowShortcuts),
     ('v', Action::ToggleVimMode),
+    ('r', Action::RenameSymbol),
+    ('x', Action::ShowProblems),
+    ('k', Action::Hover),
+    ('d', Action::GoToDefinition),
 ];
+
+/// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
+pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)> {
+    let short = |a: Action| a.title().split_once(": ").map_or(a.title(), |(_, t)| t).trim_end_matches("...").to_string();
+    let list = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, w)| (k.to_string(), w.to_string())).collect();
+    // A count before the key does not change what follows.
+    match pending.trim_start_matches(|c: char| c.is_ascii_digit()) {
+        " " => Some((
+            "Space",
+            LEADER
+                .iter()
+                .filter(|(k, _)| !matches!(k, 'f' | 's'))
+                .map(|(k, a)| {
+                    let what = if *a == Action::ToggleVimMode { "Vim mode off".to_string() } else { short(*a) };
+                    (if *k == ' ' { "Space".into() } else { k.to_string() }, what)
+                })
+                .collect(),
+        )),
+        "g" => Some((
+            "g",
+            list(&[
+                ("g", "First line"),
+                ("d", "Go to Definition"),
+                ("r", "References"),
+                ("c", "Comment (gcc: this line)"),
+                ("t", "Next tab"),
+                ("T", "Previous tab"),
+            ]),
+        )),
+        "z" => Some(("z", list(&[("z", "Line to middle"), ("t", "Line to top"), ("b", "Line to bottom")]))),
+        _ => None,
+    }
+}
 
 fn leader_action(k: char) -> Option<Action> {
     LEADER.iter().find(|(c, _)| *c == k).map(|(_, a)| *a)
@@ -736,6 +773,8 @@ impl App {
         }
 
         let c = match ev.code {
+            // With the kitty keyboard protocol, Shift+k can arrive as k with Shift.
+            KeyCode::Char(c) if mods.contains(KeyModifiers::SHIFT) && c.is_ascii_lowercase() => c.to_ascii_uppercase(),
             KeyCode::Char(c) => c,
             KeyCode::Esc => {
                 self.vim_escape();
@@ -940,9 +979,7 @@ impl App {
             Kind::Leader(k) => {
                 match leader_action(k) {
                     Some(a) => self.run(a),
-                    None if matches!(k, 'r' | 'a') => {
-                        self.message = Some("Rename and Refactor arrive with the language server support".into())
-                    }
+                    None if k == 'a' => self.message = Some("Refactor / Quick Fix is coming next".into()),
                     None => self.message = Some(format!("Space {k} is not bound. Press ? for all keys")),
                 }
                 false
@@ -951,9 +988,8 @@ impl App {
                 match k {
                     't' => self.run(Action::NextTab),
                     'T' => self.run(Action::PreviousTab),
-                    'd' | 'r' => {
-                        self.message = Some("Go to Definition and References arrive with the language server support".into())
-                    }
+                    'd' => self.run(Action::GoToDefinition),
+                    'r' => self.run(Action::FindReferences),
                     _ => {}
                 }
                 false
@@ -1185,6 +1221,10 @@ impl App {
             }
             '?' => {
                 self.run(Action::ShowShortcuts);
+                false
+            }
+            'K' => {
+                self.run(Action::Hover);
                 false
             }
             _ => false,
@@ -1560,7 +1600,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, problems: Vec::new() };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new() };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);

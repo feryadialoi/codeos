@@ -197,6 +197,7 @@ dependencies = [
  "ignore",
  "ratatui",
  "ropey",
+ "serde_json",
  "toml",
  "tree-sitter",
  "tree-sitter-bash",

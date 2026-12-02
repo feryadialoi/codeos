@@ -197,7 +197,7 @@ impl Editor {
     }
 
     /// The word around `pos`, or an empty range when there is none.
-    fn word_at(&self, pos: usize) -> (usize, usize) {
+    pub fn word_at(&self, pos: usize) -> (usize, usize) {
         let text = &self.file.text;
         let len = self.len();
         let mut start = pos;
@@ -708,6 +708,19 @@ impl Editor {
     }
 
     /// Rewrites each selected line with `f`, keeping the cursor and selection on their lines.
+    /// Applies a language server's edits as one undo step. The cursor stays on its text.
+    pub fn apply_lsp_edits(&mut self, edits: &[crate::lsp::TextEdit], utf8: bool) {
+        if edits.is_empty() {
+            return;
+        }
+        self.single_cursor();
+        self.begin(Change::Other);
+        let applied = crate::lsp::apply_edits(&mut self.file.text, edits, utf8);
+        self.file.changed();
+        self.cursor = crate::lsp::shift_position(self.cursor, &applied).min(self.len());
+        self.anchor = None;
+    }
+
     /// Indents (`right`) or outdents the lines `first..=last`, whatever is selected.
     pub fn shift_lines(&mut self, first: usize, last: usize, right: bool) {
         self.anchor = Some(self.line_start(first));
