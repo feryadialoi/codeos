@@ -257,8 +257,15 @@ and `⇧F6` (vim `Space l`, `Space h`) move between splits, a click focuses one,
 (View: Close Split) closes it. Closing a tab moves any split showing it to a neighbor. Two
 splits on the same tab share its cursor and scroll for now.
 
+Built: **Run Test**. `F7` (vim `Space t`) runs the test the cursor is in, `⇧F7` (`Space T`)
+the file's tests, `⌃F7` reruns the last run. CodeOS saves changed files, then runs the
+project's own tool from the project folder: `cargo test <name>` (`--test x` under tests/),
+`go test ./pkg -run '^Name$'`, `python3 -m pytest file::Class::name`, `npx vitest run` or
+`npx jest -t`. Output streams into a Test Results panel under the Editors with a running,
+passed or failed badge; Esc closes it when the Editor has nothing else to clear. Verified
+with cargo.
+
 Next:
-- **Run Test**: run the test under the cursor or the file's tests, results in a panel
 - **Debugger** that is easy to use (DAP): breakpoints in the gutter, step, variables
 
 ### Later

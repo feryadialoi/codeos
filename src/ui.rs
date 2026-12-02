@@ -48,6 +48,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         let [tabs, editor] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
         draw_tabs(frame, app, tabs);
+        let editor = if app.test.is_some() && editor.height > 12 {
+            let size = (editor.height * 2 / 5).clamp(6, 16);
+            let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
+            draw_test_results(frame, app, panel);
+            top
+        } else {
+            editor
+        };
         draw_editors(frame, app, editor);
     }
     draw_status(frame, app, status);
@@ -820,6 +828,46 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
             }
             let line = Line::from(spans);
             if first + n == list.selected { line.style(Style::default().bg(ROW)) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The Test Results panel: the run's output, newest at the bottom, and how it ended.
+fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
+    use crate::testrun::Status;
+    let Some(run) = &app.test else { return };
+    let (badge, color) = match run.status {
+        Status::Running => ("running".to_string(), Color::Yellow),
+        Status::Passed => ("passed".to_string(), Color::Green),
+        Status::Failed(code) => (format!("failed (exit {code})"), Color::Red),
+    };
+    let title = Line::from(vec![
+        Span::styled(" Test Results ", Style::default().fg(Color::White).bold()),
+        Span::styled(format!("{} ", run.label), Style::default().fg(Color::Gray)),
+        Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
+        Span::raw(" "),
+    ]);
+    let block = card(title, false).title(Line::from(" Esc close · F7 run · ⌃F7 rerun ").right_aligned().fg(DIM));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let height = inner.height as usize;
+    let end = run.lines.len().saturating_sub(run.scroll);
+    let start = end.saturating_sub(height);
+    let lines: Vec<Line> = run.lines[start..end]
+        .iter()
+        .map(|l| {
+            let lower = l.to_lowercase();
+            let style = if l.starts_with("$ ") {
+                Style::default().fg(ACCENT)
+            } else if lower.contains("fail") || lower.contains("panicked") || lower.contains("error") {
+                Style::default().fg(Color::Red)
+            } else if lower.contains(" ok") || lower.contains("pass") {
+                Style::default().fg(Color::Green)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            Line::styled(format!(" {l}"), style)
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);

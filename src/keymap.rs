@@ -77,6 +77,10 @@ actions! {
     FocusNextEditor = "view.focusNextEditor", "View: Focus Next Split";
     FocusPreviousEditor = "view.focusPreviousEditor", "View: Focus Previous Split";
     CloseSplit = "view.closeSplit", "View: Close Split";
+    RunTest = "test.run", "Test: Run Test at Cursor";
+    RunFileTests = "test.runFile", "Test: Run Tests in File";
+    RerunTest = "test.rerun", "Test: Rerun Last Run";
+    CloseTestResults = "test.close", "Test: Close Test Results";
     NextTab = "tab.next", "View: Next Tab";
     PreviousTab = "tab.previous", "View: Previous Tab";
     Tab1 = "tab.1", "View: Open Tab 1";
@@ -329,6 +333,9 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+\\", Action::SplitEditor),
     ("ctrl+\\", Action::SplitEditor),
     ("f6", Action::FocusNextEditor),
+    ("f7", Action::RunTest),
+    ("shift+f7", Action::RunFileTests),
+    ("ctrl+f7", Action::RerunTest),
     ("shift+f6", Action::FocusPreviousEditor),
     ("f12", Action::GoToDefinition),
     ("shift+f12", Action::FindReferences),

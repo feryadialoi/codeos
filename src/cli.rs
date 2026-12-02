@@ -74,7 +74,7 @@ pub fn lsp(args: &[String]) -> i32 {
 }
 
 /// The project folder of a file: the nearest folder with a project marker, else the cwd.
-fn project_root(file: &Path) -> PathBuf {
+pub fn project_root(file: &Path) -> PathBuf {
     const MARKERS: &[&str] = &[
         "Cargo.toml",
         "go.mod",

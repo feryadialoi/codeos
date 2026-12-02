@@ -15,6 +15,7 @@ mod language;
 mod lsp;
 mod palette;
 mod syntax;
+mod testrun;
 mod ui;
 mod vim;
 
@@ -117,6 +118,9 @@ fn main() -> io::Result<()> {
         while !app.quit {
             app.lsp_sync();
             if app.lsp_poll() {
+                dirty = true;
+            }
+            if app.test_poll() {
                 dirty = true;
             }
             if !dirty {

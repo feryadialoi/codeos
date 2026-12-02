@@ -104,6 +104,7 @@ $ codeos lsp install python typescript html
 | `F8`, vim `Space x` | Problems |
 | `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
 | `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` (vim `Space l` / `Space h`) move between splits |
+| `F7`, vim `Space t` | Run Test at cursor; `⇧F7` (`Space T`) the file's tests, `⌃F7` rerun |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
 
 Use another server for a language in `config.toml`:

@@ -60,6 +60,8 @@ pub struct App {
     pub popup: Option<Popup>,
     /// Completion suggestions under the cursor while typing.
     pub completion: Option<crate::completion::Completion>,
+    /// The Test Results panel under the Editors.
+    pub test: Option<crate::testrun::TestRun>,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -97,6 +99,7 @@ impl App {
             lsp: Lsp::new(config.lsp.clone()),
             popup: None,
             completion: None,
+            test: None,
             keymap,
             icons: config.icons,
             clipboard: Clipboard::new(),
@@ -180,6 +183,21 @@ impl App {
             Err(e) => self.message = Some(format!("Can't save {name}: {e}")),
         }
         self.explorer.refresh();
+    }
+
+    /// Saves every changed file that has a path, before a test run.
+    pub fn save_all(&mut self) {
+        let mut saved = Vec::new();
+        for e in self.tabs.iter_mut().filter(|e| e.file.is_dirty()) {
+            if let Some(path) = e.file.path.clone()
+                && e.file.save().is_ok()
+            {
+                saved.push(path);
+            }
+        }
+        for path in saved {
+            self.lsp_saved(&path);
+        }
     }
 
     fn save_as(&mut self, input: &str) {
@@ -639,6 +657,10 @@ impl App {
                 self.focus_pane((self.pane + n - 1) % n);
             }
             Action::CloseSplit => self.close_split(),
+            Action::RunTest => self.run_test(crate::testrun::Scope::Here),
+            Action::RunFileTests => self.run_test(crate::testrun::Scope::File),
+            Action::RerunTest => self.rerun_test(),
+            Action::CloseTestResults => self.test = None,
             Action::GoToDefinition => self.go_to_definition(),
             Action::FindReferences => self.find_references(),
             Action::Hover => self.hover(),
@@ -805,6 +827,15 @@ impl App {
         }
         if self.palette.is_none() && self.completion_key(chord) {
             return;
+        }
+        // Esc closes Test Results when the Editor has nothing of its own to clear.
+        if chord.mods == 0 && chord.key == KeyCode::Esc && self.test.is_some() && self.palette.is_none() {
+            let plain = self.current().is_none_or(|e| e.extra.is_empty() && e.selection().is_none());
+            let vim_idle = self.vim.as_ref().is_none_or(|v| v.mode == vim::Mode::Normal);
+            if plain && vim_idle {
+                self.test = None;
+                return;
+            }
         }
         if self.palette.is_some() {
             self.confirm = None;

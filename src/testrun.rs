@@ -1,0 +1,343 @@
+//! Run Test: runs the test under the cursor, or the file's tests, with the project's own
+//! test tool, and shows the output in a Test Results panel under the Editors.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+
+use crate::app::App;
+use crate::syntax::Language;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    /// The test the cursor is in.
+    Here,
+    /// Every test in the file.
+    File,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Running,
+    Passed,
+    Failed(i32),
+}
+
+pub struct TestRun {
+    /// What ran, for the panel title and Rerun.
+    pub label: String,
+    pub command: String,
+    pub root: PathBuf,
+    pub lines: Vec<String>,
+    pub status: Status,
+    /// Lines scrolled up from the bottom.
+    pub scroll: usize,
+    child: Option<Child>,
+    rx: Option<Receiver<Option<String>>>,
+}
+
+impl Drop for TestRun {
+    fn drop(&mut self) {
+        if let Some(c) = self.child.as_mut() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// Puts a value in single quotes for `sh`.
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The name after `fn ` (Rust) or `func ` (Go), if the line declares one.
+fn declared(line: &str, keyword: &str) -> Option<String> {
+    let at = line.find(&format!("{keyword} "))?;
+    // Only a declaration: what comes before is visibility or async, not code.
+    let before = line[..at].trim();
+    if !before.split_whitespace().all(|w| matches!(w, "pub" | "pub(crate)" | "async" | "unsafe" | "const" | "def")) {
+        return None;
+    }
+    let rest = &line[at + keyword.len() + 1..];
+    let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+    (!name.is_empty() && rest[name.len()..].trim_start().starts_with(['(', '<'])).then_some(name)
+}
+
+/// The function at or above `line`, if it is a test (`#[test]`, `#[tokio::test]`, ...).
+fn rust_test(lines: &[&str], line: usize) -> Option<String> {
+    for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
+        let Some(name) = declared(lines[i], "fn") else { continue };
+        let attrs = lines[i.saturating_sub(4)..i].iter().any(|l| {
+            let l = l.trim();
+            l.starts_with("#[") && l.contains("test")
+        });
+        return attrs.then_some(name);
+    }
+    None
+}
+
+fn go_test(lines: &[&str], line: usize) -> Option<String> {
+    for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
+        let Some(name) = declared(lines[i], "func") else { continue };
+        return name.starts_with("Test").then_some(name);
+    }
+    None
+}
+
+/// `Class::test_name` or `test_name` for the def at or above the cursor.
+fn python_test(lines: &[&str], line: usize) -> Option<String> {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
+        let l = lines[i].trim_start();
+        let Some(rest) = l.strip_prefix("def ").or_else(|| l.strip_prefix("async def ")) else { continue };
+        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if !name.starts_with("test") {
+            return None;
+        }
+        let depth = indent(lines[i]);
+        if depth > 0 {
+            for j in (0..i).rev() {
+                let c = lines[j];
+                if !c.trim().is_empty() && indent(c) < depth {
+                    if let Some(class) = c.trim_start().strip_prefix("class ") {
+                        let class: String = class.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                        return Some(format!("{class}::{name}"));
+                    }
+                    break;
+                }
+            }
+        }
+        return Some(name);
+    }
+    None
+}
+
+/// The name in `it("...")`, `test("...")` or `describe("...")` at or above the cursor.
+fn js_test(lines: &[&str], line: usize) -> Option<String> {
+    for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
+        let l = lines[i].trim_start();
+        for call in ["it(", "test(", "describe(", "it.only(", "test.only("] {
+            if let Some(rest) = l.strip_prefix(call) {
+                let q = rest.chars().next()?;
+                if !matches!(q, '"' | '\'' | '`') {
+                    continue;
+                }
+                let body = &rest[1..];
+                return body.find(q).map(|end| body[..end].to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The shell command that runs the tests, and a label for it. `rel` is the file's path
+/// inside `root`.
+pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: usize, scope: Scope) -> Result<(String, String), String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let file = rel.to_string_lossy().to_string();
+    let none_here = || "No test at the cursor. Run File Tests runs the whole file.".to_string();
+    match language {
+        Language::Rust => {
+            // tests/foo.rs is its own test target; src/a/b.rs is module a::b.
+            let mut target = String::new();
+            let module = if let Ok(t) = rel.strip_prefix("tests") {
+                target = format!(" --test {}", t.with_extension("").to_string_lossy());
+                String::new()
+            } else {
+                let m = rel.strip_prefix("src").unwrap_or(rel).with_extension("");
+                let m = m.to_string_lossy().replace('/', "::");
+                let m = m.trim_end_matches("::mod").to_string();
+                if matches!(m.as_str(), "main" | "lib") { String::new() } else { format!("{m}::") }
+            };
+            match scope {
+                Scope::Here => {
+                    let name = rust_test(&lines, line).ok_or_else(none_here)?;
+                    // A test's path has its own module (vim::tests::adds), so filter by name.
+                    Ok((format!("cargo test{target} {}", quote(&name)), name))
+                }
+                Scope::File => {
+                    let filter = if module.is_empty() { String::new() } else { format!(" {}", quote(&module)) };
+                    Ok((format!("cargo test{target}{filter}"), file))
+                }
+            }
+        }
+        Language::Go => {
+            let dir = rel.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+            let pkg = if dir.is_empty() { "./".to_string() } else { format!("./{dir}") };
+            match scope {
+                Scope::Here => {
+                    let name = go_test(&lines, line).ok_or_else(none_here)?;
+                    Ok((format!("go test {pkg} -v -run {}", quote(&format!("^{name}$"))), name))
+                }
+                Scope::File => {
+                    let names: Vec<String> = lines.iter().filter_map(|l| declared(l, "func")).filter(|n| n.starts_with("Test")).collect();
+                    if names.is_empty() {
+                        return Err(format!("No Test functions in {file}"));
+                    }
+                    Ok((format!("go test {pkg} -v -run {}", quote(&format!("^({})$", names.join("|")))), file))
+                }
+            }
+        }
+        Language::Python => match scope {
+            Scope::Here => {
+                let name = python_test(&lines, line).ok_or_else(none_here)?;
+                Ok((format!("python3 -m pytest -q {}", quote(&format!("{file}::{name}"))), name))
+            }
+            Scope::File => Ok((format!("python3 -m pytest -q {}", quote(&file)), file)),
+        },
+        Language::JavaScript | Language::TypeScript | Language::Tsx => {
+            let runner = if root.join("node_modules/.bin/vitest").exists() { "npx vitest run" } else { "npx jest" };
+            match scope {
+                Scope::Here => {
+                    let name = js_test(&lines, line).ok_or_else(none_here)?;
+                    Ok((format!("{runner} {} -t {}", quote(&file), quote(&name)), name))
+                }
+                Scope::File => Ok((format!("{runner} {}", quote(&file)), file)),
+            }
+        }
+        other => Err(format!("Run Test does not know {} yet", other.name())),
+    }
+}
+
+impl TestRun {
+    pub fn start(label: String, command: String, root: PathBuf) -> TestRun {
+        let mut run = TestRun { label, command, root, lines: Vec::new(), status: Status::Running, scroll: 0, child: None, rx: None };
+        run.lines.push(format!("$ {}", run.command));
+        let child = Command::new("sh")
+            .arg("-c")
+            // Both streams in one, in order.
+            .arg(format!("exec 2>&1; {}", run.command))
+            .current_dir(&run.root)
+            .env("CARGO_TERM_COLOR", "never")
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn();
+        match child {
+            Ok(mut child) => {
+                let (tx, rx) = channel();
+                if let Some(out) = child.stdout.take() {
+                    std::thread::spawn(move || {
+                        for line in BufReader::new(out).lines().map_while(Result::ok) {
+                            if tx.send(Some(line)).is_err() {
+                                return;
+                            }
+                        }
+                        let _ = tx.send(None);
+                    });
+                }
+                run.child = Some(child);
+                run.rx = Some(rx);
+            }
+            Err(e) => {
+                run.lines.push(format!("Could not start: {e}"));
+                run.status = Status::Failed(-1);
+            }
+        }
+        run
+    }
+
+    /// Takes new output; returns whether anything changed.
+    pub fn poll(&mut self) -> bool {
+        let Some(rx) = &self.rx else { return false };
+        let mut changed = false;
+        let mut ended = false;
+        while let Ok(msg) = rx.try_recv() {
+            changed = true;
+            match msg {
+                Some(line) => self.lines.push(line),
+                None => ended = true,
+            }
+        }
+        if ended {
+            self.rx = None;
+            if let Some(mut child) = self.child.take() {
+                let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+                self.status = if code == 0 { Status::Passed } else { Status::Failed(code) };
+            }
+        }
+        // Keep the last 5000 lines.
+        if self.lines.len() > 5000 {
+            self.lines.drain(..self.lines.len() - 5000);
+        }
+        changed
+    }
+}
+
+impl App {
+    pub fn run_test(&mut self, scope: Scope) {
+        let Some(e) = self.current() else { return };
+        let Some(path) = e.file.path.clone() else {
+            self.message = Some("Save the file first to run its tests".into());
+            return;
+        };
+        let Some(language) = e.file.language else {
+            self.message = Some("Run Test does not know this file's language".into());
+            return;
+        };
+        let line = e.line_of(e.cursor);
+        let text = e.file.text.to_string();
+        let root = crate::cli::project_root(&path);
+        let rel = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+        match command(language, &root, &rel, &text, line, scope) {
+            Ok((cmd, label)) => {
+                // Unsaved edits would not be in the run.
+                if self.tabs.iter().any(|t| t.file.is_dirty()) {
+                    self.save_all();
+                }
+                self.test = Some(TestRun::start(label, cmd, root));
+            }
+            Err(msg) => self.message = Some(msg),
+        }
+    }
+
+    pub fn rerun_test(&mut self) {
+        match self.test.as_ref() {
+            Some(t) => {
+                let (label, cmd, root) = (t.label.clone(), t.command.clone(), t.root.clone());
+                self.save_all();
+                self.test = Some(TestRun::start(label, cmd, root));
+            }
+            None => self.run_test(Scope::Here),
+        }
+    }
+
+    pub fn test_poll(&mut self) -> bool {
+        self.test.as_mut().is_some_and(TestRun::poll)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RUST: &str = "fn helper() {}\n\n#[test]\nfn adds() {\n    assert_eq!(1, 1);\n}\n";
+
+    #[test]
+    fn finds_the_test_under_the_cursor() {
+        let root = Path::new("/p");
+        let (cmd, name) = command(Language::Rust, root, Path::new("src/vim.rs"), RUST, 4, Scope::Here).unwrap();
+        assert_eq!(name, "adds");
+        assert_eq!(cmd, "cargo test 'adds'");
+        assert!(command(Language::Rust, root, Path::new("src/vim.rs"), RUST, 0, Scope::Here).is_err());
+        let (cmd, _) = command(Language::Rust, root, Path::new("src/vim.rs"), RUST, 0, Scope::File).unwrap();
+        assert_eq!(cmd, "cargo test 'vim::'");
+        let (cmd, _) = command(Language::Rust, root, Path::new("tests/api.rs"), RUST, 4, Scope::Here).unwrap();
+        assert_eq!(cmd, "cargo test --test api 'adds'");
+
+        let go = "package x\n\nfunc TestA(t *testing.T) {\n\tt.Log()\n}\n\nfunc TestB(t *testing.T) {}\n";
+        let (cmd, _) = command(Language::Go, root, Path::new("pkg/a_test.go"), go, 3, Scope::Here).unwrap();
+        assert_eq!(cmd, "go test ./pkg -v -run '^TestA$'");
+        let (cmd, _) = command(Language::Go, root, Path::new("a_test.go"), go, 0, Scope::File).unwrap();
+        assert_eq!(cmd, "go test ./ -v -run '^(TestA|TestB)$'");
+
+        let py = "class TestMath:\n    def test_add(self):\n        assert 1\n";
+        let (cmd, _) = command(Language::Python, root, Path::new("t/test_m.py"), py, 2, Scope::Here).unwrap();
+        assert_eq!(cmd, "python3 -m pytest -q 't/test_m.py::TestMath::test_add'");
+
+        let js = "describe(\"math\", () => {\n  it('adds two', () => {\n    expect(1).toBe(1)\n  })\n})\n";
+        let (cmd, _) = command(Language::TypeScript, root, Path::new("a.test.ts"), js, 2, Scope::Here).unwrap();
+        assert_eq!(cmd, "npx jest 'a.test.ts' -t 'adds two'");
+    }
+}
