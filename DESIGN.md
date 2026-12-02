@@ -764,6 +764,18 @@ into `path:line` plus message. A filter that matched nothing counts as a failure
 `cargo test nosuchname` exits 0. The run is its own process group, so `--timeout` kills
 cargo's test binary or node's workers too, not only the shell.
 
+Built: **test lenses** (`src/lens.rs`, setting `test_lens`, on by default). A dim
+`▶ Run  ⏵ Debug` follows the header of each test, and `✓ passed` or `✗ failed` after a run
+of that test until the file is edited. Tests are found by the Run Test detectors
+(`rust_test`, `go_test`, `python_test`, `js_test`), one per `fn`/`func`/`def`/`it(` line,
+cached per file revision; the lens of a Rust test sits on its `#[test]` attribute line. It is
+drawn at the end of that line, not as a virtual line of its own: a row with no buffer line
+would break the screen row to line mapping that scrolling, clicks, folds, wrapping and
+reveal-cursor all share. A click puts the cursor on the test's declaration and runs the same
+`run_test(Scope::Here)` or `start_debugging` as Space t and F5, so there is one path. The
+buttons' areas are in `Layout.lens`; a result belongs to the `TestRun` that records the file
+and revision it ran at, matched to the test by name.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

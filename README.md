@@ -70,7 +70,8 @@ pickers with a preview and their own Normal mode.
 TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
 JavaScript/TypeScript, HTML, Java, Swift and Bend: completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Hover,
-parameter hints, inlay hints, Rename Symbol, Quick Fix, Format Document.
+parameter hints, inlay hints, Rename Symbol, Quick Fix, Format Document. Each test shows
+a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
@@ -247,7 +248,7 @@ there).
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
-| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, icons; Enter changes one and saves it to config.toml |
+| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, test lenses, icons; Enter changes one and saves it to config.toml |
 
 ## Language servers
 
@@ -307,6 +308,7 @@ wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
+test_lens = false    # no Run / Debug lenses after test headers
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).

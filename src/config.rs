@@ -19,6 +19,8 @@ pub struct Config {
     pub wrap: bool,
     /// `inlay_hints = false`: no inlay hints.
     pub inlay_hints: bool,
+    /// `test_lens = false`: no Run / Debug lenses after test headers.
+    pub test_lens: bool,
     /// `transparent = true`: bundled themes leave the background to the terminal.
     pub transparent: bool,
     /// `relative_numbers = true`: line numbers count from the cursor's line, as vim's
@@ -49,7 +51,7 @@ impl Config {
     /// ```
     pub fn load() -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, test_lens: true };
         let path = dir().join("config.toml");
         let Ok(text) = std::fs::read_to_string(&path) else { return config };
         match text.parse::<toml::Table>() {
@@ -86,7 +88,7 @@ impl Config {
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
-                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics)] {
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("test_lens", &mut config.test_lens)] {
                     match table.get(key) {
                         Some(toml::Value::Boolean(b)) => *slot = *b,
                         None => {}

@@ -33,6 +33,7 @@ mod file;
 mod help;
 mod icons;
 mod keymap;
+mod lens;
 mod language;
 mod lsp;
 mod palette;

@@ -33,6 +33,8 @@ pub struct TestRun {
     pub status: Status,
     /// Lines scrolled up from the bottom.
     pub scroll: usize,
+    /// The file and its revision the test lens belongs to, when a test of it was run.
+    pub file: Option<(PathBuf, u64)>,
     child: Option<Child>,
     rx: Option<Receiver<Option<String>>>,
 }
@@ -52,7 +54,7 @@ fn quote(s: &str) -> String {
 }
 
 /// The name after `fn ` (Rust) or `func ` (Go), if the line declares one.
-fn declared(line: &str, keyword: &str) -> Option<String> {
+pub(crate) fn declared(line: &str, keyword: &str) -> Option<String> {
     let at = line.find(&format!("{keyword} "))?;
     // Only a declaration: what comes before is visibility or async, not code.
     let before = line[..at].trim();
@@ -117,7 +119,7 @@ pub fn python_test(lines: &[&str], line: usize) -> Option<String> {
 }
 
 /// The name in `it("...")`, `test("...")` or `describe("...")` at or above the cursor.
-fn js_test(lines: &[&str], line: usize) -> Option<String> {
+pub(crate) fn js_test(lines: &[&str], line: usize) -> Option<String> {
     for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
         let l = lines[i].trim_start();
         for call in ["it(", "test(", "describe(", "it.only(", "test.only("] {
@@ -216,7 +218,7 @@ pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: us
 
 impl TestRun {
     pub fn start(label: String, command: String, root: PathBuf) -> TestRun {
-        let mut run = TestRun { label, command, root, lines: Vec::new(), status: Status::Running, scroll: 0, child: None, rx: None };
+        let mut run = TestRun { label, command, root, lines: Vec::new(), status: Status::Running, scroll: 0, file: None, child: None, rx: None };
         run.lines.push(format!("$ {}", run.command));
         let child = Command::new("sh")
             .arg("-c")
@@ -300,7 +302,10 @@ impl App {
                 if self.tabs.iter().any(|t| t.file.is_dirty()) {
                     self.save_all();
                 }
-                self.test = Some(TestRun::start(label, cmd, root));
+                let revision = self.current().map_or(0, |e| e.file.revision());
+                let mut run = TestRun::start(label, cmd, root);
+                run.file = Some((path, revision));
+                self.test = Some(run);
             }
             Err(msg) => self.message = Some(msg),
         }
@@ -309,9 +314,11 @@ impl App {
     pub fn rerun_test(&mut self) {
         match self.test.as_ref() {
             Some(t) => {
-                let (label, cmd, root) = (t.label.clone(), t.command.clone(), t.root.clone());
+                let (label, cmd, root, file) = (t.label.clone(), t.command.clone(), t.root.clone(), t.file.clone());
                 self.save_all();
-                self.test = Some(TestRun::start(label, cmd, root));
+                let mut run = TestRun::start(label, cmd, root);
+                run.file = file;
+                self.test = Some(run);
             }
             None => self.run_test(Scope::Here),
         }
