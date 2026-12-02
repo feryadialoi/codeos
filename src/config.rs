@@ -26,6 +26,8 @@ pub struct Config {
     pub relative_numbers: bool,
     /// `inline_diagnostics = false`: no diagnostic message at the end of the line.
     pub inline_diagnostics: bool,
+    /// `sticky_scroll = false`: no scope headers pinned at the top of an editor.
+    pub sticky_scroll: bool,
 }
 
 pub fn dir() -> PathBuf {
@@ -49,7 +51,7 @@ impl Config {
     /// ```
     pub fn load() -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, sticky_scroll: true };
         let path = dir().join("config.toml");
         let Ok(text) = std::fs::read_to_string(&path) else { return config };
         match text.parse::<toml::Table>() {
@@ -86,7 +88,7 @@ impl Config {
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
-                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics)] {
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("sticky_scroll", &mut config.sticky_scroll)] {
                     match table.get(key) {
                         Some(toml::Value::Boolean(b)) => *slot = *b,
                         None => {}

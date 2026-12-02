@@ -29,6 +29,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.tab_close.clear();
     app.layout.explorer = Rect::default();
     app.layout.text = Rect::default();
+    app.layout.sticky = Rect::default();
     app.layout.palette_list = Rect::default();
     app.layout.cursor = None;
 
@@ -461,6 +462,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let read_docs = app.read_docs;
     let wrap = app.wrap;
     let inline_on = app.inline_diagnostics;
+    let sticky_on = app.sticky_scroll;
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
@@ -500,6 +502,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     if follow {
         editor.reveal_cursor(text.height as usize, text.width as usize);
     }
+    let pinned = if sticky_on { pinned_headers(editor, text.height as usize, text.width as usize, follow) } else { Vec::new() };
     let editor = &*editor;
     // Vim's Visual mode draws its cursor on the last selected character.
     let shown_cursor = editor.display_cursor.unwrap_or(editor.cursor);
@@ -635,6 +638,20 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             rows.push((line, left));
         }
     }
+    // Sticky scroll: the scope headers cover the first rows, with their own line numbers.
+    let cursor_rows = rows.clone();
+    let pinned_n = pinned.len().min(rows.len());
+    for (i, &line) in pinned.iter().take(pinned_n).enumerate() {
+        let bg = Style::default().bg(theme().row);
+        let left = if wrap { 0 } else { editor.scroll_col };
+        numbers[i] = Line::from(vec![
+            Span::styled(format!("{:>w$}", line + 1, w = digits as usize), Style::default().fg(DIM)),
+            Span::raw("  "),
+        ])
+        .style(bg);
+        lines[i] = render_line(editor, line, left, w, &diags).style(bg);
+        rows[i] = (line, left);
+    }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
 
@@ -655,21 +672,70 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     if is_focused_pane {
         app.layout.text = text;
         app.layout.gutter = Rect { width: gutter, ..inner };
-        app.layout.rows = rows.clone();
+        app.layout.rows = rows;
+        app.layout.sticky = Rect { height: pinned_n as u16, ..inner };
     }
     if focused {
         let col = editor.screen_col(shown_cursor);
         // The cursor's row: its line, and the part of it holding the column.
-        let at = rows.iter().rposition(|&(l, left)| l == cursor_line && left <= col).filter(|&r| rows[r].1 <= col);
-        if let Some(r) = at {
-            let shift = if rows[r].1 == 0 && !wrap { editor.hint_shift(shown_cursor) } else { 0 };
-            let (y, x) = (r as u16, (col + shift - rows[r].1) as u16);
+        let at = cursor_rows.iter().rposition(|&(l, left)| l == cursor_line && left <= col).filter(|&r| cursor_rows[r].1 <= col);
+        if let Some(r) = at.filter(|&r| r >= pinned_n) {
+            let shift = if cursor_rows[r].1 == 0 && !wrap { editor.hint_shift(shown_cursor) } else { 0 };
+            let (y, x) = (r as u16, (col + shift - cursor_rows[r].1) as u16);
             if y < text.height && x < text.width {
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
                 app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
             }
         }
     }
+}
+
+/// The lines pinned at the top of the editor (sticky scroll): the headers of the scopes the
+/// top line is in. When `follow`, the view scrolls so the cursor stays below them.
+fn pinned_headers(editor: &mut Editor, height: usize, width: usize, follow: bool) -> Vec<usize> {
+    let cap = crate::sticky::MAX_PINNED.min(height / 3);
+    let Some(language) = editor.file.language else { return Vec::new() };
+    if cap == 0 {
+        return Vec::new();
+    }
+    let headers = |editor: &mut Editor| {
+        let top = editor.view_lines(1).first().copied().unwrap_or(0);
+        let text = editor.file.text.line(top).to_string();
+        let col = text.len() - text.trim_start().len();
+        match editor.file.tree() {
+            Some(tree) => crate::sticky::headers(language, tree, top, col, cap),
+            None => Vec::new(),
+        }
+    };
+    // The screen row of the cursor, counting wrapped rows; None when it is off screen.
+    let cursor_row = |editor: &Editor| {
+        let line = editor.line_of(editor.cursor);
+        let mut row = 0;
+        for l in editor.view_lines(height) {
+            if l == line {
+                let inside = if width > 0 && editor.wrap_width.is_some() { editor.screen_col(editor.cursor) / width } else { 0 };
+                return Some(row + inside);
+            }
+            row += if editor.wrap_width.is_some() { editor.rows_of(l) } else { 1 };
+        }
+        None
+    };
+    let mut found = headers(editor);
+    if !follow {
+        return found;
+    }
+    for _ in 0..4 {
+        match cursor_row(editor) {
+            Some(r) if r < found.len() => {
+                editor.scroll_line = editor.back(editor.scroll_line, found.len() - r);
+                found = headers(editor);
+            }
+            _ => return found,
+        }
+    }
+    // Scrolling did not settle: pin only what leaves the cursor visible.
+    found.truncate(cursor_row(editor).unwrap_or(0));
+    found
 }
 
 /// One line of text, with colors, the selection and indent guides.

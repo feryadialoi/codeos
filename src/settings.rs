@@ -13,6 +13,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("wrap", "Word wrap"),
     ("relative_numbers", "Relative line numbers"),
     ("inline_diagnostics", "Inline diagnostics"),
+    ("sticky_scroll", "Sticky scroll"),
     ("inlay_hints", "Inlay hints"),
     ("icons", "File icons"),
 ];
@@ -29,6 +30,7 @@ impl App {
             "transparent" => on(self.transparent),
             "relative_numbers" => on(self.relative_numbers),
             "inline_diagnostics" => on(self.inline_diagnostics),
+            "sticky_scroll" => on(self.sticky_scroll),
             "inlay_hints" => on(self.lsp.inlay_on),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
             _ => String::new(),
@@ -88,6 +90,7 @@ impl App {
             "format_on_save" => self.format_on_save = next == "true",
             "relative_numbers" => self.relative_numbers = next == "true",
             "inline_diagnostics" => self.inline_diagnostics = next == "true",
+            "sticky_scroll" => self.sticky_scroll = next == "true",
             "transparent" => {
                 self.transparent = next == "true";
                 crate::theme::set_transparent(self.transparent);

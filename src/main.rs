@@ -25,6 +25,7 @@ mod session;
 mod substitute;
 mod settings;
 mod snapshot;
+mod sticky;
 mod terminal;
 mod mcp;
 mod theme;

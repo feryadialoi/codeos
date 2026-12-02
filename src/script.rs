@@ -75,6 +75,7 @@ const OPTS: &[(&str, bool)] = &[
     ("format_on_save", true),
     ("transparent", true),
     ("inlay_hints", true),
+    ("sticky_scroll", true),
 ];
 
 const EVENTS: &[&str] = &["save", "open", "start"];
@@ -568,6 +569,7 @@ impl App {
                         }
                     }
                     "relative_numbers" => self.relative_numbers = on,
+                    "sticky_scroll" => self.sticky_scroll = on,
                     "format_on_save" => self.format_on_save = on,
                     "transparent" => {
                         self.transparent = on;
@@ -811,7 +813,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true };
+        let config = Config { icons: Icons::None, vim, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, sticky_scroll: true };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app

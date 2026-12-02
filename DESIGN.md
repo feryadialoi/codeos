@@ -764,6 +764,20 @@ into `path:line` plus message. A filter that matched nothing counts as a failure
 `cargo test nosuchname` exits 0. The run is its own process group, so `--timeout` kills
 cargo's test binary or node's workers too, not only the shell.
 
+Built: **sticky scroll** (`src/sticky.rs`, `sticky_scroll` setting, on by default). When the
+top visible line is inside a function, impl, trait, module, class or similar scope whose first
+line has scrolled out of view, that line is pinned at the top of the editor with its real line
+number, the normal syntax colors and a subtle background. The scopes are the ancestors of the
+syntax node at the top line (the tree `File::tree` already keeps) whose kind is in a short
+per-language list (Rust, Go, Python, JS, TS, TSX, Bend; Java and Swift have no grammar here, so
+they pin nothing). They stack outermost first, at most 3 and at most a third of the editor
+height; past the cap the innermost are kept. The headers overwrite the first screen rows at
+draw time, so no scroll math changes: after `reveal_cursor`, `pinned_headers` in `src/ui.rs`
+scrolls up until the cursor row is below the pinned rows (a few rounds, then it pins fewer).
+`Layout::rows` maps a pinned row to its header line and `Layout::sticky` marks the area, so a
+click there moves the cursor to the header (and the view follows, which unpins it). Each split
+computes its own, from its own scroll.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

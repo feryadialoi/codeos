@@ -42,6 +42,8 @@ pub struct Layout {
     pub gutter: Rect,
     /// The focused Editor's screen rows: line and first column shown, for clicks.
     pub rows: Vec<(usize, usize)>,
+    /// The focused Editor's pinned scope headers (gutter and text), where a click jumps to the header.
+    pub sticky: Rect,
     /// The Terminal panel's inside.
     pub terminal: Rect,
     /// The terminal tabs in the panel's title, and `+` (None) for a new one.
@@ -98,6 +100,7 @@ pub struct App {
     pub relative_numbers: bool,
     /// The most severe diagnostic of a line is drawn at its end.
     pub inline_diagnostics: bool,
+    pub sticky_scroll: bool,
     /// The last :s, as `s/old/new/flags`, for vim's &.
     pub last_substitute: Option<String>,
     /// Review Agent Work: the sources last listed, and each opened review's state.
@@ -202,6 +205,7 @@ impl App {
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
             inline_diagnostics: config.inline_diagnostics,
+            sticky_scroll: config.sticky_scroll,
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
@@ -1939,6 +1943,16 @@ impl App {
                     self.flash_at(Rect::new(r.x, r.y, r.width, 1));
                     // A click in another split focuses it; the next click places the cursor.
                     self.focus_pane(k);
+                } else if self.layout.sticky.contains(at) {
+                    // A click on a pinned scope header jumps to it.
+                    if let Some(&(line, _)) = self.layout.rows.get((at.y - self.layout.sticky.y) as usize) {
+                        self.focus = Focus::Editor;
+                        if let Some(e) = self.editor() {
+                            let pos = e.line_start(line);
+                            e.place(pos, false);
+                        }
+                        self.follow_cursor = true;
+                    }
                 } else if self.layout.gutter.contains(at) {
                     // A click on a line number sets or clears a breakpoint.
                     self.flash_at(Rect::new(self.layout.gutter.x, ev.row, self.layout.gutter.width, 1));
