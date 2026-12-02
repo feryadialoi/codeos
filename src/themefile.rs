@@ -13,7 +13,7 @@ use ratatui::style::Color;
 
 use crate::theme::{Palette, Syntax, THEMES, Theme};
 
-const TOP: &[&str] = &["base", "accent", "selection", "row", "strong", "exec", "guides", "conflict", "palette", "syntax"];
+const TOP: &[&str] = &["base", "accent", "selection", "row", "strong", "exec", "guides", "conflict", "reference", "palette", "syntax"];
 const PALETTE: &[&str] = &["background", "foreground", "ansi"];
 const SYNTAX: &[&str] = &[
     "keyword", "function", "macros", "types", "string", "escape", "comment", "number", "property", "attribute", "tag", "module", "parameter",
@@ -95,6 +95,9 @@ pub fn parse(text: &str) -> Result<Theme, String> {
             let [a, b] = colors::<2>(pair, &format!("conflict[{}]", i + 1))?;
             t.conflict[i] = (a, b);
         }
+    }
+    if let Some(v) = table.get("reference") {
+        t.reference = colors::<2>(v, "reference")?;
     }
     if let Some(v) = table.get("palette") {
         let p = v.as_table().ok_or("palette: a [palette] table")?;
@@ -197,7 +200,9 @@ pub fn to_toml(name: &str, base: &str, t: &Theme) -> String {
          # indent guides, one per depth (they repeat)\n\
          guides = [{}]\n\
          # merge conflicts: [plain, with the cursor in it] for yours, the base, theirs\n\
-         conflict = [[{}, {}], [{}, {}], [{}, {}]]\n",
+         conflict = [[{}, {}], [{}, {}], [{}, {}]]\n\
+         # other uses of the symbol under the cursor: [read, write]\n\
+         reference = [{}, {}]\n",
         q(t.accent),
         q(t.selection),
         q(t.row),
@@ -210,6 +215,8 @@ pub fn to_toml(name: &str, base: &str, t: &Theme) -> String {
         q(t.conflict[1].1),
         q(t.conflict[2].0),
         q(t.conflict[2].1),
+        q(t.reference[0]),
+        q(t.reference[1]),
     );
     match &t.palette {
         Some(p) => out.push_str(&format!(

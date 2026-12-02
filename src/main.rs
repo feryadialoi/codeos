@@ -1,6 +1,7 @@
 //! CodeOS: a code editor for the terminal.
 
 mod app;
+mod calls;
 mod cli;
 mod clipboard;
 mod completion;
@@ -25,14 +26,18 @@ mod session;
 mod substitute;
 mod settings;
 mod snapshot;
+mod sticky;
+mod snippet;
 mod terminal;
 mod mcp;
 mod theme;
 mod themefile;
 mod file;
 mod help;
+mod highlight;
 mod icons;
 mod keymap;
+mod lens;
 mod language;
 mod lsp;
 mod palette;
@@ -68,6 +73,7 @@ CodeOS, a code editor for the terminal
 Usage: codeos [PATH]
        codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
        codeos refs | def | hover <file>:<line>:<column> [--json]
+       codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
        codeos symbols <file> [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
        codeos lsp status | install <name>...
@@ -96,7 +102,7 @@ fn main() -> io::Result<()> {
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
-        Some(c @ ("refs" | "def" | "hover" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
+        Some(c @ ("refs" | "def" | "hover" | "calls" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
@@ -174,6 +180,7 @@ fn main() -> io::Result<()> {
         while !app.quit {
             app.lsp_sync();
             app.inlay_sync();
+            app.highlight_sync();
             app.diagnostic_sync();
             if app.lsp_poll() {
                 dirty = true;

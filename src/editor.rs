@@ -59,6 +59,8 @@ pub struct Editor {
     pub folds: Vec<(usize, usize)>,
     /// Inlay hints from the language server: text drawn before the character at `pos`.
     pub inlay: Vec<(usize, String)>,
+    /// Other uses of the symbol under the cursor (see highlight.rs): start, end, is a write.
+    pub refs: Vec<(usize, usize, bool)>,
     /// Vim marks (m a): character positions, moved by edits before them.
     pub marks: std::collections::HashMap<char, usize>,
     /// Line starts :g marked before acting, moved by edits like marks; usize::MAX once the
@@ -68,6 +70,8 @@ pub struct Editor {
     pub wrap_width: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
     expansions: Vec<(usize, Option<usize>)>,
+    /// The inserted snippet whose tabstops Tab walks, moved by every edit.
+    pub snippet: Option<crate::snippet::Session>,
 }
 
 /// The on-screen width of a character at screen column `col`.
@@ -119,9 +123,11 @@ impl Editor {
             folds: Vec::new(),
             wrap_width: None,
             inlay: Vec::new(),
+            refs: Vec::new(),
             marks: std::collections::HashMap::new(),
             tracked: Vec::new(),
             expansions: Vec::new(),
+            snippet: None,
         }
     }
 
@@ -970,6 +976,9 @@ impl Editor {
                 // Anything touching the hidden lines opens the fold.
             }
             self.folds = kept;
+        }
+        if let Some(snippet) = self.snippet.as_mut() {
+            snippet.edited(start, end, text.chars().count());
         }
         if end > start {
             self.file.text.remove(start..end);

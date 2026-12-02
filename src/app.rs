@@ -40,8 +40,12 @@ pub struct Layout {
     pub panes: Vec<(Rect, usize)>,
     /// The focused split's line numbers, where a click sets a breakpoint.
     pub gutter: Rect,
+    /// The focused Editor's test lens buttons: area, the test's declaration line, which.
+    pub lens: Vec<(Rect, usize, crate::lens::Click)>,
     /// The focused Editor's screen rows: line and first column shown, for clicks.
     pub rows: Vec<(usize, usize)>,
+    /// The focused Editor's pinned scope headers (gutter and text), where a click jumps to the header.
+    pub sticky: Rect,
     /// The Terminal panel's inside.
     pub terminal: Rect,
     /// The terminal tabs in the panel's title, and `+` (None) for a new one.
@@ -76,6 +80,8 @@ pub struct App {
     pub signature: Option<crate::language::Signature>,
     /// The Test Results panel under the Editors.
     pub test: Option<crate::testrun::TestRun>,
+    /// The call hierarchy the Call Hierarchy picker shows.
+    pub calls: Option<crate::calls::Hierarchy>,
     /// Doc comments drawn rendered, except the one at the cursor.
     pub read_docs: bool,
     /// Long lines wrap at the Editor's width.
@@ -98,6 +104,10 @@ pub struct App {
     pub relative_numbers: bool,
     /// The most severe diagnostic of a line is drawn at its end.
     pub inline_diagnostics: bool,
+    pub sticky_scroll: bool,
+    /// Run / Debug lenses after test headers.
+    pub test_lens: bool,
+    pub lens_cache: crate::lens::Cache,
     /// The last :s, as `s/old/new/flags`, for vim's &.
     pub last_substitute: Option<String>,
     /// Review Agent Work: the sources last listed, and each opened review's state.
@@ -180,12 +190,14 @@ impl App {
             lsp: {
                 let mut lsp = Lsp::new(config.lsp.clone());
                 lsp.inlay_on = config.inlay_hints;
+                lsp.refs.on = config.highlight_references;
                 lsp
             },
             popup: None,
             completion: None,
             signature: None,
             test: None,
+            calls: None,
             read_docs: false,
             wrap: config.wrap,
             recent: Vec::new(),
@@ -202,6 +214,9 @@ impl App {
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
             inline_diagnostics: config.inline_diagnostics,
+            sticky_scroll: config.sticky_scroll,
+            test_lens: config.test_lens,
+            lens_cache: Default::default(),
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
@@ -649,7 +664,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -980,7 +995,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1083,6 +1098,9 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        if self.call_hierarchy_key(chord, ev) {
+            return;
+        }
         // Up and Down in the `:` prompt walk the command history.
         if chord.mods == 0
             && matches!(chord.key, KeyCode::Up | KeyCode::Down)
@@ -1273,6 +1291,7 @@ impl App {
             }
             Action::GoToDefinition => self.go_to_definition(),
             Action::FindReferences => self.find_references(),
+            Action::ShowCallHierarchy => self.show_call_hierarchy(),
             Action::Hover => self.hover(),
             Action::TriggerCompletion => self.trigger_completion(),
             Action::RenameSymbol => self.start_rename(),
@@ -1505,6 +1524,7 @@ impl App {
             Event::Mouse(ev) => self.mouse(ev),
             _ => {}
         }
+        self.snippet_check();
     }
 
     fn paste_text(&mut self, text: &str) {
@@ -1557,6 +1577,9 @@ impl App {
             return;
         }
         if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
+        if self.snippet_key(chord) {
             return;
         }
         // Esc closes parameter hints, and still does its usual job.
@@ -1939,6 +1962,16 @@ impl App {
                     self.flash_at(Rect::new(r.x, r.y, r.width, 1));
                     // A click in another split focuses it; the next click places the cursor.
                     self.focus_pane(k);
+                } else if self.layout.sticky.contains(at) {
+                    // A click on a pinned scope header jumps to it.
+                    if let Some(&(line, _)) = self.layout.rows.get((at.y - self.layout.sticky.y) as usize) {
+                        self.focus = Focus::Editor;
+                        if let Some(e) = self.editor() {
+                            let pos = e.line_start(line);
+                            e.place(pos, false);
+                        }
+                        self.follow_cursor = true;
+                    }
                 } else if self.layout.gutter.contains(at) {
                     // A click on a line number sets or clears a breakpoint.
                     self.flash_at(Rect::new(self.layout.gutter.x, ev.row, self.layout.gutter.width, 1));
@@ -1958,6 +1991,9 @@ impl App {
                 } else if let Some(&(_, i)) = self.layout.frames.iter().find(|(r, _)| r.contains(at)) {
                     self.flash_at(Rect::new(self.layout.frames[0].0.x, ev.row, self.layout.frames[0].0.width, 1));
                     self.select_frame(i);
+                } else if let Some(&(_, line, click)) = self.layout.lens.iter().find(|(r, _, _)| r.contains(at)) {
+                    self.focus = Focus::Editor;
+                    self.lens_click(line, click);
                 } else if self.layout.text.contains(at) {
                     self.focus = Focus::Editor;
                     self.click_text(at, shift);

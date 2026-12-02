@@ -764,6 +764,78 @@ into `path:line` plus message. A filter that matched nothing counts as a failure
 `cargo test nosuchname` exits 0. The run is its own process group, so `--timeout` kills
 cargo's test binary or node's workers too, not only the shell.
 
+Built: **document highlight** (setting `highlight_references`, on by default). When the
+cursor rests on a word for 200 ms, `src/highlight.rs` asks `textDocument/documentHighlight`
+(advertised in initialize) and `render_line` draws every returned range of the visible text
+with the theme's `reference` background: a second tint for writes (kind 3), so assignments
+stand out from reads. The request carries the file, its revision and the cursor; the answer
+is dropped unless all three still match. Highlights clear when the cursor leaves them (moving
+inside one keeps them), on any edit or reload (the revision changes), and when the tab loses
+focus. Without a server, or one without `documentHighlightProvider`, nothing is drawn; there
+is no word-match fallback. `reference = [read, write]` is a theme key (every bundled theme
+sets it, theme files that leave it out keep the base theme's).
+
+Built: **sticky scroll** (`src/sticky.rs`, `sticky_scroll` setting, on by default). When the
+top visible line is inside a function, impl, trait, module, class or similar scope whose first
+line has scrolled out of view, that line is pinned at the top of the editor with its real line
+number, the normal syntax colors and a subtle background. The scopes are the ancestors of the
+syntax node at the top line (the tree `File::tree` already keeps) whose kind is in a short
+per-language list (Rust, Go, Python, JS, TS, TSX, Bend; Java and Swift have no grammar here, so
+they pin nothing). They stack outermost first, at most 3 and at most a third of the editor
+height; past the cap the innermost are kept. The headers overwrite the first screen rows at
+draw time, so no scroll math changes: after `reveal_cursor`, `pinned_headers` in `src/ui.rs`
+scrolls up until the cursor row is below the pinned rows (a few rounds, then it pins fewer).
+`Layout::rows` maps a pinned row to its header line and `Layout::sticky` marks the area, so a
+click there moves the cursor to the header (and the view follows, which unpins it). Each split
+computes its own, from its own scroll.
+
+Built: **test lenses** (`src/lens.rs`, setting `test_lens`, on by default). A dim
+`▶ Run  ⏵ Debug` follows the header of each test, and `✓ passed` or `✗ failed` after a run
+of that test until the file is edited. Tests are found by the Run Test detectors
+(`rust_test`, `go_test`, `python_test`, `js_test`), one per `fn`/`func`/`def`/`it(` line,
+cached per file revision; the lens of a Rust test sits on its `#[test]` attribute line. It is
+drawn at the end of that line, not as a virtual line of its own: a row with no buffer line
+would break the screen row to line mapping that scrolling, clicks, folds, wrapping and
+reveal-cursor all share. A click puts the cursor on the test's declaration and runs the same
+`run_test(Scope::Here)` or `start_debugging` as Space t and F5, so there is one path. The
+buttons' areas are in `Layout.lens`; a result belongs to the `TestRun` that records the file
+and revision it ran at, matched to the test by name.
+
+Built: **snippets** (`src/snippet.rs`). Completion now tells servers it takes snippets,
+and a snippet item goes in with its placeholders' text: `$1`, `${1:default}`, `${1|a,b|}`
+(the first choice), nested placeholders, `\$` escapes, and the common `TM_` variables
+(file name, directory, line; others are empty, and regex transforms keep the value as it is).
+Lines after the first get the current line's indent and a tab becomes the file's indent
+unit. The first tabstop is selected so typing replaces it (vim stays in Insert mode); `Tab`
+and `⇧Tab` move between tabstops, and `$0` (or the end) is last and ends the snippet. A
+tabstop used twice is a mirror: each copy gets a cursor, so the existing multi-cursor typing
+edits both. The session lives on the Editor and every edit through `Editor::replace` moves
+its ranges; text typed at a boundary two tabstops share belongs to the one being edited.
+`Esc`, the cursor leaving the snippet, or a change the session did not see (undo, a
+server's edits: the text length no longer matches) ends it. While the completion list is
+open `Tab` still accepts. User snippets come from `snippets/<language id>.toml` in the
+config folder (`[name]` with `prefix` and `body`), offered in completion as kind snippet,
+also in files without a language server.
+
+Built: **call hierarchy** (`src/calls.rs`). Show Call Hierarchy (`⇧⌥H`, vim `Space I`)
+asks `textDocument/prepareCallHierarchy` at the cursor and shows the answer as a tree in the
+picker (`Mode::CallHierarchy`), so it gets the preview pane, the picker's Normal mode and
+its filter for free; the filter only hides rows and keeps the tree's order. Each row is the
+caller (or callee) with the place of the call, so Enter lands on the call, not on the
+function. A row's calls are asked for (`callHierarchy/incomingCalls` or `outgoingCalls`)
+the first time it is expanded and kept after; Tab switches direction, keeps the roots and
+drops the rest, and a generation number drops answers that arrive for the old tree. For
+agents `codeos calls` walks the same answers to `--depth` (at most 3, each level one request
+per row), through the per-project daemon like `refs`, and stops at a function already on
+the path to the root, marked `(recursive)`; the `calls` MCP tool maps to it.
+
+Fixed: **rust-analyzer and nested worktrees.** An agent's worktree inside the project
+(`.claude/worktrees/x`, with its own `target/`) was read by rust-analyzer as part of the
+project, so its "Roots Scanned" progress never ended. CodeOS waits for loading to end before
+asking, so hover and the CLI queries answered nothing or hung. Starting rust-analyzer, CodeOS
+now lists the repository's worktrees inside the project (`git worktree list`) and passes them
+as `files.exclude`, in the initialize options and in its answer to `workspace/configuration`.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

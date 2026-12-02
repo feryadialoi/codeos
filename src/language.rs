@@ -80,6 +80,8 @@ pub struct Lsp {
     pub inlay_retries: HashMap<PathBuf, u8>,
     /// Inlay hints are drawn (View: Toggle Inlay Hints).
     pub inlay_on: bool,
+    /// Highlights of the symbol under the cursor.
+    pub refs: crate::highlight::State,
 }
 
 impl Lsp {
@@ -116,6 +118,7 @@ impl Lsp {
             pulled: HashMap::new(),
             inlay_retries: HashMap::new(),
             inlay_on: true,
+            refs: crate::highlight::State::new(),
         }
     }
 
@@ -313,6 +316,8 @@ impl App {
                             }
                         }
                         Pending::SignatureHelp => self.on_signature(result),
+                        Pending::DocHighlight { key } => self.on_doc_highlight(result, utf8, &key),
+                        Pending::CallHierarchy(ask) => self.on_call_hierarchy(server, ask, result, utf8),
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
                         Pending::Diagnostic { path } => {
                             // "unchanged" keeps the last list.

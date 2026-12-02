@@ -37,6 +37,8 @@ pub enum Mode {
     Review,
     /// Preferences: Color Theme; moving previews a theme, Enter keeps it.
     Themes,
+    /// Show Call Hierarchy: a tree of callers (or callees) of a function (src/calls.rs).
+    CallHierarchy { outgoing: bool },
 }
 
 impl Mode {
@@ -63,6 +65,8 @@ impl Mode {
             Mode::Buffers => "Open Editors",
             Mode::Review => "Review Agent Work",
             Mode::Themes => "Color Theme",
+            Mode::CallHierarchy { outgoing: false } => "Call Hierarchy: Incoming Calls (who calls it)",
+            Mode::CallHierarchy { outgoing: true } => "Call Hierarchy: Outgoing Calls (what it calls)",
         }
     }
 
@@ -89,6 +93,7 @@ impl Mode {
             Mode::Buffers => "Switch to an open editor",
             Mode::Review => "Review a worktree or branch",
             Mode::Themes => "Pick a theme: moving shows it, Enter keeps it, Esc goes back",
+            Mode::CallHierarchy { .. } => "l/→ expand · h/← collapse · Tab incoming/outgoing · o jump",
         }
     }
 
@@ -117,12 +122,13 @@ impl Mode {
                 | Mode::Buffers
                 | Mode::Review
                 | Mode::Themes
+                | Mode::CallHierarchy { .. }
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems)
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. })
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).
@@ -223,6 +229,11 @@ impl Palette {
             Some(p) => self.input.strip_prefix(p).unwrap_or(&self.input),
             None => &self.input,
         };
+        // A tree keeps its order: the filter only hides rows.
+        if let Mode::CallHierarchy { .. } = self.mode {
+            self.matches = (0..self.items.len()).filter_map(|i| fuzzy(query, &self.items[i].label).map(|(_, hits)| Match { item: i, hits })).collect();
+            return;
+        }
         let mut scored: Vec<(i32, Match)> = self
             .items
             .iter()

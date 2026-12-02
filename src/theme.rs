@@ -22,6 +22,8 @@ pub struct Theme {
     pub strong: Color,
     /// Merge conflict rows: yours, the base, theirs; each plain and with the cursor in it.
     pub conflict: [(Color, Color); 3],
+    /// Other uses of the symbol under the cursor: read and text, then write.
+    pub reference: [Color; 2],
     /// A bundled theme's own colors; None follows the terminal.
     pub palette: Option<Palette>,
     pub syntax: Option<Syntax>,
@@ -76,6 +78,7 @@ pub const DARK: Theme = Theme {
         (Color::Rgb(44, 44, 50), Color::Rgb(74, 74, 84)),
         (Color::Rgb(28, 44, 76), Color::Rgb(42, 68, 122)),
     ],
+    reference: [Color::Rgb(50, 62, 84), Color::Rgb(84, 66, 44)],
     palette: None,
     syntax: None,
 };
@@ -99,6 +102,7 @@ pub const LIGHT: Theme = Theme {
         (Color::Rgb(234, 234, 236), Color::Rgb(206, 206, 214)),
         (Color::Rgb(218, 230, 250), Color::Rgb(168, 198, 242)),
     ],
+    reference: [Color::Rgb(214, 224, 240), Color::Rgb(244, 224, 196)],
     palette: None,
     syntax: None,
 };
@@ -112,6 +116,7 @@ pub const ONE_DARK: Theme = Theme {
     exec: hex(0x4a4630),
     strong: hex(0xe6e6e6),
     conflict: [(hex(0x2f3d32), hex(0x3f5a43)), (hex(0x343944), hex(0x4b5263)), (hex(0x2b394c), hex(0x35527c))],
+    reference: [hex(0x3a4254), hex(0x4d4538)],
     palette: Some(Palette {
         bg: hex(0x282c34),
         fg: hex(0xabb2bf),
@@ -146,6 +151,7 @@ pub const GRUVBOX_DARK: Theme = Theme {
     exec: hex(0x5a4a1a),
     strong: hex(0xfbf1c7),
     conflict: [(hex(0x32361a), hex(0x4a5220)), (hex(0x3c3836), hex(0x504945)), (hex(0x26343a), hex(0x35505a))],
+    reference: [hex(0x45403d), hex(0x5a4a30)],
     palette: Some(Palette {
         bg: hex(0x282828),
         fg: hex(0xebdbb2),
@@ -180,6 +186,7 @@ pub const GRUVBOX_LIGHT: Theme = Theme {
     exec: hex(0xf9e0a0),
     strong: hex(0x282828),
     conflict: [(hex(0xe6ebc4), hex(0xcfd89a)), (hex(0xebdbb2), hex(0xd5c4a1)), (hex(0xd8e5e8), hex(0xb4d0d8))],
+    reference: [hex(0xe0d2a8), hex(0xf2cfa0)],
     palette: Some(Palette {
         bg: hex(0xfbf1c7),
         fg: hex(0x3c3836),

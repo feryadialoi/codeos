@@ -1,6 +1,6 @@
 //! `codeos mcp`: the language server answers as MCP tools, over stdio, for agents that call
 //! tools rather than run commands (Claude Code, Codex, agy, opencode, pi). The tools answer
-//! like the `codeos refs/def/hover/symbols/diagnostics/rename` commands and go through the
+//! like the `codeos refs/def/hover/calls/symbols/diagnostics/rename` commands and go through the
 //! same per-project daemon, so warm servers answer at once.
 //!
 //! `codeos mcp install` registers the server with each of those agents that is installed.
@@ -17,7 +17,7 @@ use crate::query;
 const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
-every use of it (refs), its type and docs (hover), a file's outline or a project-wide symbol search (symbols), \
+every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), a file's outline or a project-wide symbol search (symbols), \
 compile errors and warnings after an edit (diagnostics), and a safe rename across files (rename). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift and HTML. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
@@ -60,6 +60,15 @@ fn tools() -> Value {
             "name": "hover",
             "description": "The type, signature and docs of the symbol at a position.",
             "inputSchema": position_schema(json!({})),
+            "annotations": read_only,
+        },
+        {
+            "name": "calls",
+            "description": "The call hierarchy of the function at a position: who calls it (default), or with outgoing what it calls, as a tree depth levels deep. One path:line:column  name per call site, indented by depth. Unlike refs it lists only calls, each under the function they are in.",
+            "inputSchema": position_schema(json!({
+                "outgoing": { "schema": { "type": "boolean", "description": "What the function calls instead of who calls it" } },
+                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Levels of calls to follow (default 1, at most 3)" } },
+            })),
             "annotations": read_only,
         },
         {
@@ -173,6 +182,16 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
         "definition" => ("def", vec![position_arg(args)?]),
         "refs" => ("refs", vec![position_arg(args)?]),
         "hover" => ("hover", vec![position_arg(args)?]),
+        "calls" => {
+            let mut list = vec![position_arg(args)?];
+            if args["outgoing"] == true {
+                list.push("--outgoing".into());
+            }
+            if let Some(n) = args["depth"].as_u64() {
+                list.extend(["--depth".to_string(), n.to_string()]);
+            }
+            ("calls", list)
+        }
         "symbols" => {
             let mut list = vec![string_arg(args, "file")?];
             if let Some(q) = args["query"].as_str().filter(|q| !q.is_empty()) {
@@ -461,8 +480,8 @@ Usage:
                                              agy, opencode, pi
   codeos mcp tools                           The tools it offers
 
-Tools: definition, refs, hover, symbols, diagnostics, debug_snapshot, review_comments,
-review_done, rename. They answer like the codeos
+Tools: definition, refs, hover, calls, symbols, diagnostics, debug_snapshot, test,
+review_comments, review_done, rename. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -550,7 +569,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -565,6 +584,9 @@ mod tests {
         assert_eq!(command_for("rename", &r).unwrap().1, ["a.rs:1:4", "next", "--json", "--dry-run"]);
         assert!(command_for("refs", &json!({ "file": "a.rs", "line": 0, "column": 1 })).unwrap_err().contains("line"));
         assert!(command_for("diagnostics", &json!({})).is_err());
+        assert_eq!(command_for("calls", &a).unwrap(), ("calls", vec!["src/a.rs:3:7".to_string()]));
+        let c = json!({ "file": "a.rs", "line": 2, "column": 5, "outgoing": true, "depth": 2 });
+        assert_eq!(command_for("calls", &c).unwrap().1, ["a.rs:2:5", "--outgoing", "--depth", "2"]);
         let d = json!({ "breakpoints": ["a.rs:4", "b.rs:9"], "when": "n > 1", "hits": 2 });
         assert_eq!(command_for("debug_snapshot", &d).unwrap().1, ["--break", "a.rs:4", "--break", "b.rs:9", "--when", "n > 1", "--hits", "2"]);
     }

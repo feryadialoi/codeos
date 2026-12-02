@@ -58,6 +58,7 @@ which are there.
 
 **Editing:** multi-cursor (`⌘D`, add cursor above and below), syntax-aware Expand
 Selection, Move, Duplicate and Delete Line, Toggle Comment, auto-indent, folding, word wrap,
+snippets with tabstops (`Tab` / `⇧Tab`, from the language server or your own TOML files),
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
 registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:norm`,
 `:sort`, ranges).
@@ -69,8 +70,11 @@ pickers with a preview and their own Normal mode.
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
 TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
 JavaScript/TypeScript, HTML, Java, Swift and Bend: completion, diagnostics inline and in
-Problems, Go to Definition, Implementation and Type Definition, Find References, Hover,
-parameter hints, inlay hints, Rename Symbol, Quick Fix, Format Document.
+Problems, Go to Definition, Implementation and Type Definition, Find References, Call
+Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,
+highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. Sticky
+scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
+editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
@@ -91,6 +95,7 @@ the final say over what lands in your checkout.
 | For | What | How |
 |---|---|---|
 | Agent | Definitions, references, hover, symbols, diagnostics | `codeos def`, `refs`, `hover`, `symbols`, `diagnostics` |
+| Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |
@@ -198,6 +203,7 @@ there).
 | `F12`, vim `gd` | Go to Definition |
 | `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
 | `⇧F12`, vim `gr` | Find All References |
+| `⇧⌥H`, vim `Space I` | Call Hierarchy: `l`/`→` expand, `h`/`←` collapse, `Tab` incoming or outgoing, `Enter`/`o` jump |
 | `F9`, vim `K` | Hover |
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
@@ -247,7 +253,7 @@ there).
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
-| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, icons; Enter changes one and saves it to config.toml |
+| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |
 
 ## Language servers
 
@@ -305,8 +311,11 @@ theme = "one-dark"   # a bundled theme or a theme file's name; "auto" (the defau
 transparent = true   # bundled themes leave the background to a transparent terminal
 wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
+sticky_scroll = false   # no scope headers pinned at the top of the editor (on by default)
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
+highlight_references = false   # no highlight of the other uses of the symbol under the cursor
+test_lens = false    # no Run / Debug lenses after test headers
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).
