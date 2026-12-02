@@ -462,8 +462,23 @@ workspace/didChangeConfiguration right after initialized, and in answers to
 workspace/configuration (by section, such as `gopls` or `typescript.inlayHints`). Go turns
 on variable, range, composite-literal, constant, type-parameter and parameter-name hints;
 TypeScript and JavaScript turn on parameter names, parameter, variable, property and
-return types, and enum values. Verified with gopls: `total int := add(left: 1, right: 2)`.
-Not yet verified live with typescript-language-server.
+return types, and enum values, in both naming styles: tsserver's flat
+`includeInlay...` keys for typescript-language-server, and VS Code's nested
+`inlayHints.parameterNames.enabled` keys for TypeScript 7's own server. Verified with gopls
+(`total int := add(left: 1, right: 2)`) and with TypeScript 7.0.2 (`const total : number =
+add(left: 1, right: 2)`, `Red = 0`).
+
+TypeScript 7 is the Go rewrite: it has no tsserver, so typescript-language-server cannot
+run on it (it reads its version as 1.0.0 and refuses hints). When `tsc --version` is 7 or
+later, CodeOS starts `tsc --lsp --stdio` instead, and falls back to
+typescript-language-server for TypeScript 5. That server gives diagnostics only when asked
+(`textDocument/diagnostic`), so CodeOS now asks servers that offer it about the files on
+screen: after a change (at most every 400 ms), every 3 s anyway since errors can come from
+other files, and on `workspace/diagnostic/refresh`. Asked and pushed diagnostics are
+merged with duplicates dropped, so a server that does both is not shown twice, and pushed
+ones (such as rust-analyzer's cargo check) are never replaced. CodeOS does not advertise
+pull support, so servers that push keep pushing. Verified: a TypeScript 7 type error shows
+and clears after the fix, and gopls errors still show.
 
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.

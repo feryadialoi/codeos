@@ -26,6 +26,11 @@ pub struct Lsp {
     pub actions: Vec<(&'static str, Value)>,
     /// Inlay hints asked for: the file's revision, and when.
     pub inlay_asked: HashMap<PathBuf, (u64, std::time::Instant)>,
+    /// Pull diagnostics (servers that answer textDocument/diagnostic instead of pushing):
+    /// when each file was last asked, and what each way reported, merged in `diagnostics`.
+    pub diag_asked: HashMap<PathBuf, (u64, std::time::Instant)>,
+    pub pushed: HashMap<PathBuf, Vec<Diagnostic>>,
+    pub pulled: HashMap<PathBuf, Vec<Diagnostic>>,
     /// Empty answers asked again (a server still indexing answers none): retries left.
     pub inlay_retries: HashMap<PathBuf, u8>,
     /// Inlay hints are drawn (View: Toggle Inlay Hints).
@@ -33,6 +38,22 @@ pub struct Lsp {
 }
 
 impl Lsp {
+    /// A file's diagnostics: what its server pushed and what it answered when asked, each
+    /// once (a server that does both reports some twice).
+    pub fn merge_diagnostics(&mut self, path: &Path) {
+        let mut all: Vec<Diagnostic> = Vec::new();
+        for d in self.pushed.get(path).into_iter().chain(self.pulled.get(path)).flatten() {
+            if !all.iter().any(|a| a.start == d.start && a.end == d.end && a.message == d.message) {
+                all.push(d.clone());
+            }
+        }
+        if all.is_empty() {
+            self.diagnostics.remove(path);
+        } else {
+            self.diagnostics.insert(path.to_path_buf(), all);
+        }
+    }
+
     pub fn new(overrides: HashMap<String, Vec<String>>) -> Lsp {
         let (tx, rx) = lsp::channel_pair();
         Lsp {
@@ -45,6 +66,9 @@ impl Lsp {
             enabled: true,
             actions: Vec::new(),
             inlay_asked: HashMap::new(),
+            diag_asked: HashMap::new(),
+            pushed: HashMap::new(),
+            pulled: HashMap::new(),
             inlay_retries: HashMap::new(),
             inlay_on: true,
         }
@@ -183,6 +207,9 @@ impl App {
                     }
                 }
                 (Some(id), Some(method)) => {
+                    if method == "workspace/diagnostic/refresh" {
+                        self.lsp.diag_asked.clear();
+                    }
                     if let Some(s) = self.lsp.servers.get_mut(server) {
                         s.reply(id, &method, &message["params"]);
                     }
@@ -191,11 +218,8 @@ impl App {
                 (None, Some(method)) => match method.as_str() {
                     "textDocument/publishDiagnostics" => {
                         if let Some((path, list)) = lsp::diagnostics(&message["params"]) {
-                            if list.is_empty() {
-                                self.lsp.diagnostics.remove(&path);
-                            } else {
-                                self.lsp.diagnostics.insert(path, list);
-                            }
+                            self.lsp.pushed.insert(path.clone(), list);
+                            self.lsp.merge_diagnostics(&path);
                         }
                     }
                     "window/showMessage" if message["params"]["type"].as_u64() == Some(1) => {
@@ -243,12 +267,50 @@ impl App {
                         }
                         Pending::SignatureHelp => self.on_signature(result),
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
+                        Pending::Diagnostic { path } => {
+                            // "unchanged" keeps the last list.
+                            if result["kind"].as_str() == Some("full")
+                                && let Some((_, list)) = lsp::diagnostics(&json!({ "uri": lsp::path_to_uri(&path), "diagnostics": result["items"] }))
+                            {
+                                self.lsp.pulled.insert(path.clone(), list);
+                                self.lsp.merge_diagnostics(&path);
+                                changed = true;
+                            }
+                        }
                     }
                 }
                 _ => {}
             }
         }
         changed
+    }
+
+    /// Asks servers that only answer diagnostics on request (TypeScript 7's) about the
+    /// files on screen: when one changed (at most every 400 ms), and every 3 s anyway, since
+    /// an error can come from a change in another file.
+    pub fn diagnostic_sync(&mut self) {
+        if !self.lsp.enabled {
+            return;
+        }
+        let shown: Vec<usize> = if self.panes.is_empty() { vec![self.active] } else { self.panes.clone() };
+        for i in shown {
+            let Some(e) = self.tabs.get(i) else { continue };
+            let (Some(path), Some(language)) = (e.file.path.clone(), e.file.language) else { continue };
+            let revision = e.file.revision();
+            if let Some((r, at)) = self.lsp.diag_asked.get(&path) {
+                let wait = if *r == revision { 3000 } else { 400 };
+                if at.elapsed() < std::time::Duration::from_millis(wait) {
+                    continue;
+                }
+            }
+            let Some(spec) = lsp::spec_for(language) else { continue };
+            let Some(server) = self.lsp.servers.get_mut(spec.name) else { continue };
+            if !server.ready || server.capabilities["diagnosticProvider"].is_null() || server.versions.get(&path).map(|v| v.1) != Some(revision) {
+                continue;
+            }
+            server.request("textDocument/diagnostic", json!({ "textDocument": { "uri": lsp::path_to_uri(&path) } }), Pending::Diagnostic { path: path.clone() });
+            self.lsp.diag_asked.insert(path, (revision, std::time::Instant::now()));
+        }
     }
 
     /// Asks for the inlay hints of the files on screen when they changed, at most every

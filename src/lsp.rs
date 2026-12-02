@@ -46,7 +46,9 @@ pub const SPECS: &[Spec] = &[
     },
     Spec {
         name: "typescript",
-        commands: &[&["typescript-language-server", "--stdio"]],
+        // TypeScript 7 (the Go rewrite) has its own server and no tsserver, which
+        // typescript-language-server needs; `tsc --lsp` is taken only from TypeScript 7 on.
+        commands: &[&["tsc", "--lsp", "--stdio"], &["typescript-language-server", "--stdio"]],
         languages: &[Language::JavaScript, Language::TypeScript, Language::Tsx],
         install: "npm install -g typescript typescript-language-server",
     },
@@ -108,8 +110,21 @@ pub fn settings(name: &str) -> Value {
             "rangeVariableTypes": true
         } } }),
         "typescript" => {
-            let hints = ts_hints();
-            json!({ "typescript": { "inlayHints": hints }, "javascript": { "inlayHints": hints } })
+            // tsserver's flat names (typescript-language-server) and VS Code's nested ones
+            // (TypeScript 7's own server) side by side: neither reads the other's keys.
+            let mut hints = ts_hints();
+            let nested = json!({
+                "parameterNames": { "enabled": "all", "suppressWhenArgumentMatchesName": true },
+                "parameterTypes": { "enabled": true },
+                "variableTypes": { "enabled": true, "suppressWhenTypeMatchesName": true },
+                "propertyDeclarationTypes": { "enabled": true },
+                "functionLikeReturnTypes": { "enabled": true },
+                "enumMemberValues": { "enabled": true }
+            });
+            if let (Some(h), Some(n)) = (hints.as_object_mut(), nested.as_object()) {
+                h.extend(n.clone());
+            }
+            json!({ "typescript": { "inlayHints": hints }, "javascript": { "inlayHints": hints }, "js/ts": { "inlayHints": hints } })
         }
         _ => Value::Null,
     }
@@ -182,8 +197,14 @@ pub fn command_for(spec: &Spec, overrides: &HashMap<String, Vec<String>>) -> Opt
     }
     spec.commands
         .iter()
-        .find(|c| which(c[0]).is_some())
+        .find(|c| which(c[0]).is_some() && (c[0] != "tsc" || tsc_major().is_some_and(|v| v >= 7)))
         .map(|c| c.iter().map(|s| s.to_string()).collect())
+}
+
+/// The major version of the `tsc` on PATH ("Version 7.0.2" gives 7).
+fn tsc_major() -> Option<u32> {
+    let out = Command::new("tsc").arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().strip_prefix("Version ")?.split('.').next()?.parse().ok()
 }
 
 /// The language id LSP expects in didOpen.
@@ -378,6 +399,8 @@ pub enum Pending {
     /// Format Document for this file at this revision.
     /// `save`: Save is waiting for this (format on save).
     Format { path: std::path::PathBuf, revision: u64, save: bool },
+    /// textDocument/diagnostic for a file.
+    Diagnostic { path: std::path::PathBuf },
 }
 
 pub struct Server {
@@ -648,6 +671,7 @@ mod tests {
         let ts = settings("typescript");
         assert_eq!(section(&ts, "typescript.inlayHints")["includeInlayVariableTypeHints"], true);
         assert_eq!(section(&ts, "javascript")["inlayHints"]["includeInlayParameterNameHints"], "all");
+        assert_eq!(section(&ts, "js/ts.inlayHints.variableTypes.enabled"), true);
         assert_eq!(initialization_options("typescript")["preferences"]["includeInlayFunctionLikeReturnTypeHints"], true);
         // Unknown sections and servers without settings answer null.
         assert!(section(&ts, "html").is_null());

@@ -136,6 +136,7 @@ fn main() -> io::Result<()> {
         while !app.quit {
             app.lsp_sync();
             app.inlay_sync();
+            app.diagnostic_sync();
             if app.lsp_poll() {
                 dirty = true;
             }

@@ -173,7 +173,7 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
     let spec = lsp::spec_for(language).ok_or_else(|| format!("no language server for {}", language.name()))?;
     let config = Config::load();
     let command = lsp::command_for(spec, &config.lsp)
-        .ok_or_else(|| format!("{} is not installed: codeos lsp install {}", spec.commands[0][0], spec.name))?;
+        .ok_or_else(|| format!("the {0} language server is not installed: codeos lsp install {0}", spec.name))?;
 
     // The position as a char index, then the old name under it.
     let text = &opened.text;
