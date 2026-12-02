@@ -32,6 +32,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.sticky = Rect::default();
     app.layout.palette_list = Rect::default();
     app.layout.cursor = None;
+    app.layout.lens.clear();
 
     let main = if app.show_explorer && body.width > 40 {
         let width = (body.width / 4).clamp(24, 40);
@@ -463,6 +464,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let wrap = app.wrap;
     let inline_on = app.inline_diagnostics;
     let sticky_on = app.sticky_scroll;
+    let lens_marks = app.lens_marks(tab);
+    let lens_status: Vec<Option<crate::testrun::Status>> = lens_marks.iter().map(|m| app.lens_status(tab, &m.name)).collect();
+    let mut lens_hits: Vec<(Rect, usize, crate::lens::Click)> = Vec::new();
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
@@ -603,6 +607,26 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 Some(doc) if k == 0 => doc,
                 _ => render_line(editor, line, left, w, &diags),
             };
+            // A test's Run / Debug lens, dim, after its header.
+            if k == segments - 1
+                && folded.is_none()
+                && let Some(i) = lens_marks.iter().position(|m| m.lens_line == line)
+            {
+                let pieces = crate::lens::pieces(lens_status[i]);
+                let total: usize = pieces.iter().map(|p| crate::editor::text_width(&p.text)).sum();
+                if total <= w.saturating_sub(shown.width()) {
+                    let mut x = text.x + shown.width() as u16;
+                    for p in pieces {
+                        let width = crate::editor::text_width(&p.text) as u16;
+                        if let Some(click) = p.click {
+                            lens_hits.push((Rect::new(x, text.y + rows.len() as u16, width, 1), lens_marks[i].decl_line, click));
+                        }
+                        let style = Style::default().fg(p.color.unwrap_or(DIM)).add_modifier(Modifier::DIM);
+                        shown.spans.push(Span::styled(p.text, style));
+                        x += width;
+                    }
+                }
+            }
             // The line's worst diagnostic, in the room the text leaves.
             if k == segments - 1
                 && let Some((sev, message)) = inline.get(&line)
@@ -674,6 +698,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         app.layout.gutter = Rect { width: gutter, ..inner };
         app.layout.rows = rows;
         app.layout.sticky = Rect { height: pinned_n as u16, ..inner };
+        app.layout.lens = lens_hits;
     }
     if focused {
         let col = editor.screen_col(shown_cursor);

@@ -40,6 +40,8 @@ pub struct Layout {
     pub panes: Vec<(Rect, usize)>,
     /// The focused split's line numbers, where a click sets a breakpoint.
     pub gutter: Rect,
+    /// The focused Editor's test lens buttons: area, the test's declaration line, which.
+    pub lens: Vec<(Rect, usize, crate::lens::Click)>,
     /// The focused Editor's screen rows: line and first column shown, for clicks.
     pub rows: Vec<(usize, usize)>,
     /// The focused Editor's pinned scope headers (gutter and text), where a click jumps to the header.
@@ -101,6 +103,9 @@ pub struct App {
     /// The most severe diagnostic of a line is drawn at its end.
     pub inline_diagnostics: bool,
     pub sticky_scroll: bool,
+    /// Run / Debug lenses after test headers.
+    pub test_lens: bool,
+    pub lens_cache: crate::lens::Cache,
     /// The last :s, as `s/old/new/flags`, for vim's &.
     pub last_substitute: Option<String>,
     /// Review Agent Work: the sources last listed, and each opened review's state.
@@ -207,6 +212,8 @@ impl App {
             relative_numbers: config.relative_numbers,
             inline_diagnostics: config.inline_diagnostics,
             sticky_scroll: config.sticky_scroll,
+            test_lens: config.test_lens,
+            lens_cache: Default::default(),
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
@@ -1973,6 +1980,9 @@ impl App {
                 } else if let Some(&(_, i)) = self.layout.frames.iter().find(|(r, _)| r.contains(at)) {
                     self.flash_at(Rect::new(self.layout.frames[0].0.x, ev.row, self.layout.frames[0].0.width, 1));
                     self.select_frame(i);
+                } else if let Some(&(_, line, click)) = self.layout.lens.iter().find(|(r, _, _)| r.contains(at)) {
+                    self.focus = Focus::Editor;
+                    self.lens_click(line, click);
                 } else if self.layout.text.contains(at) {
                     self.focus = Focus::Editor;
                     self.click_text(at, shift);

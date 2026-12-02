@@ -35,6 +35,7 @@ mod help;
 mod highlight;
 mod icons;
 mod keymap;
+mod lens;
 mod language;
 mod lsp;
 mod palette;
