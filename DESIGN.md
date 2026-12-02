@@ -400,6 +400,14 @@ then writes the file. A file whose server can't format saves at once, and a serv
 errors or takes more than 2 s does not hold the save back: the file is written unformatted.
 Verified with rust-analyzer.
 
+Built: **themes**. Syntax colors use the terminal's own palette, so they follow its theme;
+the colors CodeOS draws itself (selection, current row, indent guides, accent, the
+debugger's line, strong text) come in a dark and a light set. `theme = "auto"` (default)
+asks the terminal for its background with OSC 11 before the screen starts, followed by a
+Device Attributes query that every terminal answers, so a terminal that ignores OSC 11
+costs no wait; a light background picks the light set. `theme = "dark"` or `"light"`
+chooses directly. Verified: Rex answers `rgb:0d0d/1111/1717` (dark).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

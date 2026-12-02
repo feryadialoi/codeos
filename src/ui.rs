@@ -1,5 +1,6 @@
 //! Drawing: Explorer, Tabs, Editor, Status Bar and the Command Palette.
 
+use crate::theme::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -13,24 +14,12 @@ use crate::keymap::Action;
 use crate::palette::Mode;
 use crate::syntax;
 
-pub const ACCENT: Color = Color::Cyan;
 const DIM: Color = Color::DarkGray;
-const SELECTION: Color = Color::Rgb(38, 79, 120);
-const ROW: Color = Color::Rgb(44, 49, 58);
-/// Indent guides, one muted color per level, repeating.
-const GUIDES: [Color; 6] = [
-    Color::Rgb(92, 84, 52),   // yellow
-    Color::Rgb(56, 86, 64),   // green
-    Color::Rgb(54, 78, 104),  // blue
-    Color::Rgb(88, 64, 100),  // violet
-    Color::Rgb(46, 88, 92),   // cyan
-    Color::Rgb(100, 64, 70),  // red
-];
 
 fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused { ACCENT } else { DIM }))
+        .border_style(Style::default().fg(if focused { theme().accent } else { DIM }))
         .title(title)
 }
 
@@ -86,7 +75,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         && at.elapsed() < FLASH
     {
         let rect = rect.intersection(frame.area());
-        frame.buffer_mut().set_style(rect, Style::default().bg(ACCENT).fg(Color::Black));
+        frame.buffer_mut().set_style(rect, Style::default().bg(theme().accent).fg(Color::Black));
     }
     if app.palette.is_some() {
         draw_palette(frame, app, main);
@@ -183,7 +172,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         if is_active {
             name = name.add_modifier(Modifier::BOLD);
             if git_color.is_none() {
-                name = name.fg(Color::White);
+                name = name.fg(theme().strong);
             }
         }
         let mut spans = vec![
@@ -200,7 +189,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         let mut line = Line::from(spans);
         if i == app.explorer.selected && focused {
-            line = line.style(Style::default().bg(ROW));
+            line = line.style(Style::default().bg(theme().row));
         }
         lines.push(line);
     }
@@ -221,7 +210,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
                 None => app.icons.file(std::path::Path::new("untitled.txt")),
             };
             let name_style = if active {
-                Style::default().fg(Color::White).add_modifier(Modifier::BOLD)
+                Style::default().fg(theme().strong).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(DIM)
             };
@@ -320,7 +309,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         let last = i + 1 == parts.len();
         title.push(Span::styled(
             part.to_string(),
-            if last { Style::default().fg(Color::White) } else { Style::default().fg(Color::Gray) },
+            if last { Style::default().fg(theme().strong) } else { Style::default().fg(Color::Gray) },
         ));
     }
     title.push(Span::raw(" "));
@@ -370,7 +359,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         let worst = diags.iter().filter(|d| d.0 >= ls && d.0 <= le).map(|d| d.2).min();
         let style = match worst {
             Some(sev) => Style::default().fg(severity_color(sev)),
-            None if line == cursor_line => Style::default().fg(Color::White),
+            None if line == cursor_line => Style::default().fg(theme().strong),
             None => Style::default().fg(DIM),
         };
         let folded = editor.fold_at(line);
@@ -379,7 +368,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         } else if marks.contains(&line) {
             ("●", Style::default().fg(Color::Red))
         } else if folded.is_some() {
-            ("▸", Style::default().fg(ACCENT))
+            ("▸", Style::default().fg(theme().accent))
         } else {
             (" ", Style::default())
         };
@@ -409,10 +398,10 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             };
             // A folded line says how much it hides.
             if let Some((s, e)) = folded.filter(|_| k == segments - 1) {
-                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(ROW)));
+                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(theme().row)));
             }
             // The line the debugger stopped on.
-            lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(Color::Rgb(62, 54, 20))) } else { shown });
+            lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(theme().exec)) } else { shown });
             rows.push((line, left));
         }
     }
@@ -427,7 +416,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             .begin_symbol(None)
             .end_symbol(None)
             .track_symbol(Some("│"))
-            .track_style(Style::default().fg(if focused { ACCENT } else { DIM }))
+            .track_style(Style::default().fg(if focused { theme().accent } else { DIM }))
             .thumb_symbol("┃")
             .thumb_style(Style::default().fg(Color::Gray));
         frame.render_stateful_widget(bar, area.inner(Margin::new(0, 1)), &mut state);
@@ -527,7 +516,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
             style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
         }
         if in_selection(pos) {
-            style = style.bg(SELECTION);
+            style = style.bg(theme().selection);
         }
         if extra.contains(&pos) {
             style = style.add_modifier(Modifier::REVERSED);
@@ -538,7 +527,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
                     continue;
                 }
                 if leading && x % indent_width == 0 {
-                    push("│", style.fg(GUIDES[(x / indent_width) % GUIDES.len()]), &mut out, &mut run);
+                    push("│", style.fg(theme().guides[(x / indent_width) % theme().guides.len()]), &mut out, &mut run);
                 } else {
                     push(" ", style, &mut out, &mut run);
                 }
@@ -568,7 +557,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     if col >= left && col < right {
         let mut style = Style::default();
         if in_selection(end) {
-            style = style.bg(SELECTION);
+            style = style.bg(theme().selection);
         }
         if extra.contains(&end) {
             style = style.add_modifier(Modifier::REVERSED);
@@ -634,7 +623,7 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
             lines.push(Line::from(Span::styled(*row, Style::default().fg(colour).add_modifier(Modifier::BOLD))).centered());
         }
     } else {
-        lines.push(Line::from(Span::styled("CodeOS", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))).centered());
+        lines.push(Line::from(Span::styled("CodeOS", Style::default().fg(theme().accent).add_modifier(Modifier::BOLD))).centered());
     }
     lines.push(Line::from(Span::styled("A code editor for the terminal", Style::default().fg(DIM))).centered());
     lines.push(Line::raw(""));
@@ -642,7 +631,7 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
         lines.push(
             Line::from(vec![
                 Span::styled(format!("{label:<24}"), Style::default().fg(Color::Gray)),
-                Span::styled(format!("{key:>6}"), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("{key:>6}"), Style::default().fg(theme().accent).add_modifier(Modifier::BOLD)),
             ])
             .centered(),
         );
@@ -662,7 +651,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let mut left = vec![Span::raw(" ")];
     if let Some(vim) = &app.vim {
         let color = match vim.mode {
-            crate::vim::Mode::Normal => ACCENT,
+            crate::vim::Mode::Normal => theme().accent,
             crate::vim::Mode::Insert => Color::Green,
             _ => Color::Magenta,
         };
@@ -707,7 +696,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(e) = app.current() {
         let (line, col) = e.line_col(e.display_cursor.unwrap_or(e.cursor));
         if !e.extra.is_empty() {
-            right.push(Span::styled(format!("{} cursors   ", e.extra.len() + 1), Style::default().fg(ACCENT)));
+            right.push(Span::styled(format!("{} cursors   ", e.extra.len() + 1), Style::default().fg(theme().accent)));
         } else if let Some((a, b)) = e.selection() {
             right.push(Span::styled(format!("{} selected   ", b - a), dim));
         }
@@ -805,9 +794,9 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         for (ci, c) in label.chars().enumerate() {
             let hit = m.hits.contains(&(ci + offset));
             let style = if hit {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default().fg(theme().accent).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::White)
+                Style::default().fg(theme().strong)
             };
             spans.push(Span::styled(c.to_string(), style));
         }
@@ -833,7 +822,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         }
         let mut line = Line::from(spans);
         if selected {
-            line = line.style(Style::default().bg(ROW));
+            line = line.style(Style::default().bg(theme().row));
         }
         lines.push(line);
     }
@@ -841,7 +830,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
 }
 
 fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect) {
-    let prompt = Span::styled(" › ", Style::default().fg(ACCENT));
+    let prompt = Span::styled(" › ", Style::default().fg(theme().accent));
     let line = if input.is_empty() {
         Line::from(vec![prompt, Span::styled(placeholder.to_string(), Style::default().fg(DIM))])
     } else {
@@ -882,7 +871,7 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     for r in rows.iter().skip(scroll).take(visible) {
         if r.heading {
-            lines.push(Line::styled(format!(" {}", r.what), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)));
+            lines.push(Line::styled(format!(" {}", r.what), Style::default().fg(theme().accent).add_modifier(Modifier::BOLD)));
         } else {
             let pad = keys_width.saturating_sub(r.keys.width());
             lines.push(Line::from(vec![
@@ -978,8 +967,8 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
             let label: String = label.chars().take(label_width).collect();
             let mut spans = vec![
                 Span::raw(" "),
-                Span::styled(format!("{label:<label_width$}"), Style::default().fg(Color::White)),
-                Span::styled(format!("  {kind:<10}"), Style::default().fg(ACCENT)),
+                Span::styled(format!("{label:<label_width$}"), Style::default().fg(theme().strong)),
+                Span::styled(format!("  {kind:<10}"), Style::default().fg(theme().accent)),
             ];
             let used: usize = spans.iter().map(|s| s.content.width()).sum();
             if room > used + 2 {
@@ -987,7 +976,7 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
                 spans.push(Span::styled(detail, Style::default().fg(DIM)));
             }
             let line = Line::from(spans);
-            if first + n == list.selected { line.style(Style::default().bg(ROW)) } else { line }
+            if first + n == list.selected { line.style(Style::default().bg(theme().row)) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -999,7 +988,7 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Terminal && app.palette.is_none();
     let key = app.keymap.shortcut_label(crate::keymap::Action::ToggleTerminal);
     let title = Line::from(vec![
-        Span::styled(" Terminal ", Style::default().fg(Color::White).bold()),
+        Span::styled(" Terminal ", Style::default().fg(theme().strong).bold()),
         Span::styled(format!("{key} to hide "), Style::default().fg(DIM)),
     ]);
     let block = card(title, focused);
@@ -1027,7 +1016,7 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
                     fg = Color::Black;
                 }
                 if bg == Color::Reset {
-                    bg = Color::White;
+                    bg = theme().strong;
                 }
             }
             let mut style = Style::default().fg(fg).bg(bg);
@@ -1074,7 +1063,7 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
         Status::Failed(code) => (format!("failed (exit {code})"), Color::Red),
     };
     let title = Line::from(vec![
-        Span::styled(" Test Results ", Style::default().fg(Color::White).bold()),
+        Span::styled(" Test Results ", Style::default().fg(theme().strong).bold()),
         Span::styled(format!("{} ", run.label), Style::default().fg(Color::Gray)),
         Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
         Span::raw(" "),
@@ -1090,7 +1079,7 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
         .map(|l| {
             let lower = l.to_lowercase();
             let style = if l.starts_with("$ ") {
-                Style::default().fg(ACCENT)
+                Style::default().fg(theme().accent)
             } else if lower.contains("fail") || lower.contains("panicked") || lower.contains("error") {
                 Style::default().fg(Color::Red)
             } else if lower.contains(" ok") || lower.contains("pass") {
@@ -1116,7 +1105,7 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
         State::Ended(why) => (format!("ended: {why}"), Color::Gray),
     };
     let title = Line::from(vec![
-        Span::styled(" Debug ", Style::default().fg(Color::White).bold()),
+        Span::styled(" Debug ", Style::default().fg(theme().strong).bold()),
         Span::styled(format!("{} ", d.label), Style::default().fg(Color::Gray)),
         Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
         Span::raw(" "),
@@ -1134,7 +1123,7 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     for (i, f) in d.frames.iter().enumerate().take(stack.height.saturating_sub(1) as usize) {
         let place = f.path.as_ref().map(|p| format!("{}:{}", p.file_name().unwrap_or_default().to_string_lossy(), f.line + 1)).unwrap_or_default();
         let selected = i == d.frame;
-        let style = if selected { Style::default().fg(Color::White).bg(ROW) } else { Style::default().fg(Color::Gray) };
+        let style = if selected { Style::default().fg(theme().strong).bg(theme().row) } else { Style::default().fg(Color::Gray) };
         lines.push(Line::from(vec![
             Span::styled(if selected { " ▶ " } else { "   " }, Style::default().fg(Color::Yellow)),
             Span::styled(f.name.clone(), style),
@@ -1148,9 +1137,9 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     let mut lines = vec![heading("VARIABLES")];
     for (name, value, ty) in d.variables.iter().take(vars.height.saturating_sub(1) as usize) {
         let mut spans = vec![
-            Span::styled(format!(" {name}"), Style::default().fg(ACCENT)),
+            Span::styled(format!(" {name}"), Style::default().fg(theme().accent)),
             Span::styled(" = ", Style::default().fg(DIM)),
-            Span::styled(value.replace('\n', " "), Style::default().fg(Color::White)),
+            Span::styled(value.replace('\n', " "), Style::default().fg(theme().strong)),
         ];
         if !ty.is_empty() {
             spans.push(Span::styled(format!("  {ty}"), Style::default().fg(DIM)));
@@ -1181,7 +1170,7 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
     match sig.active.filter(|(s, e)| s < e && *e <= label.len() && label.is_char_boundary(*s) && label.is_char_boundary(*e)) {
         Some((s, e)) => {
             spans.push(Span::styled(label[..s].to_string(), Style::default().fg(Color::Gray)));
-            spans.push(Span::styled(label[s..e].to_string(), Style::default().fg(ACCENT).bold().underlined()));
+            spans.push(Span::styled(label[s..e].to_string(), Style::default().fg(theme().accent).bold().underlined()));
             spans.push(Span::styled(label[e..].to_string(), Style::default().fg(Color::Gray)));
         }
         None => spans.push(Span::styled(label.clone(), Style::default().fg(Color::Gray))),

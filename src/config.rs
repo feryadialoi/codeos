@@ -13,6 +13,8 @@ pub struct Config {
     pub problems: Vec<String>,
     /// `format_on_save = true`: Save formats with the language server first.
     pub format_on_save: bool,
+    /// `theme = "auto" | "dark" | "light"`: the UI's colors; auto follows the terminal.
+    pub theme: String,
 }
 
 pub fn dir() -> PathBuf {
@@ -29,13 +31,14 @@ impl Config {
     /// icons = "nerd"   # or "none" when the terminal font has no Nerd Font glyphs
     /// mode = "vim"     # or "default": vim keys, with Space for commands
     /// format_on_save = true
+    /// theme = "auto"   # or "dark" / "light": the UI's colors; auto asks the terminal
     ///
     /// [lsp.java]       # use another server for a language
     /// command = ["my-java-server", "--stdio"]
     /// ```
     pub fn load() -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: false, lsp: Default::default(), problems: Vec::new(), format_on_save: false };
+            Config { icons: Icons::Nerd, vim: false, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into() };
         let path = dir().join("config.toml");
         let Ok(text) = std::fs::read_to_string(&path) else { return config };
         match text.parse::<toml::Table>() {
@@ -58,6 +61,11 @@ impl Config {
                             None => config.problems.push(format!("[lsp.{name}] needs command = [\"server\", ...]")),
                         }
                     }
+                }
+                match table.get("theme").and_then(|v| v.as_str()) {
+                    Some(t @ ("auto" | "dark" | "light")) => config.theme = t.into(),
+                    None => {}
+                    Some(other) => config.problems.push(format!("theme = {other:?}: use \"auto\", \"dark\" or \"light\"")),
                 }
                 match table.get("format_on_save") {
                     Some(toml::Value::Boolean(b)) => config.format_on_save = *b,

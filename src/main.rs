@@ -14,6 +14,7 @@ mod files;
 mod git;
 mod session;
 mod terminal;
+mod theme;
 mod file;
 mod help;
 mod icons;
@@ -107,6 +108,8 @@ fn main() -> io::Result<()> {
     let (keymap, problems) = Keymap::load(&config::dir().join("keybindings.toml"));
     let config = Config::load();
 
+    // Before the screen is taken over: the terminal answers on stdin.
+    theme::choose(&config.theme);
     let mut term = ratatui::init();
     let mut out = io::stdout();
     // ⌘ keys reach a terminal app only through the kitty keyboard protocol.

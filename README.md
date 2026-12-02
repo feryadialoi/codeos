@@ -158,6 +158,7 @@ Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 icons = "none"   # when your terminal font has no Nerd Font glyphs
 mode = "vim"     # vim keys, with Space for commands
 format_on_save = true   # Save formats with the language server first
+theme = "light"  # or "dark"; "auto" (the default) follows the terminal's background
 ```
 
 ## Design

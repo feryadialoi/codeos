@@ -202,7 +202,7 @@ fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
             && let Some(end) = find(i + 2, "**")
         {
             flush(&mut run, &mut out);
-            out.push(Span::styled(chars[i + 2..end].iter().collect::<String>(), base.fg(Color::White).add_modifier(Modifier::BOLD)));
+            out.push(Span::styled(chars[i + 2..end].iter().collect::<String>(), base.fg(crate::theme::theme().strong).add_modifier(Modifier::BOLD)));
             i = end + 2;
             continue;
         }
@@ -256,7 +256,7 @@ fn render_text(text: &str, in_fence: &mut bool) -> Vec<Span<'static>> {
     }
     if let Some(h) = t.strip_prefix('#') {
         let h = h.trim_start_matches('#').trim();
-        return vec![Span::styled(h.to_string(), Style::default().fg(Color::White).add_modifier(Modifier::BOLD))];
+        return vec![Span::styled(h.to_string(), Style::default().fg(crate::theme::theme().strong).add_modifier(Modifier::BOLD))];
     }
     if let Some(tag) = t.strip_prefix('@') {
         let (name, rest) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
