@@ -1738,6 +1738,31 @@ mod tests {
     }
 
     #[test]
+    fn explorer_moves_with_hjkl() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::create_dir_all(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/b.rs"), "b\n").unwrap();
+        a.explorer.refresh();
+        a.focus = crate::app::Focus::Explorer;
+        a.explorer.selected = 0;
+        let name = |a: &App| a.explorer.rows[a.explorer.selected].name.clone();
+        assert_eq!(name(&a), "dir");
+        keys(&mut a, "l");
+        assert!(a.explorer.is_open(&root.join("dir")));
+        keys(&mut a, "j");
+        assert_eq!(name(&a), "b.rs");
+        keys(&mut a, "h");
+        assert_eq!(name(&a), "dir");
+        keys(&mut a, "G");
+        assert_eq!(name(&a), "a.rs");
+        keys(&mut a, "gk");
+        assert_eq!(name(&a), "dir");
+        keys(&mut a, "jl");
+        assert_eq!(a.current().unwrap().file.name(), "b.rs");
+    }
+
+    #[test]
     fn question_mark_opens_help_for_here() {
         let mut a = app("a\n", 0);
         keys(&mut a, "?");

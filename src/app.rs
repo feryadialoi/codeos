@@ -807,16 +807,30 @@ impl App {
 
     /// Keys the Explorer handles itself while it has focus.
     fn explorer_key(&mut self, chord: Chord) -> bool {
+        let last = self.explorer.rows.len().saturating_sub(1);
+        // G arrives as g with Shift.
+        if chord.mods == SHIFT && chord.key == KeyCode::Char('g') {
+            self.explorer.selected = last;
+            return true;
+        }
         if chord.mods != 0 {
             return false;
         }
         match chord.key {
-            KeyCode::Up => self.explorer.up(),
-            KeyCode::Down => self.explorer.down(),
-            KeyCode::Left => self.explorer.collapse(),
+            KeyCode::Up | KeyCode::Char('k') => self.explorer.up(),
+            KeyCode::Down | KeyCode::Char('j') => self.explorer.down(),
+            KeyCode::Left | KeyCode::Char('h') => self.explorer.collapse(),
             KeyCode::Right => self.explorer.expand(),
-            KeyCode::Home => self.explorer.selected = 0,
-            KeyCode::End => self.explorer.selected = self.explorer.rows.len().saturating_sub(1),
+            // l opens a folder, or the file itself.
+            KeyCode::Char('l') => {
+                if self.explorer.rows.get(self.explorer.selected).is_some_and(|r| r.dir) {
+                    self.explorer.expand();
+                } else {
+                    self.explorer_open(self.explorer.selected);
+                }
+            }
+            KeyCode::Home | KeyCode::Char('g') => self.explorer.selected = 0,
+            KeyCode::End => self.explorer.selected = last,
             KeyCode::Enter | KeyCode::Char(' ') => self.explorer_open(self.explorer.selected),
             KeyCode::Esc => {
                 if !self.tabs.is_empty() {

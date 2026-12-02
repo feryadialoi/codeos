@@ -205,10 +205,10 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Esc", "Close (Go to Symbol puts the cursor back)");
 
     heading(&mut rows, "Explorer and Welcome Screen");
-    row(&mut rows, "↑ ↓", "Move");
-    row(&mut rows, "← →", "Collapse / expand a folder");
+    row(&mut rows, "↑ ↓  j k", "Move");
+    row(&mut rows, "← →  h l", "Collapse / expand a folder (l opens a file)");
     row(&mut rows, "Enter  Space", "Open the file, or open / close the folder");
-    row(&mut rows, "Home  End", "First / last entry");
+    row(&mut rows, "Home  End  g G", "First / last entry");
     row(&mut rows, "Esc", "Back to the Editor");
     for (key, action) in crate::app::LETTERS {
         let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
