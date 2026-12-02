@@ -70,7 +70,7 @@ pickers with a preview and their own Normal mode.
 TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
 JavaScript/TypeScript, HTML, Java, Swift and Bend: completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Hover,
-parameter hints, inlay hints, Rename Symbol, Quick Fix, Format Document.
+parameter hints, inlay hints, highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document.
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
@@ -307,6 +307,7 @@ wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
+highlight_references = false   # no highlight of the other uses of the symbol under the cursor
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).

@@ -764,6 +764,17 @@ into `path:line` plus message. A filter that matched nothing counts as a failure
 `cargo test nosuchname` exits 0. The run is its own process group, so `--timeout` kills
 cargo's test binary or node's workers too, not only the shell.
 
+Built: **document highlight** (setting `highlight_references`, on by default). When the
+cursor rests on a word for 200 ms, `src/highlight.rs` asks `textDocument/documentHighlight`
+(advertised in initialize) and `render_line` draws every returned range of the visible text
+with the theme's `reference` background: a second tint for writes (kind 3), so assignments
+stand out from reads. The request carries the file, its revision and the cursor; the answer
+is dropped unless all three still match. Highlights clear when the cursor leaves them (moving
+inside one keeps them), on any edit or reload (the revision changes), and when the tab loses
+focus. Without a server, or one without `documentHighlightProvider`, nothing is drawn; there
+is no word-match fallback. `reference = [read, write]` is a theme key (every bundled theme
+sets it, theme files that leave it out keep the base theme's).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

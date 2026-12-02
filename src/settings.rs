@@ -14,6 +14,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("relative_numbers", "Relative line numbers"),
     ("inline_diagnostics", "Inline diagnostics"),
     ("inlay_hints", "Inlay hints"),
+    ("highlight_references", "Highlight references"),
     ("icons", "File icons"),
 ];
 
@@ -30,6 +31,7 @@ impl App {
             "relative_numbers" => on(self.relative_numbers),
             "inline_diagnostics" => on(self.inline_diagnostics),
             "inlay_hints" => on(self.lsp.inlay_on),
+            "highlight_references" => on(self.lsp.refs.on),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
             _ => String::new(),
         }
@@ -88,6 +90,7 @@ impl App {
             "format_on_save" => self.format_on_save = next == "true",
             "relative_numbers" => self.relative_numbers = next == "true",
             "inline_diagnostics" => self.inline_diagnostics = next == "true",
+            "highlight_references" => self.lsp.refs.on = next == "true",
             "transparent" => {
                 self.transparent = next == "true";
                 crate::theme::set_transparent(self.transparent);

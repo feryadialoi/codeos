@@ -396,6 +396,8 @@ pub enum Pending {
     Completion { start: usize },
     SignatureHelp,
     InlayHint { path: PathBuf, revision: u64 },
+    /// textDocument/documentHighlight at the cursor of `key`.
+    DocHighlight { key: crate::highlight::Key },
     /// Format Document for this file at this revision.
     /// `save`: Save is waiting for this (format on save).
     Format { path: std::path::PathBuf, revision: u64, save: bool },
@@ -473,6 +475,7 @@ impl Server {
                     "formatting": { "dynamicRegistration": false },
                     "signatureHelp": { "signatureInformation": { "parameterInformation": { "labelOffsetSupport": true }, "activeParameterSupport": true } },
                     "inlayHint": {},
+                    "documentHighlight": {},
                     "implementation": { "linkSupport": false },
                     "typeDefinition": { "linkSupport": false },
                     "completion": crate::completion::completion_capability(),
