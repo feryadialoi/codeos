@@ -25,6 +25,7 @@ mod substitute;
 mod settings;
 mod skill;
 mod terminal;
+mod mcp;
 mod theme;
 mod themefile;
 mod file;
@@ -72,6 +73,7 @@ Usage: codeos [PATH]
        codeos lsp warm [PATH] | stop
        codeos skill install | list | show <name>
        codeos theme list | new <name> [--from <base>] | check <name> | path
+       codeos mcp [install [--agents LIST] | tools]
 
 For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
@@ -94,6 +96,7 @@ fn main() -> io::Result<()> {
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("skill") => std::process::exit(skill::run(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
+        Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
         _ => {}
     }
     let mut path = None;
