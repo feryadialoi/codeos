@@ -97,6 +97,7 @@ the final say over what lands in your checkout.
 | Agent | Definitions, references, hover, symbols, diagnostics | `codeos def`, `refs`, `hover`, `symbols`, `diagnostics` |
 | Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
+| Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |
 | Agent | All of the above as tools | `codeos mcp` (registered by `codeos mcp install`) |
@@ -250,7 +251,7 @@ there).
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |
-| Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
+| Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move (updates Rust `mod` lines and TS/JS imports), Move to Trash (press `d` twice) |
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
 | `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |

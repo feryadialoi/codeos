@@ -24,6 +24,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
+| Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
 | Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
 | The values at a line while a test runs, or where a test panics | `codeos debug --break <file>:<line> --run <test file>:<line> [--when <expr>]` |
 
@@ -77,6 +78,8 @@ Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 ba
   or `codeos calls --depth 2` to see the callers of those callers too.
 - **Rename with `codeos rename`, not search and replace.** Read its "Not renamed" list:
   mentions in comments, docs and strings that you should update by hand.
+- **Move files with `codeos mv`, not `mv` or `git mv`.** It updates Rust `mod` lines and
+  TypeScript/JavaScript imports that point at the file, so the build does not break.
 - **Run tests with `codeos test <file>:<line>`, not the test tool directly.** It knows
   each tool's filter syntax and answers with the failing `path:line` and the assertion's
   values instead of the whole output. After a fix, run the same line again.

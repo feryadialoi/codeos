@@ -209,6 +209,27 @@ Not renamed: 1 mentions the language server does not track
 `{"ok", "dry_run", "old_name", "new_name", "server", "edits", "files": [{path, edits}],
 "leftovers": [{path, line, text}]}`. `rename` always runs in its own process (no daemon).
 
+### codeos mv
+
+Moves or renames a file or folder and updates what refers to it, through the language
+server's `workspace/willRenameFiles`: Rust's `mod` declarations and paths (rust-analyzer),
+and import paths in TypeScript and JavaScript (TypeScript 7's `tsc --lsp`,
+typescript-language-server). The edits are saved first, then the file moves. Use it instead
+of `mv` or `git mv`, which leave those references broken.
+
+```
+$ codeos mv src/shop.rs src/cart.rs
+Moved src/shop.rs -> src/cart.rs
+  rust-analyzer updated 2 references in 1 file:
+    src/lib.rs:1  cart
+    src/lib.rs:4  cart
+```
+
+`<to>`'s folders are created. `--dry-run` prints the edits and moves nothing; `--json` gives
+`from`, `to`, `server`, `edits`, `files` (`path`, `edits`) and `note`. With a server that does
+not update references (gopls: Go imports name packages, not files) it says so and moves
+the file anyway. In the editor, Rename / Move (Explorer `r`) does the same.
+
 ### The background daemon
 
 A language server needs seconds to load a project (rust-analyzer on a mid-size crate: 5 to 7
@@ -347,6 +368,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
+| `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
 as the commands. `rename` changes and saves files, `debug_snapshot` and `test` run code, and

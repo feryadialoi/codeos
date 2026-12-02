@@ -836,6 +836,14 @@ asking, so hover and the CLI queries answered nothing or hung. Starting rust-ana
 now lists the repository's worktrees inside the project (`git worktree list`) and passes them
 as `files.exclude`, in the initialize options and in its answer to `workspace/configuration`.
 
+Built: **moves that keep imports working** (`src/mv.rs`). Rename / Move asks a running
+server whose `fileOperations.willRename` filters match the path (an LSP glob, matched by
+`mv::glob`) for `workspace/willRenameFiles`, applies the edits, moves the file, then sends
+`didRenameFiles`. A server error still moves the file. rust-analyzer (files and folders) and
+TypeScript 7's `tsc --lsp` offer it; gopls does not, and Go needs none. `codeos mv` does the
+same from a `Session`, waiting for the server to load first (its capabilities arrive with
+initialize), and the `move` MCP tool runs it in process, since it prints nothing.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

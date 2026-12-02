@@ -159,6 +159,20 @@ fn tools() -> Value {
             })),
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         },
+        {
+            "name": "move",
+            "description": "Moves or renames a file or folder and updates what refers to it through the language server: Rust mod declarations and paths (rust-analyzer), TypeScript and JavaScript import paths (tsc --lsp, typescript-language-server). Use instead of mv or git mv, which leave those references broken. Reports each reference changed. Set dry_run to only see them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from": { "type": "string", "description": "The file or folder, relative to the project or absolute" },
+                    "to": { "type": "string", "description": "Where it goes; its folders are created" },
+                    "dry_run": { "type": "boolean", "description": "Only report what would change" },
+                },
+                "required": ["from", "to"],
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+        },
     ])
 }
 
@@ -243,6 +257,15 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     }
     if name == "test" {
         return test_tool(args);
+    }
+    if name == "move" {
+        return match (string_arg(args, "from"), string_arg(args, "to")) {
+            (Ok(from), Ok(to)) => match crate::mv::run(&from, &to, args["dry_run"] == true) {
+                Ok(report) => text_result(report.text, false),
+                Err(e) => text_result(e, true),
+            },
+            (Err(e), _) | (_, Err(e)) => text_result(e, true),
+        };
     }
     let (command, list) = match command_for(name, args) {
         Ok(c) => c,
@@ -569,7 +592,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
