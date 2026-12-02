@@ -365,7 +365,7 @@ view records as it draws, which folding uses too. No sideways scrolling while wr
 
 Built: **config files**. YAML and TOML get tree-sitter highlighting (JSON had it), and
 the json, yaml and toml servers above give them diagnostics, completion and formatting
-when installed. The servers are not yet verified live: installing them was blocked here.
+when installed. Verified: a broken file of each kind shows its error in Problems.
 
 Built: **sessions and recent files**. On quit CodeOS writes each project's open tabs
 (cursor, scroll, which was active) and the last 50 opened files to
