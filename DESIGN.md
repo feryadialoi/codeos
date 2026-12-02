@@ -3,8 +3,8 @@
 CodeOS is a code editor written fully in Rust that runs in the terminal. It grew out of
 building terminal-files (tfx) and reuses what that project learned.
 
-Status: v0.1 released, v0.2 (modern editing) built; next is v0.3, LSP and refactoring
-(see section 5).
+Status: v0.1.2 released (modern editing, vim mode, Keyboard Shortcuts overlay, Bend). v0.3
+(language servers and refactoring) is in progress on `feat/lsp` (see section 5).
 
 ### Vision
 
@@ -21,8 +21,12 @@ a comprehensive workflow tool around the code, beyond editing alone.
   fall back to text. Editing never depends on kitty.
 - **Speak the user's language.** Names come from what VS Code and IntelliJ show their users,
   never from vim, emacs or editor internals (see section 2).
-- **Non-modal.** Typing types. No normal/insert modes. Familiar shortcuts first, with modern
-  keyboard-driven features on top (see section 3).
+- **Non-modal by default.** Typing types. Familiar shortcuts first, with modern
+  keyboard-driven features on top (see section 3). Vim mode is opt-in, because some
+  terminals keep `⌘` keys for themselves (see "Terminals and the ⌘ key").
+- **Text styles, not only colors.** Terminals draw bold, italic, underline (with its own
+  color) and dim. Comments are italic, headings and the logo bold, Problems underlined
+  in red or yellow.
 - **Everything is remappable.**
 
 ## 2. Naming
@@ -103,6 +107,15 @@ themselves. That is why vim mode exists.
   A change and the typing after it undo as one step.
 - Insert mode is the ordinary editor: `⌘C`, `⌘V`, `⌘D` and the rest still work.
 
+### Keys no terminal takes
+
+Where nothing is typed, plain letters are commands:
+
+- Welcome screen and Explorer: `p` Go to File, `c` Command Palette, `n` New File,
+  `e` Explorer, `b` toggle Explorer, `v` vim mode, `q` Quit (welcome screen only), `?` keys.
+- Vim Normal mode: `Space` then a letter. After `Space` (and `g`, `z`) a small window at
+  the bottom lists the keys that can follow, which-key style.
+
 ### Keyboard Shortcuts overlay
 
 `?` (in vim Normal mode, the Explorer and the welcome screen) or `F10` shows every key,
@@ -128,13 +141,16 @@ Actions have stable ids, listed in the Command Palette next to their current key
 | UI | ratatui + crossterm | Same stack as tfx, so its code can be reused |
 | Text storage | `ropey`, wrapped inside `struct File` | Edits are O(log n), large files stay fast, line and UTF-8 indexing built in |
 | Syntax | `tree-sitter` + grammar crates | Incremental parsing for highlighting and syntax-aware selection |
-| Language features | LSP client (`lsp-types`, tokio over stdio) | Definition, references, Problems, completion via gopls, rust-analyzer, etc. |
+| Language features | Own LSP client: `serde_json`, one reader thread per server, an mpsc channel | Small and synchronous; the main loop polls keys every 50 ms and drains server messages |
 | Project files | `ignore` crate | Walks the project and respects `.gitignore` |
 | Clipboard | `arboard`, OSC 52 as fallback | System clipboard locally, OSC 52 over SSH |
 | Config | `toml` | Same as tfx |
 
-Planned modules: `file`, `editor`, `tabs`, `explorer`, `command_palette`, `go_to_file`,
-`find`, `keymap`, `status_bar`, `clipboard`, `syntax`, `lsp`, `ui`.
+Modules: `file` (text, undo, save), `editor` (cursors, selections, edits), `explorer`,
+`palette` (Command Palette, Go to File/Symbol/Line, Find, Rename, References, Problems),
+`keymap`, `vim`, `help` (Keyboard Shortcuts), `syntax` (tree-sitter), `lsp` (server table,
+JSON-RPC, positions, edits), `language` (what the editor does with servers), `cli`
+(`codeos lsp`, `codeos rename`), `clipboard`, `config`, `icons`, `ui`, `app`.
 
 Undo keeps snapshots of the rope (cloning a rope is cheap because its nodes are shared).
 Consecutive typed characters merge into one undo step.
@@ -178,11 +194,25 @@ Find References, Hover, Rename Symbol (open files get one undo step each, others
 headless `codeos rename` that waits for the server to finish loading ($/progress) and reports
 leftover mentions. Verified with rust-analyzer and gopls. Not yet: completion, code actions.
 
-Planned
-- LSP client: Problems, Go to Definition, Find References, completion, hover
-- **Rename Symbol** (`F2`): every reference in the project, through the language server
-- **Refactor / Quick Fix** (`⌘.`): the server's code actions (extract function or variable,
-  inline, add import, ...)
+Servers (found on PATH, or `[lsp.<name>] command = [...]` in config.toml):
+
+| Name | Languages | Server | Install |
+|---|---|---|---|
+| rust | Rust | rust-analyzer | `rustup component add rust-analyzer` |
+| go | Go | gopls | `go install golang.org/x/tools/gopls@latest` |
+| python | Python | pyright, basedpyright or pylsp | `npm install -g pyright` |
+| typescript | JS, TS, TSX | typescript-language-server | `npm install -g typescript typescript-language-server` |
+| html | HTML | vscode-html-language-server | `npm install -g vscode-langservers-extracted` |
+| java | Java | jdtls | `brew install jdtls` |
+| swift | Swift | sourcekit-lsp | Xcode command line tools |
+| bend | Bend | bend-language-server | `cargo install bend-language-server` |
+
+Java: JetBrains' Java server is better but ships only inside its VS Code extension under a
+preview license, with no supported standalone launch, so jdtls is the default.
+
+Still to do in v0.3:
+- **Refactor / Quick Fix** (`⌘.`, vim `Space a`): the server's code actions
+- Completion
 - Rename File, with import updates where the server supports it
 
 ### Refactoring from the command line, for AI agents
@@ -207,6 +237,12 @@ Not renamed: 2 mentions the language server does not track
   comments, strings) for a decision, rather than rewriting it silently.
 - Fails with a non-zero exit when the server returns no edits, or when a file it would
   change has unsaved edits open in CodeOS.
+
+### v0.4: next (asked for, not started)
+- **Split Editor**: two or more Editors side by side, each showing a tab
+- Completion and Refactor / Quick Fix (code actions)
+- **Run Test**: run the test under the cursor or the file's tests, results in a panel
+- **Debugger** that is easy to use (DAP): breakpoints in the gutter, step, variables
 
 ### Later
 - Find in Project, Split Editor
