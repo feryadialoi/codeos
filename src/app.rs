@@ -21,6 +21,7 @@ use crate::vim::{self, Vim};
 pub enum Focus {
     Editor,
     Explorer,
+    Terminal,
 }
 
 /// Where things were drawn last, for the mouse and for paging.
@@ -40,6 +41,8 @@ pub struct Layout {
     pub gutter: Rect,
     /// The focused Editor's screen rows: line and first column shown, for clicks.
     pub rows: Vec<(usize, usize)>,
+    /// The Terminal panel's inside.
+    pub terminal: Rect,
     /// The Debug panel's call stack rows.
     pub frames: Vec<(Rect, usize)>,
 }
@@ -76,6 +79,9 @@ pub struct App {
     pub wrap: bool,
     /// Recently opened files, newest first, across projects.
     pub recent: Vec<PathBuf>,
+    /// The Terminal panel's shell, kept while the panel is hidden.
+    pub terminal: Option<crate::terminal::Terminal>,
+    pub terminal_open: bool,
     /// What was just clicked, lit up for a moment as feedback.
     pub flash: Option<(Rect, std::time::Instant)>,
     /// The debug session and its Debug panel.
@@ -136,6 +142,8 @@ impl App {
             read_docs: false,
             wrap: false,
             recent: Vec::new(),
+            terminal: None,
+            terminal_open: false,
             flash: None,
             debug: None,
             breakpoints: Default::default(),
@@ -955,6 +963,7 @@ impl App {
             Action::FoldAll => self.with_editor(Editor::fold_all),
             Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
             Action::OpenRecent => self.open_recent(),
+            Action::ToggleTerminal => self.toggle_terminal(),
             Action::ToggleWrap => {
                 self.wrap = !self.wrap;
                 for e in self.tabs.iter_mut() {
@@ -1097,6 +1106,13 @@ impl App {
     }
 
     fn paste_text(&mut self, text: &str) {
+        if self.palette.is_none()
+            && self.focus == Focus::Terminal
+            && let Some(t) = self.terminal.as_mut()
+        {
+            t.paste(text);
+            return;
+        }
         if let Some(p) = self.palette.as_mut() {
             p.insert(text);
             if p.mode == Mode::Find {
@@ -1119,6 +1135,18 @@ impl App {
         }
         if self.help.is_some() {
             self.help_key(chord, &ev);
+            return;
+        }
+        // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.
+        if self.focus == Focus::Terminal && self.palette.is_none() && self.terminal_open {
+            let action = self.keymap.get(&chord);
+            if action == Some(Action::ToggleTerminal) || (chord.mods & CMD != 0 && action.is_some()) {
+                if let Some(a) = action {
+                    self.run(a);
+                }
+            } else if let Some(t) = self.terminal.as_mut() {
+                t.key(ev);
+            }
             return;
         }
         if self.palette.is_none() && self.completion_key(chord) {
@@ -1355,6 +1383,14 @@ impl App {
                     }
                     return;
                 }
+                if self.layout.terminal.contains(at) {
+                    self.focus = Focus::Terminal;
+                    return;
+                }
+                // A click anywhere else leaves the Terminal for the Editor.
+                if self.focus == Focus::Terminal {
+                    self.focus = Focus::Editor;
+                }
                 if let Some(&(r, i)) = self.layout.tab_close.iter().find(|(r, _)| r.contains(at)) {
                     self.flash_at(r);
                     self.active = i;
@@ -1426,7 +1462,11 @@ impl App {
             MouseEventKind::Up(_) => self.dragging = false,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
-                if self.layout.explorer.contains(at) {
+                if self.layout.terminal.contains(at) {
+                    if let Some(t) = self.terminal.as_mut() {
+                        t.scroll(-lines);
+                    }
+                } else if self.layout.explorer.contains(at) {
                     let max = self.explorer.rows.len().saturating_sub(1) as isize;
                     self.explorer.scroll = (self.explorer.scroll as isize + lines).clamp(0, max) as usize;
                 } else if let Some(p) = self.palette.as_mut() {

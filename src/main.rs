@@ -13,6 +13,7 @@ mod explorer;
 mod files;
 mod git;
 mod session;
+mod terminal;
 mod file;
 mod help;
 mod icons;
@@ -33,7 +34,7 @@ use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
-use ratatui::crossterm::{execute, terminal};
+use ratatui::crossterm::{execute, terminal as tty};
 
 use crate::app::App;
 use crate::config::Config;
@@ -109,7 +110,7 @@ fn main() -> io::Result<()> {
     let mut term = ratatui::init();
     let mut out = io::stdout();
     // ⌘ keys reach a terminal app only through the kitty keyboard protocol.
-    let enhanced = terminal::supports_keyboard_enhancement().unwrap_or(false);
+    let enhanced = tty::supports_keyboard_enhancement().unwrap_or(false);
     if enhanced {
         execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
     }
@@ -132,7 +133,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() || app.git.refresh(false) {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() || app.git.refresh(false) || app.terminal_poll() {
                 dirty = true;
             }
             if !dirty {

@@ -51,6 +51,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         body
     };
+    app.layout.terminal = Rect::default();
+    let main = if app.terminal_open && main.height > 10 {
+        let size = (main.height * 2 / 5).clamp(6, 24);
+        let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(main);
+        draw_terminal(frame, app, panel);
+        top
+    } else {
+        main
+    };
     if app.tabs.is_empty() {
         draw_welcome(frame, app, main);
     } else {
@@ -962,6 +971,77 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+// ---- Terminal ------------------------------------------------------------------------------
+
+fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
+    let focused = app.focus == Focus::Terminal && app.palette.is_none();
+    let key = app.keymap.shortcut_label(crate::keymap::Action::ToggleTerminal);
+    let title = Line::from(vec![
+        Span::styled(" Terminal ", Style::default().fg(Color::White).bold()),
+        Span::styled(format!("{key} to hide "), Style::default().fg(DIM)),
+    ]);
+    let block = card(title, focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    app.layout.terminal = inner;
+    let Some(t) = app.terminal.as_mut() else { return };
+    t.resize(inner.height, inner.width);
+    let Ok(parser) = t.parser.lock() else { return };
+    let screen = parser.screen();
+    let mut lines = Vec::with_capacity(inner.height as usize);
+    for row in 0..inner.height {
+        let mut spans: Vec<Span> = Vec::new();
+        let mut run = String::new();
+        let mut run_style = Style::default();
+        for col in 0..inner.width {
+            let Some(cell) = screen.cell(row, col) else { break };
+            if cell.is_wide_continuation() {
+                continue;
+            }
+            let (mut fg, mut bg) = (crate::terminal::color(cell.fgcolor()), crate::terminal::color(cell.bgcolor()));
+            if cell.inverse() {
+                std::mem::swap(&mut fg, &mut bg);
+                if fg == Color::Reset {
+                    fg = Color::Black;
+                }
+                if bg == Color::Reset {
+                    bg = Color::White;
+                }
+            }
+            let mut style = Style::default().fg(fg).bg(bg);
+            if cell.bold() {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            if cell.dim() {
+                style = style.add_modifier(Modifier::DIM);
+            }
+            if cell.italic() {
+                style = style.add_modifier(Modifier::ITALIC);
+            }
+            if cell.underline() {
+                style = style.add_modifier(Modifier::UNDERLINED);
+            }
+            if style != run_style && !run.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut run), run_style));
+            }
+            run_style = style;
+            run.push_str(if cell.has_contents() { cell.contents() } else { " " });
+        }
+        if !run.is_empty() {
+            spans.push(Span::styled(run, run_style));
+        }
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+    if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
+        let (r, c) = screen.cursor_position();
+        if r < inner.height && c < inner.width {
+            frame.set_cursor_position(Position::new(inner.x + c, inner.y + r));
+            app.layout.cursor = Some(Position::new(inner.x + c, inner.y + r));
+        }
+    }
 }
 
 /// The Test Results panel: the run's output, newest at the bottom, and how it ended.

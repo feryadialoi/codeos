@@ -33,6 +33,8 @@ trash = "5"
 similar = "2"
 tree-sitter-toml-ng = "0.7"
 tree-sitter-yaml = "0.7"
+portable-pty = "0.9"
+vt100 = "0.18"
 
 [profile.release]
 lto = "thin"

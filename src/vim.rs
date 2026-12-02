@@ -301,6 +301,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('=', Action::FormatDocument),
     ('z', Action::ToggleWrap),
     ('O', Action::OpenRecent),
+    ('j', Action::ToggleTerminal),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
@@ -1962,6 +1963,22 @@ mod tests {
         // Null: out of the call.
         a.on_signature(&serde_json::Value::Null);
         assert!(a.signature.is_none());
+    }
+
+    #[test]
+    fn ctrl_backtick_opens_the_terminal() {
+        use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+        for vim in [false, true] {
+            let mut a = app("x\n", 0);
+            if !vim {
+                a.vim = None;
+            }
+            a.handle(Event::Key(KeyEvent::new(KeyCode::Char('`'), KeyModifiers::CONTROL)));
+            assert!(a.terminal_open, "vim {vim}");
+            assert!(a.focus == crate::app::Focus::Terminal);
+            a.handle(Event::Key(KeyEvent::new(KeyCode::Char('`'), KeyModifiers::CONTROL)));
+            assert!(!a.terminal_open);
+        }
     }
 
     #[test]

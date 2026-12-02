@@ -57,6 +57,7 @@ actions! {
     FormatDocument = "editor.format", "Format Document";
     ToggleWrap = "view.toggleWordWrap", "View: Toggle Word Wrap";
     OpenRecent = "file.openRecent", "File: Open Recent...";
+    ToggleTerminal = "view.toggleTerminal", "View: Toggle Terminal";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";
@@ -362,6 +363,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("shift+alt+f", Action::FormatDocument),
     ("alt+z", Action::ToggleWrap),
     ("ctrl+r", Action::OpenRecent),
+    ("ctrl+`", Action::ToggleTerminal),
+    ("cmd+j", Action::ToggleTerminal),
     ("cmd+alt+[", Action::Fold),
     ("cmd+alt+]", Action::Unfold),
     ("ctrl+shift+[", Action::Fold),

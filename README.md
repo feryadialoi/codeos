@@ -114,6 +114,7 @@ $ codeos lsp install python typescript html
 | `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |
+| `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |

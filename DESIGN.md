@@ -374,6 +374,17 @@ named on the command line opens in front of them. Go to File lists recently open
 first, marked "recently opened"; Open Recent (`⌃R`, vim `Space O`, since vim keeps `⌃R` for
 redo) lists them across projects.
 
+Built: **Terminal panel**. `⌃`` (also `⌘J`, vim `Space j`, View: Toggle Terminal) opens
+the login shell in the project folder below the editors and focuses it; pressed in the
+panel it hides it, and the shell keeps running for next time. The shell runs in a pseudo
+terminal (portable-pty) and its screen is kept by the vt100 crate: colors, cursor,
+full-screen programs such as vi, and 5000 lines of scrollback under the mouse wheel. The
+focused panel gets every key except ⌘ shortcuts and the toggle; pastes go to it
+(bracketed when the shell asks); a click on it focuses it, a click elsewhere leaves it.
+When the shell exits the panel closes. vt100 was chosen over libghostty-vt, whose Rust
+bindings are only raw third-party FFI to prebuilt binaries for now; the parser sits behind
+`Terminal`, so switching later touches that file and the drawing.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
