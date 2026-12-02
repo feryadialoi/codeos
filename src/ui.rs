@@ -17,7 +17,15 @@ pub const ACCENT: Color = Color::Cyan;
 const DIM: Color = Color::DarkGray;
 const SELECTION: Color = Color::Rgb(38, 79, 120);
 const ROW: Color = Color::Rgb(44, 49, 58);
-const GUIDE: Color = Color::Rgb(58, 62, 70);
+/// Indent guides, one muted color per level, repeating.
+const GUIDES: [Color; 6] = [
+    Color::Rgb(92, 84, 52),   // yellow
+    Color::Rgb(56, 86, 64),   // green
+    Color::Rgb(54, 78, 104),  // blue
+    Color::Rgb(88, 64, 100),  // violet
+    Color::Rgb(46, 88, 92),   // cyan
+    Color::Rgb(100, 64, 70),  // red
+];
 
 fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
     Block::bordered()
@@ -430,7 +438,7 @@ fn render_line(editor: &Editor, line: usize, width: usize, diags: &[(usize, usiz
                     continue;
                 }
                 if leading && x % indent_width == 0 {
-                    push("│", style.fg(GUIDE), &mut out, &mut run);
+                    push("│", style.fg(GUIDES[(x / indent_width) % GUIDES.len()]), &mut out, &mut run);
                 } else {
                     push(" ", style, &mut out, &mut run);
                 }
