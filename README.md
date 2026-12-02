@@ -2,8 +2,10 @@
 
 A code editor for the terminal, written in Rust.
 
-CodeOS works the way VS Code and IntelliJ do: typing types, `⌘C` copies, `⌘P` finds a file,
-`⌘⇧P` finds any command. It runs in any terminal and over SSH.
+CodeOS starts in vim mode: Normal mode first, `i` to type, `Esc` back, and `Space` then a
+letter for every command. With `mode = "default"` in `config.toml` it works the way VS Code
+and IntelliJ do instead: typing types, `⌘C` copies, `⌘P` finds a file, `⌘⇧P` finds any
+command. It runs in any terminal and over SSH.
 
 ## Install
 
@@ -66,9 +68,10 @@ Press `?` (or `F10` while typing) for every key, with the ones for where you are
 
 ### Vim mode
 
-Rex and iTerm2 keep `⌘` keys for themselves, so `⌘P` never reaches CodeOS there. Vim mode
-gives every command a key that no terminal takes: `Space` then a letter in Normal mode.
-Turn it on with `mode = "vim"` in `config.toml`, or **Vim Mode: Toggle** in the Command Palette.
+Vim mode is the default. Rex and iTerm2 keep `⌘` keys for themselves, so `⌘P` never reaches
+CodeOS there; vim mode gives every command a key that no terminal takes: `Space` then a
+letter in Normal mode. Turn it off with `mode = "default"` in `config.toml`, Keys in
+Settings (`⌃,`), or **Vim Mode: Toggle** in the Command Palette.
 
 | Key | Action |
 |---|---|
@@ -166,9 +169,12 @@ Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
 ```toml
 icons = "none"   # when your terminal font has no Nerd Font glyphs
-mode = "vim"     # vim keys, with Space for commands
+mode = "default"   # VS Code style keys; "vim" (the default) is vim keys with Space for commands
 format_on_save = true   # Save formats with the language server first
-theme = "light"  # or "dark"; "auto" (the default) follows the terminal's background
+theme = "one-dark"   # or "gruvbox-dark", "gruvbox-light", "dark", "light"; "auto" (the default) follows the terminal
+transparent = true   # bundled themes leave the background to a transparent terminal
+wrap = true          # long lines wrap
+inlay_hints = false  # no inlay hints
 ```
 
 ## Design

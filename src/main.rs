@@ -114,6 +114,7 @@ fn main() -> io::Result<()> {
 
     // Before the screen is taken over: the terminal answers on stdin.
     theme::choose(&config.theme);
+    theme::set_transparent(config.transparent);
     let mut term = ratatui::init();
     let mut out = io::stdout();
     // ⌘ keys reach a terminal app only through the kitty keyboard protocol.

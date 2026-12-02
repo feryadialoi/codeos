@@ -92,6 +92,8 @@ pub struct App {
     pub format_on_save: bool,
     /// The theme setting as config.toml writes it: auto, dark or light.
     pub theme_setting: String,
+    /// Bundled themes leave the background to the terminal.
+    pub transparent: bool,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
@@ -178,6 +180,7 @@ impl App {
             icons: config.icons,
             format_on_save: config.format_on_save,
             theme_setting: config.theme.clone(),
+            transparent: config.transparent,
             scm: Default::default(),
             show_scm: false,
             blame_on: false,

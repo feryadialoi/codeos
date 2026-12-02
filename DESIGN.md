@@ -22,9 +22,11 @@ a comprehensive workflow tool around the code, beyond editing alone.
   fall back to text. Editing never depends on kitty.
 - **Speak the user's language.** Names come from what VS Code and IntelliJ show their users,
   never from vim, emacs or editor internals (see section 2).
-- **Non-modal by default.** Typing types. Familiar shortcuts first, with modern
-  keyboard-driven features on top (see section 3). Vim mode is opt-in, because some
-  terminals keep `⌘` keys for themselves (see "Terminals and the ⌘ key").
+- **Vim mode by default, non-modal on request.** Since 2026-12-02 (兴来大人's call) CodeOS
+  starts in vim mode, since terminals keep many `⌘` keys for themselves (see "Terminals
+  and the ⌘ key") and the `Space` leader reaches every command anyway. `mode = "default"`
+  gives the familiar non-modal keys, with modern keyboard-driven features on top (see
+  section 3).
 - **Text styles, not only colors.** Terminals draw bold, italic, underline (with its own
   color) and dim. Comments are italic, headings and the logo bold, Problems underlined
   in red or yellow.
@@ -98,10 +100,12 @@ own copy and paste. So:
 Tested: `⌘P` reaches CodeOS in Ghostty, but not in Rex or iTerm2, which keep `⌘` keys for
 themselves. That is why vim mode exists.
 
-### Vim mode (opt-in)
+### Vim mode (the default)
 
-`mode = "vim"` in config.toml, or **Vim Mode: Toggle**, which writes that line so the choice
-lasts. The non-modal keys stay the default. Opening a file always starts in Normal mode.
+On unless config.toml says `mode = "default"`; **Vim Mode: Toggle** and Keys in Settings
+write that line so the choice lasts. Opening a file always starts in Normal mode. (Until
+2026-12-02 it was opt-in, which left a new install in the non-modal keys with no Normal
+mode, confusing when vim keys were expected.)
 
 - Normal mode commands use a `Space` leader (`Space p` Go to File, `Space Space` Command
   Palette, ...), so nothing depends on keys a terminal may keep.
@@ -529,6 +533,19 @@ Built: **vim's `:` commands**. The `:` prompt (Go to Line) also takes `q`, `q!`,
 quits with its last window, and refuses unsaved changes like Close does; `:wq` and `:x`
 write without format on save so the close never waits on a server. A number still goes
 to that line.
+
+Built: **bundled themes**: One Dark (Atom's) and Gruvbox dark and light, next to "dark"
+and "light", which keep following the terminal's own palette. A bundled theme brings a
+background, a text color, a 16-color palette and syntax colors: after each frame every
+named color on screen (Reset, the 16 ANSI colors, indexed 0 to 15) is drawn through the
+palette, the way a terminal theme works, so diffs, Git marks, the gray UI text and the
+Terminal panel's programs match; truecolor and the 256-color cube stay as they are. Syntax
+uses each theme's own table rather than the palette, so Gruvbox keywords are its red and
+functions its green as in its vim theme. `transparent = true` (Settings: Transparent
+background) leaves the background to the terminal, so a transparent terminal shows through
+a bundled theme; dark, light and auto never paint it. Settings goes auto, dark, light,
+one-dark, gruvbox-dark, gruvbox-light. Verified from styled captures: backgrounds #282c34,
+#282828 and #fbf1c7, `let` in #c678dd, #fb4934 and #9d0006.
 
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.

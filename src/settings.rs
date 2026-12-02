@@ -7,6 +7,7 @@ use crate::palette::{Item, Mode, Palette, Target};
 /// The settings, by their config.toml key, with a label.
 pub const SETTINGS: &[(&str, &str)] = &[
     ("theme", "Color theme"),
+    ("transparent", "Transparent background"),
     ("mode", "Keys"),
     ("format_on_save", "Format on save"),
     ("wrap", "Word wrap"),
@@ -23,6 +24,7 @@ impl App {
             "mode" => if self.vim.is_some() { "vim" } else { "default" }.into(),
             "format_on_save" => on(self.format_on_save),
             "wrap" => on(self.wrap),
+            "transparent" => on(self.transparent),
             "inlay_hints" => on(self.lsp.inlay_on),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
             _ => String::new(),
@@ -45,11 +47,15 @@ impl App {
         let toggle = |v: &str| if v == "true" { "false" } else { "true" };
         let now = self.setting_value(key);
         let next = match key {
-            "theme" => match now.as_str() {
-                "auto" => "dark",
-                "dark" => "light",
-                _ => "auto",
-            },
+            // auto, then each theme in turn, then auto again.
+            "theme" => {
+                let themes = crate::theme::THEMES;
+                match themes.iter().position(|t| t.0 == now) {
+                    None => themes[0].0,
+                    Some(i) if i + 1 < themes.len() => themes[i + 1].0,
+                    Some(_) => "auto",
+                }
+            }
             "mode" => if now == "vim" { "default" } else { "vim" },
             "icons" => if now == "none" { "nerd" } else { "none" },
             _ => toggle(&now),
@@ -64,6 +70,10 @@ impl App {
                 self.toggle_vim();
             }
             "format_on_save" => self.format_on_save = next == "true",
+            "transparent" => {
+                self.transparent = next == "true";
+                crate::theme::set_transparent(self.transparent);
+            }
             "wrap" => self.run(crate::keymap::Action::ToggleWrap),
             "inlay_hints" => self.run(crate::keymap::Action::ToggleInlayHints),
             "icons" => self.icons = if next == "none" { crate::icons::Icons::None } else { crate::icons::Icons::Nerd },

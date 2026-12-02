@@ -100,6 +100,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.help.is_some() {
         draw_help(frame, app, body);
     }
+    // A bundled theme: the whole screen through its palette, as a terminal theme would.
+    if let Some(p) = &theme().palette {
+        for cell in frame.buffer_mut().content.iter_mut() {
+            cell.fg = crate::theme::through(p, cell.fg, false);
+            cell.bg = crate::theme::through(p, cell.bg, true);
+        }
+    }
 }
 
 /// Hover text in a card under the cursor (above it near the bottom).

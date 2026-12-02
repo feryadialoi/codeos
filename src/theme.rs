@@ -1,9 +1,11 @@
-//! The UI's own colors for dark and light terminals. Syntax colors come from the terminal's
-//! palette, so they follow its theme already; these are the fixed shades CodeOS draws
-//! (selection, current row, indent guides, accent).
+//! Themes. "dark" and "light" use the terminal's own palette for text and syntax, so they
+//! follow its theme, and add only the shades CodeOS draws (selection, current row, indent
+//! guides, accent). The bundled themes (One Dark, Gruvbox) bring everything: a background,
+//! a text color, a 16-color palette that every named color on screen is drawn through, and
+//! syntax colors of their own.
 
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use ratatui::style::Color;
 
@@ -18,6 +20,37 @@ pub struct Theme {
     pub strong: Color,
     /// Merge conflict rows: yours, the base, theirs; each plain and with the cursor in it.
     pub conflict: [(Color, Color); 3],
+    /// A bundled theme's own colors; None follows the terminal.
+    pub palette: Option<Palette>,
+    pub syntax: Option<Syntax>,
+}
+
+/// A terminal-style palette: background, text, and the 16 ANSI colors.
+pub struct Palette {
+    pub bg: Color,
+    pub fg: Color,
+    pub ansi: [Color; 16],
+}
+
+/// Syntax colors by kind; `comment` is drawn italic.
+pub struct Syntax {
+    pub keyword: Color,
+    pub function: Color,
+    pub macros: Color,
+    pub types: Color,
+    pub string: Color,
+    pub escape: Color,
+    pub comment: Color,
+    pub number: Color,
+    pub property: Color,
+    pub attribute: Color,
+    pub tag: Color,
+    pub module: Color,
+    pub parameter: Color,
+}
+
+const fn hex(rgb: u32) -> Color {
+    Color::Rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
 pub const DARK: Theme = Theme {
@@ -39,6 +72,8 @@ pub const DARK: Theme = Theme {
         (Color::Rgb(44, 44, 50), Color::Rgb(74, 74, 84)),
         (Color::Rgb(28, 44, 76), Color::Rgb(42, 68, 122)),
     ],
+    palette: None,
+    syntax: None,
 };
 
 pub const LIGHT: Theme = Theme {
@@ -60,28 +95,132 @@ pub const LIGHT: Theme = Theme {
         (Color::Rgb(234, 234, 236), Color::Rgb(206, 206, 214)),
         (Color::Rgb(218, 230, 250), Color::Rgb(168, 198, 242)),
     ],
+    palette: None,
+    syntax: None,
 };
 
-/// The theme in use: 1 light, else dark. AUTO: what "auto" found at startup (0 not asked,
+/// Atom's One Dark.
+pub const ONE_DARK: Theme = Theme {
+    accent: hex(0x61afef),
+    selection: hex(0x3e4451),
+    row: hex(0x2c313a),
+    guides: [hex(0x4b4636), hex(0x384838), hex(0x36435a), hex(0x48384f), hex(0x324a4d), hex(0x4f3a3d)],
+    exec: hex(0x4a4630),
+    strong: hex(0xe6e6e6),
+    conflict: [(hex(0x2f3d32), hex(0x3f5a43)), (hex(0x343944), hex(0x4b5263)), (hex(0x2b394c), hex(0x35527c))],
+    palette: Some(Palette {
+        bg: hex(0x282c34),
+        fg: hex(0xabb2bf),
+        ansi: [
+            hex(0x282c34), hex(0xe06c75), hex(0x98c379), hex(0xe5c07b), hex(0x61afef), hex(0xc678dd), hex(0x56b6c2), hex(0xabb2bf),
+            hex(0x5c6370), hex(0xe06c75), hex(0x98c379), hex(0xe5c07b), hex(0x61afef), hex(0xc678dd), hex(0x56b6c2), hex(0xffffff),
+        ],
+    }),
+    syntax: Some(Syntax {
+        keyword: hex(0xc678dd),
+        function: hex(0x61afef),
+        macros: hex(0x56b6c2),
+        types: hex(0xe5c07b),
+        string: hex(0x98c379),
+        escape: hex(0x56b6c2),
+        comment: hex(0x5c6370),
+        number: hex(0xd19a66),
+        property: hex(0xe06c75),
+        attribute: hex(0xd19a66),
+        tag: hex(0xe06c75),
+        module: hex(0xe5c07b),
+        parameter: hex(0xd19a66),
+    }),
+};
+
+/// Gruvbox, dark (medium contrast).
+pub const GRUVBOX_DARK: Theme = Theme {
+    accent: hex(0x83a598),
+    selection: hex(0x504945),
+    row: hex(0x3c3836),
+    guides: [hex(0x4a4226), hex(0x3a4226), hex(0x2f4040), hex(0x47333c), hex(0x34433a), hex(0x4a2f2c)],
+    exec: hex(0x5a4a1a),
+    strong: hex(0xfbf1c7),
+    conflict: [(hex(0x32361a), hex(0x4a5220)), (hex(0x3c3836), hex(0x504945)), (hex(0x26343a), hex(0x35505a))],
+    palette: Some(Palette {
+        bg: hex(0x282828),
+        fg: hex(0xebdbb2),
+        ansi: [
+            hex(0x282828), hex(0xcc241d), hex(0x98971a), hex(0xd79921), hex(0x458588), hex(0xb16286), hex(0x689d6a), hex(0xa89984),
+            hex(0x928374), hex(0xfb4934), hex(0xb8bb26), hex(0xfabd2f), hex(0x83a598), hex(0xd3869b), hex(0x8ec07c), hex(0xebdbb2),
+        ],
+    }),
+    syntax: Some(Syntax {
+        keyword: hex(0xfb4934),
+        function: hex(0xb8bb26),
+        macros: hex(0x8ec07c),
+        types: hex(0xfabd2f),
+        string: hex(0xb8bb26),
+        escape: hex(0xfe8019),
+        comment: hex(0x928374),
+        number: hex(0xd3869b),
+        property: hex(0x83a598),
+        attribute: hex(0xfe8019),
+        tag: hex(0x8ec07c),
+        module: hex(0x8ec07c),
+        parameter: hex(0x83a598),
+    }),
+};
+
+/// Gruvbox, light (medium contrast).
+pub const GRUVBOX_LIGHT: Theme = Theme {
+    accent: hex(0x076678),
+    selection: hex(0xd5c4a1),
+    row: hex(0xebdbb2),
+    guides: [hex(0xe6d9a8), hex(0xd8deb0), hex(0xc9dcd6), hex(0xe2cfd6), hex(0xcfe0cf), hex(0xeccfc4)],
+    exec: hex(0xf9e0a0),
+    strong: hex(0x282828),
+    conflict: [(hex(0xe6ebc4), hex(0xcfd89a)), (hex(0xebdbb2), hex(0xd5c4a1)), (hex(0xd8e5e8), hex(0xb4d0d8))],
+    palette: Some(Palette {
+        bg: hex(0xfbf1c7),
+        fg: hex(0x3c3836),
+        ansi: [
+            hex(0xfbf1c7), hex(0xcc241d), hex(0x98971a), hex(0xd79921), hex(0x458588), hex(0xb16286), hex(0x689d6a), hex(0x7c6f64),
+            hex(0x928374), hex(0x9d0006), hex(0x79740e), hex(0xb57614), hex(0x076678), hex(0x8f3f71), hex(0x427b58), hex(0x3c3836),
+        ],
+    }),
+    syntax: Some(Syntax {
+        keyword: hex(0x9d0006),
+        function: hex(0x79740e),
+        macros: hex(0x427b58),
+        types: hex(0xb57614),
+        string: hex(0x79740e),
+        escape: hex(0xaf3a03),
+        comment: hex(0x928374),
+        number: hex(0x8f3f71),
+        property: hex(0x076678),
+        attribute: hex(0xaf3a03),
+        tag: hex(0x427b58),
+        module: hex(0x427b58),
+        parameter: hex(0x076678),
+    }),
+};
+
+/// The themes by their config.toml name, in the order Settings goes through them.
+pub const THEMES: &[(&str, &Theme)] = &[("dark", &DARK), ("light", &LIGHT), ("one-dark", &ONE_DARK), ("gruvbox-dark", &GRUVBOX_DARK), ("gruvbox-light", &GRUVBOX_LIGHT)];
+
+/// The theme in use, by index in THEMES. AUTO: what "auto" found at startup (0 not asked,
 /// 1 dark, 2 light), so switching back to auto needs no new question to the terminal.
-static LIGHT_ON: AtomicU8 = AtomicU8::new(0);
+static CURRENT: AtomicU8 = AtomicU8::new(0);
 static AUTO: AtomicU8 = AtomicU8::new(0);
+/// `transparent = true`: a bundled theme leaves the background to the terminal.
+static TRANSPARENT: AtomicBool = AtomicBool::new(false);
 
 /// The theme in use (dark until one is chosen).
 pub fn theme() -> &'static Theme {
-    if LIGHT_ON.load(Ordering::Relaxed) == 1 { &LIGHT_THEME } else { &DARK }
+    THEMES.get(CURRENT.load(Ordering::Relaxed) as usize).map_or(&DARK, |t| t.1)
 }
 
-const LIGHT_THEME: Theme = LIGHT;
-
-/// Changes the theme while running: "dark", "light", or "auto" (what startup found).
+/// Changes the theme while running: a name from THEMES, or "auto" (what startup found).
 pub fn set(setting: &str) {
-    let light = match setting {
-        "light" => true,
-        "dark" => false,
-        _ => AUTO.load(Ordering::Relaxed) == 2,
-    };
-    LIGHT_ON.store(light as u8, Ordering::Relaxed);
+    let name = if setting == "auto" { if AUTO.load(Ordering::Relaxed) == 2 { "light" } else { "dark" } } else { setting };
+    let i = THEMES.iter().position(|t| t.0 == name).unwrap_or(0);
+    CURRENT.store(i as u8, Ordering::Relaxed);
 }
 
 /// Whether startup asked the terminal, so "auto" is known now.
@@ -89,18 +228,52 @@ pub fn auto_known() -> bool {
     AUTO.load(Ordering::Relaxed) != 0
 }
 
-/// Chooses the theme once at startup: "dark", "light", or "auto" (the terminal's background).
+pub fn set_transparent(on: bool) {
+    TRANSPARENT.store(on, Ordering::Relaxed);
+}
+
+/// Chooses the theme at startup: a name from THEMES, or "auto" (the terminal's background).
 pub fn choose(setting: &str) {
-    let light = match setting {
-        "light" => true,
-        "dark" => false,
-        _ => {
-            let light = terminal_background().is_some_and(|(r, g, b)| luminance(r, g, b) > 0.5);
-            AUTO.store(if light { 2 } else { 1 }, Ordering::Relaxed);
-            light
+    if setting == "auto" {
+        let light = terminal_background().is_some_and(|(r, g, b)| luminance(r, g, b) > 0.5);
+        AUTO.store(if light { 2 } else { 1 }, Ordering::Relaxed);
+    }
+    set(setting);
+}
+
+/// A named color through a bundled theme's palette: Reset becomes its text color (or its
+/// background, for `bg`), the 16 ANSI colors become its own. Others are kept.
+pub fn through(p: &Palette, c: Color, bg: bool) -> Color {
+    let i = match c {
+        Color::Reset => {
+            return if !bg {
+                p.fg
+            } else if TRANSPARENT.load(Ordering::Relaxed) {
+                Color::Reset
+            } else {
+                p.bg
+            };
         }
+        Color::Black => 0,
+        Color::Red => 1,
+        Color::Green => 2,
+        Color::Yellow => 3,
+        Color::Blue => 4,
+        Color::Magenta => 5,
+        Color::Cyan => 6,
+        Color::Gray => 7,
+        Color::DarkGray => 8,
+        Color::LightRed => 9,
+        Color::LightGreen => 10,
+        Color::LightYellow => 11,
+        Color::LightBlue => 12,
+        Color::LightMagenta => 13,
+        Color::LightCyan => 14,
+        Color::White => 15,
+        Color::Indexed(n) if n < 16 => n as usize,
+        other => return other,
     };
-    LIGHT_ON.store(light as u8, Ordering::Relaxed);
+    p.ansi[i]
 }
 
 fn luminance(r: u16, g: u16, b: u16) -> f64 {
@@ -173,5 +346,18 @@ mod tests {
         assert_eq!(parse_background("\x1b[?62;c"), None);
         assert!(luminance(0xffff, 0xffff, 0xffff) > 0.5);
         assert!(luminance(0x1e1e, 0x1e1e, 0x2e2e) < 0.5);
+    }
+
+    #[test]
+    fn bundled_palettes_map_named_colors() {
+        let p = ONE_DARK.palette.as_ref().unwrap();
+        assert_eq!(through(p, Color::Reset, false), hex(0xabb2bf));
+        assert_eq!(through(p, Color::Reset, true), hex(0x282c34));
+        assert_eq!(through(p, Color::Magenta, false), hex(0xc678dd));
+        assert_eq!(through(p, Color::DarkGray, false), hex(0x5c6370));
+        assert_eq!(through(p, Color::Indexed(2), false), hex(0x98c379));
+        // Truecolor and the 256-color cube are drawn as they are.
+        assert_eq!(through(p, Color::Rgb(1, 2, 3), true), Color::Rgb(1, 2, 3));
+        assert_eq!(through(p, Color::Indexed(200), false), Color::Indexed(200));
     }
 }

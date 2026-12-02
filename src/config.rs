@@ -19,6 +19,8 @@ pub struct Config {
     pub wrap: bool,
     /// `inlay_hints = false`: no inlay hints.
     pub inlay_hints: bool,
+    /// `transparent = true`: bundled themes leave the background to the terminal.
+    pub transparent: bool,
 }
 
 pub fn dir() -> PathBuf {
@@ -33,7 +35,7 @@ impl Config {
     ///
     /// ```toml
     /// icons = "nerd"   # or "none" when the terminal font has no Nerd Font glyphs
-    /// mode = "vim"     # or "default": vim keys, with Space for commands
+    /// mode = "vim"     # the default; "default" for VS Code style keys
     /// format_on_save = true
     /// theme = "auto"   # or "dark" / "light": the UI's colors; auto asks the terminal
     ///
@@ -42,7 +44,7 @@ impl Config {
     /// ```
     pub fn load() -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: false, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false };
         let path = dir().join("config.toml");
         let Ok(text) = std::fs::read_to_string(&path) else { return config };
         match text.parse::<toml::Table>() {
@@ -67,16 +69,19 @@ impl Config {
                     }
                 }
                 match table.get("theme").and_then(|v| v.as_str()) {
-                    Some(t @ ("auto" | "dark" | "light")) => config.theme = t.into(),
+                    Some(t) if t == "auto" || crate::theme::THEMES.iter().any(|x| x.0 == t) => config.theme = t.into(),
                     None => {}
-                    Some(other) => config.problems.push(format!("theme = {other:?}: use \"auto\", \"dark\" or \"light\"")),
+                    Some(other) => config.problems.push(format!(
+                        "theme = {other:?}: use \"auto\" or one of {}",
+                        crate::theme::THEMES.iter().map(|t| format!("\"{}\"", t.0)).collect::<Vec<_>>().join(", ")
+                    )),
                 }
                 match table.get("format_on_save") {
                     Some(toml::Value::Boolean(b)) => config.format_on_save = *b,
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
-                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints)] {
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent)] {
                     match table.get(key) {
                         Some(toml::Value::Boolean(b)) => *slot = *b,
                         None => {}
@@ -84,8 +89,9 @@ impl Config {
                     }
                 }
                 match table.get("mode").and_then(|v| v.as_str()) {
-                    Some("vim") => config.vim = true,
-                    Some("default") | None => {}
+                    // Vim keys unless config.toml asks for the default (VS Code style) ones.
+                    Some("vim") | None => {}
+                    Some("default") => config.vim = false,
                     Some(other) => config.problems.push(format!("mode = {other:?}: use \"vim\" or \"default\"")),
                 }
             }
