@@ -55,6 +55,11 @@ actions! {
     Replace = "find.replace", "Replace in File";
     FindInProject = "find.inProject", "Find in Project...";
     FormatDocument = "editor.format", "Format Document";
+    Fold = "fold.fold", "Fold";
+    Unfold = "fold.unfold", "Unfold";
+    ToggleFold = "fold.toggle", "Toggle Fold";
+    FoldAll = "fold.all", "Fold All";
+    UnfoldAll = "fold.unfoldAll", "Unfold All";
     GoToImplementation = "go.toImplementation", "Go to Implementation";
     GoToTypeDefinition = "go.toTypeDefinition", "Go to Type Definition";
     SignatureHelp = "editor.signatureHelp", "Show Parameter Hints";
@@ -353,6 +358,10 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+alt+f", Action::Replace),
     ("cmd+shift+f", Action::FindInProject),
     ("shift+alt+f", Action::FormatDocument),
+    ("cmd+alt+[", Action::Fold),
+    ("cmd+alt+]", Action::Unfold),
+    ("ctrl+shift+[", Action::Fold),
+    ("ctrl+shift+]", Action::Unfold),
     ("cmd+f12", Action::GoToImplementation),
     ("ctrl+f12", Action::GoToImplementation),
     ("cmd+shift+space", Action::SignatureHelp),

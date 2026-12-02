@@ -290,6 +290,13 @@ impl App {
         true
     }
 
+    fn with_editor(&mut self, f: impl FnOnce(&mut Editor)) {
+        if let Some(e) = self.editor() {
+            f(e);
+            self.follow_cursor = true;
+        }
+    }
+
     /// The next Move to Trash goes ahead.
     pub fn confirm_delete(&mut self) {
         self.confirm = Some(Action::DeletePath);
@@ -892,6 +899,11 @@ impl App {
             Action::FindInProject => self.open_palette(Mode::Search),
             Action::NewPath => self.new_path(),
             Action::FormatDocument => self.format_document(),
+            Action::Fold => self.with_editor(Editor::fold),
+            Action::Unfold => self.with_editor(Editor::unfold),
+            Action::ToggleFold => self.with_editor(Editor::toggle_fold),
+            Action::FoldAll => self.with_editor(Editor::fold_all),
+            Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
             Action::GoToImplementation => self.go_to("textDocument/implementation", "implementation"),
             Action::GoToTypeDefinition => self.go_to("textDocument/typeDefinition", "type definition"),
             Action::SignatureHelp => self.request_signature(),
@@ -1311,9 +1323,16 @@ impl App {
                     // A click on a line number sets or clears a breakpoint.
                     self.flash_at(Rect::new(self.layout.gutter.x, ev.row, self.layout.gutter.width, 1));
                     if let Some(e) = self.current() {
-                        let line = e.scroll_line + (ev.row - self.layout.gutter.y) as usize;
-                        if line < e.line_count() {
-                            self.toggle_breakpoint(line);
+                        let row = (ev.row - self.layout.gutter.y) as usize;
+                        if let Some(&line) = e.view_lines(row + 1).get(row) {
+                            // A click on a fold's ▸ opens it; elsewhere it sets a breakpoint.
+                            if e.fold_at(line).is_some() {
+                                if let Some(e) = self.editor() {
+                                    e.folds.retain(|f| f.0 != line);
+                                }
+                            } else {
+                                self.toggle_breakpoint(line);
+                            }
                         }
                     }
                 } else if let Some(&(_, i)) = self.layout.frames.iter().find(|(r, _)| r.contains(at)) {
@@ -1370,7 +1389,9 @@ impl App {
     fn click_text(&mut self, at: Position, select: bool) {
         let text = self.layout.text;
         let Some(e) = self.editor() else { return };
-        let line = e.scroll_line + (at.y - text.y) as usize;
+        // Folded lines are not on screen: the row's line comes from the view.
+        let rows = e.view_lines((at.y - text.y) as usize + 1);
+        let line = rows.get((at.y - text.y) as usize).copied().unwrap_or(e.line_count());
         let col = e.scroll_col + (at.x - text.x) as usize;
         let pos = if line >= e.line_count() { e.len() } else { e.pos_at_screen_col(line, col) };
         e.place(pos, select);

@@ -335,7 +335,19 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("T", "Previous tab"),
             ]),
         )),
-        "z" => Some(("z", list(&[("z", "Line to middle"), ("t", "Line to top"), ("b", "Line to bottom")]))),
+        "z" => Some((
+            "z",
+            list(&[
+                ("z", "Line to middle"),
+                ("t", "Line to top"),
+                ("b", "Line to bottom"),
+                ("a", "Toggle fold"),
+                ("c", "Fold"),
+                ("o", "Unfold"),
+                ("M", "Fold all"),
+                ("R", "Unfold all"),
+            ]),
+        )),
         _ => None,
     }
 }
@@ -1038,13 +1050,22 @@ impl App {
                 if let Some(e) = self.editor() {
                     let line = e.line_of(e.cursor);
                     e.scroll_line = match k {
-                        'z' => line.saturating_sub(height / 2),
+                        'z' => e.back(line, height / 2),
                         't' => line,
-                        'b' => line.saturating_sub(height.saturating_sub(1)),
+                        'b' => e.back(line, height.saturating_sub(1)),
                         _ => e.scroll_line,
                     };
+                    // Folds: za toggle, zc close, zo open, zM all closed, zR all open.
+                    match k {
+                        'a' => e.toggle_fold(),
+                        'c' => e.fold(),
+                        'o' => e.unfold(),
+                        'M' => e.fold_all(),
+                        'R' => e.folds.clear(),
+                        _ => {}
+                    }
                 }
-                self.follow_cursor = false;
+                self.follow_cursor = matches!(k, 'a' | 'c' | 'o' | 'M' | 'R');
                 false
             }
             Kind::Simple(c) => self.vim_simple(c, count, pos),
@@ -1939,6 +1960,35 @@ mod tests {
         // Null: out of the call.
         a.on_signature(&serde_json::Value::Null);
         assert!(a.signature.is_none());
+    }
+
+    #[test]
+    fn folds_hide_lines_and_move_with_edits() {
+        let text = "fn a() {\n    one;\n    two;\n}\nfn b() {\n    three;\n}\n";
+        let mut a = app(text, 0);
+        keys(&mut a, "jza");
+        let e = a.current().unwrap();
+        assert_eq!(e.folds, vec![(0, 2)]);
+        assert_eq!(e.line_of(e.cursor), 0);
+        // j steps over the hidden lines.
+        keys(&mut a, "j");
+        assert_eq!(a.current().unwrap().line_of(a.current().unwrap().cursor), 3);
+        assert_eq!(a.current().unwrap().view_lines(10), vec![0, 3, 4, 5, 6, 7]);
+        // A line added above moves the fold down.
+        keys(&mut a, "ggO// top<esc>");
+        assert_eq!(a.current().unwrap().folds, vec![(1, 3)]);
+        // zM folds both functions, zR opens all.
+        keys(&mut a, "zM");
+        assert_eq!(a.current().unwrap().folds, vec![(1, 3), (5, 6)]);
+        keys(&mut a, "zR");
+        assert!(a.current().unwrap().folds.is_empty());
+        // Typing on the shown first line keeps the fold; an edit to a hidden line opens it.
+        keys(&mut a, "jzcx");
+        assert_eq!(a.current().unwrap().folds, vec![(1, 3)]);
+        let e = a.editor().unwrap();
+        let hidden = e.line_start(2);
+        e.replace_range(hidden, hidden + 1, "");
+        assert!(e.folds.is_empty());
     }
 
     #[test]

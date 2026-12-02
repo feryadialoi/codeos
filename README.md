@@ -111,6 +111,7 @@ $ codeos lsp install python typescript html
 | `⇧⌘F` / `⌃⇧F`, vim `Space F` | Find in Project: every line with the text, Enter opens it |
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
 | `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
+| `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
 | `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |

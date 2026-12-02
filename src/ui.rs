@@ -348,7 +348,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
 
     let mut numbers = Vec::with_capacity(height);
     let mut lines = Vec::with_capacity(height);
-    for line in editor.scroll_line..(editor.scroll_line + height).min(editor.line_count()) {
+    for line in editor.view_lines(height) {
         let (ls, le) = (editor.line_start(line), editor.line_end(line));
         let worst = diags.iter().filter(|d| d.0 >= ls && d.0 <= le).map(|d| d.2).min();
         let style = match worst {
@@ -356,10 +356,13 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             None if line == cursor_line => Style::default().fg(Color::White),
             None => Style::default().fg(DIM),
         };
+        let folded = editor.fold_at(line);
         let (mark, mark_style) = if exec_line == Some(line) {
             ("▶", Style::default().fg(Color::Yellow).bold())
         } else if marks.contains(&line) {
             ("●", Style::default().fg(Color::Red))
+        } else if folded.is_some() {
+            ("▸", Style::default().fg(ACCENT))
         } else {
             (" ", Style::default())
         };
@@ -373,10 +376,14 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 None => Span::raw(" "),
             },
         ]));
-        let shown = match rendered.remove(&line) {
+        let mut shown = match rendered.remove(&line) {
             Some(doc) => doc,
             None => render_line(editor, line, text.width as usize, &diags),
         };
+        // A folded line says how much it hides.
+        if let Some((s, e)) = folded {
+            shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(ROW)));
+        }
         // The line the debugger stopped on.
         lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(Color::Rgb(62, 54, 20))) } else { shown });
     }

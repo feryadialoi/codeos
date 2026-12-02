@@ -50,6 +50,8 @@ pub struct Editor {
     /// Where to draw the cursor when it differs from `cursor` (vim visual mode, whose
     /// selection includes the character under the cursor).
     pub display_cursor: Option<usize>,
+    /// Folded line ranges: the first line stays shown, the rest up to the last are hidden.
+    pub folds: Vec<(usize, usize)>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
     expansions: Vec<(usize, Option<usize>)>,
 }
@@ -100,6 +102,7 @@ impl Editor {
             in_batch: false,
             grouping: false,
             display_cursor: None,
+            folds: Vec::new(),
             expansions: Vec::new(),
         }
     }
@@ -448,14 +451,179 @@ impl Editor {
     /// column. Remembers that column for the next vertical move.
     pub fn vertical_target(&mut self, lines: isize) -> usize {
         let want = *self.want_col.get_or_insert(self.screen_col(self.cursor));
-        let line = self.line_of(self.cursor) as isize + lines;
-        if line < 0 {
-            0
-        } else if line as usize >= self.line_count() {
-            self.len()
+        let here = self.line_of(self.cursor);
+        // Folded lines are stepped over.
+        let line = if lines < 0 {
+            let n = lines.unsigned_abs();
+            if self.shown_above(here) < n {
+                return 0;
+            }
+            self.back(here, n)
         } else {
-            self.pos_at_screen_col(line as usize, want)
+            let n = lines as usize;
+            if self.visible_between(here, self.line_count()) < n {
+                return self.len();
+            }
+            self.advance(here, n)
+        };
+        self.pos_at_screen_col(line, want)
+    }
+
+    // ---- folding -----------------------------------------------------------------------
+
+    /// Hidden inside a fold.
+    pub fn is_hidden(&self, line: usize) -> bool {
+        self.folds.iter().any(|&(s, e)| line > s && line <= e)
+    }
+
+    /// The fold starting on `line`, if it is folded.
+    pub fn fold_at(&self, line: usize) -> Option<(usize, usize)> {
+        self.folds.iter().copied().find(|f| f.0 == line)
+    }
+
+    /// How many shown lines are above `line`.
+    fn shown_above(&self, line: usize) -> usize {
+        if line == 0 { 0 } else { 1 + self.visible_between(0, line) - usize::from(self.is_hidden(0)) }
+    }
+
+    /// Lines shown from `from` (exclusive) up to `to` (exclusive).
+    fn visible_between(&self, from: usize, to: usize) -> usize {
+        (from + 1..to.min(self.line_count())).filter(|l| !self.is_hidden(*l)).count()
+    }
+
+    /// The shown line `n` shown lines below `line`, or the last shown line.
+    pub fn advance(&self, line: usize, n: usize) -> usize {
+        let mut l = line;
+        let mut left = n;
+        let mut next = line + 1;
+        while left > 0 && next < self.line_count() {
+            if !self.is_hidden(next) {
+                l = next;
+                left -= 1;
+            }
+            next += 1;
         }
+        l
+    }
+
+    /// The shown line `n` shown lines above `line`, or the first.
+    pub fn back(&self, line: usize, n: usize) -> usize {
+        let mut l = line;
+        let mut left = n;
+        while left > 0 && l > 0 {
+            l -= 1;
+            if !self.is_hidden(l) {
+                left -= 1;
+            }
+        }
+        while l > 0 && self.is_hidden(l) {
+            l -= 1;
+        }
+        l
+    }
+
+    /// The lines on screen from the top of the view, `height` of them at most.
+    pub fn view_lines(&self, height: usize) -> Vec<usize> {
+        let mut first = self.scroll_line.min(self.line_count().saturating_sub(1));
+        while first > 0 && self.is_hidden(first) {
+            first -= 1;
+        }
+        let mut out = Vec::with_capacity(height);
+        let mut l = first;
+        while out.len() < height && l < self.line_count() {
+            if !self.is_hidden(l) {
+                out.push(l);
+            }
+            l += 1;
+        }
+        out
+    }
+
+    fn indent_of(&self, line: usize) -> Option<usize> {
+        let mut width = 0;
+        for c in self.file.text.line(line).chars() {
+            match c {
+                ' ' => width += 1,
+                '\t' => width += TAB_WIDTH,
+                '\n' | '\r' => return None,
+                _ => return Some(width),
+            }
+        }
+        None
+    }
+
+    /// The lines that fold under `line`: the more indented ones after it, by indentation.
+    pub fn foldable(&self, line: usize) -> Option<(usize, usize)> {
+        let indent = self.indent_of(line)?;
+        let mut end = line;
+        let mut l = line + 1;
+        while l < self.line_count() {
+            match self.indent_of(l) {
+                Some(i) if i <= indent => break,
+                Some(_) => end = l,
+                None => {}
+            }
+            l += 1;
+        }
+        (end > line).then_some((line, end))
+    }
+
+    /// The innermost foldable range holding `line`.
+    fn enclosing(&self, line: usize) -> Option<(usize, usize)> {
+        (0..=line).rev().find_map(|l| self.foldable(l).filter(|r| r.1 >= line))
+    }
+
+    /// Folds the region the cursor is in; the cursor moves to its first line.
+    pub fn fold(&mut self) {
+        let line = self.line_of(self.cursor);
+        // On a line that opens a region, fold that one; else the one around the cursor.
+        let range = self.foldable(line).filter(|_| self.fold_at(line).is_none()).or_else(|| {
+            let mut r = self.enclosing(line)?;
+            // Already folded here: fold the next one out.
+            while self.fold_at(r.0).is_some() && r.0 > 0 {
+                r = self.enclosing(r.0 - 1)?;
+            }
+            Some(r)
+        });
+        if let Some(r) = range {
+            if !self.folds.contains(&r) {
+                self.folds.push(r);
+            }
+            if self.line_of(self.cursor) != r.0 {
+                self.anchor = None;
+                self.cursor = self.line_start(r.0) + self.indent_of(r.0).unwrap_or(0).min(self.line_end(r.0) - self.line_start(r.0));
+            }
+        }
+    }
+
+    /// Opens the fold on the cursor's line, or the one around it.
+    pub fn unfold(&mut self) {
+        let line = self.line_of(self.cursor);
+        self.folds.retain(|&(s, e)| !(line >= s && line <= e));
+    }
+
+    pub fn toggle_fold(&mut self) {
+        let line = self.line_of(self.cursor);
+        if self.fold_at(line).is_some() {
+            self.unfold();
+        } else {
+            self.fold();
+        }
+    }
+
+    pub fn fold_all(&mut self) {
+        self.folds = (0..self.line_count()).filter_map(|l| self.foldable(l)).collect();
+        let line = self.line_of(self.cursor);
+        if self.is_hidden(line) {
+            let top = self.folds.iter().filter(|f| line > f.0 && line <= f.1).map(|f| f.0).min().unwrap_or(0);
+            self.cursor = self.line_start(top);
+            self.anchor = None;
+        }
+    }
+
+    /// Opens the folds that hide `line`.
+    pub fn reveal_line(&mut self, line: usize) {
+        self.folds.retain(|&(s, e)| !(line > s && line <= e));
     }
 
     /// Moves the cursor without touching the selection or the remembered column, for vim
@@ -545,12 +713,12 @@ impl Editor {
     }
 
     pub fn page_up(&mut self, height: usize, select: bool) {
-        self.scroll_line = self.scroll_line.saturating_sub(height);
+        self.scroll_line = self.back(self.scroll_line, height);
         self.vertical(-(height.max(1) as isize), select);
     }
 
     pub fn page_down(&mut self, height: usize, select: bool) {
-        self.scroll_line = (self.scroll_line + height).min(self.line_count().saturating_sub(1));
+        self.scroll_line = self.advance(self.scroll_line, height);
         self.vertical(height.max(1) as isize, select);
     }
 
@@ -654,6 +822,29 @@ impl Editor {
     }
 
     fn replace(&mut self, start: usize, end: usize, text: &str) {
+        // Folds below move with the lines; an edit inside a fold opens it.
+        if !self.folds.is_empty() {
+            let first = self.line_of(start);
+            let last = self.line_of(end.min(self.len()));
+            let removed = last - first;
+            let added = text.matches('\n').count();
+            let delta = added as isize - removed as isize;
+            // Whole lines put in before a fold's first line push it down.
+            let before = |f: (usize, usize)| start == self.line_start(f.0) && end == start && text.ends_with('\n');
+            let mut kept = Vec::new();
+            for f in self.folds.clone() {
+                if last < f.0 || before(f) {
+                    kept.push(((f.0 as isize + delta) as usize, (f.1 as isize + delta) as usize));
+                } else if first > f.1 {
+                    kept.push(f);
+                } else if first == f.0 && last == f.0 && delta == 0 {
+                    // Typing on the shown first line keeps the fold.
+                    kept.push(f);
+                }
+                // Anything touching the hidden lines opens the fold.
+            }
+            self.folds = kept;
+        }
         if end > start {
             self.file.text.remove(start..end);
         }
@@ -1073,6 +1264,7 @@ impl Editor {
 
     pub fn undo(&mut self) -> bool {
         self.single_cursor();
+        self.folds.clear();
         let Some(s) = self.file.undo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -1082,6 +1274,7 @@ impl Editor {
 
     pub fn redo(&mut self) -> bool {
         self.single_cursor();
+        self.folds.clear();
         let Some(s) = self.file.redo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -1129,11 +1322,16 @@ impl Editor {
     /// Scrolls so the cursor is inside a view of `height` lines and `width` columns.
     pub fn reveal_cursor(&mut self, height: usize, width: usize) {
         let line = self.line_of(self.cursor);
+        // A cursor inside a fold (search, Go to) opens it.
+        self.reveal_line(line);
         let margin = if height > 10 { 3 } else { 0 };
-        if line < self.scroll_line + margin {
-            self.scroll_line = line.saturating_sub(margin);
-        } else if line + margin + 1 > self.scroll_line + height {
-            self.scroll_line = (line + margin + 1).saturating_sub(height);
+        let top = self.view_lines(1).first().copied().unwrap_or(0);
+        // The cursor's row in the view, counting only shown lines.
+        let row = if line <= top { 0 } else { 1 + self.visible_between(top, line) };
+        if line < top || row < margin {
+            self.scroll_line = self.back(line, margin);
+        } else if row + margin + 1 > height {
+            self.scroll_line = self.back(line, height.saturating_sub(margin + 1));
         }
         let col = self.screen_col(self.cursor);
         if col < width {
@@ -1147,8 +1345,11 @@ impl Editor {
     }
 
     pub fn scroll_by(&mut self, lines: isize) {
-        let max = self.line_count().saturating_sub(1) as isize;
-        self.scroll_line = (self.scroll_line as isize + lines).clamp(0, max) as usize;
+        self.scroll_line = if lines < 0 {
+            self.back(self.scroll_line, lines.unsigned_abs())
+        } else {
+            self.advance(self.scroll_line, lines as usize)
+        };
     }
 }
 

@@ -347,6 +347,14 @@ after a save; the `HEAD` text is read once per file and again after a commit or 
 and the line diff (similar crate) is redone only when the file's text changes. Outside a
 repository nothing shows.
 
+Built: **folding**, by indentation so it works for every language: a line folds the more
+indented lines after it, and a closing `}` at the same indent stays visible. `⌥⌘[` /
+`⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za` `zc` `zo` `zM` `zR`, and Fold All / Unfold All in the
+Command Palette. A folded line shows ▸ in the gutter and `⋯ N lines`; clicking the ▸ opens
+it. Up, Down, page keys, scrolling and clicks step over hidden lines, and a cursor sent
+into a fold (search, Go to, undo) opens it. Folds move with lines added or removed above;
+typing on a fold's shown line keeps it, and an edit to a hidden line opens it.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
