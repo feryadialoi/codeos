@@ -23,6 +23,8 @@ pub enum Mode {
     Search,
     NewPath,
     RenamePath,
+    /// The commit message, from Source Control.
+    Commit,
 }
 
 impl Mode {
@@ -42,6 +44,7 @@ impl Mode {
             Mode::Search => "Find in Project",
             Mode::NewPath => "New File or Folder",
             Mode::RenamePath => "Rename / Move",
+            Mode::Commit => "Commit",
         }
     }
 
@@ -61,6 +64,7 @@ impl Mode {
             Mode::Search => "Search text in every file",
             Mode::NewPath => "Path of the new file; end with / for a folder",
             Mode::RenamePath => "New path",
+            Mode::Commit => "Commit message (Enter commits the staged files)",
         }
     }
 

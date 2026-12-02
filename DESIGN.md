@@ -408,13 +408,23 @@ Device Attributes query that every terminal answers, so a terminal that ignores 
 costs no wait; a light background picks the light set. `theme = "dark"` or `"light"`
 chooses directly. Verified: Rex answers `rgb:0d0d/1111/1717` (dark).
 
+Built: **Source Control**. `⌃⇧G` / `⌘⇧G` (vim `Space G`, View: Source Control) swaps the
+sidebar to a list of Staged and Changes from `git status`, titled with the branch; pressed
+there it returns to the Explorer. Keys: ↑↓/jk move, ⏎ or a click opens the file's diff in
+a tab (`git diff`, `--cached` for staged; a new file shows as all added), `s`/Space stages
+or unstages, `a` stages everything, `c` asks for a message and commits the staged files,
+`r` reads the status again. Diff tabs are views, not files: named like `a.rs (changes)`,
+colored by line (added green, removed red, hunks cyan), reused for the same file, and
+never unsaved. Discarding changes is left out on purpose: it destroys work and needs a
+safer design first. Verified: diff, stage and commit in a scratch repository.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
 ### Later
 - Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
-- Git: diff view, stage and commit, blame
+- Git: discard changes, stage by hunk, blame, push and pull
 
 ## 6. Distribution
 

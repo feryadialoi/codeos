@@ -302,6 +302,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('z', Action::ToggleWrap),
     ('O', Action::OpenRecent),
     ('j', Action::ToggleTerminal),
+    ('G', Action::ShowSourceControl),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),

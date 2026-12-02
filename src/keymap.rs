@@ -59,6 +59,7 @@ actions! {
     OpenRecent = "file.openRecent", "File: Open Recent...";
     ToggleTerminal = "view.toggleTerminal", "View: Toggle Terminal";
     ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
+    ShowSourceControl = "view.sourceControl", "View: Source Control";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";
@@ -366,6 +367,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+r", Action::OpenRecent),
     ("ctrl+`", Action::ToggleTerminal),
     ("cmd+j", Action::ToggleTerminal),
+    ("cmd+shift+g", Action::ShowSourceControl),
+    ("ctrl+shift+g", Action::ShowSourceControl),
     ("cmd+alt+[", Action::Fold),
     ("cmd+alt+]", Action::Unfold),
     ("ctrl+shift+[", Action::Fold),

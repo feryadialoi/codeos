@@ -12,6 +12,7 @@ mod editor;
 mod explorer;
 mod files;
 mod git;
+mod scm;
 mod session;
 mod terminal;
 mod theme;

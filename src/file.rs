@@ -63,6 +63,8 @@ pub struct File {
     tree: Option<(u64, Option<Tree>)>,
     /// Modification time and size of the copy on disk when last read or written.
     pub disk: Option<(std::time::SystemTime, u64)>,
+    /// A view that is not a file on disk (a diff): its tab's name. Never unsaved.
+    pub title: Option<String>,
 }
 
 /// A file's modification time and size on disk.
@@ -113,7 +115,16 @@ impl File {
             highlights: None,
             tree: None,
             disk: None,
+            title: None,
         }
+    }
+
+    /// A read-only view with a name instead of a path, such as a diff.
+    pub fn view(title: String, text: Rope, language: Option<Language>) -> File {
+        let mut file = File::with_text(None, text);
+        file.title = Some(title);
+        file.language = language;
+        file
     }
 
     /// Writes the text through a temporary file and a rename, so a crash never leaves half a
@@ -154,6 +165,9 @@ impl File {
     }
 
     pub fn name(&self) -> String {
+        if let Some(t) = &self.title {
+            return t.clone();
+        }
         self.path
             .as_deref()
             .and_then(|p| p.file_name())
@@ -167,7 +181,7 @@ impl File {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.revision != self.saved_revision
+        self.title.is_none() && self.revision != self.saved_revision
     }
 
     /// Records the state before an edit, so undo can return to it.

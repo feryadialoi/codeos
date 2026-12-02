@@ -22,6 +22,7 @@ pub enum Focus {
     Editor,
     Explorer,
     Terminal,
+    SourceControl,
 }
 
 /// Where things were drawn last, for the mouse and for paging.
@@ -79,6 +80,9 @@ pub struct App {
     pub wrap: bool,
     /// Recently opened files, newest first, across projects.
     pub recent: Vec<PathBuf>,
+    /// The Source Control view and whether it shows in the sidebar instead of the Explorer.
+    pub scm: crate::scm::Scm,
+    pub show_scm: bool,
     /// Format on save is on (config.toml).
     pub format_on_save: bool,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
@@ -154,6 +158,8 @@ impl App {
             keymap,
             icons: config.icons,
             format_on_save: config.format_on_save,
+            scm: Default::default(),
+            show_scm: false,
             saving: None,
             clipboard: Clipboard::new(),
             message: None,
@@ -532,6 +538,10 @@ impl App {
                 self.rename_path();
                 return;
             }
+            Mode::Commit => {
+                self.scm_commit_prompt();
+                return;
+            }
             Mode::Search => {
                 // The selected text, else the last search.
                 input = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n')).unwrap_or_else(|| self.search_query.clone());
@@ -743,6 +753,11 @@ impl App {
                 let input = palette.input.clone();
                 self.palette = None;
                 self.move_path(&input);
+            }
+            Mode::Commit => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.scm_commit(&input);
             }
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
@@ -979,6 +994,7 @@ impl App {
             Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
             Action::OpenRecent => self.open_recent(),
             Action::ToggleTerminal => self.toggle_terminal(),
+            Action::ShowSourceControl => self.toggle_scm(),
             Action::ToggleInlayHints => {
                 self.lsp.inlay_on = !self.lsp.inlay_on;
                 if !self.lsp.inlay_on {
@@ -1018,6 +1034,7 @@ impl App {
             }
             Action::FocusExplorer => {
                 self.show_explorer = true;
+                self.show_scm = false;
                 self.focus = Focus::Explorer;
             }
             Action::NextTab | Action::PreviousTab => {
@@ -1233,6 +1250,10 @@ impl App {
             });
             return;
         }
+        if self.focus == Focus::SourceControl && self.scm_key(chord) {
+            self.confirm = None;
+            return;
+        }
         if self.focus == Focus::Explorer && self.explorer_key(chord) {
             self.confirm = None;
             return;
@@ -1323,6 +1344,26 @@ impl App {
     }
 
     /// Keys the Explorer handles itself while it has focus.
+    /// Source Control's keys: move, Enter diff, s/Space stage or unstage, a stage all,
+    /// c commit, r refresh, Esc back to the Editor.
+    fn scm_key(&mut self, chord: Chord) -> bool {
+        if chord.mods != 0 && chord.mods != SHIFT {
+            return false;
+        }
+        match chord.key {
+            KeyCode::Up | KeyCode::Char('k') => self.scm.up(),
+            KeyCode::Down | KeyCode::Char('j') => self.scm.down(),
+            KeyCode::Enter | KeyCode::Char('l') => self.scm_open_diff(),
+            KeyCode::Char('s' | ' ') => self.scm_toggle_stage(),
+            KeyCode::Char('a') => self.scm_stage_all(),
+            KeyCode::Char('c') => self.scm_commit_prompt(),
+            KeyCode::Char('r') => self.scm_refresh(),
+            KeyCode::Esc => self.focus = Focus::Editor,
+            _ => return false,
+        }
+        true
+    }
+
     fn explorer_key(&mut self, chord: Chord) -> bool {
         let last = self.explorer.rows.len().saturating_sub(1);
         // G arrives as g with Shift.
@@ -1425,6 +1466,17 @@ impl App {
                     self.active = i;
                     self.focus = Focus::Editor;
                     self.follow_cursor = true;
+                } else if self.show_scm && self.layout.explorer.contains(at) {
+                    // Source Control: a click selects the file and opens its diff.
+                    self.focus = Focus::SourceControl;
+                    let row = self.scm.scroll + (ev.row - self.layout.explorer.y) as usize;
+                    if matches!(self.scm.rows.get(row), Some(crate::scm::Row::File { .. })) {
+                        let e = self.layout.explorer;
+                        self.flash_at(Rect::new(e.x, ev.row, e.width, 1));
+                        self.scm.selected = row;
+                        self.scm_open_diff();
+                        self.focus = Focus::SourceControl;
+                    }
                 } else if self.layout.explorer.contains(at) {
                     self.focus = Focus::Explorer;
                     let row = self.explorer.scroll + (ev.row - self.layout.explorer.y) as usize;
@@ -1604,7 +1656,7 @@ fn letter_command(c: char, welcome: bool) -> Option<Action> {
     LETTERS.iter().find(|(k, _)| *k == c).map(|(_, a)| *a)
 }
 
-fn git_branch(root: &Path) -> Option<String> {
+pub fn git_branch(root: &Path) -> Option<String> {
     let mut dir = Some(root);
     while let Some(d) = dir {
         if let Ok(head) = std::fs::read_to_string(d.join(".git/HEAD")) {

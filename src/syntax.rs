@@ -32,6 +32,8 @@ pub enum Language {
     Makefile,
     Bend,
     Swift,
+    /// A diff or patch: lines colored by their first character.
+    Diff,
 }
 
 impl Language {
@@ -67,6 +69,7 @@ impl Language {
             "mk" => Language::Makefile,
             "bend" => Language::Bend,
             "swift" => Language::Swift,
+            "diff" | "patch" => Language::Diff,
             _ => return None,
         })
     }
@@ -94,6 +97,7 @@ impl Language {
             Language::Makefile => "Makefile",
             Language::Bend => "Bend",
             Language::Swift => "Swift",
+            Language::Diff => "Diff",
         }
     }
 
@@ -118,7 +122,7 @@ impl Language {
             | Language::Makefile
             | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
-            Language::Markdown | Language::Html | Language::Css => None,
+            Language::Markdown | Language::Html | Language::Css | Language::Diff => None,
         }
     }
 

@@ -35,7 +35,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let main = if app.show_explorer && body.width > 40 {
         let width = (body.width / 4).clamp(24, 40);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
-        draw_explorer(frame, app, left);
+        if app.show_scm {
+            draw_scm(frame, app, left);
+        } else {
+            draw_explorer(frame, app, left);
+        }
         right
     } else {
         body
@@ -196,6 +200,65 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
+    use crate::scm::Row;
+    let focused = app.focus == Focus::SourceControl && app.palette.is_none();
+    let branch = app.branch.clone().map(|b| format!(" · {b}")).unwrap_or_default();
+    let block = card(Line::from(format!(" SOURCE CONTROL{branch} ")).bold(), focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    app.layout.explorer = inner;
+    let height = inner.height.saturating_sub(1) as usize;
+    let scm = &mut app.scm;
+    if scm.selected < scm.scroll {
+        scm.scroll = scm.selected;
+    } else if height > 0 && scm.selected >= scm.scroll + height {
+        scm.scroll = scm.selected + 1 - height;
+    }
+    let mut lines = Vec::with_capacity(height + 1);
+    for (i, row) in scm.rows.iter().enumerate().skip(scm.scroll).take(height) {
+        let mut line = match row {
+            Row::Header { staged, count } => Line::from(vec![Span::styled(
+                format!(" {} ({count})", if *staged { "STAGED" } else { "CHANGES" }),
+                Style::default().fg(DIM).bold(),
+            )]),
+            Row::File { rel, status, .. } => {
+                let color = match status {
+                    'A' | 'U' => Color::Green,
+                    'D' => Color::Red,
+                    'R' | 'C' => Color::Cyan,
+                    _ => Color::Yellow,
+                };
+                let path = std::path::Path::new(rel);
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let dir = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                let icon = app.icons.file(path);
+                Line::from(vec![
+                    Span::raw("   "),
+                    Span::styled(icon.glyph, Style::default().fg(icon.color)),
+                    Span::raw(" "),
+                    Span::styled(name, Style::default().fg(color)),
+                    Span::styled(if dir.is_empty() { String::new() } else { format!("  {dir}") }, Style::default().fg(DIM)),
+                    Span::styled(format!(" {status}"), Style::default().fg(color)),
+                ])
+            }
+        };
+        if i == scm.selected && focused {
+            line = line.style(Style::default().bg(theme().row));
+        }
+        lines.push(line);
+    }
+    if scm.rows.len() <= 1 {
+        lines.push(Line::styled("   Nothing changed", Style::default().fg(DIM)));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+    // The keys, on the last row.
+    if inner.height > 2 {
+        let hint = Rect { y: inner.y + inner.height - 1, height: 1, ..inner };
+        frame.render_widget(Paragraph::new(Line::styled(" ⏎ diff  s stage  a all  c commit", Style::default().fg(DIM))), hint);
+    }
+}
+
 // ---- Tabs --------------------------------------------------------------------------------
 
 fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -298,7 +361,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     };
     let crumbs = match app.tabs.get(tab).and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
-        None => "Untitled".to_string(),
+        None => app.tabs.get(tab).map(|e| e.file.name()).unwrap_or_default(),
     };
     let mut title = vec![Span::raw(" ")];
     let parts: Vec<&str> = crumbs.split('/').collect();
@@ -481,8 +544,23 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     let mut byte = text.char_to_byte(start);
     let mut si = spans.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut col = 0;
-    let mut leading = true;
     let line_text = text.slice(start..end).to_string();
+    // Diffs: each line colored by what it is; no indent guides.
+    let is_diff = editor.file.language == Some(crate::syntax::Language::Diff);
+    let diff_style = if !is_diff {
+        Style::default()
+    } else if line_text.starts_with("+++") || line_text.starts_with("---") || line_text.starts_with("diff ") || line_text.starts_with("index ") || line_text.starts_with("new file") {
+        Style::default().fg(DIM).add_modifier(Modifier::BOLD)
+    } else if line_text.starts_with('+') {
+        Style::default().fg(Color::Green)
+    } else if line_text.starts_with('-') {
+        Style::default().fg(Color::Red)
+    } else if line_text.starts_with("@@") {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    };
+    let mut leading = !is_diff;
     let chars: Vec<char> = line_text.chars().collect();
     for (i, n, w) in crate::editor::clusters(&line_text) {
         if col >= right {
@@ -503,7 +581,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
         if !matches!(c, ' ' | '\t') {
             leading = false;
         }
-        let mut style = Style::default();
+        let mut style = diff_style;
         if let Some(sp) = spans {
             while si < sp.len() && sp[si].end <= byte {
                 si += 1;
@@ -678,7 +756,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     } else if let Some((_, _, sev, message)) = here {
         left.push(Span::styled(message.lines().next().unwrap_or("").to_string(), Style::default().fg(severity_color(sev))));
     } else if let Some(e) = app.current() {
-        let path = e.file.path.as_deref().map(|p| app.relative(p)).unwrap_or_else(|| "Untitled".into());
+        let path = e.file.path.as_deref().map(|p| app.relative(p)).unwrap_or_else(|| e.file.name());
         left.push(Span::styled(path, Style::default().fg(Color::Gray)));
         if e.file.is_dirty() {
             left.push(Span::styled(" ●", Style::default().fg(Color::Yellow)));
