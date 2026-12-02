@@ -71,6 +71,8 @@ TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, 
 JavaScript/TypeScript, HTML, Java, Swift and Bend: completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Hover,
 parameter hints, inlay hints, highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document.
+Sticky scroll pins the headers of the scopes (impl, function, class) you are inside at
+the top of the editor.
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
@@ -247,7 +249,7 @@ there).
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
-| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, icons; Enter changes one and saves it to config.toml |
+| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, icons; Enter changes one and saves it to config.toml |
 
 ## Language servers
 
@@ -305,6 +307,7 @@ theme = "one-dark"   # a bundled theme or a theme file's name; "auto" (the defau
 transparent = true   # bundled themes leave the background to a transparent terminal
 wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
+sticky_scroll = false   # no scope headers pinned at the top of the editor (on by default)
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
