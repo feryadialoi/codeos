@@ -328,10 +328,10 @@ pub fn run(o: &Options) -> Result<Report, String> {
                 }
                 // A Rust panic stops where it happens: rust_panic is its name in older
                 // toolchains, __rustc::rust_panic (v0 mangling) in newer ones.
-                if language == Language::Rust {
-                    if let Ok(body) = s.call("setFunctionBreakpoints", json!({ "breakpoints": [{ "name": "rust_panic" }, { "name": "__rustc::rust_panic" }] })) {
-                        panic_ids = body["breakpoints"].as_array().into_iter().flatten().filter_map(|b| b["id"].as_i64()).collect();
-                    }
+                if language == Language::Rust
+                    && let Ok(body) = s.call("setFunctionBreakpoints", json!({ "breakpoints": [{ "name": "rust_panic" }, { "name": "__rustc::rust_panic" }] }))
+                {
+                    panic_ids = body["breakpoints"].as_array().into_iter().flatten().filter_map(|b| b["id"].as_i64()).collect();
                 }
                 // A Python exception that leaves the user's code (a failing assert in a test)
                 // stops where it is raised.
