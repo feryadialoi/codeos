@@ -376,7 +376,7 @@ pub const LEADER: &[(char, Action)] = &[
     (' ', Action::CommandPalette),
     ('o', Action::GoToSymbol),
     ('s', Action::GoToSymbol),
-    ('/', Action::Find),
+    ('/', Action::ToggleComment),
     ('g', Action::GoToLine),
     ('e', Action::FocusExplorer),
     ('b', Action::ToggleExplorer),
@@ -2142,6 +2142,8 @@ impl App {
             // The operator keys arrive here as an incomplete operator: d, c, y, >, < act on
             // the selection right away.
             Kind::Operator(op, _) => self.vim_visual_operator(op),
+            // Space / comments the selected lines, like gc.
+            Kind::Leader('/') => self.vim_visual_operator('g'),
             Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Replace(_) => {
                 self.vim_escape();
                 self.vim_normal(command);
@@ -2839,6 +2841,18 @@ mod tests {
         // & repeats the last :s on another line.
         keys(&mut a, "jj:s/foo/bar/<cr>j&");
         assert_eq!(text(&a), "x = 10;\ny = -1;\nbar foo\nbar\n");
+    }
+
+    #[test]
+    fn space_slash_toggles_comments() {
+        let mut a = app("let a = 1;\nlet b = 2;\nlet c = 3;\n", 0);
+        keys(&mut a, " /");
+        assert_eq!(text(&a), "// let a = 1;\nlet b = 2;\nlet c = 3;\n");
+        keys(&mut a, " /");
+        assert_eq!(text(&a), "let a = 1;\nlet b = 2;\nlet c = 3;\n");
+        keys(&mut a, "jVj /");
+        assert_eq!(text(&a), "let a = 1;\n// let b = 2;\n// let c = 3;\n");
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
     }
 
     #[test]
