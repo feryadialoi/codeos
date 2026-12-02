@@ -4,7 +4,8 @@
 # builds. On main the binaries become the latest GitHub release, which install.sh downloads.
 #
 # Every push to main is a release: the next patch version after the newest v* tag, or the
-# crate's version when there is none. The workflow creates the tag; nobody tags by hand.
+# crate's version when there is none or it is ahead of that tag (bump Cargo.toml's version
+# to start a new minor or major line). The workflow creates the tag; nobody tags by hand.
 name: release
 
 on:
@@ -33,9 +34,11 @@ jobs:
       - id: next
         run: |
           last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
-          if [ -z "$last" ]; then
-            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-            tag="v$version"
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          newest=$(printf '%s\n%s\n' "${last#v}" "$crate" | sort -V | tail -n 1)
+          if [ -z "$last" ] || { [ "$newest" = "$crate" ] && [ "$crate" != "${last#v}" ]; }; then
+            # No release yet, or Cargo.toml was bumped past the newest tag.
+            tag="v$crate"
           else
             IFS=. read -r major minor patch <<< "${last#v}"
             tag="v$major.$minor.$((patch + 1))"
