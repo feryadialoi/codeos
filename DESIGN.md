@@ -325,6 +325,12 @@ file with its indent settings (rustfmt through rust-analyzer, gofmt through gopl
 The edits apply as one undo step, and only if the file was not typed into while waiting.
 Verified with rust-analyzer. Format on save is a later option.
 
+Built: **auto-closing pairs**. `( [ {` add their closer when the next character is a
+space, the end of the line or a closer; `" \` '` pair the same way unless typed right after a
+letter (so `don't` stays as typed), and Rust never pairs `'` because of lifetimes. Typing a
+closer that is already next steps over it, an opener typed over a selection wraps it, and
+Backspace inside an empty pair deletes both. Works with every cursor.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

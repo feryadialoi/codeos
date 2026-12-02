@@ -1118,7 +1118,7 @@ impl App {
                 if self.focus == Focus::Editor
                     && let Some(e) = self.editor()
                 {
-                    e.each(|e| e.insert_char(c));
+                    e.each(|e| e.type_char(c));
                     self.follow_cursor = true;
                     self.after_typed(c);
                 }

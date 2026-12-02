@@ -691,6 +691,49 @@ impl Editor {
         }
     }
 
+    /// A typed character, with brackets and quotes closed: `(` adds `)`, a closer that is
+    /// already next is stepped over, and an opener typed over a selection wraps it.
+    pub fn type_char(&mut self, c: char) {
+        let close = match c {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '{' => Some('}'),
+            '"' | '`' => Some(c),
+            // Rust's ' starts lifetimes as often as chars.
+            '\'' if self.file.language != Some(crate::syntax::Language::Rust) => Some(c),
+            _ => None,
+        };
+        let quote = matches!(c, '"' | '`' | '\'');
+        if let (Some(close), Some((a, b))) = (close, self.selection()) {
+            self.begin(Change::Other);
+            let mut buf = [0; 4];
+            self.replace(b, b, close.encode_utf8(&mut buf));
+            self.replace(a, a, c.encode_utf8(&mut buf));
+            self.anchor = Some(a + 1);
+            self.cursor = b + 1;
+            return;
+        }
+        let next = (self.cursor < self.len()).then(|| self.file.text.char(self.cursor));
+        let prev = (self.cursor > 0).then(|| self.file.text.char(self.cursor - 1));
+        if self.selection().is_none() && next == Some(c) && (matches!(c, ')' | ']' | '}') || quote) {
+            self.begin(Change::Typing);
+            self.cursor += 1;
+            self.last_change = Change::Typing;
+            return;
+        }
+        if let Some(close) = close {
+            let room = next.is_none_or(|n| n.is_whitespace() || matches!(n, ')' | ']' | '}' | ',' | ';' | '.' | ':'));
+            let after_word = prev.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == c);
+            if room && !(quote && after_word) {
+                self.insert_char(c);
+                let mut buf = [0; 4];
+                self.replace(self.cursor, self.cursor, close.encode_utf8(&mut buf));
+                return;
+            }
+        }
+        self.insert_char(c);
+    }
+
     pub fn insert_text(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n");
         self.begin(Change::Other);
@@ -825,6 +868,16 @@ impl Editor {
         }
         if self.cursor == 0 {
             return;
+        }
+        // Inside an empty pair, both go.
+        if self.cursor < self.len() {
+            let pair = (self.file.text.char(self.cursor - 1), self.file.text.char(self.cursor));
+            if matches!(pair, ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"') | ('`', '`') | ('\'', '\'')) {
+                self.begin(Change::Deleting);
+                self.replace(self.cursor - 1, self.cursor + 1, "");
+                self.cursor -= 1;
+                return;
+            }
         }
         self.begin(Change::Deleting);
         let line = self.line_of(self.cursor);
@@ -1102,6 +1155,43 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brackets_and_quotes_close() {
+        let typed = |text: &str, at: usize, keys: &str| {
+            let mut e = editor(text);
+            e.set_cursor(at);
+            for c in keys.chars() {
+                if c == '<' {
+                    e.backspace();
+                } else {
+                    e.type_char(c);
+                }
+            }
+            (e.file.text.to_string(), e.cursor)
+        };
+        // ( adds ), and typing ) steps over it.
+        assert_eq!(typed("f", 1, "(x)"), ("f(x)".into(), 4));
+        // Before a word, no closer.
+        assert_eq!(typed("abc", 0, "("), ("(abc".into(), 1));
+        // Backspace in an empty pair takes both.
+        assert_eq!(typed("", 0, "[<"), ("".into(), 0));
+        // Quotes pair, but not after a letter; Rust's ' never pairs.
+        assert_eq!(typed("", 0, "\"hi\""), ("\"hi\"".into(), 4));
+        assert_eq!(typed("don", 3, "\""), ("don\"".into(), 4));
+        assert_eq!(typed("&", 1, "'a"), ("&'a".into(), 3));
+        // An opener over a selection wraps it.
+        let mut e = editor("one two");
+        e.select(4, 7);
+        e.type_char('(');
+        assert_eq!(e.file.text.to_string(), "one (two)");
+        assert_eq!(e.selection(), Some((5, 8)));
+        // One undo step for the pair.
+        let mut e = editor("");
+        e.type_char('{');
+        e.undo();
+        assert_eq!(e.file.text.to_string(), "");
+    }
 
     #[test]
     fn emoji_are_one_unit() {
