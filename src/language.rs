@@ -22,6 +22,8 @@ pub struct Lsp {
     pub overrides: HashMap<String, Vec<String>>,
     /// Off in tests and the headless CLI, which start servers themselves.
     pub enabled: bool,
+    /// The code actions last offered, with the server that offered them.
+    pub actions: Vec<(&'static str, Value)>,
 }
 
 impl Lsp {
@@ -35,6 +37,7 @@ impl Lsp {
             diagnostics: HashMap::new(),
             overrides,
             enabled: true,
+            actions: Vec::new(),
         }
     }
 
@@ -146,6 +149,14 @@ impl App {
             let method = message["method"].as_str().map(String::from);
             match (message.get("id"), method) {
                 // A request from the server: answer it.
+                (Some(id), Some(method)) if method == "workspace/applyEdit" => {
+                    let utf8 = self.lsp.servers.get(server).is_some_and(|s| s.utf8);
+                    let changes = lsp::workspace_edits(&message["params"]["edit"]);
+                    let applied = self.apply_workspace_edit(&changes, utf8).is_ok();
+                    if let Some(s) = self.lsp.servers.get_mut(server) {
+                        s.respond(id, json!({ "applied": applied }));
+                    }
+                }
                 (Some(id), Some(method)) => {
                     if let Some(s) = self.lsp.servers.get_mut(server) {
                         s.reply(id, &method, &message["params"]);
@@ -190,6 +201,9 @@ impl App {
                         Pending::References => self.on_references(result, utf8),
                         Pending::Hover => self.on_hover(result),
                         Pending::Rename { new_name } => self.on_rename(result, utf8, &new_name),
+                        Pending::CodeActions => self.on_code_actions(server, result),
+                        Pending::Resolve => self.apply_code_action(server, result, utf8),
+                        Pending::Execute => {}
                     }
                 }
                 _ => {}
@@ -372,6 +386,120 @@ impl App {
         }
         self.follow_cursor = true;
         Ok(count)
+    }
+
+    /// Asks for the code actions at the cursor or selection.
+    pub fn code_actions(&mut self) {
+        let Some(e) = self.current() else { return };
+        let (a, b) = e.selection().unwrap_or((e.cursor, e.cursor));
+        let path = e.file.path.clone();
+        // The problems that touch the range go along, so the server can offer their fixes.
+        let raw: Vec<Value> = self
+            .file_diagnostics_raw()
+            .into_iter()
+            .filter(|(s, end, _)| *s <= b && *end >= a)
+            .map(|(_, _, raw)| raw)
+            .collect();
+        let Some(utf8) = self.lsp_here().map(|(server, _)| server.utf8) else { return };
+        let Some(path) = path else { return };
+        let Some(e) = self.tabs.get(self.active) else { return };
+        let range = json!({
+            "start": lsp::to_position(&e.file.text, a, utf8),
+            "end": lsp::to_position(&e.file.text, b, utf8)
+        });
+        let Some(spec) = e.file.language.and_then(lsp::spec_for) else { return };
+        let Some(server) = self.lsp.servers.get_mut(spec.name) else { return };
+        server.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": lsp::path_to_uri(&path) }, "range": range, "context": { "diagnostics": raw } }),
+            Pending::CodeActions,
+        );
+        self.message = Some("Looking for refactors and fixes...".into());
+    }
+
+    fn on_code_actions(&mut self, server: &'static str, result: &Value) {
+        let list = result.as_array().cloned().unwrap_or_default();
+        // Disabled actions are shown by some servers with a reason; leave them out.
+        let list: Vec<Value> = list.into_iter().filter(|a| a["disabled"].is_null()).collect();
+        if list.is_empty() {
+            self.message = Some("No refactors or fixes here".into());
+            return;
+        }
+        self.message = None;
+        // Preferred fixes first, then quick fixes, then refactors, keeping the server's order.
+        let mut list = list;
+        list.sort_by_key(|a| {
+            let kind = a["kind"].as_str().unwrap_or("");
+            (!a["isPreferred"].as_bool().unwrap_or(false), !kind.starts_with("quickfix"))
+        });
+        let items = list
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let kind = a["kind"].as_str().unwrap_or("");
+                let detail = match kind.split('.').next().unwrap_or("") {
+                    "quickfix" => "Quick Fix",
+                    "refactor" => "Refactor",
+                    "source" => "Source",
+                    _ => "",
+                };
+                Item { label: a["title"].as_str().unwrap_or("?").to_string(), detail: detail.into(), target: Target::CodeAction(i) }
+            })
+            .collect();
+        self.lsp.actions = list.into_iter().map(|a| (server, a)).collect();
+        self.palette = Some(Palette::new(Mode::CodeActions, items, String::new()));
+    }
+
+    /// Runs the chosen code action: resolves its edit if the server sent none yet.
+    pub fn run_code_action(&mut self, i: usize) {
+        let Some((server, action)) = self.lsp.actions.get(i).cloned() else { return };
+        let Some(s) = self.lsp.servers.get_mut(server) else { return };
+        let utf8 = s.utf8;
+        let is_command = action["command"].is_string();
+        let needs_resolve = !is_command
+            && action["edit"].is_null()
+            && !action["data"].is_null()
+            && !s.capabilities["codeActionProvider"]["resolveProvider"].is_null();
+        if needs_resolve {
+            s.request("codeAction/resolve", action, Pending::Resolve);
+            return;
+        }
+        self.apply_code_action(server, &action, utf8);
+    }
+
+    /// Applies a code action's edit, then runs its command on the server.
+    fn apply_code_action(&mut self, server: &'static str, action: &Value, utf8: bool) {
+        let title = action["title"].as_str().unwrap_or("Refactor").to_string();
+        if !action["edit"].is_null() {
+            let changes = lsp::workspace_edits(&action["edit"]);
+            if let Err(e) = self.apply_workspace_edit(&changes, utf8) {
+                self.message = Some(format!("{title}: {e}"));
+                return;
+            }
+        }
+        // A bare Command, or a CodeAction's command.
+        let command = if action["command"].is_string() { action.clone() } else { action["command"].clone() };
+        if let Some(name) = command["command"].as_str()
+            && let Some(s) = self.lsp.servers.get_mut(server)
+        {
+            s.request(
+                "workspace/executeCommand",
+                json!({ "command": name, "arguments": command["arguments"].clone() }),
+                Pending::Execute,
+            );
+        }
+        self.message = Some(title);
+    }
+
+    /// The current file's diagnostics as char ranges with the server's own object.
+    fn file_diagnostics_raw(&self) -> Vec<(usize, usize, Value)> {
+        let Some(e) = self.current() else { return Vec::new() };
+        let Some(path) = e.file.path.as_ref() else { return Vec::new() };
+        let Some(list) = self.lsp.diagnostics.get(path) else { return Vec::new() };
+        let utf8 = self.lsp.servers.values().find(|s| s.versions.contains_key(path)).is_some_and(|s| s.utf8);
+        list.iter()
+            .map(|d| (lsp::from_position(&e.file.text, &d.start, utf8), lsp::from_position(&e.file.text, &d.end, utf8), d.raw.clone()))
+            .collect()
     }
 
     pub fn show_problems(&mut self) {

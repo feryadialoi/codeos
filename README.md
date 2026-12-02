@@ -101,6 +101,7 @@ $ codeos lsp install python typescript html
 | `F9`, vim `K` | Hover |
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
+| `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
 
 Use another server for a language in `config.toml`:
 

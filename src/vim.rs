@@ -287,6 +287,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('?', Action::ShowShortcuts),
     ('v', Action::ToggleVimMode),
     ('r', Action::RenameSymbol),
+    ('a', Action::CodeActions),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
     ('d', Action::GoToDefinition),
@@ -979,7 +980,6 @@ impl App {
             Kind::Leader(k) => {
                 match leader_action(k) {
                     Some(a) => self.run(a),
-                    None if k == 'a' => self.message = Some("Refactor / Quick Fix is coming next".into()),
                     None => self.message = Some(format!("Space {k} is not bound. Press ? for all keys")),
                 }
                 false

@@ -211,8 +211,12 @@ Servers (found on PATH, or `[lsp.<name>] command = [...]` in config.toml):
 Java: JetBrains' Java server is better but ships only inside its VS Code extension under a
 preview license, with no supported standalone launch, so jdtls is the default.
 
+Refactor / Quick Fix (`⌘.`, `⌥Enter`, vim `Space a`): the server's code actions for the cursor
+or selection, with the problems there sent along. Preferred fixes first. Actions without an
+edit are resolved (`codeAction/resolve`), commands run with `workspace/executeCommand`, and
+edits the server pushes back (`workspace/applyEdit`) are applied. Verified with rust-analyzer.
+
 Still to do in v0.3:
-- **Refactor / Quick Fix** (`⌘.`, vim `Space a`): the server's code actions
 - Completion
 - Rename File, with import updates where the server supports it
 

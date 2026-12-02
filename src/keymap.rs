@@ -60,6 +60,7 @@ actions! {
     FindReferences = "go.toReferences", "Find All References";
     Hover = "editor.hover", "Show Hover";
     RenameSymbol = "refactor.rename", "Rename Symbol";
+    CodeActions = "refactor.actions", "Refactor / Quick Fix...";
     ShowProblems = "view.problems", "View: Problems";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
@@ -324,6 +325,9 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("shift+f12", Action::FindReferences),
     ("f9", Action::Hover),
     ("f2", Action::RenameSymbol),
+    ("cmd+.", Action::CodeActions),
+    ("ctrl+.", Action::CodeActions),
+    ("alt+enter", Action::CodeActions),
     ("f8", Action::ShowProblems),
     ("cmd+shift+m", Action::ShowProblems),
     ("ctrl+shift+m", Action::ShowProblems),

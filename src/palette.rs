@@ -16,6 +16,7 @@ pub enum Mode {
     Rename,
     References,
     Problems,
+    CodeActions,
 }
 
 impl Mode {
@@ -30,6 +31,7 @@ impl Mode {
             Mode::Rename => "Rename Symbol",
             Mode::References => "References",
             Mode::Problems => "Problems",
+            Mode::CodeActions => "Refactor / Quick Fix",
         }
     }
 
@@ -44,6 +46,7 @@ impl Mode {
             Mode::Rename => "New name",
             Mode::References => "Filter references",
             Mode::Problems => "Filter problems",
+            Mode::CodeActions => "Filter actions",
         }
     }
 
@@ -58,7 +61,7 @@ impl Mode {
 
     /// Whether the mode lists items to pick from.
     pub fn has_list(self) -> bool {
-        matches!(self, Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems)
+        matches!(self, Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions)
     }
 }
 
@@ -69,6 +72,8 @@ pub enum Target {
     Position(usize),
     /// A place in any file, as an LSP position, and whether it counts UTF-8 bytes.
     Location(PathBuf, serde_json::Value, bool),
+    /// One of the code actions the server offered, by index.
+    CodeAction(usize),
 }
 
 pub struct Item {

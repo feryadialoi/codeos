@@ -262,7 +262,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions => Vec::new(),
         };
         self.palette_origin = self.current().map(|e| (e.cursor, e.anchor, e.scroll_line));
         self.palette = Some(Palette::new(mode, items, input));
@@ -420,12 +420,13 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems => {
+            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
                     Target::Position(pos) => Target::Position(*pos),
                     Target::Location(p, at, utf8) => Target::Location(p.clone(), at.clone(), *utf8),
+                    Target::CodeAction(i) => Target::CodeAction(*i),
                 });
                 self.palette = None;
                 match target {
@@ -438,6 +439,7 @@ impl App {
                         self.follow_cursor = true;
                     }
                     Some(Target::Location(path, at, utf8)) => self.open_at(&path, &at, utf8),
+                    Some(Target::CodeAction(i)) => self.run_code_action(i),
                     None => {}
                 }
             }
@@ -554,6 +556,7 @@ impl App {
             Action::FindReferences => self.find_references(),
             Action::Hover => self.hover(),
             Action::RenameSymbol => self.start_rename(),
+            Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToLine => {

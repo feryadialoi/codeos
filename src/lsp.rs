@@ -296,6 +296,11 @@ pub enum Pending {
     References,
     Hover,
     Rename { new_name: String },
+    CodeActions,
+    /// codeAction/resolve: the action's edit, then its command.
+    Resolve,
+    /// workspace/executeCommand: its edits arrive as workspace/applyEdit.
+    Execute,
 }
 
 pub struct Server {
@@ -353,7 +358,7 @@ impl Server {
             "clientInfo": { "name": "codeos", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
-                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true },
+                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true },
                 "window": { "workDoneProgress": true },
                 "textDocument": {
                     "synchronization": { "didSave": true },
@@ -361,7 +366,15 @@ impl Server {
                     "hover": { "contentFormat": ["plaintext", "markdown"] },
                     "definition": { "linkSupport": false },
                     "references": {},
-                    "rename": { "prepareSupport": false }
+                    "rename": { "prepareSupport": false },
+                    "codeAction": {
+                        "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
+                            "", "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                            "refactor.rewrite", "source", "source.organizeImports"
+                        ] } },
+                        "dataSupport": true,
+                        "resolveSupport": { "properties": ["edit"] }
+                    }
                 }
             }
         });
@@ -419,6 +432,11 @@ impl Server {
             }
             _ => Value::Null,
         };
+        let _ = self.write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+    }
+
+    /// Answers a server's request with a result.
+    pub fn respond(&mut self, id: &Value, result: Value) {
         let _ = self.write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
     }
 
@@ -501,6 +519,8 @@ pub struct Diagnostic {
     /// 1 error, 2 warning, 3 information, 4 hint.
     pub severity: u8,
     pub message: String,
+    /// As the server sent it, to give back in a code action request.
+    pub raw: Value,
 }
 
 pub fn diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
@@ -513,6 +533,7 @@ pub fn diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
             end: d["range"]["end"].clone(),
             severity: d["severity"].as_u64().unwrap_or(1) as u8,
             message: d["message"].as_str().unwrap_or("").to_string(),
+            raw: d.clone(),
         })
         .collect();
     Some((path, list))
