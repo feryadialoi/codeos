@@ -53,6 +53,15 @@ impl Lsp {
 }
 
 /// A popup next to the cursor (Hover).
+/// The call the cursor is in: its signature with the current parameter.
+pub struct Signature {
+    pub label: String,
+    /// Byte range of the active parameter in `label`.
+    pub active: Option<(usize, usize)>,
+    /// The first line of its documentation.
+    pub doc: String,
+}
+
 pub struct Popup {
     pub title: String,
     pub text: String,
@@ -206,6 +215,7 @@ impl App {
                         Pending::Execute => {}
                         Pending::Completion { start } => self.on_completion(result, utf8, start),
                         Pending::Format { path, revision } => self.on_format(result, utf8, &path, revision),
+                        Pending::SignatureHelp => self.on_signature(result),
                     }
                 }
                 _ => {}
@@ -236,6 +246,77 @@ impl App {
             "position": position
         });
         Some((server, params))
+    }
+
+    /// Go to Implementation and Go to Type Definition answer like Go to Definition.
+    pub fn go_to(&mut self, method: &str, what: &str) {
+        if let Some((server, params)) = self.lsp_here() {
+            server.request(method, params, Pending::Definition);
+            self.message = Some(format!("Finding the {what}..."));
+        }
+    }
+
+    /// Asks for the signature of the call the cursor is in.
+    pub fn request_signature(&mut self) {
+        let has = self
+            .current()
+            .and_then(|e| e.file.language)
+            .and_then(lsp::spec_for)
+            .and_then(|s| self.lsp.servers.get(s.name))
+            .is_some_and(|s| s.ready && !s.capabilities["signatureHelpProvider"].is_null());
+        if has && let Some((server, params)) = self.lsp_here() {
+            server.request("textDocument/signatureHelp", params, Pending::SignatureHelp);
+        }
+    }
+
+    /// After a typed character: a trigger character asks, and an open signature follows
+    /// along (the server answers null once the cursor leaves the call).
+    pub fn signature_after_typed(&mut self, c: char) {
+        let triggers: Vec<String> = self
+            .current()
+            .and_then(|e| e.file.language)
+            .and_then(lsp::spec_for)
+            .and_then(|s| self.lsp.servers.get(s.name))
+            .map(|s| {
+                let p = &s.capabilities["signatureHelpProvider"];
+                ["triggerCharacters", "retriggerCharacters"]
+                    .iter()
+                    .flat_map(|k| p[k].as_array().cloned().unwrap_or_default())
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if self.signature.is_some() || triggers.contains(&c.to_string()) {
+            self.request_signature();
+        }
+    }
+
+    pub(crate) fn on_signature(&mut self, result: &Value) {
+        let Some(sig) = result["signatures"].as_array().and_then(|s| {
+            let i = result["activeSignature"].as_u64().unwrap_or(0) as usize;
+            s.get(i).or(s.first()).cloned()
+        }) else {
+            self.signature = None;
+            return;
+        };
+        let label = sig["label"].as_str().unwrap_or("").to_string();
+        let active = sig["activeParameter"].as_u64().or_else(|| result["activeParameter"].as_u64()).map(|a| a as usize);
+        // The active parameter's place in the label: given as offsets, or as its text.
+        let range = active.and_then(|a| sig["parameters"].get(a)).and_then(|p| match &p["label"] {
+            Value::Array(o) => {
+                let (s, e) = (o.first()?.as_u64()? as usize, o.get(1)?.as_u64()? as usize);
+                // Offsets count UTF-16 units; labels are nearly always ASCII.
+                Some((s.min(label.len()), e.min(label.len())))
+            }
+            Value::String(t) => label.find(t.as_str()).map(|s| (s, s + t.len())),
+            _ => None,
+        });
+        let doc = match &sig["documentation"] {
+            Value::String(s) => s.clone(),
+            d => d["value"].as_str().unwrap_or("").to_string(),
+        };
+        let doc = doc.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+        self.signature = Some(Signature { label, active: range, doc });
     }
 
     /// Asks the language server to format the whole file.
@@ -351,7 +432,7 @@ impl App {
     fn on_definition(&mut self, result: &Value, utf8: bool) {
         let found = lsp::locations(result);
         match found.as_slice() {
-            [] => self.message = Some("No definition found".into()),
+            [] => self.message = Some("Nothing found here".into()),
             [(path, position)] => {
                 self.message = None;
                 self.open_at(&path.clone(), &position.clone(), utf8);

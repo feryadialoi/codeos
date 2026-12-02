@@ -328,6 +328,8 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("g", "First line"),
                 ("d", "Go to Definition"),
                 ("r", "References"),
+                ("i", "Go to Implementation"),
+                ("y", "Go to Type Definition"),
                 ("c", "Comment (gcc: this line)"),
                 ("t", "Next tab"),
                 ("T", "Previous tab"),
@@ -1025,6 +1027,8 @@ impl App {
                     'T' => self.run(Action::PreviousTab),
                     'd' => self.run(Action::GoToDefinition),
                     'r' => self.run(Action::FindReferences),
+                    'i' => self.run(Action::GoToImplementation),
+                    'y' => self.run(Action::GoToTypeDefinition),
                     _ => {}
                 }
                 false
@@ -1913,6 +1917,28 @@ mod tests {
         assert!(a.message.as_deref().unwrap().contains("unsaved edits are kept"));
         assert_eq!(a.current().unwrap().file.text.to_string(), "one\ntwo\n");
         assert!(!check(&mut a));
+    }
+
+    #[test]
+    fn signature_marks_the_active_parameter() {
+        let mut a = app("x\n", 0);
+        let label = "Printf(format string, a ...any) (n int, err error)";
+        // gopls gives offsets.
+        a.on_signature(&serde_json::json!({
+            "signatures": [{ "label": label, "parameters": [{ "label": [7, 20] }, { "label": [22, 30] }] }],
+            "activeParameter": 1
+        }));
+        let s = a.signature.as_ref().unwrap();
+        assert_eq!(&s.label[s.active.unwrap().0..s.active.unwrap().1], "a ...any");
+        // Others give the parameter's text.
+        a.on_signature(&serde_json::json!({
+            "signatures": [{ "label": "add(a: i32, b: i32)", "parameters": [{ "label": "a: i32" }, { "label": "b: i32" }], "activeParameter": 0 }]
+        }));
+        let s = a.signature.as_ref().unwrap();
+        assert_eq!(s.active, Some((4, 10)));
+        // Null: out of the call.
+        a.on_signature(&serde_json::Value::Null);
+        assert!(a.signature.is_none());
     }
 
     #[test]

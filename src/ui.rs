@@ -85,6 +85,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.popup.is_some() {
         draw_popup(frame, app, main);
     }
+    if app.signature.is_some() && app.palette.is_none() {
+        draw_signature(frame, app, main);
+    }
     if app.completion.is_some() && app.palette.is_none() {
         draw_completion(frame, app, main);
     }
@@ -1014,4 +1017,37 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     lines.extend(d.output[start..].iter().map(|l| Line::styled(format!(" {l}"), Style::default().fg(Color::Gray))));
     frame.render_widget(Paragraph::new(lines), out);
     app.layout.frames = rows;
+}
+
+/// Parameter hints: the call's signature above the cursor, the current parameter lit.
+fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(sig) = &app.signature else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let room = area.width.saturating_sub(4) as usize;
+    let label: String = sig.label.chars().take(room).collect();
+    let mut spans = vec![Span::raw(" ")];
+    match sig.active.filter(|(s, e)| s < e && *e <= label.len() && label.is_char_boundary(*s) && label.is_char_boundary(*e)) {
+        Some((s, e)) => {
+            spans.push(Span::styled(label[..s].to_string(), Style::default().fg(Color::Gray)));
+            spans.push(Span::styled(label[s..e].to_string(), Style::default().fg(ACCENT).bold().underlined()));
+            spans.push(Span::styled(label[e..].to_string(), Style::default().fg(Color::Gray)));
+        }
+        None => spans.push(Span::styled(label.clone(), Style::default().fg(Color::Gray))),
+    }
+    let mut lines = vec![Line::from(spans)];
+    if !sig.doc.is_empty() {
+        let doc: String = sig.doc.chars().take(room).collect();
+        lines.push(Line::styled(format!(" {doc}"), Style::default().fg(DIM)));
+    }
+    let width = (lines.iter().map(|l| l.width()).max().unwrap_or(0) as u16 + 3).min(area.width);
+    let height = lines.len() as u16 + 2;
+    // Above the cursor, so the completion list below stays visible.
+    let y = if at.y >= area.y + height { at.y - height } else { at.y + 1 };
+    let x = at.x.saturating_sub(2).min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(""), false);
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    frame.render_widget(Paragraph::new(lines), inner);
 }

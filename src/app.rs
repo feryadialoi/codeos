@@ -64,6 +64,8 @@ pub struct App {
     pub popup: Option<Popup>,
     /// Completion suggestions under the cursor while typing.
     pub completion: Option<crate::completion::Completion>,
+    /// Parameter hints for the call the cursor is in.
+    pub signature: Option<crate::language::Signature>,
     /// The Test Results panel under the Editors.
     pub test: Option<crate::testrun::TestRun>,
     /// Doc comments drawn rendered, except the one at the cursor.
@@ -120,6 +122,7 @@ impl App {
             lsp: Lsp::new(config.lsp.clone()),
             popup: None,
             completion: None,
+            signature: None,
             test: None,
             read_docs: false,
             flash: None,
@@ -885,6 +888,9 @@ impl App {
             Action::FindInProject => self.open_palette(Mode::Search),
             Action::NewPath => self.new_path(),
             Action::FormatDocument => self.format_document(),
+            Action::GoToImplementation => self.go_to("textDocument/implementation", "implementation"),
+            Action::GoToTypeDefinition => self.go_to("textDocument/typeDefinition", "type definition"),
+            Action::SignatureHelp => self.request_signature(),
             Action::RenamePath => self.rename_path(),
             Action::DeletePath => self.delete_path(confirmed),
             Action::Replace => {
@@ -1042,6 +1048,10 @@ impl App {
         if self.palette.is_none() && self.completion_key(chord) {
             return;
         }
+        // Esc closes parameter hints, and still does its usual job.
+        if chord.key == KeyCode::Esc {
+            self.signature = None;
+        }
         // While stopped in the debugger, F10 steps over (it opens the shortcuts otherwise).
         if chord.mods == 0 && chord.key == KeyCode::F(10) && self.debug_stopped() && self.palette.is_none() {
             self.step("next");
@@ -1106,9 +1116,18 @@ impl App {
             self.run(action);
             // Deleting filters the suggestions again; anything else but typing closes them.
             match action {
-                Action::DeleteLeft => self.after_deleted(),
+                Action::DeleteLeft => {
+                    self.after_deleted();
+                    if self.signature.is_some() {
+                        self.request_signature();
+                    }
+                }
                 Action::TriggerCompletion => {}
-                _ => self.completion = None,
+                Action::SignatureHelp => self.completion = None,
+                _ => {
+                    self.completion = None;
+                    self.signature = None;
+                }
             }
             return;
         }
@@ -1121,6 +1140,7 @@ impl App {
                     e.each(|e| e.type_char(c));
                     self.follow_cursor = true;
                     self.after_typed(c);
+                    self.signature_after_typed(c);
                 }
             }
             KeyCode::Esc => {

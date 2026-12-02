@@ -55,6 +55,9 @@ actions! {
     Replace = "find.replace", "Replace in File";
     FindInProject = "find.inProject", "Find in Project...";
     FormatDocument = "editor.format", "Format Document";
+    GoToImplementation = "go.toImplementation", "Go to Implementation";
+    GoToTypeDefinition = "go.toTypeDefinition", "Go to Type Definition";
+    SignatureHelp = "editor.signatureHelp", "Show Parameter Hints";
     NewPath = "file.newPath", "File: New File or Folder...";
     RenamePath = "file.rename", "File: Rename / Move...";
     DeletePath = "file.delete", "File: Move to Trash";
@@ -350,6 +353,10 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+alt+f", Action::Replace),
     ("cmd+shift+f", Action::FindInProject),
     ("shift+alt+f", Action::FormatDocument),
+    ("cmd+f12", Action::GoToImplementation),
+    ("ctrl+f12", Action::GoToImplementation),
+    ("cmd+shift+space", Action::SignatureHelp),
+    ("ctrl+shift+space", Action::SignatureHelp),
     ("ctrl+shift+f", Action::FindInProject),
     ("ctrl+alt+f", Action::Replace),
     ("f5", Action::StartDebugging),

@@ -331,6 +331,14 @@ letter (so `don't` stays as typed), and Rust never pairs `'` because of lifetime
 closer that is already next steps over it, an opener typed over a selection wraps it, and
 Backspace inside an empty pair deletes both. Works with every cursor.
 
+Built: **parameter hints and more Go to**. Typing one of the server's trigger characters
+(`(` and `,` usually) shows the call's signature above the cursor, the current parameter
+underlined in the accent color, with the first line of its documentation; it follows the
+typing and closes when the server says the cursor left the call, on Esc, or on any other
+command. `⌃⇧Space` asks for it. Go to Implementation (`⌘F12`/`⌃F12`, vim `gi`) and Go to
+Type Definition (vim `gy`, Command Palette) work like Go to Definition: one result jumps,
+several open a list. Verified with gopls (hints) and rust-analyzer (trait to impl).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
