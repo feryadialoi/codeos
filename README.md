@@ -116,6 +116,7 @@ $ codeos lsp install python typescript html
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
+| `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
 | `s` in a diff tab | Stage the hunk under the cursor (unstage it in a staged diff) |
 | `d` in a diff tab | Discard the hunk under the cursor (asks first, keeps a copy in the Trash) |

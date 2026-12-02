@@ -1995,6 +1995,36 @@ mod tests {
     }
 
     #[test]
+    fn several_terminals_switch_and_close_one_at_a_time() {
+        use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let mut a = app("x\n", 0);
+        a.handle(Event::Key(KeyEvent::new(KeyCode::Char('`'), KeyModifiers::CONTROL)));
+        a.handle(Event::Key(KeyEvent::new(KeyCode::Char('`'), ctrl_shift)));
+        a.handle(Event::Key(KeyEvent::new(KeyCode::Char('`'), ctrl_shift)));
+        assert_eq!((a.terminals.len(), a.terminal_active), (3, 2));
+        // ⌃PgDn wraps to the first; ⌃PgUp back to the last.
+        a.handle(Event::Key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL)));
+        assert_eq!(a.terminal_active, 0);
+        a.handle(Event::Key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::CONTROL)));
+        assert_eq!(a.terminal_active, 2);
+        // exit in the middle one closes only its tab.
+        a.terminal_active = 1;
+        a.terminal().unwrap().write(b"exit\r");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while a.terminals.len() == 3 && std::time::Instant::now() < deadline {
+            a.terminal_poll();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(a.terminals.len(), 2);
+        assert!(a.terminal_open);
+        a.run(crate::keymap::Action::KillTerminal);
+        a.run(crate::keymap::Action::KillTerminal);
+        assert!(a.terminals.is_empty() && !a.terminal_open);
+        assert!(a.focus == crate::app::Focus::Editor);
+    }
+
+    #[test]
     fn ctrl_backtick_opens_the_terminal() {
         use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
         for vim in [false, true] {

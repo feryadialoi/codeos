@@ -45,6 +45,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         body
     };
     app.layout.terminal = Rect::default();
+    app.layout.terminal_tabs.clear();
     let main = if app.terminal_open && main.height > 10 {
         let size = (main.height * 2 / 5).clamp(6, 24);
         let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(main);
@@ -1081,15 +1082,31 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Terminal && app.palette.is_none();
     let key = app.keymap.shortcut_label(crate::keymap::Action::ToggleTerminal);
-    let title = Line::from(vec![
-        Span::styled(" Terminal ", Style::default().fg(theme().strong).bold()),
-        Span::styled(format!("{key} to hide "), Style::default().fg(DIM)),
-    ]);
-    let block = card(title, focused);
+    // The title is a tab row: "Terminal  1 zsh │ 2 cargo  +", clickable.
+    let mut spans = vec![Span::styled(" Terminal  ", Style::default().fg(theme().strong).bold())];
+    let mut x = area.x + 1 + 11;
+    app.layout.terminal_tabs.clear();
+    let names: Vec<String> = app.terminals.iter().map(|t| t.name()).collect();
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" │ ", Style::default().fg(DIM)));
+            x += 3;
+        }
+        let label = format!("{} {name}", i + 1);
+        let w = label.width() as u16;
+        let style = if i == app.terminal_active { Style::default().fg(theme().accent).bold() } else { Style::default().fg(DIM) };
+        spans.push(Span::styled(label, style));
+        app.layout.terminal_tabs.push((Rect::new(x, area.y, w, 1), Some(i)));
+        x += w;
+    }
+    spans.push(Span::styled("  +", Style::default().fg(theme().accent)));
+    app.layout.terminal_tabs.push((Rect::new(x + 2, area.y, 1, 1), None));
+    spans.push(Span::styled(format!("  {key} hide "), Style::default().fg(DIM)));
+    let block = card(Line::from(spans), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.layout.terminal = inner;
-    let Some(t) = app.terminal.as_mut() else { return };
+    let Some(t) = app.terminals.get_mut(app.terminal_active) else { return };
     t.resize(inner.height, inner.width);
     let Ok(parser) = t.parser.lock() else { return };
     let screen = parser.screen();

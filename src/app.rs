@@ -44,6 +44,8 @@ pub struct Layout {
     pub rows: Vec<(usize, usize)>,
     /// The Terminal panel's inside.
     pub terminal: Rect,
+    /// The terminal tabs in the panel's title, and `+` (None) for a new one.
+    pub terminal_tabs: Vec<(Rect, Option<usize>)>,
     /// The Debug panel's call stack rows.
     pub frames: Vec<(Rect, usize)>,
 }
@@ -91,7 +93,9 @@ pub struct App {
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
-    pub terminal: Option<crate::terminal::Terminal>,
+    /// The Terminal panel's shells, one per tab, and the tab on screen.
+    pub terminals: Vec<crate::terminal::Terminal>,
+    pub terminal_active: usize,
     pub terminal_open: bool,
     /// What was just clicked, lit up for a moment as feedback.
     pub flash: Option<(Rect, std::time::Instant)>,
@@ -158,7 +162,8 @@ impl App {
             read_docs: false,
             wrap: false,
             recent: Vec::new(),
-            terminal: None,
+            terminals: Vec::new(),
+            terminal_active: 0,
             terminal_open: false,
             flash: None,
             debug: None,
@@ -1022,6 +1027,8 @@ impl App {
             Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
             Action::OpenRecent => self.open_recent(),
             Action::ToggleTerminal => self.toggle_terminal(),
+            Action::NewTerminal => self.new_terminal(),
+            Action::KillTerminal => self.kill_terminal(),
             Action::ShowSourceControl => self.toggle_scm(),
             Action::ToggleBlame => self.toggle_blame(),
             Action::GitPull => self.git_sync(false),
@@ -1183,7 +1190,7 @@ impl App {
     fn paste_text(&mut self, text: &str) {
         if self.palette.is_none()
             && self.focus == Focus::Terminal
-            && let Some(t) = self.terminal.as_mut()
+            && let Some(t) = self.terminal()
         {
             t.paste(text);
             return;
@@ -1215,11 +1222,16 @@ impl App {
         // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.
         if self.focus == Focus::Terminal && self.palette.is_none() && self.terminal_open {
             let action = self.keymap.get(&chord);
-            if action == Some(Action::ToggleTerminal) || (chord.mods & CMD != 0 && action.is_some()) {
+            if matches!(action, Some(Action::NextTab | Action::PreviousTab)) {
+                // In the panel, ⌃PgDn and ⌃PgUp move between the terminals.
+                self.switch_terminal(action == Some(Action::NextTab));
+            } else if matches!(action, Some(Action::ToggleTerminal | Action::NewTerminal | Action::KillTerminal))
+                || (chord.mods & CMD != 0 && action.is_some())
+            {
                 if let Some(a) = action {
                     self.run(a);
                 }
-            } else if let Some(t) = self.terminal.as_mut() {
+            } else if let Some(t) = self.terminal() {
                 t.key(ev);
             }
             return;
@@ -1512,6 +1524,16 @@ impl App {
                     }
                     return;
                 }
+                if let Some(&(_, tab)) = self.layout.terminal_tabs.iter().find(|(r, _)| r.contains(at)) {
+                    match tab {
+                        Some(i) => {
+                            self.terminal_active = i;
+                            self.focus = Focus::Terminal;
+                        }
+                        None => self.new_terminal(),
+                    }
+                    return;
+                }
                 if self.layout.terminal.contains(at) {
                     self.focus = Focus::Terminal;
                     return;
@@ -1603,7 +1625,7 @@ impl App {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
                 if self.layout.terminal.contains(at) {
-                    if let Some(t) = self.terminal.as_mut() {
+                    if let Some(t) = self.terminal() {
                         t.scroll(-lines);
                     }
                 } else if self.layout.explorer.contains(at) {

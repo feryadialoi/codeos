@@ -480,6 +480,20 @@ ones (such as rust-analyzer's cargo check) are never replaced. CodeOS does not a
 pull support, so servers that push keep pushing. Verified: a TypeScript 7 type error shows
 and clears after the fix, and gopls errors still show.
 
+Built: **several terminals**, as tabs (兴来大人 chose tabs over side by side, since the
+panel is short). The panel title is the tab row, `Terminal  1 …/codeos │ 2 …/sub  +`:
+`⌃⇧`` or a click on `+` starts a shell in a new tab, a click on a tab or `⌃PgDn`/`⌃PgUp`
+(inside the panel) switches, and `exit` or Terminal: Kill closes just that tab; the panel
+closes with the last one. Hidden tabs keep running. A tab is named from the title the
+shell sets (OSC 0/2, read through vt100's callbacks), without zsh's `user@host:` and cut
+from the left so the folder or command shows; without a title it is the shell's name.
+
+Chords used to drop Shift from every symbol, since a shifted symbol arrives as its own
+character (`?`, not `/`). Under the kitty protocol `⌃⇧`` arrives as `` ` `` with Shift, so
+Shift is now kept on unshifted keys (`` ` ``, digits, `- = [ ] \ ; ' , . /`); this also makes
+the existing `⌃⇧[`/`⌃⇧]` fold bindings match. Verified live: two tabs, switching, `exit` in
+one leaving the other, clicks on a tab and on `+`.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

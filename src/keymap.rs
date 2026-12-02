@@ -58,6 +58,8 @@ actions! {
     ToggleWrap = "view.toggleWordWrap", "View: Toggle Word Wrap";
     OpenRecent = "file.openRecent", "File: Open Recent...";
     ToggleTerminal = "view.toggleTerminal", "View: Toggle Terminal";
+    NewTerminal = "terminal.new", "Terminal: New Terminal";
+    KillTerminal = "terminal.kill", "Terminal: Kill the Active Terminal";
     ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
     ShowSourceControl = "view.sourceControl", "View: Source Control";
     ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
@@ -209,7 +211,8 @@ impl Chord {
             }
             KeyCode::Char(c) => {
                 // A shifted symbol already says shift in its character (? rather than /).
-                if !c.is_alphabetic() && c != ' ' {
+                // An unshifted one with Shift (the kitty protocol's ⌃⇧` or ⌃⇧[) keeps it.
+                if !c.is_alphabetic() && c != ' ' && !"`1234567890-=[]\\;',./".contains(c) {
                     mods &= !SHIFT;
                 }
                 KeyCode::Char(c)
@@ -372,6 +375,7 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("alt+z", Action::ToggleWrap),
     ("ctrl+r", Action::OpenRecent),
     ("ctrl+`", Action::ToggleTerminal),
+    ("ctrl+shift+`", Action::NewTerminal),
     ("cmd+j", Action::ToggleTerminal),
     ("cmd+shift+h", Action::ReplaceInProject),
     ("ctrl+shift+h", Action::ReplaceInProject),
