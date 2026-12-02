@@ -547,8 +547,10 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         } else {
             (" ", Style::default())
         };
+        // Relative: the distance from the cursor's line, which shows its own number.
+        let number = if app.relative_numbers && line != cursor_line { line.abs_diff(cursor_line) } else { line + 1 };
         numbers.push(Line::from(vec![
-            Span::styled(format!("{:>w$}", line + 1, w = digits as usize), style),
+            Span::styled(format!("{:>w$}", number, w = digits as usize), style),
             Span::styled(mark, mark_style),
             match git_marks.get(line).copied().flatten() {
                 Some(crate::git::Mark::Added) => Span::styled("▎", Style::default().fg(Color::Green)),

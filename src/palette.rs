@@ -59,7 +59,7 @@ impl Mode {
             Mode::Commands => "Type a command",
             Mode::Files => "Search files by name   (@ symbols, : line)",
             Mode::Symbols => "Search symbols in this file",
-            Mode::Line => "Line number, or line:column   (or q, w, wq, q!, qa)",
+            Mode::Line => "Line number, or line:column   (or q, w, wq, q!, qa, s/old/new/g, %s/...)",
             Mode::Find => "Find in file",
             Mode::SaveAs => "Path of the new file",
             Mode::Rename => "New name",

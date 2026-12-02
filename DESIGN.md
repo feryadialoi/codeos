@@ -561,6 +561,16 @@ indentation kept; `---` as a rule; headings bold; and inline code, bold, italic 
 as the docs view draws them. The old popup wrapped by splitting on spaces, which dropped
 code indentation.
 
+Built: **`:s` substitute and relative line numbers**. `:s/old/new/flags` works on the
+cursor's line, `%` on the file, and `N,M` (with `.` and `$`) on a range, with any delimiter.
+Vim's default pattern syntax is turned into the regex crate's (`\(` `\)` `\|` `\+` `\=` are
+operators, bare `( ) | +` are literal, `\<` `\>` are word edges), and the replacement takes
+`&`, `\0`..`\9` and `\r`. Each line is matched on its own, as vim does; flags `g` and `i`.
+The whole substitute is one undo step and the cursor ends on the last changed line.
+`relative_numbers = true` (Settings: Relative line numbers) numbers lines by distance
+from the cursor's line, which keeps its own number. Verified live: `:%s/foo/bar/g` gave
+"3 substitutions on 3 lines" and the gutter read 2 1 3 1 around line 3.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

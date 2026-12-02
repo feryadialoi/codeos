@@ -94,6 +94,8 @@ pub struct App {
     pub theme_setting: String,
     /// Bundled themes leave the background to the terminal.
     pub transparent: bool,
+    /// Line numbers count from the cursor's line.
+    pub relative_numbers: bool,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
@@ -181,6 +183,7 @@ impl App {
             format_on_save: config.format_on_save,
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
+            relative_numbers: config.relative_numbers,
             scm: Default::default(),
             show_scm: false,
             blame_on: false,
@@ -476,7 +479,7 @@ impl App {
             }
             "qa" | "qall" => self.quit(false),
             "qa!" | "qall!" => self.quit(true),
-            _ => return false,
+            _ => return self.substitute(cmd),
         }
         true
     }

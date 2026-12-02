@@ -1775,7 +1775,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -2154,6 +2154,23 @@ mod tests {
         keys(&mut a, "gg'a");
         let e = a.current().unwrap();
         assert_eq!(e.file.text.slice(e.cursor..e.cursor + 3).to_string(), "two");
+    }
+
+    #[test]
+    fn colon_substitute_on_lines_and_whole_file() {
+        let mut a = app("foo foo\nbar foo\nfoo\n", 0);
+        keys(&mut a, ":s/foo/x/<cr>");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "x foo\nbar foo\nfoo\n");
+        keys(&mut a, ":%s/foo/y/g<cr>");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "x y\nbar y\ny\n");
+        assert_eq!(a.message.as_deref(), Some("3 substitutions on 3 lines"));
+        // One undo step brings the whole :%s back.
+        keys(&mut a, "u");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "x foo\nbar foo\nfoo\n");
+        keys(&mut a, ":2,3s/\\(\\w\\+\\) foo/[\\1]/<cr>");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "x foo\n[bar]\nfoo\n");
+        keys(&mut a, ":%s/zzz/q/<cr>");
+        assert_eq!(a.message.as_deref(), Some("Pattern not found: zzz"));
     }
 
     #[test]

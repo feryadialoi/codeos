@@ -11,6 +11,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("mode", "Keys"),
     ("format_on_save", "Format on save"),
     ("wrap", "Word wrap"),
+    ("relative_numbers", "Relative line numbers"),
     ("inlay_hints", "Inlay hints"),
     ("icons", "File icons"),
 ];
@@ -25,6 +26,7 @@ impl App {
             "format_on_save" => on(self.format_on_save),
             "wrap" => on(self.wrap),
             "transparent" => on(self.transparent),
+            "relative_numbers" => on(self.relative_numbers),
             "inlay_hints" => on(self.lsp.inlay_on),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
             _ => String::new(),
@@ -70,6 +72,7 @@ impl App {
                 self.toggle_vim();
             }
             "format_on_save" => self.format_on_save = next == "true",
+            "relative_numbers" => self.relative_numbers = next == "true",
             "transparent" => {
                 self.transparent = next == "true";
                 crate::theme::set_transparent(self.transparent);
