@@ -1,0 +1,433 @@
+//! `codeos test`: runs the test at a position, or a file's tests, with the project's own tool
+//! (cargo, go, pytest, jest, vitest, bun), and answers what an agent needs: passed or failed,
+//! where each failure is (`path:line`) with its message, and a short output tail. The command
+//! is the one the editor's Run Test builds, so both always agree on what "this test" means.
+
+use std::io::Read;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::syntax::Language;
+use crate::testrun::{self, Scope};
+
+pub const USAGE: &str = "\
+Usage:
+  codeos test <file>:<line> [--json] [--timeout <seconds>]   The test at that line
+  codeos test <file> [--json] [--timeout <seconds>]          Every test in the file
+
+Runs it with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and
+prints PASSED or FAILED, each failure as path:line with its message, and the output's tail
+when something failed. Exit code 0 when the tests passed, 1 when not (or none ran), 2 for bad
+usage. --timeout defaults to 600 seconds.";
+
+/// A failure: where, and what it said.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub place: String,
+    pub message: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub label: String,
+    pub command: String,
+    pub passed: bool,
+    /// Why it did not pass when no failure says it: no test matched, a timeout.
+    pub note: Option<String>,
+    pub code: Option<i32>,
+    pub seconds: f64,
+    pub summary: Option<String>,
+    pub failures: Vec<Failure>,
+    pub tail: Vec<String>,
+}
+
+/// `<file>[:<line>[:<col>]]`: the file and the 1-based line, if given.
+fn target(arg: &str) -> (String, Option<usize>) {
+    let mut parts = arg.rsplitn(3, ':').collect::<Vec<_>>();
+    parts.reverse();
+    match parts.as_slice() {
+        [f, l, c] if l.parse::<usize>().is_ok() && c.parse::<usize>().is_ok() => (f.to_string(), l.parse().ok()),
+        [f, l, c] if c.parse::<usize>().is_ok() => (format!("{f}:{l}"), c.parse().ok()),
+        [f, l] if l.parse::<usize>().is_ok() => (f.to_string(), l.parse().ok()),
+        _ => (arg.to_string(), None),
+    }
+}
+
+/// Runs `command` in `root`, both streams in one, killing it after `timeout`.
+fn run_shell(command: &str, root: &Path, timeout: Duration) -> (Option<i32>, String, bool) {
+    let child = Command::new("sh")
+        .arg("-c")
+        .arg(format!("exec 2>&1; {command}"))
+        .current_dir(root)
+        .env("CARGO_TERM_COLOR", "never")
+        .env("NO_COLOR", "1")
+        .env("FORCE_COLOR", "0")
+        .env("CI", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return (None, format!("could not start: {e}"), false),
+    };
+    let mut out = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(o) = out.as_mut() {
+            let _ = o.read_to_string(&mut s);
+        }
+        s
+    });
+    let until = Instant::now() + timeout;
+    let (code, timed_out) = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break (status.code(), false),
+            Ok(None) if Instant::now() >= until => {
+                // The whole group: cargo, its test binary, a node worker.
+                let _ = Command::new("kill").args(["-TERM", &format!("-{}", child.id())]).status();
+                let _ = child.kill();
+                let _ = child.wait();
+                break (None, true);
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => break (None, false),
+        }
+    };
+    (code, reader.join().unwrap_or_default(), timed_out)
+}
+
+
+/// `path:line[:col]` at the start of `s`, made relative to `root`; with the rest of `s`.
+fn place_in(s: &str, root: &Path) -> Option<(String, String)> {
+    let s = s.trim();
+    let mut parts = s.splitn(4, ':');
+    let path = parts.next()?;
+    let line = parts.next()?.trim();
+    if path.is_empty() || line.is_empty() || !line.chars().all(|c| c.is_ascii_digit()) || !path.contains('.') {
+        return None;
+    }
+    let mut rest = parts.collect::<Vec<_>>();
+    let col = rest.first().filter(|c| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_digit())).map(|c| c.to_string());
+    if col.is_some() {
+        rest.remove(0);
+    }
+    let shown = Path::new(path).strip_prefix(root).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string());
+    let at = match col {
+        Some(c) => format!("{shown}:{line}:{c}"),
+        None => format!("{shown}:{line}"),
+    };
+    Some((at, rest.join(":").trim().to_string()))
+}
+
+/// The failures in a test tool's output, by what each tool prints.
+pub fn failures(language: Language, output: &str, root: &Path) -> Vec<Failure> {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut out: Vec<Failure> = Vec::new();
+    match language {
+        Language::Rust => {
+            // thread 'tests::x' (123) panicked at src/lib.rs:27:9:
+            // assertion `left == right` failed
+            //   left: 6000
+            for (i, l) in lines.iter().enumerate() {
+                let Some(at) = l.find("panicked at ") else { continue };
+                let rest = l[at + "panicked at ".len()..].trim_end_matches(':');
+                let Some((place, inline)) = place_in(rest, root) else { continue };
+                let mut message: Vec<String> = Vec::new();
+                if !inline.is_empty() {
+                    message.push(inline);
+                }
+                for m in lines.iter().skip(i + 1) {
+                    if m.trim().is_empty() || m.starts_with("note: ") || m.starts_with("stack backtrace") || m.starts_with("test ") || m.starts_with("thread ") {
+                        break;
+                    }
+                    message.push(m.trim_end().to_string());
+                }
+                out.push(Failure { place, message });
+            }
+        }
+        Language::Go => {
+            //     shop_test.go:8: got 6000
+            // panic: too much ... then goroutine stacks with \t/path/file.go:15 +0x..
+            let mut in_fail = false;
+            for (i, l) in lines.iter().enumerate() {
+                if l.starts_with("--- FAIL") {
+                    in_fail = true;
+                    continue;
+                }
+                if l.starts_with("--- PASS") || l.starts_with("=== RUN") {
+                    in_fail = false;
+                }
+                let t = l.trim_start();
+                if (l.starts_with("    ") || in_fail) && t.contains(".go:")
+                    && let Some((place, msg)) = place_in(t, root)
+                    && !msg.starts_with('+')
+                {
+                    let mut message = vec![msg];
+                    // Continuation lines are indented deeper.
+                    let depth = l.len() - t.len();
+                    for m in lines.iter().skip(i + 1) {
+                        let d = m.len() - m.trim_start().len();
+                        if m.trim().is_empty() || d <= depth {
+                            break;
+                        }
+                        message.push(m.trim().to_string());
+                    }
+                    out.push(Failure { place, message });
+                }
+                if let Some(p) = l.strip_prefix("panic: ") {
+                    // The first frame in the project's own files.
+                    let place = lines.iter().skip(i + 1).filter_map(|m| m.trim().split(' ').next()).find_map(|m| {
+                        let (pl, _) = place_in(m, root)?;
+                        (!pl.starts_with('/') && pl.contains(".go:")).then_some(pl)
+                    });
+                    out.push(Failure { place: place.unwrap_or_else(|| "panic".into()), message: vec![format!("panic: {p}")] });
+                }
+            }
+        }
+        Language::Python => {
+            // test_shop.py:6: AssertionError, with the E lines above it.
+            for (i, l) in lines.iter().enumerate() {
+                if l.starts_with(' ') || !l.contains(".py:") {
+                    continue;
+                }
+                let Some((place, kind)) = place_in(l, root) else { continue };
+                if kind.is_empty() || kind.contains(' ') && !kind.ends_with("Error") {
+                    continue;
+                }
+                let mut message: Vec<String> = lines[..i].iter().rev().skip_while(|m| m.trim().is_empty()).take_while(|m| m.starts_with("E ") || m.trim() == "E").map(|m| m[1..].trim().to_string()).collect();
+                message.reverse();
+                if message.is_empty() {
+                    message.push(kind);
+                }
+                out.push(Failure { place, message });
+            }
+        }
+        _ => {
+            // jest / vitest / bun: a message, then a stack with (path:line:col) or at path:line:col.
+            let mut message: Vec<String> = Vec::new();
+            for l in &lines {
+                let t = l.trim();
+                let is_message = t.starts_with("error:") || t.starts_with("Expected") || t.starts_with("Received") || t.starts_with("AssertionError") || t.starts_with("Error:") || t.starts_with("● ") || t.starts_with("FAIL ") && !t.contains('/');
+                if is_message {
+                    message.push(t.to_string());
+                    continue;
+                }
+                if message.is_empty() {
+                    continue;
+                }
+                let inside = t.find('(').map(|a| t[a + 1..].trim_end_matches(')')).or_else(|| t.strip_prefix("at ")).or_else(|| t.strip_prefix("❯ "));
+                if let Some(at) = inside
+                    && !at.contains("node_modules")
+                    && let Some((place, _)) = place_in(at, root)
+                {
+                    out.push(Failure { place, message: std::mem::take(&mut message) });
+                }
+            }
+        }
+    }
+    out.dedup_by(|a, b| a.place == b.place && a.message == b.message);
+    out
+}
+
+/// The tool's own summary line, if it printed one.
+fn summary(output: &str) -> Option<String> {
+    let starts = ["test result:", "Tests:", "Ran ", " Test Files", "Test Files"];
+    output
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| {
+            starts.iter().any(|s| l.starts_with(s.trim()))
+                || (l.starts_with('=') && (l.contains(" passed") || l.contains(" failed")))
+                || l.starts_with("ok  ") || l.starts_with("FAIL\t") || l.starts_with("FAIL ") && l.contains('\t')
+                || (l.contains(" pass") && l.contains(" fail") && l.chars().next().is_some_and(|c| c.is_ascii_digit()))
+                || (l.ends_with("s") && (l.contains(" passed in ") || l.contains(" failed in ")))
+        })
+        .map(String::from)
+}
+
+/// Whether the run found no test to run: a filter that matched nothing.
+fn nothing_ran(language: Language, output: &str, code: Option<i32>) -> bool {
+    match language {
+        Language::Rust => output.contains("running 0 tests") && !output.lines().any(|l| l.starts_with("running ") && !l.starts_with("running 0 ")),
+        Language::Go => output.contains("no tests to run") || output.contains("[no test files]"),
+        Language::Python => code == Some(5) || output.contains("no tests ran"),
+        _ => output.contains("No tests found") || output.contains("0 pass\n") && output.contains("0 fail"),
+    }
+}
+
+/// Runs the test (with a line) or the file's tests.
+pub fn run(file: &str, line: Option<usize>, timeout: Duration) -> Result<Outcome, String> {
+    let path = crate::cli::full_path(file)?;
+    let language = Language::detect(&path).ok_or_else(|| format!("{file}: unknown language"))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+    let root = crate::cli::project_root(&path);
+    let rel = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+    let scope = if line.is_some() { Scope::Here } else { Scope::File };
+    let (command, label) = testrun::command(language, &root, &rel, &text, line.unwrap_or(1).saturating_sub(1), scope).map_err(|e| {
+        if line.is_some() && e.starts_with("No test at the cursor") {
+            format!("no test at {file}:{}; leave out the line to run the file's tests", line.unwrap_or(1))
+        } else {
+            e
+        }
+    })?;
+    let started = Instant::now();
+    let (code, output, timed_out) = run_shell(&command, &root, timeout);
+    let seconds = started.elapsed().as_secs_f64();
+    let failures = failures(language, &output, &root);
+    let none = nothing_ran(language, &output, code);
+    let passed = code == Some(0) && !timed_out && !none;
+    let note = if timed_out {
+        Some(format!("timed out after {} s (--timeout)", timeout.as_secs()))
+    } else if none {
+        Some("no test ran: the filter matched nothing".into())
+    } else if !passed && failures.is_empty() {
+        Some(format!("exited with code {}", code.map_or("?".into(), |c| c.to_string())))
+    } else {
+        None
+    };
+    let all: Vec<String> = output.lines().map(str::to_string).collect();
+    let keep = if passed { 0 } else { 40 };
+    let tail = all[all.len().saturating_sub(keep)..].to_vec();
+    Ok(Outcome { label, command, passed, note, code, seconds, summary: summary(&output), failures, tail })
+}
+
+pub fn text(o: &Outcome) -> String {
+    let verdict = if o.passed { "PASSED" } else { "FAILED" };
+    let mut out = format!("{verdict} {} in {:.1} s  ({})\n", o.label, o.seconds, o.command);
+    if let Some(n) = &o.note {
+        out.push_str(&format!("  {n}\n"));
+    }
+    for f in &o.failures {
+        let mut lines = f.message.iter();
+        out.push_str(&format!("  {}  {}\n", f.place, lines.next().map_or("", String::as_str)));
+        for m in lines.take(12) {
+            out.push_str(&format!("      {m}\n"));
+        }
+    }
+    if let Some(s) = &o.summary {
+        out.push_str(&format!("  {s}\n"));
+    }
+    if !o.tail.is_empty() {
+        out.push_str(&format!("\nOutput (last {} lines):\n", o.tail.len()));
+        for l in &o.tail {
+            out.push_str(&format!("  {l}\n"));
+        }
+    }
+    out
+}
+
+pub fn to_json(o: &Outcome) -> Value {
+    json!({
+        "ok": true,
+        "passed": o.passed,
+        "label": o.label,
+        "command": o.command,
+        "note": o.note,
+        "exit_code": o.code,
+        "seconds": (o.seconds * 10.0).round() / 10.0,
+        "summary": o.summary,
+        "failures": o.failures.iter().map(|f| json!({ "place": f.place, "message": f.message })).collect::<Vec<_>>(),
+        "output": o.tail,
+    })
+}
+
+/// `codeos test ...`; the exit code.
+pub fn cli(args: &[String]) -> i32 {
+    let mut as_json = false;
+    let mut timeout = Duration::from_secs(600);
+    let mut positional = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => as_json = true,
+            "--timeout" => match it.next().and_then(|v| v.parse().ok()) {
+                Some(s) => timeout = Duration::from_secs(s),
+                None => {
+                    eprintln!("codeos test: --timeout needs seconds\n\n{USAGE}");
+                    return 2;
+                }
+            },
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("codeos test: unknown option {s}\n\n{USAGE}");
+                return 2;
+            }
+            _ => positional.push(a.clone()),
+        }
+    }
+    let [arg] = positional.as_slice() else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let (file, line) = target(arg);
+    match run(&file, line, timeout) {
+        Ok(o) => {
+            if as_json {
+                println!("{}", to_json(&o));
+            } else {
+                print!("{}", text(&o));
+            }
+            if o.passed { 0 } else { 1 }
+        }
+        Err(e) => {
+            if as_json {
+                println!("{}", json!({ "ok": false, "error": e }));
+            } else {
+                eprintln!("codeos test: {e}");
+            }
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_take_an_optional_line_and_column() {
+        assert_eq!(target("src/a.rs:12"), ("src/a.rs".to_string(), Some(12)));
+        assert_eq!(target("src/a.rs:12:5"), ("src/a.rs".to_string(), Some(12)));
+        assert_eq!(target("src/a.rs"), ("src/a.rs".to_string(), None));
+    }
+
+    #[test]
+    fn rust_panics_become_failures() {
+        let out = "running 1 test\ntest tests::t ... FAILED\n\nfailures:\n\n---- tests::t stdout ----\n\nthread 'tests::t' (38) panicked at src/lib.rs:27:9:\nassertion `left == right` failed\n  left: 6000\n right: 6001\nnote: run with `RUST_BACKTRACE=1`\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n";
+        let f = failures(Language::Rust, out, Path::new("/p"));
+        assert_eq!(f, vec![Failure { place: "src/lib.rs:27:9".into(), message: vec!["assertion `left == right` failed".into(), "  left: 6000".into(), " right: 6001".into()] }]);
+        assert_eq!(summary(out).as_deref(), Some("test result: FAILED. 0 passed; 1 failed; 0 ignored"));
+        assert!(nothing_ran(Language::Rust, "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n", Some(0)));
+        assert!(!nothing_ran(Language::Rust, "running 0 tests\nrunning 1 test\n", Some(0)));
+    }
+
+    #[test]
+    fn go_errors_and_panics_become_failures() {
+        let out = "=== RUN   TestTotal\n    shop_test.go:8: got 6000\n        want 6001\n--- FAIL: TestTotal (0.00s)\nFAIL\nFAIL\tshop\t0.2s\n";
+        let f = failures(Language::Go, out, Path::new("/p"));
+        assert_eq!(f, vec![Failure { place: "shop_test.go:8".into(), message: vec!["got 6000".into(), "want 6001".into()] }]);
+        let panic = "--- FAIL: TestTotal (0.00s)\npanic: too much [recovered]\n\ngoroutine 7 [running]:\ntesting.tRunner.func1()\n\t/usr/local/go/src/testing/testing.go:1734 +0x2a\nshop.Total(...)\n\t/p/shop.go:15 +0x84\n";
+        let f = failures(Language::Go, panic, Path::new("/p"));
+        assert_eq!(f.last().unwrap(), &Failure { place: "shop.go:15".into(), message: vec!["panic: too much [recovered]".into()] });
+    }
+
+    #[test]
+    fn pytest_and_js_failures() {
+        let py = "    def test_total():\n>       assert total(items) == 6001\nE       AssertionError: assert 6000 == 6001\nE        +  where 6000 = total([])\n\ntest_shop.py:6: AssertionError\n=== short test summary info ===\nFAILED test_shop.py::test_total - AssertionError\n1 failed in 0.04s\n";
+        let f = failures(Language::Python, py, Path::new("/p"));
+        assert_eq!(f, vec![Failure { place: "test_shop.py:6".into(), message: vec!["AssertionError: assert 6000 == 6001".into(), "+  where 6000 = total([])".into()] }]);
+        assert_eq!(summary(py).as_deref(), Some("1 failed in 0.04s"));
+        let bun = "shop.test.ts:\n4 |   expect(total()).toBe(6001);\nerror: expect(received).toBe(expected)\n\nExpected: 6001\nReceived: 6000\n\n      at <anonymous> (/p/shop.test.ts:4:19)\n(fail) total [0.20ms]\n\n 0 pass\n 1 fail\n";
+        let f = failures(Language::TypeScript, bun, Path::new("/p"));
+        assert_eq!(f, vec![Failure { place: "shop.test.ts:4:19".into(), message: vec!["error: expect(received).toBe(expected)".into(), "Expected: 6001".into(), "Received: 6000".into()] }]);
+    }
+}

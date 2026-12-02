@@ -1,6 +1,6 @@
 ---
 name: codeos-code-intel
-description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, def, hover, symbols, diagnostics, rename) instead of grep. Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, or when renaming a symbol across files, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
+description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, def, hover, symbols, diagnostics, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
 ---
 
 # Code answers from the language server (codeos)
@@ -23,12 +23,13 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
+| Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
 | The values at a line while a test runs, or where a test panics | `codeos debug --break <file>:<line> --run <test file>:<line> [--when <expr>]` |
 
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
 **As MCP tools.** If your tools include `definition`, `refs`, `hover`, `symbols`,
-`diagnostics`, `debug_snapshot` and `rename` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `test`, `debug_snapshot` and `rename` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 ## Positions
@@ -73,6 +74,9 @@ Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 ba
 - **Before changing a function's signature, run `codeos refs`** on it to see every caller.
 - **Rename with `codeos rename`, not search and replace.** Read its "Not renamed" list:
   mentions in comments, docs and strings that you should update by hand.
+- **Run tests with `codeos test <file>:<line>`, not the test tool directly.** It knows
+  each tool's filter syntax and answers with the failing `path:line` and the assertion's
+  values instead of the whole output. After a fix, run the same line again.
 - **When a test fails and the cause is not obvious, take a debug snapshot before adding
   prints.** Break on the line you suspect, `--run` the failing test, add `--when` to catch
   only the bad case. A panic or failing assert is a hit too, so even one breakpoint early in

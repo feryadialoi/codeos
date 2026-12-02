@@ -102,6 +102,20 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
+            "name": "test",
+            "description": "Runs the test at a line, or every test in a file, with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and returns PASSED or FAILED, each failure as path:line with its message (the assertion and its values), and the output's tail when something failed. Use instead of running the test tool yourself: no filter syntax to know and no long output to search. On a failure, debug_snapshot on the same test shows the values on the way there.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "The test file, relative to the project or absolute" },
+                    "line": { "type": "integer", "minimum": 1, "description": "A line inside the test to run; leave it out to run every test in the file" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before the run is stopped, the build counted (default 600)" },
+                },
+                "required": ["file"],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
             "name": "review_comments",
             "description": "The person's review comments on this branch's work, written in CodeOS's Review Agent Work: each with its number, file and line, the comment, and the hunk it is about. Check after reporting work for review, and when the person says they left comments. Fix each, then mark it with review_done.",
             "inputSchema": {
@@ -208,6 +222,9 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     if let Some(result) = review_tool(name, args) {
         return result;
     }
+    if name == "test" {
+        return test_tool(args);
+    }
     let (command, list) = match command_for(name, args) {
         Ok(c) => c,
         Err(e) => return text_result(e, true),
@@ -248,6 +265,19 @@ fn review_tool(name: &str, args: &Value) -> Option<Value> {
         Ok(text) => text_result(text, false),
         Err(e) => text_result(e, true),
     })
+}
+
+/// test: runs it here; a failing test is an answer, not a tool error.
+fn test_tool(args: &Value) -> Value {
+    let Some(file) = args["file"].as_str().filter(|f| !f.is_empty()) else {
+        return text_result("file is required: the test file".into(), true);
+    };
+    let line = args["line"].as_u64().map(|l| l as usize);
+    let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
+    match crate::testcli::run(file, line, timeout) {
+        Ok(o) => text_result(crate::testcli::text(&o), false),
+        Err(e) => text_result(e, true),
+    }
 }
 
 fn rename(list: &[String]) -> Value {
@@ -520,7 +550,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "debug_snapshot", "review_comments", "review_done", "rename"]);
+        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
