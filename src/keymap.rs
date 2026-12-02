@@ -74,7 +74,11 @@ actions! {
     NextConflict = "merge.next", "Merge: Next Conflict (F7 in a file with conflicts)";
     PreviousConflict = "merge.previous", "Merge: Previous Conflict";
     Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
-    StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
+    StageHunk = "git.stageHunk", "Git: Stage Hunk (a diff tab unstages a staged hunk)";
+    PreviewHunk = "git.previewHunk", "Git: Preview Hunk";
+    ResetHunk = "git.resetHunk", "Git: Reset Hunk";
+    NextHunk = "git.nextHunk", "Git: Next Change";
+    PreviousHunk = "git.previousHunk", "Git: Previous Change";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";

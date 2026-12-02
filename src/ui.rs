@@ -116,7 +116,23 @@ fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
     let width = 80.min(area.width.saturating_sub(2)).max(20);
     let inner_width = width.saturating_sub(2) as usize;
     let language = app.current().and_then(|e| e.file.language);
-    let lines = markdown_lines(&popup.text, language);
+    let lines = if popup.diff {
+        popup
+            .text
+            .lines()
+            .map(|l| {
+                let color = match l.chars().next() {
+                    Some('+') => Color::Green,
+                    Some('-') => Color::Red,
+                    Some('@') => Color::Cyan,
+                    _ => Color::Gray,
+                };
+                Line::styled(l.to_string(), Style::default().fg(color))
+            })
+            .collect()
+    } else {
+        markdown_lines(&popup.text, language)
+    };
     // Rows once wrapped (code is not expected to wrap, prose may).
     let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner_width.max(1))).sum();
     let below = area.bottom().saturating_sub(at.y + 1);

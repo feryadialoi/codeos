@@ -1125,6 +1125,9 @@ impl App {
             Action::GitPush => self.git_sync(true),
             Action::Discard => self.discard(confirmed),
             Action::StageHunk => self.stage_hunk(),
+            Action::PreviewHunk => self.preview_hunk(),
+            Action::ResetHunk => self.reset_hunk(),
+            Action::NextHunk | Action::PreviousHunk => self.jump_hunk(action == Action::NextHunk, 1),
             Action::ToggleInlayHints => {
                 self.lsp.inlay_on = !self.lsp.inlay_on;
                 if !self.lsp.inlay_on {

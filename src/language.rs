@@ -98,6 +98,8 @@ pub struct Signature {
 pub struct Popup {
     pub title: String,
     pub text: String,
+    /// The text is a hunk (lines with - and +), drawn red and green.
+    pub diff: bool,
 }
 
 impl App {
@@ -697,7 +699,7 @@ impl App {
         if text.is_empty() {
             self.message = Some("Nothing to show here".into());
         } else {
-            self.popup = Some(Popup { title: "Hover".into(), text });
+            self.popup = Some(Popup { title: "Hover".into(), text, diff: false });
         }
     }
 
