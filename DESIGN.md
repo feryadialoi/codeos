@@ -605,6 +605,12 @@ file. Replace in Project's list shows the same groups. Find in Project and Repla
 Project now also work with no file open (they were refused as editing actions, because
 their ids start with `find.`).
 
+Built: **Bun projects**. A project with `bun.lock`, `bun.lockb` or `bunfig.toml` runs its
+tests with `bun test ./file -t name` (or `bunx vitest run` when it uses vitest); the `./`
+makes bun take the file as a path instead of a filter. TypeScript in a Bun project needed
+nothing new: with `@types/bun` installed the server already completes `Bun.` (113
+entries), shows errors and hovers `bun` (checked on a `bun init` project).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
