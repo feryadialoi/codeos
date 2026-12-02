@@ -385,6 +385,15 @@ When the shell exits the panel closes. vt100 was chosen over libghostty-vt, whos
 bindings are only raw third-party FFI to prebuilt binaries for now; the parser sits behind
 `Terminal`, so switching later touches that file and the drawing.
 
+Built: **inlay hints** (View: Toggle Inlay Hints, on by default). The language server's
+hints for the files on screen, such as rust-analyzer's types and parameter names, are
+drawn dim and italic in the text; they are asked for again when the file changes (at most
+every 400 ms), when the server sends `workspace/inlayHint/refresh`, and every 3 s up to 10
+times while the answer is empty (a server still indexing answers none). Hints move with
+edits around them, and the cursor and clicks count their columns. They are not drawn
+while wrapped or scrolled sideways. Verified with rust-analyzer; gopls and the TypeScript
+server send hints only when their own settings turn them on, which CodeOS does not set yet.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

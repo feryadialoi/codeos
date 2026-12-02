@@ -52,6 +52,8 @@ pub struct Editor {
     pub display_cursor: Option<usize>,
     /// Folded line ranges: the first line stays shown, the rest up to the last are hidden.
     pub folds: Vec<(usize, usize)>,
+    /// Inlay hints from the language server: text drawn before the character at `pos`.
+    pub inlay: Vec<(usize, String)>,
     /// Word wrap's width in columns, set when the view draws; None without wrap.
     pub wrap_width: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
@@ -106,6 +108,7 @@ impl Editor {
             display_cursor: None,
             folds: Vec::new(),
             wrap_width: None,
+            inlay: Vec::new(),
             expansions: Vec::new(),
         }
     }
@@ -511,6 +514,39 @@ impl Editor {
         self.pos_at_screen_col(line, row * w + want)
     }
 
+    /// Inlay hints on `line`: offset in the line and text, in order.
+    pub fn line_hints(&self, line: usize) -> Vec<(usize, &str)> {
+        let (s, e) = (self.line_start(line), self.line_end(line));
+        let mut v: Vec<(usize, &str)> = self.inlay.iter().filter(|h| h.0 >= s && h.0 <= e).map(|h| (h.0 - s, h.1.as_str())).collect();
+        v.sort_by_key(|h| h.0);
+        v
+    }
+
+    /// Columns the hints before `pos` (and at it) add on its line.
+    pub fn hint_shift(&self, pos: usize) -> usize {
+        let line = self.line_of(pos);
+        let at = pos - self.line_start(line);
+        self.line_hints(line).iter().filter(|h| h.0 <= at).map(|h| crate::editor::text_width(h.1)).sum()
+    }
+
+    /// The text column under screen column `x` of `line`, with its hints drawn.
+    pub fn col_without_hints(&self, line: usize, x: usize) -> usize {
+        let start = self.line_start(line);
+        let mut shift = 0;
+        for (at, text) in self.line_hints(line) {
+            let col = self.screen_col(start + at);
+            if x < col + shift {
+                break;
+            }
+            let w = text_width(text);
+            if x < col + shift + w {
+                return col;
+            }
+            shift += w;
+        }
+        x - shift
+    }
+
     // ---- folding -----------------------------------------------------------------------
 
     /// Hidden inside a fold.
@@ -864,6 +900,14 @@ impl Editor {
     }
 
     fn replace(&mut self, start: usize, end: usize, text: &str) {
+        // Inlay hints after the edit move with the text; ones inside it go.
+        if !self.inlay.is_empty() {
+            let added = text.chars().count() as isize - (end - start) as isize;
+            self.inlay.retain(|h| h.0 <= start || h.0 >= end);
+            for h in self.inlay.iter_mut().filter(|h| h.0 >= end) {
+                h.0 = (h.0 as isize + added) as usize;
+            }
+        }
         // Folds below move with the lines; an edit inside a fold opens it.
         if !self.folds.is_empty() {
             let first = self.line_of(start);
@@ -1425,6 +1469,11 @@ impl Editor {
             self.advance(self.scroll_line, lines as usize)
         };
     }
+}
+
+/// Screen columns `s` takes.
+pub fn text_width(s: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(s)
 }
 
 #[cfg(test)]

@@ -325,6 +325,7 @@ pub enum Pending {
     /// Completion for the word starting at this char index.
     Completion { start: usize },
     SignatureHelp,
+    InlayHint { path: PathBuf, revision: u64 },
     /// Format Document for this file at this revision.
     Format { path: std::path::PathBuf, revision: u64 },
 }
@@ -384,7 +385,7 @@ impl Server {
             "clientInfo": { "name": "codeos", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
-                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true },
+                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true, "inlayHint": { "refreshSupport": true } },
                 "window": { "workDoneProgress": true },
                 "textDocument": {
                     "synchronization": { "didSave": true },
@@ -395,6 +396,7 @@ impl Server {
                     "rename": { "prepareSupport": false },
                     "formatting": { "dynamicRegistration": false },
                     "signatureHelp": { "signatureInformation": { "parameterInformation": { "labelOffsetSupport": true }, "activeParameterSupport": true } },
+                    "inlayHint": {},
                     "implementation": { "linkSupport": false },
                     "typeDefinition": { "linkSupport": false },
                     "completion": crate::completion::completion_capability(),

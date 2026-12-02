@@ -1982,6 +1982,26 @@ mod tests {
     }
 
     #[test]
+    fn inlay_hints_move_with_edits_and_map_columns() {
+        let mut a = app("let x = 1;\n", 0);
+        let e = a.editor().unwrap();
+        // `let x: i32 = 1;` with the hint after x.
+        e.inlay = vec![(5, ": i32".into())];
+        assert_eq!(e.hint_shift(5), 5);
+        assert_eq!(e.hint_shift(4), 0);
+        // Screen columns 5..10 are the hint: they map to its position; after it, text again.
+        assert_eq!(e.col_without_hints(0, 7), 5);
+        assert_eq!(e.col_without_hints(0, 11), 6);
+        // Typing in the name moves the hint along.
+        keys(&mut a, "4laz<esc>");
+        assert_eq!(a.current().unwrap().inlay, vec![(6, ": i32".to_string())]);
+        // Deleting across the hint drops it.
+        let e = a.editor().unwrap();
+        e.replace_range(4, 8, "");
+        assert!(e.inlay.is_empty());
+    }
+
+    #[test]
     fn wrapped_lines_move_by_row() {
         let mut a = app("abcdefghij\nxy\n", 0);
         let e = a.editor().unwrap();

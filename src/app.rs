@@ -964,6 +964,16 @@ impl App {
             Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
             Action::OpenRecent => self.open_recent(),
             Action::ToggleTerminal => self.toggle_terminal(),
+            Action::ToggleInlayHints => {
+                self.lsp.inlay_on = !self.lsp.inlay_on;
+                if !self.lsp.inlay_on {
+                    for e in self.tabs.iter_mut() {
+                        e.inlay.clear();
+                    }
+                }
+                self.lsp.inlay_asked.clear();
+                self.message = Some(if self.lsp.inlay_on { "Inlay hints on" } else { "Inlay hints off" }.into());
+            }
             Action::ToggleWrap => {
                 self.wrap = !self.wrap;
                 for e in self.tabs.iter_mut() {
@@ -1492,7 +1502,11 @@ impl App {
         let row = self.layout.rows.get((at.y - text.y) as usize).copied();
         let Some(e) = self.editor() else { return };
         let pos = match row {
-            Some((line, left)) => e.pos_at_screen_col(line, left + (at.x - text.x) as usize),
+            Some((line, left)) => {
+                let x = left + (at.x - text.x) as usize;
+                let x = if left == 0 && e.wrap_width.is_none() { e.col_without_hints(line, x) } else { x };
+                e.pos_at_screen_col(line, x)
+            }
             None => e.len(),
         };
         e.place(pos, select);

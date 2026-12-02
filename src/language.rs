@@ -24,6 +24,12 @@ pub struct Lsp {
     pub enabled: bool,
     /// The code actions last offered, with the server that offered them.
     pub actions: Vec<(&'static str, Value)>,
+    /// Inlay hints asked for: the file's revision, and when.
+    pub inlay_asked: HashMap<PathBuf, (u64, std::time::Instant)>,
+    /// Empty answers asked again (a server still indexing answers none): retries left.
+    pub inlay_retries: HashMap<PathBuf, u8>,
+    /// Inlay hints are drawn (View: Toggle Inlay Hints).
+    pub inlay_on: bool,
 }
 
 impl Lsp {
@@ -38,6 +44,9 @@ impl Lsp {
             overrides,
             enabled: true,
             actions: Vec::new(),
+            inlay_asked: HashMap::new(),
+            inlay_retries: HashMap::new(),
+            inlay_on: true,
         }
     }
 
@@ -166,6 +175,13 @@ impl App {
                         s.respond(id, json!({ "applied": applied }));
                     }
                 }
+                // The server's hints changed (indexing finished, say): ask again.
+                (Some(id), Some(method)) if method == "workspace/inlayHint/refresh" => {
+                    self.lsp.inlay_asked.clear();
+                    if let Some(s) = self.lsp.servers.get_mut(server) {
+                        s.respond(id, Value::Null);
+                    }
+                }
                 (Some(id), Some(method)) => {
                     if let Some(s) = self.lsp.servers.get_mut(server) {
                         s.reply(id, &method, &message["params"]);
@@ -216,12 +232,85 @@ impl App {
                         Pending::Completion { start } => self.on_completion(result, utf8, start),
                         Pending::Format { path, revision } => self.on_format(result, utf8, &path, revision),
                         Pending::SignatureHelp => self.on_signature(result),
+                        Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
                     }
                 }
                 _ => {}
             }
         }
         changed
+    }
+
+    /// Asks for the inlay hints of the files on screen when they changed, at most every
+    /// 400 ms per file.
+    pub fn inlay_sync(&mut self) {
+        if !self.lsp.enabled || !self.lsp.inlay_on {
+            return;
+        }
+        let shown: Vec<usize> = if self.panes.is_empty() { vec![self.active] } else { self.panes.clone() };
+        for i in shown {
+            let Some(e) = self.tabs.get(i) else { continue };
+            let (Some(path), Some(language)) = (e.file.path.clone(), e.file.language) else { continue };
+            let revision = e.file.revision();
+            if let Some((r, at)) = self.lsp.inlay_asked.get(&path) {
+                let retry = *r == revision
+                    && self.lsp.inlay_retries.get(&path).is_some_and(|n| *n > 0)
+                    && at.elapsed() > std::time::Duration::from_secs(3);
+                if (*r == revision && !retry) || at.elapsed() < std::time::Duration::from_millis(400) {
+                    continue;
+                }
+                if retry && let Some(n) = self.lsp.inlay_retries.get_mut(&path) {
+                    *n -= 1;
+                } else if *r != revision {
+                    // A new revision gets its own retries.
+                    self.lsp.inlay_retries.remove(&path);
+                }
+            }
+            let Some(spec) = lsp::spec_for(language) else { continue };
+            let Some(server) = self.lsp.servers.get_mut(spec.name) else { continue };
+            // The server must have this revision before it is asked about it.
+            if !server.ready || server.capabilities["inlayHintProvider"].is_null() || server.versions.get(&path).map(|v| v.1) != Some(revision) {
+                continue;
+            }
+            let end = lsp::to_position(&e.file.text, e.file.text.len_chars(), server.utf8);
+            let params = json!({
+                "textDocument": { "uri": lsp::path_to_uri(&path) },
+                "range": { "start": { "line": 0, "character": 0 }, "end": end }
+            });
+            server.request("textDocument/inlayHint", params, Pending::InlayHint { path: path.clone(), revision });
+            self.lsp.inlay_asked.insert(path, (revision, std::time::Instant::now()));
+        }
+    }
+
+    fn on_inlay(&mut self, result: &Value, utf8: bool, path: &Path, revision: u64) {
+        let Some(e) = self.tabs.iter_mut().find(|e| e.file.path.as_deref() == Some(path)) else { return };
+        // Typed into meanwhile: the shifted old hints stay until the next answer.
+        if e.file.revision() != revision {
+            return;
+        }
+        // None yet: ask again a few times; some hints: settled for this revision.
+        if result.as_array().is_none_or(|a| a.is_empty()) {
+            self.lsp.inlay_retries.entry(path.to_path_buf()).or_insert(10);
+        } else {
+            self.lsp.inlay_retries.remove(path);
+        }
+        let Some(e) = self.tabs.iter_mut().find(|e| e.file.path.as_deref() == Some(path)) else { return };
+        e.inlay = result
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|h| {
+                let label = match &h["label"] {
+                    Value::String(s) => s.clone(),
+                    Value::Array(parts) => parts.iter().filter_map(|p| p["value"].as_str()).collect(),
+                    _ => String::new(),
+                };
+                let left = if h["paddingLeft"].as_bool() == Some(true) { " " } else { "" };
+                let right = if h["paddingRight"].as_bool() == Some(true) { " " } else { "" };
+                (lsp::from_position(&e.file.text, &h["position"], utf8), format!("{left}{label}{right}"))
+            })
+            .filter(|h| !h.1.trim().is_empty())
+            .collect();
     }
 
     /// The server for the current file and the cursor's position for it.
@@ -690,3 +779,4 @@ impl App {
             .collect()
     }
 }
+

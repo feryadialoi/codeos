@@ -58,6 +58,7 @@ actions! {
     ToggleWrap = "view.toggleWordWrap", "View: Toggle Word Wrap";
     OpenRecent = "file.openRecent", "File: Open Recent...";
     ToggleTerminal = "view.toggleTerminal", "View: Toggle Terminal";
+    ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";

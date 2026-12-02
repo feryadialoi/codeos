@@ -130,6 +130,7 @@ fn main() -> io::Result<()> {
         let mut dirty = true;
         while !app.quit {
             app.lsp_sync();
+            app.inlay_sync();
             if app.lsp_poll() {
                 dirty = true;
             }

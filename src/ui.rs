@@ -443,7 +443,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         // The cursor's row: its line, and the part of it holding the column.
         let at = rows.iter().rposition(|&(l, left)| l == cursor_line && left <= col).filter(|&r| rows[r].1 <= col);
         if let Some(r) = at {
-            let (y, x) = (r as u16, (col - rows[r].1) as u16);
+            let shift = if rows[r].1 == 0 && !wrap { editor.hint_shift(shown_cursor) } else { 0 };
+            let (y, x) = (r as u16, (col + shift - rows[r].1) as u16);
             if y < text.height && x < text.width {
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
                 app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
@@ -463,6 +464,9 @@ fn severity_color(severity: u8) -> Color {
 }
 
 fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
+    // Inlay hints only when nothing scrolls sideways or wraps (their columns are extra).
+    let hints = if left == 0 && editor.wrap_width.is_none() { editor.line_hints(line) } else { Vec::new() };
+    let mut next_hint = 0;
     let text = &editor.file.text;
     let start = editor.line_start(line);
     let end = editor.line_end(line);
@@ -472,7 +476,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     // Extra cursors are drawn as a reversed cell; the terminal's own cursor shows the main one.
     let extra: Vec<usize> = editor.extra.iter().map(|c| c.cursor).filter(|c| *c >= start && *c <= end).collect();
     let indent_width = editor.file.indent.width().max(1);
-    let right = left + width;
+    let mut right = left + width;
 
     let mut out: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
@@ -494,6 +498,15 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     for (i, n, w) in crate::editor::clusters(&line_text) {
         if col >= right {
             break;
+        }
+        // Hints before this character take columns from the right edge.
+        while next_hint < hints.len() && hints[next_hint].0 <= i {
+            let w = crate::editor::text_width(hints[next_hint].1);
+            if col < right {
+                push(hints[next_hint].1, Style::default().fg(DIM).add_modifier(Modifier::ITALIC), &mut out, &mut run);
+            }
+            right = right.saturating_sub(w);
+            next_hint += 1;
         }
         let pos = start + i;
         let c = chars[i];
@@ -543,6 +556,13 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
         }
         col += w;
         byte += cluster.len();
+    }
+    // Hints at the end of the line.
+    for h in &hints[next_hint..] {
+        if col < right {
+            push(h.1, Style::default().fg(DIM).add_modifier(Modifier::ITALIC), &mut out, &mut run);
+        }
+        right = right.saturating_sub(crate::editor::text_width(h.1));
     }
     // A selected line break shows as one selected cell.
     if col >= left && col < right {
