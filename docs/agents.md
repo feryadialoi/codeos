@@ -3,20 +3,22 @@
 CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, opencode, pi,
 ComOS workers):
 
-1. **For the agent:** command-line answers from the language server (`codeos refs`, `def`,
-   `hover`, `symbols`, `diagnostics`, `rename`). The agent gets what the compiler knows
-   instead of what grep finds.
+1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
+   `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
+   agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
    rejects each into their own checkout.
 
-Two agent skills teach agents both halves; see [Skills](#skills).
+Agent skills teach agents both halves, and how to make CodeOS color themes; see
+[Skills](#skills).
 
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
   - [refs](#codeos-refs) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
   - [The background daemon](#the-background-daemon)
+- [MCP server](#mcp-server)
 - [Review Agent Work](#review-agent-work)
 - [Skills](#skills)
 - [Recipes](#recipes)
@@ -202,6 +204,38 @@ daemon that keeps the servers loaded:
 
 The daemon runs on macOS and Linux.
 
+## MCP server
+
+`codeos mcp` serves the same answers as MCP tools over stdio, for agents that call tools
+rather than run commands. Each tool answers with the text the command prints, and a bad call
+(a missing file, no server) comes back as a tool error with the reason.
+
+| Tool | Arguments | Same as |
+|---|---|---|
+| `definition` | `file`, `line`, `column` | `codeos def` |
+| `refs` | `file`, `line`, `column` | `codeos refs` |
+| `hover` | `file`, `line`, `column` | `codeos hover` |
+| `symbols` | `file`, `query` (optional) | `codeos symbols` |
+| `diagnostics` | `files` (a list) | `codeos diagnostics` |
+| `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
+
+The queries go through the project's [daemon](#the-background-daemon), so they are as fast
+as the commands. `rename` changes and saves files; the others only read.
+
+**Registering it.** `codeos mcp install` registers the server with each agent it finds:
+
+| Agent | How |
+|---|---|
+| Claude Code | `claude mcp add --scope user codeos -- <codeos> mcp` |
+| Codex | `codex mcp add codeos -- <codeos> mcp` |
+| agy | `agy mcp add codeos <codeos> mcp` |
+| opencode | `mcp.codeos` in `~/.config/opencode/opencode.json` |
+| pi | `mcpServers.codeos` in `~/.pi/agent/mcp.json` |
+
+`--agents "claude pi"` limits it to those agents. It leaves a server that is already
+registered alone, and keeps the rest of the JSON files as they are. `install.sh` runs it;
+`--no-mcp` skips that. `codeos mcp tools` lists the tools.
+
 ## Review Agent Work
 
 Agents work best in their own git worktree (Claude Code's `isolation: worktree`, ComOS
@@ -239,12 +273,13 @@ untracked files together. The heading counts the hunks and files left.
 
 ## Skills
 
-CodeOS carries two agent skills in its binary:
+CodeOS carries three agent skills in its binary:
 
 | Skill | Teaches an agent to |
 |---|---|
-| `codeos-code-intel` | Use `codeos refs/def/hover/symbols/diagnostics/rename` instead of grep for finding definitions, callers, types and errors, and how to read their output |
+| `codeos-code-intel` | Use `codeos refs/def/hover/symbols/diagnostics/rename` (or the MCP tools) instead of grep for finding definitions, callers, types and errors, and how to read their output |
 | `codeos-review-handoff` | Leave its work so the person can review it in CodeOS: its own worktree and branch, never main, clear commits, and how to tell the person to review it |
+| `codeos-theme-creator` | Make a CodeOS color theme file with `codeos theme new` and `codeos theme check`: what each key colors, contrast, matching a named color scheme |
 
 ```
 codeos skill install            # into ~/.claude/skills and ~/.agents/skills

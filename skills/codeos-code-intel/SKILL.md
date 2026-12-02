@@ -26,6 +26,10 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
+**As MCP tools.** If your tools include `definition`, `refs`, `hover`, `symbols`,
+`diagnostics` and `rename` from the `codeos` MCP server, call those instead of running the
+commands: same arguments (`file`, `line`, `column`, from 1), same answers.
+
 ## Positions
 
 - `<file>:<line>:<col>`, **both counting from 1**, column in characters. Any character of

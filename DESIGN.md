@@ -697,6 +697,26 @@ daemon exits after 15 idle minutes, or when the codeos binary's mtime changes, s
 install is never answered by old code. `codeos lsp warm` starts it and the servers for each
 language found; `codeos lsp stop` stops them all. Unix only.
 
+Built: **the MCP server** (`src/mcp.rs`). `codeos mcp` speaks MCP (JSON-RPC, one message per
+line on stdio) and offers definition, refs, hover, symbols, diagnostics and rename. A tool
+call becomes the same argument list as the command and goes through `daemon::ask`, falling
+back to the process's own `Sessions`; rename runs `codeos rename --json` as a child, since
+stdout is the protocol channel and rename prints. Bad arguments and server failures are tool
+results with `isError`, not protocol errors, so the agent reads the reason. `codeos mcp
+install` registers it the way ComOS does: each agent's own `mcp add` for claude, codex and
+agy, and a JSON entry (the rest of the file kept) for opencode and pi.
+
+Built: **color themes** (`src/themefile.rs`). Color Theme (`Space C`, Preferences: Color
+Theme) lists auto, the bundled themes and the files in `<config>/themes`; moving through
+the list sets the theme (it is a global the renderer reads every frame), Enter saves
+`theme = "<name>"`, Esc restores the theme it opened with. A theme file names a bundled
+`base` and sets only the keys it changes; unknown keys and bad colors are errors naming the
+key. File themes are leaked into `&'static Theme` once per read (a handful, read when Color
+Theme opens), so `theme()` stays a cheap lookup. `codeos theme new` writes every key with a
+comment on what it colors, `check` adds WCAG contrast warnings (text 4.5:1, syntax 3:1,
+comments 2:1; the bundled themes pass), and the `codeos-theme-creator` skill teaches an
+agent the format.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
