@@ -146,6 +146,7 @@ impl App {
 
     pub fn open(&mut self, path: &Path) {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.vim_reset();
         if let Some(i) = self.tabs.iter().position(|e| e.file.path.as_deref() == Some(&path)) {
             self.active = i;
         } else if !path.exists() {

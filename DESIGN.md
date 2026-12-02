@@ -100,7 +100,8 @@ themselves. That is why vim mode exists.
 
 ### Vim mode (opt-in)
 
-`mode = "vim"` in config.toml, or **Vim Mode: Toggle**. The non-modal keys stay the default.
+`mode = "vim"` in config.toml, or **Vim Mode: Toggle**, which writes that line so the choice
+lasts. The non-modal keys stay the default. Opening a file always starts in Normal mode.
 
 - Normal mode commands use a `Space` leader (`Space p` Go to File, `Space Space` Command
   Palette, ...), so nothing depends on keys a terminal may keep.

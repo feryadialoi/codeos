@@ -65,4 +65,44 @@ impl Config {
         }
         config
     }
+
+    /// Remembers the editing mode in config.toml, keeping the rest of the file as it is.
+    pub fn save_mode(vim: bool) -> std::io::Result<()> {
+        let path = dir().join("config.toml");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        std::fs::create_dir_all(dir())?;
+        std::fs::write(&path, with_mode(&text, if vim { "vim" } else { "default" }))
+    }
+}
+
+/// The config text with its top-level `mode` set, added at the top when missing.
+fn with_mode(text: &str, mode: &str) -> String {
+    let line = format!("mode = \"{mode}\"");
+    let mut out = Vec::new();
+    let mut done = false;
+    let mut in_table = false;
+    for l in text.lines() {
+        let t = l.trim_start();
+        in_table |= t.starts_with('[');
+        if !in_table && !done && (t.starts_with("mode ") || t.starts_with("mode=")) {
+            out.push(line.clone());
+            done = true;
+        } else {
+            out.push(l.to_string());
+        }
+    }
+    if !done {
+        out.insert(0, line);
+    }
+    out.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod mode_tests {
+    #[test]
+    fn mode_line_is_set_in_place() {
+        assert_eq!(super::with_mode("", "vim"), "mode = \"vim\"\n");
+        assert_eq!(super::with_mode("icons = \"none\"\nmode = \"vim\"\n[lsp.x]\nmode = 1\n", "default"), "icons = \"none\"\nmode = \"default\"\n[lsp.x]\nmode = 1\n");
+        assert_eq!(super::with_mode("[lsp.x]\ncommand = []\n", "vim"), "mode = \"vim\"\n[lsp.x]\ncommand = []\n");
+    }
 }

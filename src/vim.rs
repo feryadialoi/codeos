@@ -696,6 +696,12 @@ impl App {
             self.vim = Some(Vim::new());
             self.message = Some("Vim mode on: Space for commands, i to type, Esc to stop".into());
         }
+        // Remembered for the next start.
+        if !cfg!(test)
+            && let Err(e) = crate::config::Config::save_mode(self.vim.is_some())
+        {
+            self.message = Some(format!("Could not save the mode in config.toml: {e}"));
+        }
     }
 
     /// Whether the cursor should be a block (vim Normal and Visual) rather than a bar.
@@ -835,6 +841,23 @@ impl App {
         }
         self.vim_settle();
         true
+    }
+
+    /// Back to Normal mode before another file is shown: Insert's typing ends as one undo
+    /// step in the file it was typed in.
+    pub fn vim_reset(&mut self) {
+        let Some(vim) = self.vim.as_mut() else { return };
+        if vim.mode == Mode::Normal {
+            return;
+        }
+        if vim.mode == Mode::Insert {
+            vim.recording.clear();
+            vim.insert_change = false;
+            if let Some(e) = self.editor() {
+                e.end_group();
+            }
+        }
+        self.vim_escape();
     }
 
     fn vim_escape(&mut self) {
@@ -1784,6 +1807,18 @@ mod tests {
         assert!(a.flash_ended());
         term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
         assert_ne!(term.backend().buffer()[(3, row)].bg, crate::ui::ACCENT);
+    }
+
+    #[test]
+    fn opening_a_file_returns_to_normal() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "b\n").unwrap();
+        keys(&mut a, "ihi");
+        a.open(&root.join("b.rs"));
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+        keys(&mut a, "x");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "\n");
     }
 
     #[test]
