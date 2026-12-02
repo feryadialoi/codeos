@@ -412,6 +412,9 @@ pub const LEADER: &[(char, Action)] = &[
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
     ('d', Action::GoToDefinition),
+    ('i', Action::PreviewHunk),
+    ('S', Action::StageHunk),
+    ('U', Action::ResetHunk),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -1523,6 +1526,9 @@ impl App {
                 // ]d [d: any diagnostic; ]e [e: errors only. A count steps that many.
                 if matches!(k, 'd' | 'e') {
                     self.jump_diagnostic(dir == ']', n, k == 'e');
+                }
+                if k == 'c' {
+                    self.jump_hunk(dir == ']', n.max(1));
                 }
                 false
             }
@@ -3281,5 +3287,110 @@ mod tests {
             LineDiagnostic { severity: 3, source: Some("gopls".into()), code: None, message: "note".into() },
         ];
         assert_eq!(diagnostics_text(&list), "**Error**\nbad\nsecond line\n\n**Info** gopls\nnote");
+    }
+
+    /// An App on a.rs in a temp git repo whose HEAD holds `base`; the file on disk holds `now`.
+    fn git_app(base: &str, now: &str) -> (App, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("codeos-hunk-{}-{}", std::process::id(), rand_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.name", "t"]);
+        run(&["config", "user.email", "t@example.com"]);
+        std::fs::write(dir.join("a.rs"), base).unwrap();
+        run(&["add", "a.rs"]);
+        run(&["commit", "-q", "-m", "base"]);
+        std::fs::write(dir.join("a.rs"), now).unwrap();
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true };
+        let mut app = App::new(dir.clone(), Some(dir.join("a.rs")), Keymap::defaults(), Vec::new(), config);
+        app.clipboard = crate::clipboard::Clipboard::memory();
+        (app, dir)
+    }
+
+    fn line(app: &App) -> usize {
+        let e = app.current().unwrap();
+        e.line_of(e.cursor)
+    }
+
+    const BASE: &str = "a\nb\nc\nd\ne\nf\n";
+    const NOW: &str = "a\nB\nc\nd\nE\nf\n";
+
+    #[test]
+    fn bracket_c_jumps_between_hunks() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "]c");
+        assert_eq!(line(&a), 1);
+        assert_eq!(a.message.as_deref(), Some("Change 1 of 2"));
+        keys(&mut a, "]c");
+        assert_eq!(line(&a), 4);
+        keys(&mut a, "]c");
+        assert_eq!(line(&a), 1, "wraps");
+        keys(&mut a, "[c");
+        assert_eq!(line(&a), 4, "wraps back");
+        keys(&mut a, "[c");
+        assert_eq!(line(&a), 1);
+        keys(&mut a, "gg2]c");
+        assert_eq!(line(&a), 4, "a count steps over hunks");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn preview_hunk_shows_the_diff() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "j");
+        keys(&mut a, " i");
+        let p = a.popup.as_ref().expect("a popup");
+        assert!(p.diff);
+        assert_eq!(p.text, "@@ -2 +2 @@\n-b\n+B\n");
+        keys(&mut a, "<esc>gg");
+        keys(&mut a, " i");
+        assert!(a.popup.is_none());
+        assert_eq!(a.message.as_deref(), Some("The cursor is not in a changed hunk"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn stage_hunk_writes_the_index_and_clears_the_marks() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "j S");
+        let cached = std::process::Command::new("git").arg("-C").arg(&dir).args(["diff", "--cached", "-U0"]).output().unwrap();
+        let cached = String::from_utf8_lossy(&cached.stdout).into_owned();
+        assert!(cached.contains("@@ -2 +2 @@") && cached.contains("-b\n+B\n"), "{cached}");
+        assert!(!cached.contains("+E"), "only the hunk under the cursor: {cached}");
+        // The file on disk is untouched, and the gutter no longer marks the staged line.
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), NOW);
+        let (path, rev, rope) = {
+            let e = a.current().unwrap();
+            (e.file.path.clone().unwrap(), e.file.revision(), e.file.text.clone())
+        };
+        let marks = a.git.marks(&path, rev, &rope).unwrap().to_vec();
+        assert_eq!(marks[1], None);
+        assert_eq!(marks[4], Some(crate::git::Mark::Modified));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reset_hunk_restores_the_line_in_one_undo_step() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "jjjj U");
+        assert_eq!(text(&a), "a\nB\nc\nd\ne\nf\n");
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), NOW, "disk is not touched");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), NOW);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reset_hunk_brings_back_deleted_lines() {
+        let (mut a, dir) = git_app(BASE, "a\nb\nf\n");
+        keys(&mut a, "jj U");
+        assert_eq!(text(&a), BASE);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "a\nb\nf\n");
+        std::fs::remove_dir_all(dir).ok();
     }
 }

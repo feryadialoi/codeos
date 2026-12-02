@@ -143,6 +143,8 @@ pub struct Signature {
 pub struct Popup {
     pub title: String,
     pub text: String,
+    /// The text is a hunk (lines with - and +), drawn red and green.
+    pub diff: bool,
 }
 
 impl App {
@@ -747,7 +749,7 @@ impl App {
                 self.show_line_diagnostics();
             }
         } else {
-            self.popup = Some(Popup { title: "Hover".into(), text: self.with_line_diagnostics(text) });
+            self.popup = Some(Popup { title: "Hover".into(), text: self.with_line_diagnostics(text), diff: false });
         }
     }
 
@@ -927,7 +929,7 @@ impl App {
         if found.is_empty() {
             self.message = Some("No diagnostics on this line".into());
         } else {
-            self.popup = Some(Popup { title: "Diagnostics".into(), text: diagnostics_text(&found) });
+            self.popup = Some(Popup { title: "Diagnostics".into(), text: diagnostics_text(&found), diff: false });
         }
     }
 

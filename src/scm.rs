@@ -208,7 +208,10 @@ impl App {
     pub fn stage_hunk(&mut self) {
         let Some(top) = self.git_top() else { return };
         let Some(e) = self.current() else { return };
-        let Some((rel, staged)) = e.file.diff_of.clone() else { return };
+        let Some((rel, staged)) = e.file.diff_of.clone() else {
+            self.stage_editor_hunk();
+            return;
+        };
         let diff = e.file.text.to_string();
         let line = e.line_of(e.cursor);
         // A new file is added whole.
@@ -518,7 +521,7 @@ fn backup_to_trash(path: &Path) -> Result<(), String> {
 }
 
 /// Runs git with `input` on stdin.
-fn git_stdin(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
+pub(crate) fn git_stdin(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
     use std::io::Write;
     use std::process::Stdio;
     let mut child = Command::new("git")
