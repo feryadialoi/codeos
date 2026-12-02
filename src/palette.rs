@@ -25,6 +25,10 @@ pub enum Mode {
     RenamePath,
     /// The commit message, from Source Control.
     Commit,
+    /// Replace in Project's second step: the replacement, Find in Project's matches listed.
+    ProjectReplace,
+    /// Preferences: Settings; Enter changes the selected one.
+    Settings,
 }
 
 impl Mode {
@@ -45,6 +49,8 @@ impl Mode {
             Mode::NewPath => "New File or Folder",
             Mode::RenamePath => "Rename / Move",
             Mode::Commit => "Commit",
+            Mode::ProjectReplace => "Replace in Project",
+            Mode::Settings => "Settings",
         }
     }
 
@@ -53,7 +59,7 @@ impl Mode {
             Mode::Commands => "Type a command",
             Mode::Files => "Search files by name   (@ symbols, : line)",
             Mode::Symbols => "Search symbols in this file",
-            Mode::Line => "Line number, or line:column",
+            Mode::Line => "Line number, or line:column   (or q, w, wq, q!, qa, s/old/new/g, %s/...)",
             Mode::Find => "Find in file",
             Mode::SaveAs => "Path of the new file",
             Mode::Rename => "New name",
@@ -65,6 +71,8 @@ impl Mode {
             Mode::NewPath => "Path of the new file; end with / for a folder",
             Mode::RenamePath => "New path",
             Mode::Commit => "Commit message (Enter commits the staged files)",
+            Mode::ProjectReplace => "Replace with (Enter shows the count, Enter again replaces)",
+            Mode::Settings => "Filter settings   (Enter changes one, saved to config.toml)",
         }
     }
 
@@ -81,7 +89,15 @@ impl Mode {
     pub fn has_list(self) -> bool {
         matches!(
             self,
-            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search
+            Mode::Commands
+                | Mode::Files
+                | Mode::Symbols
+                | Mode::References
+                | Mode::Problems
+                | Mode::CodeActions
+                | Mode::Search
+                | Mode::ProjectReplace
+                | Mode::Settings
         )
     }
 }
@@ -95,6 +111,10 @@ pub enum Target {
     Location(PathBuf, serde_json::Value, bool),
     /// One of the code actions the server offered, by index.
     CodeAction(usize),
+    /// A setting, by its config.toml key.
+    Setting(&'static str),
+    /// A file's heading over its matches in Find in Project; not something to choose.
+    Group(PathBuf),
 }
 
 pub struct Item {
@@ -135,6 +155,12 @@ impl Palette {
             self.matches.clear();
             return;
         }
+        // The replacement's input does not filter the matches it will replace.
+        if self.mode == Mode::ProjectReplace {
+            self.matches = (0..self.items.len()).map(|i| Match { item: i, hits: Vec::new() }).collect();
+            self.skip_group();
+            return;
+        }
         // Search results already match; mark where the text is in each line.
         if self.mode == Mode::Search {
             let needle = self.input.to_lowercase();
@@ -151,6 +177,7 @@ impl Palette {
                     Match { item: i, hits }
                 })
                 .collect();
+            self.skip_group();
             return;
         }
         let query = match self.mode.prefix() {
@@ -175,13 +202,41 @@ impl Palette {
         self.matches.get(self.selected).map(|m| &self.items[m.item])
     }
 
+    /// Whether the row at `i` is a file heading, which the selection steps over.
+    fn is_group(&self, i: usize) -> bool {
+        self.matches.get(i).is_some_and(|m| matches!(self.items[m.item].target, Target::Group(_)))
+    }
+
     pub fn up(&mut self) {
-        self.selected = self.selected.saturating_sub(1);
+        let mut i = self.selected;
+        while i > 0 {
+            i -= 1;
+            if !self.is_group(i) {
+                self.selected = i;
+                break;
+            }
+        }
+        // At the top the heading above stays in view.
+        if self.selected > 0 && self.is_group(self.selected - 1) && self.scroll >= self.selected {
+            self.scroll = self.selected - 1;
+        }
     }
 
     pub fn down(&mut self) {
-        if self.selected + 1 < self.matches.len() {
-            self.selected += 1;
+        let mut i = self.selected;
+        while i + 1 < self.matches.len() {
+            i += 1;
+            if !self.is_group(i) {
+                self.selected = i;
+                break;
+            }
+        }
+    }
+
+    /// Moves the selection off a heading onto the first row after it.
+    pub fn skip_group(&mut self) {
+        if self.is_group(self.selected) {
+            self.down();
         }
     }
 
@@ -291,6 +346,13 @@ pub fn search_project(root: &Path, query: &str, limit: usize) -> Vec<Item> {
         let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
         let path = entry.into_path();
         let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+        // The file's heading: its name, its folder, and (once counted) how many matches.
+        let heading = items.len();
+        let (dir, name) = match rel.rfind('/') {
+            Some(i) => (rel[..i].to_string(), rel[i + 1..].to_string()),
+            None => (String::new(), rel.clone()),
+        };
+        items.push(Item { label: name, detail: dir, target: Target::Group(path.clone()) });
         for (n, line) in text.lines().enumerate() {
             let hay = if ignore_case { line.to_lowercase() } else { line.to_string() };
             // Lowercasing may change byte offsets; then search the line as it is.
@@ -300,12 +362,22 @@ pub fn search_project(root: &Path, query: &str, limit: usize) -> Vec<Item> {
             let label: String = trimmed.chars().take(160).collect();
             items.push(Item {
                 label,
-                detail: format!("{rel}:{}", n + 1),
+                detail: format!("{}", n + 1),
                 target: Target::Location(path.clone(), serde_json::json!({ "line": n, "character": byte }), true),
             });
             if items.len() >= limit {
-                return items;
+                break;
             }
+        }
+        let found = items.len() - heading - 1;
+        if found == 0 {
+            items.pop();
+        } else if let Target::Group(_) = items[heading].target {
+            let dir = std::mem::take(&mut items[heading].detail);
+            items[heading].detail = format!("{dir}\u{0}{found}");
+        }
+        if items.len() >= limit {
+            break;
         }
     }
     items

@@ -139,7 +139,7 @@ fn strip(kind: Kind, line: &str, first: bool, last: bool) -> String {
 }
 
 /// Inline Markdown and javadoc: `code`, **bold**, *italic*, [links](..), {@code x}, {@link X}.
-fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
+pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
     // HTML that javadoc uses, as Markdown.
     let text = text
         .replace("<code>", "`")

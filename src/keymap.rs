@@ -58,11 +58,21 @@ actions! {
     ToggleWrap = "view.toggleWordWrap", "View: Toggle Word Wrap";
     OpenRecent = "file.openRecent", "File: Open Recent...";
     ToggleTerminal = "view.toggleTerminal", "View: Toggle Terminal";
+    NewTerminal = "terminal.new", "Terminal: New Terminal";
+    KillTerminal = "terminal.kill", "Terminal: Kill the Active Terminal";
     ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
     ShowSourceControl = "view.sourceControl", "View: Source Control";
     ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
     GitPull = "git.pull", "Git: Pull";
     GitPush = "git.push", "Git: Push";
+    ReplaceInProject = "search.replaceInProject", "Replace in Project";
+    OpenSettings = "preferences.settings", "Preferences: Settings";
+    ConflictYours = "merge.acceptYours", "Merge: Keep Yours (⌥1 in a conflict)";
+    ConflictTheirs = "merge.acceptTheirs", "Merge: Keep Theirs (⌥2 in a conflict)";
+    ConflictBoth = "merge.acceptBoth", "Merge: Keep Both (⌥3 in a conflict)";
+    ConflictBase = "merge.acceptBase", "Merge: Keep the Base (⌥0 in a conflict)";
+    NextConflict = "merge.next", "Merge: Next Conflict (F7 in a file with conflicts)";
+    PreviousConflict = "merge.previous", "Merge: Previous Conflict";
     Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
     StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
     Fold = "fold.fold", "Fold";
@@ -162,7 +172,8 @@ impl Action {
             || id.starts_with("select.")
             || id.starts_with("selection.")
             || id.starts_with("find."))
-            && self != Action::Find
+            // Find and the project-wide searches work without a file open.
+            && !matches!(self, Action::Find | Action::FindInProject | Action::ReplaceInProject)
     }
 
     /// Whether the Command Palette lists it. Plain cursor moves are left out.
@@ -208,7 +219,8 @@ impl Chord {
             }
             KeyCode::Char(c) => {
                 // A shifted symbol already says shift in its character (? rather than /).
-                if !c.is_alphabetic() && c != ' ' {
+                // An unshifted one with Shift (the kitty protocol's ⌃⇧` or ⌃⇧[) keeps it.
+                if !c.is_alphabetic() && c != ' ' && !"`1234567890-=[]\\;',./".contains(c) {
                     mods &= !SHIFT;
                 }
                 KeyCode::Char(c)
@@ -371,7 +383,12 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("alt+z", Action::ToggleWrap),
     ("ctrl+r", Action::OpenRecent),
     ("ctrl+`", Action::ToggleTerminal),
+    ("ctrl+shift+`", Action::NewTerminal),
     ("cmd+j", Action::ToggleTerminal),
+    ("cmd+,", Action::OpenSettings),
+    ("ctrl+,", Action::OpenSettings),
+    ("cmd+shift+h", Action::ReplaceInProject),
+    ("ctrl+shift+h", Action::ReplaceInProject),
     ("cmd+shift+g", Action::ShowSourceControl),
     ("ctrl+shift+g", Action::ShowSourceControl),
     ("cmd+alt+b", Action::ToggleBlame),

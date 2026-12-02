@@ -203,13 +203,14 @@ dependencies = [
 
 [[package]]
 name = "codeos"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "ignore",
  "libc",
  "portable-pty",
  "ratatui",
+ "regex",
  "ropey",
  "serde_json",
  "similar",

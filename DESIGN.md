@@ -22,9 +22,11 @@ a comprehensive workflow tool around the code, beyond editing alone.
   fall back to text. Editing never depends on kitty.
 - **Speak the user's language.** Names come from what VS Code and IntelliJ show their users,
   never from vim, emacs or editor internals (see section 2).
-- **Non-modal by default.** Typing types. Familiar shortcuts first, with modern
-  keyboard-driven features on top (see section 3). Vim mode is opt-in, because some
-  terminals keep `⌘` keys for themselves (see "Terminals and the ⌘ key").
+- **Vim mode by default, non-modal on request.** Since 2026-12-02 (兴来大人's call) CodeOS
+  starts in vim mode, since terminals keep many `⌘` keys for themselves (see "Terminals
+  and the ⌘ key") and the `Space` leader reaches every command anyway. `mode = "default"`
+  gives the familiar non-modal keys, with modern keyboard-driven features on top (see
+  section 3).
 - **Text styles, not only colors.** Terminals draw bold, italic, underline (with its own
   color) and dim. Comments are italic, headings and the logo bold, Problems underlined
   in red or yellow.
@@ -98,10 +100,12 @@ own copy and paste. So:
 Tested: `⌘P` reaches CodeOS in Ghostty, but not in Rex or iTerm2, which keep `⌘` keys for
 themselves. That is why vim mode exists.
 
-### Vim mode (opt-in)
+### Vim mode (the default)
 
-`mode = "vim"` in config.toml, or **Vim Mode: Toggle**, which writes that line so the choice
-lasts. The non-modal keys stay the default. Opening a file always starts in Normal mode.
+On unless config.toml says `mode = "default"`; **Vim Mode: Toggle** and Keys in Settings
+write that line so the choice lasts. Opening a file always starts in Normal mode. (Until
+2026-12-02 it was opt-in, which left a new install in the non-modal keys with no Normal
+mode, confusing when vim keys were expected.)
 
 - Normal mode commands use a `Space` leader (`Space p` Go to File, `Space Space` Command
   Palette, ...), so nothing depends on keys a terminal may keep.
@@ -446,6 +450,160 @@ discarded work can be taken back. A tracked file is restored from the index
 goes to the Trash itself. Staged changes are never discarded (unstage first), and a file
 open with unsaved edits is refused. Verified: a hunk discarded (the other kept), an
 untracked file trashed, the cancel, and the backup copy found in the Trash.
+
+Built: **Replace in Project** (`⇧⌘H`). It starts as Find in Project; Enter on the search
+moves to the replacement while the matches stay listed. Enter shows how many matches in
+how many files would change, and Enter again (with the same text) replaces them. Case
+follows Find in Project: a search without capitals ignores case. Files open in a tab
+change there as one undo step and stay unsaved for review; every other file is written
+to disk, and its Git colors follow. Verified: 3 matches in 2 files, the open file changed
+unsaved, the closed one written, a file without the text untouched.
+
+Built: **inlay hints for Go and TypeScript**. gopls and typescript-language-server keep
+hints off until the client asks, so each server now gets its own settings, sent three
+ways because servers read different ones: as initializationOptions, as
+workspace/didChangeConfiguration right after initialized, and in answers to
+workspace/configuration (by section, such as `gopls` or `typescript.inlayHints`). Go turns
+on variable, range, composite-literal, constant, type-parameter and parameter-name hints;
+TypeScript and JavaScript turn on parameter names, parameter, variable, property and
+return types, and enum values, in both naming styles: tsserver's flat
+`includeInlay...` keys for typescript-language-server, and VS Code's nested
+`inlayHints.parameterNames.enabled` keys for TypeScript 7's own server. Verified with gopls
+(`total int := add(left: 1, right: 2)`) and with TypeScript 7.0.2 (`const total : number =
+add(left: 1, right: 2)`, `Red = 0`).
+
+TypeScript 7 is the Go rewrite: it has no tsserver, so typescript-language-server cannot
+run on it (it reads its version as 1.0.0 and refuses hints). When `tsc --version` is 7 or
+later, CodeOS starts `tsc --lsp --stdio` instead, and falls back to
+typescript-language-server for TypeScript 5. That server gives diagnostics only when asked
+(`textDocument/diagnostic`), so CodeOS now asks servers that offer it about the files on
+screen: after a change (at most every 400 ms), every 3 s anyway since errors can come from
+other files, and on `workspace/diagnostic/refresh`. Asked and pushed diagnostics are
+merged with duplicates dropped, so a server that does both is not shown twice, and pushed
+ones (such as rust-analyzer's cargo check) are never replaced. CodeOS does not advertise
+pull support, so servers that push keep pushing. Verified: a TypeScript 7 type error shows
+and clears after the fix, and gopls errors still show.
+
+Built: **several terminals**, as tabs (兴来大人 chose tabs over side by side, since the
+panel is short). The panel title is the tab row, `Terminal  1 …/codeos │ 2 …/sub  +`:
+`⌃⇧`` or a click on `+` starts a shell in a new tab, a click on a tab or `⌃PgDn`/`⌃PgUp`
+(inside the panel) switches, and `exit` or Terminal: Kill closes just that tab; the panel
+closes with the last one. Hidden tabs keep running. A tab is named from the title the
+shell sets (OSC 0/2, read through vt100's callbacks), without zsh's `user@host:` and cut
+from the left so the folder or command shows; without a title it is the shell's name.
+
+Chords used to drop Shift from every symbol, since a shifted symbol arrives as its own
+character (`?`, not `/`). Under the kitty protocol `⌃⇧`` arrives as `` ` `` with Shift, so
+Shift is now kept on unshifted keys (`` ` ``, digits, `- = [ ] \ ; ' , . /`); this also makes
+the existing `⌃⇧[`/`⌃⇧]` fold bindings match. Verified live: two tabs, switching, `exit` in
+one leaving the other, clicks on a tab and on `+`.
+
+Built: **merge conflicts**, inline in the file (兴来大人 chose inline over a 3-pane merge
+editor). Markers are found as the file is drawn, including the base section that
+`merge.conflictstyle=zdiff3` (兴来大人's setting) adds after `|||||||`; markers out of
+order, such as a Markdown `=======` underline, are not taken for a conflict. Each part gets
+a full-row background (yours green, base gray, theirs blue), and the part holding the
+cursor is brighter with a `▶` in the gutter, as lazygit marks the selected side. The
+`<<<<<<<` line carries the hint (`conflict 1 of 2 · ⌥1 yours ⌥2 theirs ⌥3 both ⌥0 base ·
+⌥⏎ this part · F7 next`) instead of a header row of its own, which would have needed
+virtual rows in scrolling and clicks. `⌥1` `⌥2` `⌥3` `⌥0` and `⌥⏎` act only with the cursor
+in a conflict, and `F7`/`⇧F7` only in a file that has one; elsewhere they keep their jobs
+(tabs, Code Actions, Run Test). Vim has `]x` and `[x`. Each choice is one undo step.
+
+Source Control lists unmerged files (UU, AA, DD, AU, UA, DU, UD) under MERGE CHANGES with
+`!`; Enter opens the file at its first conflict. Staging one marks it resolved, and is
+refused while it is unsaved or still has markers; so are stage all and commit while
+MERGE CHANGES has files. The commit box starts with the first line of git's MERGE_MSG.
+Verified with a real `git merge` with zdiff3: the colors in a styled capture, a staging
+refused too early, ⌥2 and ⌥⏎ resolving both conflicts, then stage and commit
+`Merge branch 'feature'` leaving a clean tree.
+
+Built: **Settings in the Command Palette** (`⌘,`/`⌃,`, Preferences: Settings). A list of
+the config.toml settings with their values: color theme (auto, dark, light), keys
+(default, vim), format on save, word wrap, inlay hints and file icons. Enter moves the
+selected one to its next value, applies it at once and writes that one line of
+config.toml, keeping comments, other lines and tables; a missing key is added at the top.
+The theme now switches while running; "auto" uses what the terminal said at startup, and
+only when startup did not ask (theme was dark or light) does auto wait for the next
+start. `wrap` and `inlay_hints` are new config.toml keys. Verified with a scratch config:
+theme and wrap changed, `theme = "dark"   # keep this comment` kept its comment.
+
+Built: **vim's `:` commands**. The `:` prompt (Go to Line) also takes `q`, `q!`, `w`, `wq`,
+`x`, `wa`, `qa`, `qa!` and `wqa`. `:q` closes the tab and quits on the last one, as vim
+quits with its last window, and refuses unsaved changes like Close does; `:wq` and `:x`
+write without format on save so the close never waits on a server. A number still goes
+to that line.
+
+Built: **bundled themes**: One Dark (Atom's) and Gruvbox dark and light, next to "dark"
+and "light", which keep following the terminal's own palette. A bundled theme brings a
+background, a text color, a 16-color palette and syntax colors: after each frame every
+named color on screen (Reset, the 16 ANSI colors, indexed 0 to 15) is drawn through the
+palette, the way a terminal theme works, so diffs, Git marks, the gray UI text and the
+Terminal panel's programs match; truecolor and the 256-color cube stay as they are. Syntax
+uses each theme's own table rather than the palette, so Gruvbox keywords are its red and
+functions its green as in its vim theme. `transparent = true` (Settings: Transparent
+background) leaves the background to the terminal, so a transparent terminal shows through
+a bundled theme; dark, light and auto never paint it. Settings goes auto, dark, light,
+one-dark, gruvbox-dark, gruvbox-light. Verified from styled captures: backgrounds #282c34,
+#282828 and #fbf1c7, `let` in #c678dd, #fb4934 and #9d0006.
+
+Built: **vim macros and marks**. `q{reg}` records every key from then on (Insert mode
+typing and `:` commands too) until `q`; `@{reg}` plays them through the ordinary key
+handling, `@@` repeats the last, and a count repeats the whole macro. The status bar shows
+`recording @a`. A macro that plays itself is not started again. `m{a-z}` sets a mark in the
+file; `'` jumps to its line's first non-blank and `` ` `` to the spot. Marks move with edits
+before them, and one inside deleted text moves to where it was. (Marks are jumps only, not
+yet motions for operators such as `d'a`.)
+
+Built: **hover as Markdown**. The hover popup draws the server's Markdown: code fences
+highlighted in their language (or the file's), without the ``` lines and with their
+indentation kept; `---` as a rule; headings bold; and inline code, bold, italic and links
+as the docs view draws them. The old popup wrapped by splitting on spaces, which dropped
+code indentation.
+
+Built: **`:s` substitute and relative line numbers**. `:s/old/new/flags` works on the
+cursor's line, `%` on the file, and `N,M` (with `.` and `$`) on a range, with any delimiter.
+Vim's default pattern syntax is turned into the regex crate's (`\(` `\)` `\|` `\+` `\=` are
+operators, bare `( ) | +` are literal, `\<` `\>` are word edges), and the replacement takes
+`&`, `\0`..`\9` and `\r`. Each line is matched on its own, as vim does; flags `g` and `i`.
+The whole substitute is one undo step and the cursor ends on the last changed line.
+`relative_numbers = true` (Settings: Relative line numbers) numbers lines by distance
+from the cursor's line, which keeps its own number. Verified live: `:%s/foo/bar/g` gave
+"3 substitutions on 3 lines" and the gutter read 2 1 3 1 around line 3.
+
+Built: **vim Visual Block (`⌃v`)**. The block is the columns between the anchor's and
+the cursor's, on every line between them, and is drawn and typed through the editor's
+multi-cursor support: one selection per line. `d`/`x` and `y` act on each line's part (the
+copy is the parts joined by line breaks, pasted as ordinary text); `c`, `I` and `A` leave a
+cursor on every line in Insert mode, so typing goes into all of them, one undo step. `I`
+and `c` skip lines too short to reach the block; `A` pads them with spaces, as vim does.
+`~ u U` change case per line, `> <` and `gc` act on the whole lines. Columns count
+characters, so a tab counts as one.
+
+Built: **Space on the welcome screen and in the Explorer**. In vim mode `Space` is the
+leader there too, with the same hint window; before, the welcome screen only had its one
+letter commands and Space did nothing (in the Explorer it opened the file, which `Enter`
+still does).
+
+Built: **vim parity, round two** (2026-12-02, after 兴来大人 named CodeOS a serious nvim
+replacement). Moves `H M L` (the lines on screen, folds skipped), `ge gE g_ _ - |`;
+scrolling `⌃f ⌃e ⌃y`; a jump list (`G gg % { } n N * # H M L` and marks push the place
+jumped from; `⌃o`/`⌃i`, or Tab, step through it, across files, at most 100 places; `` ` ` ``
+and `''` go back to the last one); `⌃a`/`⌃x` with counts and negative numbers; Replace mode
+(`R`, one undo step); `gJ`; the case operators `g~ gu gU` with moves, text objects and
+`g~~ guu gUU`; named registers (`"a` to `"z`, `"A` appends, `"_` drops, `"+` is the
+clipboard; registers never touch the system clipboard); marks as moves for operators
+(`d'a`, ``y`a``); `gv`; `ZZ`, `ZQ`; `&` repeats the last `:s` on the cursor's line.
+Kept CodeOS's own meaning where vim's would take a key users already have: `⌃b` is
+Show/Hide Explorer (not page up) and `gi` is Go to Implementation (not insert where
+Insert mode was left).
+
+Built: **Find in Project grouped by file**. Results come as a heading per file (icon, name,
+folder, number of matches) with that file's matching lines under it, each with its line
+number; the selection steps over headings, and Enter or a click on a heading opens the
+file. Replace in Project's list shows the same groups. Find in Project and Replace in
+Project now also work with no file open (they were refused as editing actions, because
+their ids start with `find.`).
 
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.

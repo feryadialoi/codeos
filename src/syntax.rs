@@ -183,6 +183,25 @@ const NAMES: &[&str] = &[
 pub fn style(highlight: u16) -> Style {
     let name = NAMES.get(highlight as usize).copied().unwrap_or("");
     let fg = |c| Style::default().fg(c);
+    // A bundled theme's own syntax colors.
+    if let Some(s) = &crate::theme::theme().syntax {
+        return match name {
+            "keyword" => fg(s.keyword),
+            "function" | "function.builtin" | "function.method" => fg(s.function),
+            "function.macro" => fg(s.macros),
+            "type" | "type.builtin" | "constructor" => fg(s.types),
+            "string" | "string.special" => fg(s.string),
+            "escape" => fg(s.escape),
+            "comment" => fg(s.comment).add_modifier(Modifier::ITALIC),
+            "number" | "boolean" | "constant" | "constant.builtin" => fg(s.number),
+            "property" => fg(s.property),
+            "attribute" | "label" => fg(s.attribute),
+            "tag" => fg(s.tag),
+            "module" | "variable.builtin" => fg(s.module),
+            "variable.parameter" => fg(s.parameter),
+            _ => Style::default(),
+        };
+    }
     match name {
         "keyword" => fg(Color::Magenta),
         "function" | "function.builtin" | "function.method" => fg(Color::Blue),

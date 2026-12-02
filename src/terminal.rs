@@ -1,4 +1,5 @@
-//! The Terminal panel: the user's shell in a pseudo terminal, its screen kept by vt100.
+//! The Terminal panel: the user's shells in pseudo terminals, one per tab, each screen
+//! kept by vt100.
 
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
@@ -12,8 +13,25 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 /// Lines kept above the screen.
 const SCROLLBACK: usize = 5000;
 
+/// Keeps the title the shell sets (OSC 0 or 2), which names the terminal's tab.
+#[derive(Default)]
+pub struct Titles {
+    pub title: String,
+}
+
+impl vt100::Callbacks for Titles {
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        self.title = String::from_utf8_lossy(title).into_owned();
+    }
+    fn set_window_icon_name(&mut self, _: &mut vt100::Screen, name: &[u8]) {
+        if self.title.is_empty() {
+            self.title = String::from_utf8_lossy(name).into_owned();
+        }
+    }
+}
+
 pub struct Terminal {
-    pub parser: Arc<Mutex<vt100::Parser>>,
+    pub parser: Arc<Mutex<vt100::Parser<Titles>>>,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
@@ -40,7 +58,7 @@ impl Terminal {
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-        let parser = Arc::new(Mutex::new(vt100::Parser::new(nz(rows), nz(cols), SCROLLBACK)));
+        let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(nz(rows), nz(cols), SCROLLBACK, Titles::default())));
         let (tx, output) = channel();
         let p = parser.clone();
         std::thread::spawn(move || {
@@ -120,6 +138,16 @@ impl Terminal {
         }
     }
 
+    /// The tab's name: the shell's title, else the shell's own name.
+    pub fn name(&self) -> String {
+        let title = self.parser.lock().map(|p| tab_name(&p.callbacks().title)).unwrap_or_default();
+        if !title.is_empty() {
+            return title;
+        }
+        let shell = std::env::var("SHELL").unwrap_or_default();
+        Path::new(&shell).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "shell".into())
+    }
+
     pub fn key(&mut self, ev: KeyEvent) {
         let app_cursor = self.parser.lock().map(|p| p.screen().application_cursor()).unwrap_or(false);
         let bytes = key_bytes(ev, app_cursor);
@@ -136,7 +164,13 @@ impl Drop for Terminal {
 }
 
 impl crate::app::App {
-    /// ⌃` : opens the panel and focuses it; from the panel, hides it.
+    /// The terminal on screen in the panel.
+    pub fn terminal(&mut self) -> Option<&mut Terminal> {
+        self.terminals.get_mut(self.terminal_active)
+    }
+
+    /// ⌃` : opens the panel and focuses it (starting a shell if none runs); from the
+    /// panel, hides it. The shells keep running while it is hidden.
     pub fn toggle_terminal(&mut self) {
         use crate::app::Focus;
         if self.terminal_open && self.focus == Focus::Terminal {
@@ -144,18 +178,64 @@ impl crate::app::App {
             self.focus = Focus::Editor;
             return;
         }
-        if self.terminal.as_ref().is_none_or(|t| t.exited) {
-            let (rows, cols) = self.terminal_size();
-            match Terminal::start(&self.root, rows, cols) {
-                Ok(t) => self.terminal = Some(t),
-                Err(e) => {
-                    self.message = Some(format!("Can't start the shell: {e}"));
-                    return;
-                }
-            }
+        if self.terminals.is_empty() && !self.start_terminal() {
+            return;
         }
         self.terminal_open = true;
         self.focus = Focus::Terminal;
+    }
+
+    /// ⌃⇧` : a new shell in a new tab of the panel.
+    pub fn new_terminal(&mut self) {
+        if self.start_terminal() {
+            self.terminal_active = self.terminals.len() - 1;
+            self.terminal_open = true;
+            self.focus = crate::app::Focus::Terminal;
+        }
+    }
+
+    fn start_terminal(&mut self) -> bool {
+        let (rows, cols) = self.terminal_size();
+        match Terminal::start(&self.root, rows, cols) {
+            Ok(t) => {
+                self.terminals.push(t);
+                true
+            }
+            Err(e) => {
+                self.message = Some(format!("Can't start the shell: {e}"));
+                false
+            }
+        }
+    }
+
+    /// The next (or previous) terminal tab, wrapping around.
+    pub fn switch_terminal(&mut self, forward: bool) {
+        let n = self.terminals.len();
+        if n > 1 {
+            self.terminal_active = if forward { (self.terminal_active + 1) % n } else { (self.terminal_active + n - 1) % n };
+        }
+    }
+
+    /// Terminal: Kill: ends the shell on screen and closes its tab.
+    pub fn kill_terminal(&mut self) {
+        if self.terminal_active < self.terminals.len() {
+            self.close_terminal(self.terminal_active);
+        }
+    }
+
+    /// Removes a terminal's tab (its shell is killed when dropped); the panel closes with
+    /// the last one.
+    fn close_terminal(&mut self, i: usize) {
+        self.terminals.remove(i);
+        if self.terminal_active > i || self.terminal_active >= self.terminals.len() {
+            self.terminal_active = self.terminal_active.saturating_sub(1);
+        }
+        if self.terminals.is_empty() {
+            self.terminal_open = false;
+            if self.focus == crate::app::Focus::Terminal {
+                self.focus = crate::app::Focus::Editor;
+            }
+        }
     }
 
     /// The panel's last drawn size, or a guess before the first draw.
@@ -164,20 +244,39 @@ impl crate::app::App {
         if r.height > 0 && r.width > 0 { (r.height, r.width) } else { (12, 100) }
     }
 
-    /// Output to draw, or the shell ended (the panel closes).
+    /// Output to draw, or a shell ended (its tab closes).
     pub fn terminal_poll(&mut self) -> bool {
-        let Some(t) = self.terminal.as_mut() else { return false };
-        let changed = t.poll();
-        if t.exited {
-            self.terminal = None;
-            self.terminal_open = false;
-            if self.focus == crate::app::Focus::Terminal {
-                self.focus = crate::app::Focus::Editor;
+        let mut changed = false;
+        let mut i = 0;
+        while i < self.terminals.len() {
+            changed |= self.terminals[i].poll();
+            if self.terminals[i].exited {
+                self.close_terminal(i);
+                self.message = Some(if self.terminals.is_empty() {
+                    "The terminal's shell exited".into()
+                } else {
+                    format!("A terminal's shell exited; {} left", self.terminals.len())
+                });
+                continue;
             }
-            self.message = Some("The terminal's shell exited".into());
+            i += 1;
         }
         changed
     }
+}
+
+/// A shell title as a short tab name: without a leading "user@host:" (zsh and bash put
+/// it there), and cut from the left past 24 characters so the folder or command shows.
+pub fn tab_name(title: &str) -> String {
+    let mut name = title.trim();
+    if let Some((head, rest)) = name.split_once(':')
+        && head.contains('@')
+        && !head.contains(' ')
+    {
+        name = rest.trim();
+    }
+    let n = name.chars().count();
+    if n > 24 { format!("…{}", name.chars().skip(n - 23).collect::<String>()) } else { name.to_string() }
 }
 
 /// The bytes a terminal sends for a key.
@@ -259,6 +358,16 @@ mod tests {
 
     fn k(code: KeyCode, m: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, m)
+    }
+
+    #[test]
+    fn tab_names_drop_user_and_host() {
+        assert_eq!(tab_name("feryadi@Mac: ~/Project/codeos"), "~/Project/codeos");
+        assert_eq!(tab_name("cargo test"), "cargo test");
+        assert_eq!(tab_name("vim a.rs: 12"), "vim a.rs: 12");
+        let long = tab_name("~/a/very/long/path/to/some/project/dir");
+        assert_eq!(long.chars().count(), 24);
+        assert!(long.starts_with('…') && long.ends_with("/some/project/dir"), "{long}");
     }
 
     #[test]

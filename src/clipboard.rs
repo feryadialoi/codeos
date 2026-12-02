@@ -9,20 +9,53 @@ pub struct Clipboard {
     last_whole_line: bool,
     /// Off in tests, which must not touch the terminal or the system clipboard.
     osc52: bool,
+    /// Vim's "a: the register the next copy or paste uses instead of the clipboard. `+`
+    /// and `*` are the clipboard itself, `_` drops what is copied.
+    pub register: Option<char>,
+    registers: std::collections::HashMap<char, (String, bool)>,
 }
 
 impl Clipboard {
     pub fn new() -> Clipboard {
-        Clipboard { system: arboard::Clipboard::new().ok(), last: String::new(), last_whole_line: false, osc52: true }
+        Clipboard {
+            system: arboard::Clipboard::new().ok(),
+            last: String::new(),
+            last_whole_line: false,
+            osc52: true,
+            register: None,
+            registers: Default::default(),
+        }
     }
 
     /// A clipboard that only lives in memory.
     #[cfg(test)]
     pub fn memory() -> Clipboard {
-        Clipboard { system: None, last: String::new(), last_whole_line: false, osc52: false }
+        Clipboard {
+            system: None,
+            last: String::new(),
+            last_whole_line: false,
+            osc52: false,
+            register: None,
+            registers: Default::default(),
+        }
     }
 
     pub fn copy(&mut self, text: String, whole_line: bool) {
+        match self.register {
+            Some('_') => return,
+            // "A appends to "a.
+            Some(r) if r.is_ascii_uppercase() => {
+                let slot = self.registers.entry(r.to_ascii_lowercase()).or_default();
+                slot.0.push_str(&text);
+                slot.1 |= whole_line;
+                return;
+            }
+            Some(r) if r.is_ascii_alphanumeric() => {
+                self.registers.insert(r, (text, whole_line));
+                return;
+            }
+            _ => {}
+        }
         let copied = self.system.as_mut().is_some_and(|c| c.set_text(text.clone()).is_ok());
         if !copied && self.osc52 {
             // OSC 52 asks the terminal itself to put the text on the clipboard.
@@ -36,6 +69,9 @@ impl Clipboard {
 
     /// The clipboard's text, and whether it is a whole line CodeOS copied.
     pub fn paste(&mut self) -> (String, bool) {
+        if let Some(r) = self.register.filter(|r| r.is_ascii_alphanumeric()) {
+            return self.registers.get(&r.to_ascii_lowercase()).cloned().unwrap_or_default();
+        }
         match self.system.as_mut().and_then(|c| c.get_text().ok()) {
             Some(text) => {
                 let whole = self.last_whole_line && text == self.last;

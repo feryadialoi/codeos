@@ -2,8 +2,10 @@
 
 A code editor for the terminal, written in Rust.
 
-CodeOS works the way VS Code and IntelliJ do: typing types, `⌘C` copies, `⌘P` finds a file,
-`⌘⇧P` finds any command. It runs in any terminal and over SSH.
+CodeOS starts in vim mode: Normal mode first, `i` to type, `Esc` back, and `Space` then a
+letter for every command. With `mode = "default"` in `config.toml` it works the way VS Code
+and IntelliJ do instead: typing types, `⌘C` copies, `⌘P` finds a file, `⌘⇧P` finds any
+command. It runs in any terminal and over SSH.
 
 ## Install
 
@@ -66,19 +68,30 @@ Press `?` (or `F10` while typing) for every key, with the ones for where you are
 
 ### Vim mode
 
-Rex and iTerm2 keep `⌘` keys for themselves, so `⌘P` never reaches CodeOS there. Vim mode
-gives every command a key that no terminal takes: `Space` then a letter in Normal mode.
-Turn it on with `mode = "vim"` in `config.toml`, or **Vim Mode: Toggle** in the Command Palette.
+Vim mode is the default. Rex and iTerm2 keep `⌘` keys for themselves, so `⌘P` never reaches
+CodeOS there; vim mode gives every command a key that no terminal takes: `Space` then a
+letter in Normal mode. Turn it off with `mode = "default"` in `config.toml`, Keys in
+Settings (`⌃,`), or **Vim Mode: Toggle** in the Command Palette.
 
 | Key | Action |
 |---|---|
 | `Space p`, `Space Space`, `Space o` | Go to File, Command Palette, Go to Symbol |
-| `Space /`, `Space e`, `Space w`, `Space q` | Find, Explorer, Save, Close Editor |
-| `i a I A o O`, `v V`, `Esc` | Type, select, back to Normal |
-| `h j k l w b e 0 ^ $ gg G { } % f t ; ,` | Moves, with counts (`3j`) |
+| `Space /`, `Space e`, `Space b`, `Space w`, `Space q` | Find, Focus Explorer, Show/Hide Explorer, Save, Close Editor |
+| `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
+| `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
+| `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
+| `⌃d ⌃u ⌃f ⌃e ⌃y`, `zz zt zb` | Scroll (`⌃b` stays Show/Hide Explorer) |
+| `⌃o ⌃i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`) |
-| `x D C s S r J ~ p P u ⌃R .` | Edits, paste, undo, repeat |
+| `x D C s S r R J gJ ~ p P u ⌃R .` | Edits (R types over), paste, undo, repeat |
+| `g~ gu gU` + move (`gUiw`, `guu`), `⌃a ⌃x` | Change case; add to or take from the number at the cursor |
+| `"a` before `y d c p` (`"ayy`, `"ap`, `"A` appends) | Named registers; without one, the system clipboard |
+| `gv`, `ZZ`, `ZQ`, `&` | Reselect, write and close, close without saving, repeat the last `:s` |
+| `qa` … `q`, `@a`, `@@`, `3@a` | Record a macro into a register, play it (with a count) |
+| `ma`, `'a`, `` `a `` | Set a mark; jump to its line or its exact spot |
 | `/ n N * #`, `:` | Find, Go to Line |
+
+`Space` works the same on the welcome screen and in the Explorer (`Enter` opens a file there).
 
 Insert mode is the ordinary editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 
@@ -108,16 +121,23 @@ $ codeos lsp install python typescript html
 | `⌃⌥Q`, vim `Space m` | Doc comments: reading mode / editing mode |
 | `F5`, vim `Space D` | Debug the test at the cursor or the program; `⌃F8` or a line number click sets a breakpoint, `F10` / `F11` / `⇧F11` step, `⇧F5` stop |
 | `⌥⌘F` / `⌃⌥F`, vim `Space R` | Replace: type what to find, Enter, the replacement; Enter replaces one, `⌥Enter` all |
-| `⇧⌘F` / `⌃⇧F`, vim `Space F` | Find in Project: every line with the text, Enter opens it |
+| `⇧⌘F` / `⌃⇧F`, vim `Space F` | Find in Project: matches grouped under each file (name, folder, count), with line numbers; Enter opens one |
+| `⇧⌘H` / `⌃⇧H`, vim `Space H` | Replace in Project: search, Enter, type the replacement; Enter shows the count, Enter again replaces |
+| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, icons; Enter changes one and saves it to config.toml |
+| vim `:q` `:q!` `:w` `:wq` `:x` `:wa` `:qa` `:qa!` | Close (quits on the last tab), write, or both, as in vim; `:` with a number still goes to that line |
+| vim `:s/old/new/`, `:%s/old/new/gi`, `:3,$s#a#b#g` | Substitute with vim's pattern syntax (`\(` `\|` `\<`, `&`, `\1`); one undo step |
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
 | `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
 | `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
+| `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
 | `s` in a diff tab | Stage the hunk under the cursor (unstage it in a staged diff) |
 | `d` in a diff tab | Discard the hunk under the cursor (asks first, keeps a copy in the Trash) |
+| `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |
+| `F7` / `⇧F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
 | `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
@@ -160,9 +180,13 @@ Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
 ```toml
 icons = "none"   # when your terminal font has no Nerd Font glyphs
-mode = "vim"     # vim keys, with Space for commands
+mode = "default"   # VS Code style keys; "vim" (the default) is vim keys with Space for commands
 format_on_save = true   # Save formats with the language server first
-theme = "light"  # or "dark"; "auto" (the default) follows the terminal's background
+theme = "one-dark"   # or "gruvbox-dark", "gruvbox-light", "dark", "light"; "auto" (the default) follows the terminal
+transparent = true   # bundled themes leave the background to a transparent terminal
+wrap = true          # long lines wrap
+inlay_hints = false  # no inlay hints
+relative_numbers = true   # line numbers count from the cursor's line
 ```
 
 ## Design

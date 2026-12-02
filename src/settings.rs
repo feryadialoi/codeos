@@ -1,0 +1,102 @@
+//! Preferences: Settings: the settings of config.toml in a list, changed with Enter. A
+//! change applies at once and is saved to config.toml, rewriting only its own line.
+
+use crate::app::App;
+use crate::palette::{Item, Mode, Palette, Target};
+
+/// The settings, by their config.toml key, with a label.
+pub const SETTINGS: &[(&str, &str)] = &[
+    ("theme", "Color theme"),
+    ("transparent", "Transparent background"),
+    ("mode", "Keys"),
+    ("format_on_save", "Format on save"),
+    ("wrap", "Word wrap"),
+    ("relative_numbers", "Relative line numbers"),
+    ("inlay_hints", "Inlay hints"),
+    ("icons", "File icons"),
+];
+
+impl App {
+    /// A setting's value now, as config.toml writes it.
+    fn setting_value(&self, key: &str) -> String {
+        let on = |b: bool| if b { "true" } else { "false" }.to_string();
+        match key {
+            "theme" => self.theme_setting.clone(),
+            "mode" => if self.vim.is_some() { "vim" } else { "default" }.into(),
+            "format_on_save" => on(self.format_on_save),
+            "wrap" => on(self.wrap),
+            "transparent" => on(self.transparent),
+            "relative_numbers" => on(self.relative_numbers),
+            "inlay_hints" => on(self.lsp.inlay_on),
+            "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn settings_items(&self) -> Vec<Item> {
+        SETTINGS
+            .iter()
+            .map(|(key, label)| Item { label: label.to_string(), detail: self.setting_value(key), target: Target::Setting(key) })
+            .collect()
+    }
+
+    pub fn open_settings(&mut self) {
+        self.palette = Some(Palette::new(Mode::Settings, self.settings_items(), String::new()));
+    }
+
+    /// Enter on a setting: its next value, applied and saved; the list stays open.
+    pub fn next_setting(&mut self, key: &'static str) {
+        let toggle = |v: &str| if v == "true" { "false" } else { "true" };
+        let now = self.setting_value(key);
+        let next = match key {
+            // auto, then each theme in turn, then auto again.
+            "theme" => {
+                let themes = crate::theme::THEMES;
+                match themes.iter().position(|t| t.0 == now) {
+                    None => themes[0].0,
+                    Some(i) if i + 1 < themes.len() => themes[i + 1].0,
+                    Some(_) => "auto",
+                }
+            }
+            "mode" => if now == "vim" { "default" } else { "vim" },
+            "icons" => if now == "none" { "nerd" } else { "none" },
+            _ => toggle(&now),
+        };
+        match key {
+            "theme" => {
+                self.theme_setting = next.into();
+                crate::theme::set(next);
+            }
+            "mode" => {
+                // toggle_vim saves the mode itself.
+                self.toggle_vim();
+            }
+            "format_on_save" => self.format_on_save = next == "true",
+            "relative_numbers" => self.relative_numbers = next == "true",
+            "transparent" => {
+                self.transparent = next == "true";
+                crate::theme::set_transparent(self.transparent);
+            }
+            "wrap" => self.run(crate::keymap::Action::ToggleWrap),
+            "inlay_hints" => self.run(crate::keymap::Action::ToggleInlayHints),
+            "icons" => self.icons = if next == "none" { crate::icons::Icons::None } else { crate::icons::Icons::Nerd },
+            _ => {}
+        }
+        let literal = if matches!(next, "true" | "false") { next.to_string() } else { format!("\"{next}\"") };
+        let saved = if cfg!(test) || key == "mode" { Ok(()) } else { crate::config::save_setting(key, &literal) };
+        let label = SETTINGS.iter().find(|s| s.0 == key).map_or(key, |s| s.1);
+        self.message = Some(match saved {
+            Ok(()) if key == "theme" && next == "auto" && !crate::theme::auto_known() => {
+                format!("{label}: auto (follows the terminal from the next start)")
+            }
+            Ok(()) => format!("{label}: {next} (saved)"),
+            Err(e) => format!("{label}: {next}, but config.toml could not be saved: {e}"),
+        });
+        // The list shows the new value, on the same row.
+        let selected = self.palette.as_ref().map_or(0, |p| p.selected);
+        let input = self.palette.as_ref().map(|p| p.input.clone()).unwrap_or_default();
+        let mut p = Palette::new(Mode::Settings, self.settings_items(), input);
+        p.selected = selected.min(p.matches.len().saturating_sub(1));
+        self.palette = Some(p);
+    }
+}

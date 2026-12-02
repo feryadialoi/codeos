@@ -46,7 +46,9 @@ pub const SPECS: &[Spec] = &[
     },
     Spec {
         name: "typescript",
-        commands: &[&["typescript-language-server", "--stdio"]],
+        // TypeScript 7 (the Go rewrite) has its own server and no tsserver, which
+        // typescript-language-server needs; `tsc --lsp` is taken only from TypeScript 7 on.
+        commands: &[&["tsc", "--lsp", "--stdio"], &["typescript-language-server", "--stdio"]],
         languages: &[Language::JavaScript, Language::TypeScript, Language::Tsx],
         install: "npm install -g typescript typescript-language-server",
     },
@@ -94,6 +96,68 @@ pub const SPECS: &[Spec] = &[
     },
 ];
 
+/// The settings a server gets, by configuration section: in initialize, as
+/// didChangeConfiguration once it is up, and in answers to workspace/configuration.
+/// They turn on the inlay hints that gopls and the TypeScript server keep off by default.
+pub fn settings(name: &str) -> Value {
+    match name {
+        "go" => json!({ "gopls": { "hints": {
+            "assignVariableTypes": true,
+            "compositeLiteralFields": true,
+            "constantValues": true,
+            "functionTypeParameters": true,
+            "parameterNames": true,
+            "rangeVariableTypes": true
+        } } }),
+        "typescript" => {
+            // tsserver's flat names (typescript-language-server) and VS Code's nested ones
+            // (TypeScript 7's own server) side by side: neither reads the other's keys.
+            let mut hints = ts_hints();
+            let nested = json!({
+                "parameterNames": { "enabled": "all", "suppressWhenArgumentMatchesName": true },
+                "parameterTypes": { "enabled": true },
+                "variableTypes": { "enabled": true, "suppressWhenTypeMatchesName": true },
+                "propertyDeclarationTypes": { "enabled": true },
+                "functionLikeReturnTypes": { "enabled": true },
+                "enumMemberValues": { "enabled": true }
+            });
+            if let (Some(h), Some(n)) = (hints.as_object_mut(), nested.as_object()) {
+                h.extend(n.clone());
+            }
+            json!({ "typescript": { "inlayHints": hints }, "javascript": { "inlayHints": hints }, "js/ts": { "inlayHints": hints } })
+        }
+        _ => Value::Null,
+    }
+}
+
+/// tsserver's own names for the same hints, which typescript-language-server takes as
+/// initialize preferences.
+fn ts_hints() -> Value {
+    json!({
+        "includeInlayParameterNameHints": "all",
+        "includeInlayParameterNameHintsWhenArgumentMatchesName": false,
+        "includeInlayFunctionParameterTypeHints": true,
+        "includeInlayVariableTypeHints": true,
+        "includeInlayVariableTypeHintsWhenTypeMatchesName": false,
+        "includeInlayPropertyDeclarationTypeHints": true,
+        "includeInlayFunctionLikeReturnTypeHints": true,
+        "includeInlayEnumMemberValueHints": true
+    })
+}
+
+fn initialization_options(name: &str) -> Value {
+    match name {
+        "go" => settings(name)["gopls"].clone(),
+        "typescript" => json!({ "preferences": ts_hints() }),
+        _ => Value::Null,
+    }
+}
+
+/// The value at a dotted `section` ("gopls", "typescript.inlayHints"), or null.
+pub fn section(settings: &Value, section: &str) -> Value {
+    section.split('.').filter(|s| !s.is_empty()).try_fold(settings, |v, key| v.get(key)).cloned().unwrap_or(Value::Null)
+}
+
 pub fn spec_for(language: Language) -> Option<&'static Spec> {
     SPECS.iter().find(|s| s.languages.contains(&language))
 }
@@ -133,8 +197,14 @@ pub fn command_for(spec: &Spec, overrides: &HashMap<String, Vec<String>>) -> Opt
     }
     spec.commands
         .iter()
-        .find(|c| which(c[0]).is_some())
+        .find(|c| which(c[0]).is_some() && (c[0] != "tsc" || tsc_major().is_some_and(|v| v >= 7)))
         .map(|c| c.iter().map(|s| s.to_string()).collect())
+}
+
+/// The major version of the `tsc` on PATH ("Version 7.0.2" gives 7).
+fn tsc_major() -> Option<u32> {
+    let out = Command::new("tsc").arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().strip_prefix("Version ")?.split('.').next()?.parse().ok()
 }
 
 /// The language id LSP expects in didOpen.
@@ -329,6 +399,8 @@ pub enum Pending {
     /// Format Document for this file at this revision.
     /// `save`: Save is waiting for this (format on save).
     Format { path: std::path::PathBuf, revision: u64, save: bool },
+    /// textDocument/diagnostic for a file.
+    Diagnostic { path: std::path::PathBuf },
 }
 
 pub struct Server {
@@ -344,6 +416,8 @@ pub struct Server {
     pub capabilities: Value,
     /// The version last sent for each open file.
     pub versions: HashMap<PathBuf, (i32, u64)>,
+    /// This server's settings, by section (see `settings`).
+    settings: Value,
 }
 
 impl Server {
@@ -378,8 +452,9 @@ impl Server {
             utf8: false,
             capabilities: Value::Null,
             versions: HashMap::new(),
+            settings: settings(spec.name),
         };
-        let params = json!({
+        let mut params = json!({
             "processId": std::process::id(),
             "rootUri": path_to_uri(root),
             "workspaceFolders": [{ "uri": path_to_uri(root), "name": root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }],
@@ -412,6 +487,10 @@ impl Server {
                 }
             }
         });
+        let options = initialization_options(spec.name);
+        if !options.is_null() {
+            params["initializationOptions"] = options;
+        }
         let id = server.next_id;
         server.next_id += 1;
         server.pending.insert(id, Pending::Initialize);
@@ -452,6 +531,10 @@ impl Server {
         self.utf8 = self.capabilities["positionEncoding"].as_str() == Some("utf-8");
         self.ready = true;
         let _ = self.write(&json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+        if !self.settings.is_null() {
+            let settings = self.settings.clone();
+            let _ = self.write(&json!({ "jsonrpc": "2.0", "method": "workspace/didChangeConfiguration", "params": { "settings": settings } }));
+        }
         for message in std::mem::take(&mut self.queued) {
             let _ = self.write(&message);
         }
@@ -461,8 +544,8 @@ impl Server {
     pub fn reply(&mut self, id: &Value, method: &str, params: &Value) {
         let result = match method {
             "workspace/configuration" => {
-                let n = params["items"].as_array().map_or(0, |a| a.len());
-                Value::Array(vec![Value::Null; n])
+                let items = params["items"].as_array().cloned().unwrap_or_default();
+                Value::Array(items.iter().map(|i| section(&self.settings, i["section"].as_str().unwrap_or(""))).collect())
             }
             _ => Value::Null,
         };
@@ -579,6 +662,22 @@ pub fn channel_pair() -> (Sender<Incoming>, Receiver<Incoming>) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn settings_turn_on_go_and_typescript_hints() {
+        let go = settings("go");
+        assert_eq!(section(&go, "gopls")["hints"]["parameterNames"], true);
+        assert_eq!(initialization_options("go")["hints"]["assignVariableTypes"], true);
+        let ts = settings("typescript");
+        assert_eq!(section(&ts, "typescript.inlayHints")["includeInlayVariableTypeHints"], true);
+        assert_eq!(section(&ts, "javascript")["inlayHints"]["includeInlayParameterNameHints"], "all");
+        assert_eq!(section(&ts, "js/ts.inlayHints.variableTypes.enabled"), true);
+        assert_eq!(initialization_options("typescript")["preferences"]["includeInlayFunctionLikeReturnTypeHints"], true);
+        // Unknown sections and servers without settings answer null.
+        assert!(section(&ts, "html").is_null());
+        assert!(section(&settings("rust"), "rust-analyzer").is_null());
+    }
+
     use super::*;
 
     #[test]

@@ -12,8 +12,12 @@ mod editor;
 mod explorer;
 mod files;
 mod git;
+mod conflict;
+mod replace;
 mod scm;
 mod session;
+mod substitute;
+mod settings;
 mod terminal;
 mod theme;
 mod file;
@@ -111,6 +115,7 @@ fn main() -> io::Result<()> {
 
     // Before the screen is taken over: the terminal answers on stdin.
     theme::choose(&config.theme);
+    theme::set_transparent(config.transparent);
     let mut term = ratatui::init();
     let mut out = io::stdout();
     // ⌘ keys reach a terminal app only through the kitty keyboard protocol.
@@ -135,6 +140,7 @@ fn main() -> io::Result<()> {
         while !app.quit {
             app.lsp_sync();
             app.inlay_sync();
+            app.diagnostic_sync();
             if app.lsp_poll() {
                 dirty = true;
             }

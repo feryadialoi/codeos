@@ -44,6 +44,8 @@ pub struct Layout {
     pub rows: Vec<(usize, usize)>,
     /// The Terminal panel's inside.
     pub terminal: Rect,
+    /// The terminal tabs in the panel's title, and `+` (None) for a new one.
+    pub terminal_tabs: Vec<(Rect, Option<usize>)>,
     /// The Debug panel's call stack rows.
     pub frames: Vec<(Rect, usize)>,
 }
@@ -88,10 +90,20 @@ pub struct App {
     pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
     /// Format on save is on (config.toml).
     pub format_on_save: bool,
+    /// The theme setting as config.toml writes it: auto, dark or light.
+    pub theme_setting: String,
+    /// Bundled themes leave the background to the terminal.
+    pub transparent: bool,
+    /// Line numbers count from the cursor's line.
+    pub relative_numbers: bool,
+    /// The last :s, as `s/old/new/flags`, for vim's &.
+    pub last_substitute: Option<String>,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
-    pub terminal: Option<crate::terminal::Terminal>,
+    /// The Terminal panel's shells, one per tab, and the tab on screen.
+    pub terminals: Vec<crate::terminal::Terminal>,
+    pub terminal_active: usize,
     pub terminal_open: bool,
     /// What was just clicked, lit up for a moment as feedback.
     pub flash: Option<(Rect, std::time::Instant)>,
@@ -115,6 +127,11 @@ pub struct App {
     find_origin: usize,
     /// Find is Replace's first step; the last replacement typed.
     pub replacing: bool,
+    /// Replace in Project: the search's Enter goes on to the replacement.
+    pub replacing_project: bool,
+    /// The last replacement, and the one the next Enter would apply (after the count).
+    pub project_replace_text: String,
+    pub project_replace_armed: Option<String>,
     pub replace_text: String,
     /// The last Find in Project query.
     pub search_query: String,
@@ -145,15 +162,20 @@ impl App {
             palette: None,
             help: None,
             vim: config.vim.then(Vim::new),
-            lsp: Lsp::new(config.lsp.clone()),
+            lsp: {
+                let mut lsp = Lsp::new(config.lsp.clone());
+                lsp.inlay_on = config.inlay_hints;
+                lsp
+            },
             popup: None,
             completion: None,
             signature: None,
             test: None,
             read_docs: false,
-            wrap: false,
+            wrap: config.wrap,
             recent: Vec::new(),
-            terminal: None,
+            terminals: Vec::new(),
+            terminal_active: 0,
             terminal_open: false,
             flash: None,
             debug: None,
@@ -161,6 +183,10 @@ impl App {
             keymap,
             icons: config.icons,
             format_on_save: config.format_on_save,
+            theme_setting: config.theme.clone(),
+            transparent: config.transparent,
+            relative_numbers: config.relative_numbers,
+            last_substitute: None,
             scm: Default::default(),
             show_scm: false,
             blame_on: false,
@@ -174,6 +200,9 @@ impl App {
             confirm: None,
             find_query: String::new(),
             replacing: false,
+            replacing_project: false,
+            project_replace_text: String::new(),
+            project_replace_armed: None,
             replace_text: String::new(),
             search_query: String::new(),
             moving: None,
@@ -417,6 +446,47 @@ impl App {
         }
     }
 
+    /// Vim's commands in the `:` prompt: q, q!, w, wq, x, wa, qa, qa!, wqa. False for
+    /// anything else (a line number).
+    pub(crate) fn ex_command(&mut self, cmd: &str) -> bool {
+        // :q on the last tab quits, as in vim.
+        let close = |a: &mut App, force: bool| {
+            if a.tabs.len() <= 1 { a.quit(force) } else { a.close_editor(force) }
+        };
+        match cmd {
+            "q" | "quit" => close(self, false),
+            "q!" | "quit!" => close(self, true),
+            "w" | "write" => self.save(),
+            // Written at once (no format on save), so the close never waits on a server.
+            "wq" | "x" | "xit" => {
+                let dirty = self.current().is_some_and(|e| e.file.is_dirty());
+                if dirty || cmd == "wq" {
+                    self.save_now();
+                }
+                if self.current().is_none_or(|e| !e.file.is_dirty()) {
+                    close(self, false);
+                }
+            }
+            "wa" | "wall" | "wqa" | "xa" => {
+                let active = self.active;
+                for i in 0..self.tabs.len() {
+                    if self.tabs[i].file.is_dirty() && self.tabs[i].file.path.is_some() {
+                        self.active = i;
+                        self.save_now();
+                    }
+                }
+                self.active = active;
+                if cmd != "wa" && cmd != "wall" {
+                    self.quit(false);
+                }
+            }
+            "qa" | "qall" => self.quit(false),
+            "qa!" | "qall!" => self.quit(true),
+            _ => return self.substitute(cmd),
+        }
+        true
+    }
+
     fn quit(&mut self, confirmed: bool) {
         let dirty = self.tabs.iter().filter(|e| e.file.is_dirty()).count();
         if dirty > 0 && !confirmed {
@@ -505,6 +575,7 @@ impl App {
                 })
                 .collect(),
             Mode::Files => self.files_recent_first(),
+            Mode::Settings => self.settings_items(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
                 input = selected.unwrap_or_else(|| self.find_query.clone());
@@ -545,6 +616,10 @@ impl App {
             }
             Mode::Commit => {
                 self.scm_commit_prompt();
+                return;
+            }
+            Mode::ProjectReplace => {
+                self.replace_in_project();
                 return;
             }
             Mode::Search => {
@@ -623,6 +698,8 @@ impl App {
     fn palette_cancel(&mut self) {
         let mode = self.palette.as_ref().map(|p| p.mode);
         self.palette = None;
+        self.replacing_project = false;
+        self.project_replace_armed = None;
         if mode == Some(Mode::Symbols)
             && let Some((cursor, anchor, scroll)) = self.palette_origin
             && let Some(e) = self.editor()
@@ -741,6 +818,17 @@ impl App {
         let Some(palette) = self.palette.as_ref() else { return };
         let mode = palette.mode;
         match palette.mode {
+            Mode::Search if self.replacing_project => {
+                self.replacing_project = false;
+                self.project_replace_prompt();
+            }
+            Mode::ProjectReplace => self.project_replace_accept(),
+            Mode::Settings => {
+                if let Some(Target::Setting(key)) = palette.selected_item().map(|i| &i.target) {
+                    let key = *key;
+                    self.next_setting(key);
+                }
+            }
             // Replace: the query is set, now the replacement.
             Mode::Find if self.replacing => {
                 if !self.find_query.is_empty() {
@@ -767,6 +855,9 @@ impl App {
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
+                if self.ex_command(input.trim()) {
+                    return;
+                }
                 let mut parts = input.split(':').map(|p| p.trim().parse::<usize>().ok());
                 if let Some(Some(line)) = parts.next() {
                     let col = parts.next().flatten().unwrap_or(1);
@@ -793,6 +884,8 @@ impl App {
                     Target::Position(pos) => Target::Position(*pos),
                     Target::Location(p, at, utf8) => Target::Location(p.clone(), at.clone(), *utf8),
                     Target::CodeAction(i) => Target::CodeAction(*i),
+                    Target::Setting(k) => Target::Setting(k),
+                    Target::Group(p) => Target::Group(p.clone()),
                 });
                 self.palette = None;
                 match target {
@@ -816,6 +909,9 @@ impl App {
                         }
                     }
                     Some(Target::CodeAction(i)) => self.run_code_action(i),
+                    Some(Target::Setting(_)) => {}
+                    // A file heading opens the file.
+                    Some(Target::Group(p)) => self.open(&p),
                     None => {}
                 }
             }
@@ -989,7 +1085,29 @@ impl App {
                     self.open_palette(Mode::Find);
                 }
             }
-            Action::FindInProject => self.open_palette(Mode::Search),
+            Action::FindInProject => {
+                self.replacing_project = false;
+                self.open_palette(Mode::Search);
+            }
+            Action::ReplaceInProject => self.replace_in_project(),
+            Action::OpenSettings => self.open_settings(),
+            Action::ConflictYours | Action::ConflictTheirs | Action::ConflictBoth | Action::ConflictBase => {
+                use crate::conflict::Choice;
+                let choice = match action {
+                    Action::ConflictYours => Choice::Yours,
+                    Action::ConflictTheirs => Choice::Theirs,
+                    Action::ConflictBoth => Choice::Both,
+                    _ => Choice::Base,
+                };
+                if !self.resolve_conflict(Some(choice)) {
+                    self.message = Some("The cursor is not in a merge conflict".into());
+                }
+            }
+            Action::NextConflict | Action::PreviousConflict => {
+                if !self.jump_conflict(action == Action::NextConflict) {
+                    self.message = Some("No merge conflicts in this file".into());
+                }
+            }
             Action::NewPath => self.new_path(),
             Action::FormatDocument => self.format_document(),
             Action::Fold => self.with_editor(Editor::fold),
@@ -999,6 +1117,8 @@ impl App {
             Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
             Action::OpenRecent => self.open_recent(),
             Action::ToggleTerminal => self.toggle_terminal(),
+            Action::NewTerminal => self.new_terminal(),
+            Action::KillTerminal => self.kill_terminal(),
             Action::ShowSourceControl => self.toggle_scm(),
             Action::ToggleBlame => self.toggle_blame(),
             Action::GitPull => self.git_sync(false),
@@ -1150,7 +1270,16 @@ impl App {
 
     pub fn handle(&mut self, event: Event) {
         match event {
-            Event::Key(ev) if ev.kind != KeyEventKind::Release => self.key(ev),
+            Event::Key(ev) if ev.kind != KeyEventKind::Release => {
+                // A vim macro being recorded keeps every key, Insert mode typing included.
+                if let Some(v) = self.vim.as_mut()
+                    && !v.macro_playing
+                    && let Some((_, keys)) = v.macro_rec.as_mut()
+                {
+                    keys.push(ev);
+                }
+                self.key(ev)
+            }
             Event::Paste(text) => self.paste_text(&text),
             Event::Mouse(ev) => self.mouse(ev),
             _ => {}
@@ -1160,7 +1289,7 @@ impl App {
     fn paste_text(&mut self, text: &str) {
         if self.palette.is_none()
             && self.focus == Focus::Terminal
-            && let Some(t) = self.terminal.as_mut()
+            && let Some(t) = self.terminal()
         {
             t.paste(text);
             return;
@@ -1192,11 +1321,16 @@ impl App {
         // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.
         if self.focus == Focus::Terminal && self.palette.is_none() && self.terminal_open {
             let action = self.keymap.get(&chord);
-            if action == Some(Action::ToggleTerminal) || (chord.mods & CMD != 0 && action.is_some()) {
+            if matches!(action, Some(Action::NextTab | Action::PreviousTab)) {
+                // In the panel, ⌃PgDn and ⌃PgUp move between the terminals.
+                self.switch_terminal(action == Some(Action::NextTab));
+            } else if matches!(action, Some(Action::ToggleTerminal | Action::NewTerminal | Action::KillTerminal))
+                || (chord.mods & CMD != 0 && action.is_some())
+            {
                 if let Some(a) = action {
                     self.run(a);
                 }
-            } else if let Some(t) = self.terminal.as_mut() {
+            } else if let Some(t) = self.terminal() {
                 t.key(ev);
             }
             return;
@@ -1239,6 +1373,26 @@ impl App {
         // Without a file to type in (welcome screen, Explorer) plain letters are commands,
         // so they work in every terminal, whatever it keeps for itself.
         let no_editor = self.focus != Focus::SourceControl && (self.focus == Focus::Explorer || self.tabs.is_empty());
+        // In vim mode Space is the leader there too, with the same hint window.
+        if no_editor && let Some(v) = self.vim.as_mut() {
+            if v.pending == " " {
+                v.pending.clear();
+                if let KeyCode::Char(c) = ev.code
+                    && chord.mods & (CMD | CTRL | ALT) == 0
+                {
+                    let c = if chord.mods & SHIFT != 0 { c.to_ascii_uppercase() } else { c };
+                    match vim::leader_action(c) {
+                        Some(a) => self.run(a),
+                        None => self.message = Some(format!("Space {c} is not bound. Press ? for all keys")),
+                    }
+                }
+                return;
+            }
+            if chord.mods == 0 && chord.key == KeyCode::Char(' ') {
+                v.pending = " ".into();
+                return;
+            }
+        }
         if no_editor
             && chord.mods & (CMD | CTRL | ALT) == 0
             && let KeyCode::Char(c) = ev.code
@@ -1258,6 +1412,12 @@ impl App {
                 'r' => Action::RenamePath,
                 _ => Action::DeletePath,
             });
+            return;
+        }
+        // Merge conflicts: in a conflict ⌥1 ⌥2 ⌥3 ⌥0 ⌥⏎ choose (they go to tabs and Code
+        // Actions elsewhere); in a file with conflicts F7 and ⇧F7 move between them.
+        if self.focus == Focus::Editor && self.conflict_key(chord) {
+            self.confirm = None;
             return;
         }
         // Source Control or a diff tab: d discards (asking first, so it keeps the confirm).
@@ -1489,6 +1649,16 @@ impl App {
                     }
                     return;
                 }
+                if let Some(&(_, tab)) = self.layout.terminal_tabs.iter().find(|(r, _)| r.contains(at)) {
+                    match tab {
+                        Some(i) => {
+                            self.terminal_active = i;
+                            self.focus = Focus::Terminal;
+                        }
+                        None => self.new_terminal(),
+                    }
+                    return;
+                }
                 if self.layout.terminal.contains(at) {
                     self.focus = Focus::Terminal;
                     return;
@@ -1580,7 +1750,7 @@ impl App {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
                 if self.layout.terminal.contains(at) {
-                    if let Some(t) = self.terminal.as_mut() {
+                    if let Some(t) = self.terminal() {
                         t.scroll(-lines);
                     }
                 } else if self.layout.explorer.contains(at) {
