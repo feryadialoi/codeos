@@ -10,9 +10,11 @@ use crate::config::Config;
 use crate::editor::Editor;
 use crate::explorer::Explorer;
 use crate::file::File;
+use crate::help::Help;
 use crate::icons::Icons;
 use crate::keymap::{ALT, Action, CMD, CTRL, Chord, Keymap, SHIFT};
 use crate::palette::{self, Item, Mode, Palette, Target};
+use crate::vim::{self, Vim};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -39,6 +41,10 @@ pub struct App {
     pub show_explorer: bool,
     pub focus: Focus,
     pub palette: Option<Palette>,
+    /// The Keyboard Shortcuts overlay.
+    pub help: Option<Help>,
+    /// Vim keys, when vim mode is on.
+    pub vim: Option<Vim>,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -69,6 +75,8 @@ impl App {
             show_explorer: true,
             focus: Focus::Editor,
             palette: None,
+            help: None,
+            vim: config.vim.then(Vim::new),
             keymap,
             icons: config.icons,
             clipboard: Clipboard::new(),
@@ -464,6 +472,10 @@ impl App {
                 }
                 Some(Action::FindNext) if mode == Mode::Find => self.find_step(true),
                 Some(Action::FindPrevious) if mode == Mode::Find => self.find_step(false),
+                Some(Action::ShowShortcuts) => {
+                    self.run(Action::ShowShortcuts);
+                    return;
+                }
                 _ => {}
             },
         }
@@ -501,6 +513,13 @@ impl App {
             Action::CloseEditor => self.close_editor(confirmed),
             Action::Quit => self.quit(confirmed),
             Action::CommandPalette => self.open_palette(Mode::Commands),
+            Action::ShowShortcuts => {
+                // Context first: the sections for where the user is, before the palette closes.
+                let context = Help::context_of(self);
+                self.palette = None;
+                self.help = Some(Help::new(context));
+            }
+            Action::ToggleVimMode => self.toggle_vim(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
@@ -650,12 +669,36 @@ impl App {
     fn key(&mut self, ev: KeyEvent) {
         let chord = Chord::from_event(&ev);
         self.message = None;
+        if self.help.is_some() {
+            self.help_key(chord, &ev);
+            return;
+        }
         if self.palette.is_some() {
             self.confirm = None;
             self.palette_key(chord, &ev);
+            // Back in vim Normal mode a found match is a cursor, not a selection.
+            if self.palette.is_none() && self.vim.as_ref().is_some_and(|v| v.mode == vim::Mode::Normal) {
+                self.vim_collapse_to_start();
+            }
+            return;
+        }
+        // Without a file to type in (welcome screen, Explorer) plain letters are commands,
+        // so they work in every terminal, whatever it keeps for itself.
+        let no_editor = self.focus == Focus::Explorer || self.tabs.is_empty();
+        if no_editor
+            && chord.mods & (CMD | CTRL | ALT) == 0
+            && let KeyCode::Char(c) = ev.code
+            && let Some(action) = letter_command(c, self.tabs.is_empty())
+        {
+            self.confirm = None;
+            self.run(action);
             return;
         }
         if self.focus == Focus::Explorer && self.explorer_key(chord) {
+            self.confirm = None;
+            return;
+        }
+        if self.focus == Focus::Editor && !self.tabs.is_empty() && self.vim_key(ev) {
             self.confirm = None;
             return;
         }
@@ -684,6 +727,39 @@ impl App {
                 }
                 if !self.tabs.is_empty() {
                     self.focus = Focus::Editor;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Keys while the Keyboard Shortcuts overlay is open: typing filters it.
+    fn help_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        let page = (self.layout.text.height as usize).max(5);
+        let Some(h) = self.help.as_mut() else { return };
+        match (chord.mods, chord.key) {
+            (_, KeyCode::Esc) => self.help = None,
+            (_, KeyCode::F(10)) => self.help = None,
+            (0, KeyCode::Up) => h.scroll = h.scroll.saturating_sub(1),
+            (0, KeyCode::Down) => h.scroll += 1,
+            (0, KeyCode::PageUp) => h.scroll = h.scroll.saturating_sub(page),
+            (0, KeyCode::PageDown) => h.scroll += page,
+            (0, KeyCode::Home) => h.scroll = 0,
+            (_, KeyCode::Backspace) => {
+                h.query.pop();
+                h.scroll = 0;
+            }
+            (m, KeyCode::Char(c)) if m & (CMD | CTRL | ALT) == 0 => {
+                let c = match ev.code {
+                    KeyCode::Char(original) => original,
+                    _ => c,
+                };
+                // ? closes it again when nothing is typed.
+                if c == '?' && h.query.is_empty() {
+                    self.help = None;
+                } else {
+                    h.query.push(c);
+                    h.scroll = 0;
                 }
             }
             _ => {}
@@ -872,6 +948,27 @@ fn apply(e: &mut Editor, action: Action, page: usize) {
 }
 
 /// The checked-out branch, read from .git/HEAD.
+/// The one-letter commands on the welcome screen and in the Explorer. The welcome screen
+/// lists the same table.
+pub const LETTERS: &[(char, Action)] = &[
+    ('?', Action::ShowShortcuts),
+    ('p', Action::GoToFile),
+    ('c', Action::CommandPalette),
+    ('n', Action::NewFile),
+    ('e', Action::FocusExplorer),
+    ('b', Action::ToggleExplorer),
+    ('v', Action::ToggleVimMode),
+    ('q', Action::Quit),
+];
+
+fn letter_command(c: char, welcome: bool) -> Option<Action> {
+    // q quits only from the welcome screen, never with files open.
+    if c == 'q' && !welcome {
+        return None;
+    }
+    LETTERS.iter().find(|(k, _)| *k == c).map(|(_, a)| *a)
+}
+
 fn git_branch(root: &Path) -> Option<String> {
     let mut dir = Some(root);
     while let Some(d) = dir {

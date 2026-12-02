@@ -6,11 +6,13 @@ mod config;
 mod editor;
 mod explorer;
 mod file;
+mod help;
 mod icons;
 mod keymap;
 mod palette;
 mod syntax;
 mod ui;
+mod vim;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -40,6 +42,7 @@ PATH is a folder to open as the project, or a file to open in it.
 Without PATH, the current folder is the project.
 
 Settings live in ~/.config/codeos: config.toml and keybindings.toml.
+Press ? (or F10) in CodeOS for every key.
 
 Options:
   -h, --help       Show this help
@@ -97,8 +100,15 @@ fn main() -> io::Result<()> {
     app.keymap.cmd_works = enhanced;
 
     let result = (|| -> io::Result<()> {
+        let mut block = false;
         while !app.quit {
             term.draw(|frame| ui::draw(frame, &mut app))?;
+            // A block cursor in vim Normal and Visual modes, a bar while typing.
+            if app.block_cursor() != block {
+                block = app.block_cursor();
+                let style = if block { SetCursorStyle::SteadyBlock } else { SetCursorStyle::SteadyBar };
+                execute!(out, style)?;
+            }
             app.handle(event::read()?);
         }
         Ok(())

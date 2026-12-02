@@ -62,6 +62,8 @@ actions! {
     ExpandSelection = "selection.expand", "Selection: Expand Selection";
     ShrinkSelection = "selection.shrink", "Selection: Shrink Selection";
     CommandPalette = "palette.open", "Show All Commands";
+    ShowShortcuts = "help.shortcuts", "Help: Keyboard Shortcuts";
+    ToggleVimMode = "vim.toggle", "Vim Mode: Toggle";
     ToggleExplorer = "explorer.toggle", "View: Toggle Explorer";
     FocusExplorer = "explorer.focus", "View: Focus Explorer";
     NextTab = "tab.next", "View: Next Tab";
@@ -312,6 +314,7 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+shift+p", Action::CommandPalette),
     ("ctrl+shift+p", Action::CommandPalette),
     ("f1", Action::CommandPalette),
+    ("f10", Action::ShowShortcuts),
     ("cmd+b", Action::ToggleExplorer),
     ("ctrl+b", Action::ToggleExplorer),
     ("cmd+shift+e", Action::FocusExplorer),
@@ -434,6 +437,18 @@ impl Keymap {
         let works = |c: &&Chord| self.cmd_works || c.mods & CMD == 0;
         let preferred = keys.iter().filter(works).find(|c| (c.mods & CMD != 0) == self.cmd_works);
         preferred.or_else(|| keys.iter().find(works)).copied()
+    }
+
+    /// Every key bound to an action, ⌘ keys left out where ⌘ does not reach CodeOS.
+    pub fn all_shortcuts(&self, action: Action) -> Vec<Chord> {
+        let mut keys: Vec<Chord> = self
+            .bindings
+            .iter()
+            .filter(|(c, a)| **a == action && (self.cmd_works || c.mods & CMD == 0))
+            .map(|(c, _)| *c)
+            .collect();
+        keys.sort_by_key(|c| (c.mods.count_ones(), c.mods, format!("{c}")));
+        keys
     }
 
     pub fn shortcut_label(&self, action: Action) -> String {

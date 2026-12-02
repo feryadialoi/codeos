@@ -7,16 +7,24 @@ pub struct Clipboard {
     /// The last text CodeOS copied, and whether it was a whole line.
     last: String,
     last_whole_line: bool,
+    /// Off in tests, which must not touch the terminal or the system clipboard.
+    osc52: bool,
 }
 
 impl Clipboard {
     pub fn new() -> Clipboard {
-        Clipboard { system: arboard::Clipboard::new().ok(), last: String::new(), last_whole_line: false }
+        Clipboard { system: arboard::Clipboard::new().ok(), last: String::new(), last_whole_line: false, osc52: true }
+    }
+
+    /// A clipboard that only lives in memory.
+    #[cfg(test)]
+    pub fn memory() -> Clipboard {
+        Clipboard { system: None, last: String::new(), last_whole_line: false, osc52: false }
     }
 
     pub fn copy(&mut self, text: String, whole_line: bool) {
         let copied = self.system.as_mut().is_some_and(|c| c.set_text(text.clone()).is_ok());
-        if !copied {
+        if !copied && self.osc52 {
             // OSC 52 asks the terminal itself to put the text on the clipboard.
             let mut out = std::io::stdout();
             let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));

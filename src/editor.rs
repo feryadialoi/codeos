@@ -45,6 +45,11 @@ pub struct Editor {
     last_change: Change,
     /// Set while one step runs for each of several cursors: only the first one records undo.
     in_batch: bool,
+    /// Set during a vim change with its insert: everything undoes as one step.
+    grouping: bool,
+    /// Where to draw the cursor when it differs from `cursor` (vim visual mode, whose
+    /// selection includes the character under the cursor).
+    pub display_cursor: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
     expansions: Vec<(usize, Option<usize>)>,
 }
@@ -74,6 +79,8 @@ impl Editor {
             scroll_col: 0,
             last_change: Change::None,
             in_batch: false,
+            grouping: false,
+            display_cursor: None,
             expansions: Vec::new(),
         }
     }
@@ -392,16 +399,83 @@ impl Editor {
     }
 
     fn vertical(&mut self, lines: isize, select: bool) {
+        let pos = self.vertical_target(lines);
+        let want = self.want_col;
+        self.move_to(pos, select);
+        self.want_col = want;
+    }
+
+    /// Where moving `lines` up (negative) or down would put the cursor, keeping its screen
+    /// column. Remembers that column for the next vertical move.
+    pub fn vertical_target(&mut self, lines: isize) -> usize {
         let want = *self.want_col.get_or_insert(self.screen_col(self.cursor));
         let line = self.line_of(self.cursor) as isize + lines;
-        let pos = if line < 0 {
+        if line < 0 {
             0
         } else if line as usize >= self.line_count() {
             self.len()
         } else {
             self.pos_at_screen_col(line as usize, want)
-        };
-        self.move_to(pos, select);
+        }
+    }
+
+    /// Moves the cursor without touching the selection or the remembered column, for vim
+    /// motions that manage those themselves.
+    pub fn set_cursor(&mut self, pos: usize) {
+        self.cursor = pos.min(self.len());
+        self.last_change = Change::None;
+    }
+
+    pub fn char_at(&self, pos: usize) -> Option<char> {
+        (pos < self.len()).then(|| self.file.text.char(pos))
+    }
+
+    pub fn forget_column(&mut self) {
+        self.want_col = None;
+    }
+
+    // ---- undo groups (vim) -----------------------------------------------------------
+
+    /// Starts one undo step that lasts until `end_group`, like a vim change with its insert.
+    pub fn begin_group(&mut self) {
+        if !self.grouping {
+            self.file.checkpoint(self.cursor, self.anchor);
+            self.grouping = true;
+        }
+    }
+
+    pub fn end_group(&mut self) {
+        self.grouping = false;
+        self.last_change = Change::None;
+    }
+
+    /// Deletes a range as one edit.
+    pub fn delete_range(&mut self, start: usize, end: usize) {
+        let end = end.min(self.len());
+        if end <= start {
+            return;
+        }
+        self.begin(Change::Other);
+        self.replace(start, end, "");
+        self.cursor = start;
+        self.anchor = None;
+    }
+
+    /// Inserts text at a position as one edit; the cursor ends after it.
+    pub fn insert_at(&mut self, pos: usize, text: &str) {
+        self.begin(Change::Other);
+        let pos = pos.min(self.len());
+        self.replace(pos, pos, text);
+        self.cursor = pos + text.chars().count();
+        self.anchor = None;
+    }
+
+    /// Replaces a range with text as one edit; the cursor ends at the range start.
+    pub fn replace_range(&mut self, start: usize, end: usize, text: &str) {
+        self.begin(Change::Other);
+        self.replace(start, end.min(self.len()), text);
+        self.cursor = start;
+        self.anchor = None;
     }
 
     pub fn up(&mut self, select: bool) {
@@ -513,7 +587,7 @@ impl Editor {
 
     fn begin(&mut self, change: Change) {
         // In a run over several cursors, the first cursor already recorded the undo step.
-        if !self.in_batch && (change == Change::Other || change != self.last_change) {
+        if !self.in_batch && !self.grouping && (change == Change::Other || change != self.last_change) {
             self.file.checkpoint(self.cursor, self.anchor);
         }
         self.last_change = change;
@@ -634,6 +708,19 @@ impl Editor {
     }
 
     /// Rewrites each selected line with `f`, keeping the cursor and selection on their lines.
+    /// Indents (`right`) or outdents the lines `first..=last`, whatever is selected.
+    pub fn shift_lines(&mut self, first: usize, last: usize, right: bool) {
+        self.anchor = Some(self.line_start(first));
+        self.cursor = self.line_end(last);
+        if right {
+            let unit = self.file.indent.unit();
+            self.edit_lines(|line| if line.trim().is_empty() { line.to_string() } else { format!("{unit}{line}") });
+        } else {
+            self.outdent();
+        }
+        self.anchor = None;
+    }
+
     fn edit_lines(&mut self, f: impl Fn(&str) -> String) {
         self.begin(Change::Other);
         let (first, last) = self.selected_lines();

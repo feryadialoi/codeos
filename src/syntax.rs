@@ -30,6 +30,7 @@ pub enum Language {
     Sql,
     Dockerfile,
     Makefile,
+    Bend,
 }
 
 impl Language {
@@ -63,6 +64,7 @@ impl Language {
             "java" => Language::Java,
             "sql" => Language::Sql,
             "mk" => Language::Makefile,
+            "bend" => Language::Bend,
             _ => return None,
         })
     }
@@ -88,6 +90,7 @@ impl Language {
             Language::Sql => "SQL",
             Language::Dockerfile => "Dockerfile",
             Language::Makefile => "Makefile",
+            Language::Bend => "Bend",
         }
     }
 
@@ -108,7 +111,8 @@ impl Language {
             | Language::Toml
             | Language::Yaml
             | Language::Dockerfile
-            | Language::Makefile => Some("#"),
+            | Language::Makefile
+            | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
             Language::Markdown | Language::Html | Language::Css => None,
         }
@@ -130,6 +134,7 @@ impl Language {
             Language::Tsx => 5,
             Language::Json => 6,
             Language::Shell => 7,
+            Language::Bend => 8,
             _ => return None,
         })
     }
@@ -194,8 +199,18 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 8] = [const { OnceLock::new() }; 8];
-static TAGS: [OnceLock<Option<Query>>; 8] = [const { OnceLock::new() }; 8];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 9] = [const { OnceLock::new() }; 9];
+static TAGS: [OnceLock<Option<Query>>; 9] = [const { OnceLock::new() }; 9];
+
+/// Definitions in Bend, for Go to Symbol: the grammar ships no tags query.
+const BEND_TAGS: &str = r#"
+(fun_function_definition name: (_) @name) @definition.function
+(imp_function_definition name: (_) @name) @definition.function
+(hvm_definition name: (_) @name) @definition.function
+(object_definition name: (_) @name) @definition.class
+(imp_type_definition name: (_) @name) @definition.class
+(fun_type_definition name: (_) @name) @definition.class
+"#;
 
 /// The tree-sitter grammar of a language.
 fn grammar(language: Language) -> Option<tree_sitter::Language> {
@@ -208,6 +223,7 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         Language::Json => tree_sitter_json::LANGUAGE.into(),
         Language::Shell => tree_sitter_bash::LANGUAGE.into(),
+        Language::Bend => tree_sitter_bend::language(),
         _ => return None,
     })
 }
@@ -229,6 +245,7 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::TypeScript | Language::Tsx => &ts_query,
                 Language::Json => tree_sitter_json::HIGHLIGHTS_QUERY,
                 Language::Shell => tree_sitter_bash::HIGHLIGHT_QUERY,
+                Language::Bend => tree_sitter_bend::HIGHLIGHTS_QUERY,
                 _ => return None,
             };
             let mut config = HighlightConfiguration::new(grammar(language)?, language.name(), query, "", "").ok()?;
@@ -250,6 +267,7 @@ fn tags(language: Language) -> Option<&'static Query> {
                 Language::Python => tree_sitter_python::TAGS_QUERY,
                 Language::JavaScript => tree_sitter_javascript::TAGS_QUERY,
                 Language::TypeScript | Language::Tsx => &ts_query,
+                Language::Bend => BEND_TAGS,
                 _ => return None,
             };
             Query::new(&grammar(language)?, query).ok()
@@ -363,6 +381,7 @@ mod tests {
             Language::Tsx,
             Language::Json,
             Language::Shell,
+            Language::Bend,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
         }
@@ -383,10 +402,19 @@ mod tests {
     #[test]
     fn every_tags_query_loads() {
         for language in
-            [Language::Rust, Language::Go, Language::Python, Language::JavaScript, Language::TypeScript, Language::Tsx]
+            [Language::Rust, Language::Go, Language::Python, Language::JavaScript, Language::TypeScript, Language::Tsx, Language::Bend]
         {
             assert!(tags(language).is_some(), "{} tags failed to load", language.name());
         }
+    }
+
+    #[test]
+    fn bend_highlights_and_symbols() {
+        let source = b"type Tree:\n  Node { left, right }\n  Leaf { value }\n\ndef sum(tree):\n  return 0\n\ndef main():\n  return sum(Tree/Leaf(1))\n";
+        assert!(highlight(Language::Bend, source).is_some_and(|s| !s.is_empty()));
+        let tree = parse(Language::Bend, source).unwrap();
+        let names: Vec<String> = symbols(Language::Bend, &tree, source).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["Tree", "sum", "main"]);
     }
 
     #[test]

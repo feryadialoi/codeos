@@ -200,6 +200,7 @@ dependencies = [
  "toml",
  "tree-sitter",
  "tree-sitter-bash",
+ "tree-sitter-bend",
  "tree-sitter-go",
  "tree-sitter-highlight",
  "tree-sitter-javascript",
@@ -1971,6 +1972,16 @@ checksum = "9e5ec769279cc91b561d3df0d8a5deb26b0ad40d183127f409494d6d8fc53062"
 dependencies = [
  "cc",
  "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-bend"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "681baa666ba4448f3de953a94c3ef3593d9cf3684626bddeee665610feed61fc"
+dependencies = [
+ "cc",
+ "tree-sitter",
 ]
 
 [[package]]
