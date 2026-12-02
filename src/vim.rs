@@ -149,6 +149,14 @@ enum Kind {
     Z(char),
     /// ]x [x: the next and previous merge conflict.
     Bracket(char, char),
+    /// ys{target}{char}: surround the target (Target::Line is yss: the line without its indent).
+    Ys(Target, char),
+    /// cs{old}{new}: change a surrounding.
+    Cs(char, char),
+    /// ds{char}: delete a surrounding.
+    Ds(char),
+    /// Visual S{char}: surround the selection.
+    VisualS(char),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -263,6 +271,9 @@ fn parse(text: &str) -> Parsed {
             }
             let t = s[i];
             i += 1;
+            if t == 's' && matches!(c, 'y' | 'c' | 'd') {
+                return parse_surround(c, count, &s, i);
+            }
             let target = if t == c {
                 Target::Line
             } else if t == 'i' || t == 'a' {
@@ -366,6 +377,42 @@ fn parse(text: &str) -> Parsed {
             MotionParse::Yes(m) => done(Kind::Motion(m)),
         },
     }
+}
+
+/// ys, cs and ds (vim-surround): `i` is just after the s.
+fn parse_surround(op: char, count: Option<usize>, s: &[char], mut i: usize) -> Parsed {
+    let kind = match op {
+        'd' => match s.get(i) {
+            Some(&ch) => Kind::Ds(ch),
+            None => return Parsed::Need,
+        },
+        'c' => match (s.get(i), s.get(i + 1)) {
+            (Some(&old), Some(&new)) => Kind::Cs(old, new),
+            _ => return Parsed::Need,
+        },
+        _ => {
+            let Some(&t) = s.get(i) else { return Parsed::Need };
+            i += 1;
+            let target = if t == 's' {
+                Target::Line
+            } else if t == 'i' || t == 'a' {
+                let Some(&o) = s.get(i) else { return Parsed::Need };
+                i += 1;
+                Target::Object(t == 'i', o)
+            } else {
+                match parse_motion(t, s, &mut i) {
+                    MotionParse::Need => return Parsed::Need,
+                    MotionParse::No => return Parsed::Bad,
+                    MotionParse::Yes(m) => Target::Motion(m),
+                }
+            };
+            match s.get(i) {
+                Some(&ch) => Kind::Ys(target, ch),
+                None => return Parsed::Need,
+            }
+        }
+    };
+    Parsed::Done(Command { count, kind })
 }
 
 /// What Space then a key runs in Normal mode. The Help overlay lists the same table.
@@ -478,6 +525,9 @@ fn parse_visual(text: &str) -> Parsed {
         [op @ ('d' | 'c' | 'y' | '>' | '<')] => done(Kind::Simple(*op)),
         ['g'] => Parsed::Need,
         ['g', 'c'] => done(Kind::Simple('#')),
+        ['U'] => done(Kind::Simple('U')),
+        ['S'] => Parsed::Need,
+        ['S', ch] => done(Kind::VisualS(*ch)),
         ['i' | 'a'] => Parsed::Need,
         [ia @ ('i' | 'a'), ch] => done(Kind::Operator('v', Target::Object(*ia == 'i', *ch))),
         _ => parse(text),
@@ -489,7 +539,8 @@ fn is_change(kind: Kind) -> bool {
     match kind {
         Kind::Operator(op, _) => op != 'y',
         Kind::Simple(c) => "xXDCsSpPJ~iaIAoOR&".contains(c),
-        Kind::Replace(_) => true,
+        Kind::Replace(_) | Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => true,
+        Kind::G(c) => matches!(c, 'p' | 'P'),
         _ => false,
     }
 }
@@ -794,6 +845,10 @@ fn object(e: &Editor, pos: usize, inner: bool, ch: char) -> Option<(usize, usize
             let end = if b + 1 < e.line_count() { e.line_start(b + 1) } else { e.len() };
             Some((e.line_start(a), end, true))
         }
+        't' => {
+            let (os, oe, cs, ce) = tag_pair(e, pos)?;
+            Some(if inner { (oe, cs, false) } else { (os, ce, false) })
+        }
         _ => {
             let (open, close) = match ch {
                 '(' | ')' | 'b' => ('(', ')'),
@@ -849,6 +904,190 @@ fn object(e: &Editor, pos: usize, inner: bool, ch: char) -> Option<(usize, usize
             }
         }
     }
+}
+
+/// The nearest pair of HTML, XML or JSX tags around `pos`, as (open start, open end, close
+/// start, close end). Nested tags of the same name pair up the way a stack does; void and
+/// self-closing tags, comments and doctypes are skipped.
+fn tag_pair(e: &Editor, pos: usize) -> Option<(usize, usize, usize, usize)> {
+    let chars: Vec<char> = e.file.text.chars().collect();
+    let n = chars.len();
+    let name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | ':' | '.' | '-');
+    let mut stack: Vec<(String, usize, usize)> = Vec::new();
+    let mut best: Option<(usize, usize, usize, usize)> = None;
+    let mut i = 0;
+    while i < n {
+        if chars[i] != '<' {
+            i += 1;
+            continue;
+        }
+        let closing = chars.get(i + 1) == Some(&'/');
+        let mut j = i + 1 + closing as usize;
+        let name_start = j;
+        while j < n && name_char(chars[j]) {
+            j += 1;
+        }
+        if j == name_start || !chars[name_start].is_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let name: String = chars[name_start..j].iter().collect();
+        // To the closing >, skipping quoted values and JSX {braces}.
+        let mut quote = None;
+        let mut braces = 0;
+        let mut end = None;
+        while j < n {
+            let c = chars[j];
+            match quote {
+                Some(q) => {
+                    if c == q {
+                        quote = None;
+                    }
+                }
+                None if braces > 0 => match c {
+                    '{' => braces += 1,
+                    '}' => braces -= 1,
+                    _ => {}
+                },
+                None => match c {
+                    '"' | '\'' => quote = Some(c),
+                    '{' => braces += 1,
+                    '<' => break,
+                    '>' => {
+                        end = Some(j + 1);
+                        break;
+                    }
+                    _ => {}
+                },
+            }
+            j += 1;
+        }
+        let Some(end) = end else {
+            i += 1;
+            continue;
+        };
+        if closing {
+            if let Some(at) = stack.iter().rposition(|(n, _, _)| *n == name) {
+                let (_, os, oe) = stack[at].clone();
+                stack.truncate(at);
+                if os <= pos && pos < end && best.is_none_or(|(bs, _, _, be)| end - os < be - bs) {
+                    best = Some((os, oe, i, end));
+                }
+            }
+        } else if chars[end - 2] != '/' {
+            stack.push((name, i, end));
+        }
+        i = end;
+    }
+    best
+}
+
+/// The keys a Visual command that changes text is repeated with after the selection.
+fn visual_change_keys(kind: Kind) -> Option<String> {
+    Some(match kind {
+        Kind::Simple('x' | 'd' | 'X' | 'D') => "d".into(),
+        Kind::Simple('c' | 's' | 'C') => "c".into(),
+        Kind::Simple(c @ ('>' | '<' | 'J' | '~' | 'u' | 'U')) => c.to_string(),
+        Kind::Simple('#') => "gc".into(),
+        Kind::VisualS(ch) => format!("S{ch}"),
+        _ => return None,
+    })
+}
+
+/// Keys that select a region the size of the Visual selection (anchor to cursor) from
+/// wherever the cursor is, then `tail`: what `.` replays after a Visual change.
+fn visual_repeat_keys(e: &Editor, mode: Mode, anchor: usize, cursor: usize, tail: &str) -> Vec<KeyEvent> {
+    let (lo, hi) = (anchor.min(cursor), anchor.max(cursor));
+    let (first, last) = (e.line_of(lo), e.line_of(hi));
+    let col = |p: usize| p - e.line_start(e.line_of(p));
+    let rows = last - first;
+    let mut keys = String::new();
+    let mut ctrl_v = false;
+    match mode {
+        Mode::VisualLine => {
+            keys.push('V');
+            if rows > 0 {
+                keys.push_str(&format!("{rows}j"));
+            }
+        }
+        Mode::VisualBlock => {
+            ctrl_v = true;
+            if rows > 0 {
+                keys.push_str(&format!("{rows}j"));
+            }
+            let width = col(anchor).abs_diff(col(cursor));
+            if width > 0 {
+                keys.push_str(&format!("{width}l"));
+            }
+        }
+        _ if rows == 0 => {
+            keys.push('v');
+            if hi > lo {
+                keys.push_str(&format!("{}l", hi - lo));
+            }
+        }
+        _ => keys.push_str(&format!("v{rows}j{}|", col(hi) + 1)),
+    }
+    keys.push_str(tail);
+    let plain = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+    let mut out = Vec::new();
+    if ctrl_v {
+        out.push(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL));
+    }
+    out.extend(keys.chars().map(plain));
+    out
+}
+
+/// What a surround character puts around text: an opening bracket adds a space inside, a
+/// closing one does not, and quotes and other punctuation go on both sides as they are.
+fn surround_pair(ch: char) -> Option<(String, String)> {
+    let pair = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+    match ch {
+        '(' => pair("( ", " )"),
+        ')' | 'b' => pair("(", ")"),
+        '[' => pair("[ ", " ]"),
+        ']' | 'r' => pair("[", "]"),
+        '{' => pair("{ ", " }"),
+        '}' | 'B' => pair("{", "}"),
+        '<' => pair("< ", " >"),
+        '>' | 'a' => pair("<", ">"),
+        c if c.is_alphanumeric() || c.is_whitespace() || c.is_control() => None,
+        c => pair(&c.to_string(), &c.to_string()),
+    }
+}
+
+/// The surrounding `ch` names around `pos` for cs and ds: the whole span with its
+/// delimiters, and how long the opening and closing delimiter are.
+fn surround_span(e: &Editor, pos: usize, ch: char) -> Option<(usize, usize, usize, usize)> {
+    if ch == 't' {
+        let (os, oe, cs, ce) = tag_pair(e, pos)?;
+        return Some((os, ce, oe - os, ce - cs));
+    }
+    let ch = match ch {
+        'b' => '(',
+        'r' => '[',
+        'B' => '{',
+        'a' => '<',
+        c => c,
+    };
+    if !matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`') {
+        return None;
+    }
+    let (a, b, _) = object(e, pos, false, ch)?;
+    Some((a, b, 1, 1))
+}
+
+/// Puts `open` on a line of its own above `first` and `close` below `last`, indented like
+/// `first`. Returns where the opening line starts.
+fn surround_lines(e: &mut Editor, first: usize, last: usize, open: &str, close: &str) -> usize {
+    let indent: String = e.line_text(first).chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let start = e.line_start(first);
+    let end = e.line_end(last);
+    e.begin_group();
+    e.insert_at(end, &format!("\n{indent}{}", close.trim()));
+    e.insert_at(start, &format!("{indent}{}\n", open.trim()));
+    e.end_group();
+    start
 }
 
 impl App {
@@ -1229,7 +1468,21 @@ impl App {
         vim.pending.clear();
         self.follow_cursor = true;
         if visual {
+            // The selection's size is read before the change moves the text under it.
+            let keys = self.vim.as_ref().and_then(|v| {
+                let tail = visual_change_keys(command.kind)?;
+                Some(visual_repeat_keys(self.current()?, v.mode, v.visual_anchor, v.vcursor, &tail))
+            });
             self.vim_visual(command);
+            let vim = self.vim.as_mut().unwrap();
+            if let (Some(keys), false) = (keys, vim.replaying) {
+                vim.recording = keys;
+                if vim.mode == Mode::Insert {
+                    vim.insert_change = true;
+                } else {
+                    vim.last_change = std::mem::take(&mut vim.recording);
+                }
+            }
         } else {
             let change = is_change(command.kind);
             let enters_insert = self.vim_normal(command);
@@ -1562,6 +1815,9 @@ impl App {
                             None => self.message = Some("No selection yet".into()),
                         }
                     }
+                    'p' | 'P' => {
+                        self.vim_paste(if k == 'p' { 'p' } else { 'P' }, n, pos, true);
+                    }
                     't' => self.run(Action::NextTab),
                     'T' => self.run(Action::PreviousTab),
                     'd' => self.run(Action::GoToDefinition),
@@ -1598,7 +1854,47 @@ impl App {
                 false
             }
             Kind::Simple(c) => self.vim_simple(c, count, pos),
+            Kind::Ys(target, ch) => self.vim_surround(target, ch, count, pos),
+            Kind::Cs(old, new) => self.vim_surround_change(old, Some(new), pos),
+            Kind::Ds(old) => self.vim_surround_change(old, None, pos),
+            Kind::VisualS(_) => false,
         }
+    }
+
+    /// p and P (and gp, gP with `after`): put the register after or before the cursor, `n`
+    /// times. The cursor ends on the last pasted character, or with `after` just past the
+    /// pasted text (the start of the next line for whole lines).
+    fn vim_paste(&mut self, c: char, n: usize, pos: usize, after: bool) -> bool {
+        let (text, whole) = self.clipboard.paste();
+        let Some(e) = self.editor() else { return false };
+        let text = text.repeat(n);
+        if whole {
+            let line = e.line_of(pos);
+            let mut body = text.clone();
+            let at = if c == 'p' {
+                if line + 1 < e.line_count() {
+                    e.line_start(line + 1)
+                } else {
+                    // Last line without a line break: add one first.
+                    body = format!("\n{}", text.trim_end_matches('\n'));
+                    e.len()
+                }
+            } else {
+                e.line_start(line)
+            };
+            e.insert_at(at, &body);
+            let target_line = if c == 'p' { line + 1 } else { line };
+            let target_line = if after { target_line + text.trim_end_matches('\n').matches('\n').count() + 1 } else { target_line };
+            let p = if after { e.line_start(target_line.min(e.line_count() - 1)) } else { first_non_blank(e, target_line.min(e.line_count() - 1)) };
+            e.set_cursor(p);
+        } else {
+            let line_end = e.line_end(e.line_of(pos));
+            let at = if c == 'p' && pos < line_end { pos + 1 } else { pos };
+            e.insert_at(at, &text);
+            let end = at + text.chars().count();
+            e.set_cursor(if after { end } else { end.saturating_sub(1).max(at) });
+        }
+        false
     }
 
     fn vim_simple(&mut self, c: char, count: Option<usize>, pos: usize) -> bool {
@@ -1612,37 +1908,7 @@ impl App {
             's' => op(self, 'c', Motion::Right),
             'S' => self.vim_operator('c', Target::Line, count, pos),
             'Y' => self.vim_operator('y', Target::Line, count, pos),
-            'p' | 'P' => {
-                let (text, whole) = self.clipboard.paste();
-                let Some(e) = self.editor() else { return false };
-                let text = text.repeat(n);
-                if whole {
-                    let line = e.line_of(pos);
-                    let mut body = text.clone();
-                    let at = if c == 'p' {
-                        if line + 1 < e.line_count() {
-                            e.line_start(line + 1)
-                        } else {
-                            // Last line without a line break: add one first.
-                            body = format!("\n{}", text.trim_end_matches('\n'));
-                            e.len()
-                        }
-                    } else {
-                        e.line_start(line)
-                    };
-                    e.insert_at(at, &body);
-                    let target_line = if c == 'p' { line + 1 } else { line };
-                    let p = first_non_blank(e, target_line.min(e.line_count() - 1));
-                    e.set_cursor(p);
-                } else {
-                    let line_end = e.line_end(e.line_of(pos));
-                    let at = if c == 'p' && pos < line_end { pos + 1 } else { pos };
-                    e.insert_at(at, &text);
-                    let end = at + text.chars().count();
-                    e.set_cursor(end.saturating_sub(1).max(at));
-                }
-                false
-            }
+            'p' | 'P' => self.vim_paste(c, n, pos, false),
             'R' => {
                 if let Some(e) = self.editor() {
                     e.begin_group();
@@ -1851,19 +2117,19 @@ impl App {
         }
     }
 
-    /// Applies an operator (d c y > < and g for comments) to a motion, a line or a text
-    /// object. Returns whether it went into Insert mode.
-    fn vim_operator(&mut self, op: char, target: Target, count: Option<usize>, pos: usize) -> bool {
+    /// The range an operator works on for a motion, a line or a text object: start, end,
+    /// whether it covers whole lines, and whether the motion included its last character.
+    fn vim_range(&mut self, op: char, target: Target, count: Option<usize>, pos: usize) -> Option<(usize, usize, bool, bool)> {
         let n = count.unwrap_or(1);
-        let range = match target {
+        match target {
             Target::Line => {
-                let Some(e) = self.current() else { return false };
+                let e = self.current()?;
                 let line = e.line_of(pos);
                 let last = (line + n - 1).min(last_line(e).max(line));
                 Some((e.line_start(line), e.line_start(last), true, false))
             }
             Target::Object(inner, ch) => {
-                let Some(e) = self.current() else { return false };
+                let e = self.current()?;
                 object(e, pos, inner, ch).map(|(a, b, lines)| (a, b, lines, false))
             }
             Target::Motion(m) => {
@@ -1874,8 +2140,8 @@ impl App {
                     }
                     _ => m,
                 };
-                let Some((target_pos, linewise, inclusive)) = self.vim_motion(pos, m, count) else { return false };
-                let Some(e) = self.current() else { return false };
+                let (target_pos, linewise, inclusive) = self.vim_motion(pos, m, count)?;
+                let e = self.current()?;
                 let (mut a, mut b) = (pos.min(target_pos), pos.max(target_pos));
                 if inclusive {
                     b = (b + 1).min(e.len());
@@ -1892,7 +2158,13 @@ impl App {
                 }
                 Some((a, b, linewise, inclusive))
             }
-        };
+        }
+    }
+
+    /// Applies an operator (d c y > < and g for comments) to a motion, a line or a text
+    /// object. Returns whether it went into Insert mode.
+    fn vim_operator(&mut self, op: char, target: Target, count: Option<usize>, pos: usize) -> bool {
+        let range = self.vim_range(op, target, count, pos);
         let Some((start, end, linewise, _)) = range else { return false };
         let Some(e) = self.tabs.get_mut(self.active) else { return false };
 
@@ -1990,6 +2262,93 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// ys{target}{char}: puts the surrounding around the target. `yss` is the line without
+    /// its indent. Whole lines (ysip, ysj) get the delimiters on lines of their own.
+    fn vim_surround(&mut self, target: Target, ch: char, count: Option<usize>, pos: usize) -> bool {
+        let Some((open, close)) = surround_pair(ch) else { return false };
+        let range = match target {
+            Target::Line => {
+                let Some(e) = self.current() else { return false };
+                let line = e.line_of(pos);
+                Some((first_non_blank(e, line), e.line_end(line), false, false))
+            }
+            _ => self.vim_range('c', target, count, pos),
+        };
+        let Some((a, b, linewise, _)) = range else { return false };
+        let Some(e) = self.editor() else { return false };
+        if linewise {
+            let first = e.line_of(a);
+            let end = if b > a && e.line_start(e.line_of(b)) == b && e.line_of(b) > first { b - 1 } else { b };
+            let last = e.line_of(end.max(a));
+            let at = surround_lines(e, first, last, &open, &close);
+            e.set_cursor(at);
+        } else {
+            e.begin_group();
+            e.insert_at(b, &close);
+            e.insert_at(a, &open);
+            e.end_group();
+            e.set_cursor(a);
+        }
+        false
+    }
+
+    /// cs{old}{new} and, with no new, ds{old}. An opening bracket as the old one also trims
+    /// the space inside it.
+    fn vim_surround_change(&mut self, old: char, new: Option<char>, pos: usize) -> bool {
+        let wrap = match new {
+            Some(n) => match surround_pair(n) {
+                Some(pair) if n != 't' => Some(pair),
+                _ => return false,
+            },
+            None => None,
+        };
+        let Some(e) = self.editor() else { return false };
+        let Some((a, b, open_len, close_len)) = surround_span(e, pos, old) else { return false };
+        let inner = e.file.text.slice(a + open_len..b - close_len).to_string();
+        let inner = if matches!(old, '(' | '[' | '{') { inner.trim_matches([' ', '\t']).to_string() } else { inner };
+        let text = match wrap {
+            Some((open, close)) => format!("{open}{inner}{close}"),
+            None => inner,
+        };
+        e.begin_group();
+        e.replace_range(a, b, &text);
+        e.end_group();
+        e.set_cursor(a);
+        false
+    }
+
+    /// Visual S{char}: surrounds the selection; whole lines (V) get lines of their own.
+    fn vim_visual_surround(&mut self, ch: char) {
+        let Some(mode) = self.vim.as_ref().map(|v| v.mode) else { return };
+        let selection = self.current().and_then(|e| e.selection());
+        let pair = surround_pair(ch);
+        let (Some((open, close)), Some((a, b)), true) = (pair, selection, mode != Mode::VisualBlock) else {
+            self.vim_escape();
+            return;
+        };
+        if let Some(e) = self.editor() {
+            e.anchor = None;
+            e.display_cursor = None;
+        }
+        if let Some(v) = self.vim.as_mut() {
+            v.mode = Mode::Normal;
+        }
+        if let Some(e) = self.editor() {
+            if mode == Mode::VisualLine {
+                let (first, last) = (e.line_of(a), e.line_of(b.saturating_sub(1).max(a)));
+                let at = surround_lines(e, first, last, &open, &close);
+                e.set_cursor(at);
+            } else {
+                e.begin_group();
+                e.insert_at(b, &close);
+                e.insert_at(a, &open);
+                e.end_group();
+                e.set_cursor(a);
+            }
+        }
+        self.vim_settle();
     }
 
     // ---- Visual mode -----------------------------------------------------------------
@@ -2100,7 +2459,7 @@ impl App {
                     self.vim_sync();
                 }
                 'x' | 'd' | 'X' | 'D' => self.vim_visual_operator('d'),
-                'c' | 's' | 'S' | 'C' => self.vim_visual_operator('c'),
+                'c' | 's' | 'C' => self.vim_visual_operator('c'),
                 'y' | 'Y' => self.vim_visual_operator('y'),
                 '>' | '<' => self.vim_visual_operator(c),
                 // gc, which parse_visual spells as #.
@@ -2156,6 +2515,8 @@ impl App {
             Kind::Operator(op, _) => self.vim_visual_operator(op),
             // Space / comments the selected lines, like gc.
             Kind::Leader('/') => self.vim_visual_operator('g'),
+            Kind::VisualS(ch) => self.vim_visual_surround(ch),
+            Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
             Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Replace(_) => {
                 self.vim_escape();
                 self.vim_normal(command);
@@ -3392,5 +3753,235 @@ mod tests {
         keys(&mut a, "u");
         assert_eq!(text(&a), "a\nb\nf\n");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn surround_parses_ys_cs_ds() {
+        assert_eq!(parse("ys"), Parsed::Need);
+        assert_eq!(parse("ysiw"), Parsed::Need);
+        assert_eq!(cmd("ysiw)").kind, Kind::Ys(Target::Object(true, 'w'), ')'));
+        assert_eq!(cmd("ys$\"").kind, Kind::Ys(Target::Motion(Motion::LineEnd), '"'));
+        assert_eq!(cmd("yss(").kind, Kind::Ys(Target::Line, '('));
+        assert_eq!(cmd("cs\"'").kind, Kind::Cs('"', '\''));
+        assert_eq!(cmd("ds(").kind, Kind::Ds('('));
+        assert_eq!(parse_visual("S"), Parsed::Need);
+        assert_eq!(parse_visual("S)"), Parsed::Done(Command { count: None, kind: Kind::VisualS(')') }));
+    }
+
+    #[test]
+    fn ys_surrounds_a_motion_or_object() {
+        let mut a = app("word here", 2);
+        keys(&mut a, "ysiw)");
+        assert_eq!(text(&a), "(word) here");
+        assert_eq!(cursor(&a), 0);
+        let mut a = app("word here", 2);
+        keys(&mut a, "ysiw(");
+        assert_eq!(text(&a), "( word ) here");
+        let mut a = app("word here", 0);
+        keys(&mut a, "ysiw\"");
+        assert_eq!(text(&a), "\"word\" here");
+        for (k, want) in [("b", "(word)"), ("]", "[word]"), ("[", "[ word ]"), ("r", "[word]"), ("B", "{word}"), ("{", "{ word }"), ("a", "<word>"), ("`", "`word`")] {
+            let mut a = app("word", 1);
+            keys(&mut a, &format!("ysiw{k}"));
+            assert_eq!(text(&a), want, "ysiw{k}");
+        }
+        let mut a = app("ab cd", 3);
+        keys(&mut a, "ys$\"");
+        assert_eq!(text(&a), "ab \"cd\"");
+        // A motion that lands on a word: ysw takes the word, like cw.
+        let mut a = app("foo bar", 0);
+        keys(&mut a, "ysw)");
+        assert_eq!(text(&a), "(foo) bar");
+    }
+
+    #[test]
+    fn yss_surrounds_the_line_without_its_indent() {
+        let mut a = app("    foo bar\nnext\n", 6);
+        keys(&mut a, "yss)");
+        assert_eq!(text(&a), "    (foo bar)\nnext\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "    foo bar\nnext\n");
+        let mut a = app("foo\n", 0);
+        keys(&mut a, "yss{");
+        assert_eq!(text(&a), "{ foo }\n");
+    }
+
+    #[test]
+    fn cs_and_ds_change_and_delete_surroundings() {
+        let mut a = app("say \"hi\" now", 6);
+        keys(&mut a, "cs\"'");
+        assert_eq!(text(&a), "say 'hi' now");
+        let mut a = app("f(hi)", 3);
+        keys(&mut a, "cs(]");
+        assert_eq!(text(&a), "f[hi]");
+        let mut a = app("f(hi)", 3);
+        keys(&mut a, "cs([");
+        assert_eq!(text(&a), "f[ hi ]");
+        // An opening bracket as the old one trims the space inside; a closing one keeps it.
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "cs(]");
+        assert_eq!(text(&a), "[hi]");
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "cs)]");
+        assert_eq!(text(&a), "[ hi ]");
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "ds(");
+        assert_eq!(text(&a), "hi");
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "ds)");
+        assert_eq!(text(&a), " hi ");
+        let mut a = app("x = \"hi\";", 5);
+        keys(&mut a, "ds\"");
+        assert_eq!(text(&a), "x = hi;");
+        assert_eq!(cursor(&a), 4);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "x = \"hi\";");
+        // Nothing to surround: no change.
+        let mut a = app("plain", 1);
+        keys(&mut a, "ds(");
+        assert_eq!(text(&a), "plain");
+    }
+
+    #[test]
+    fn visual_s_surrounds_the_selection() {
+        let mut a = app("word x", 0);
+        keys(&mut a, "viwS)");
+        assert_eq!(text(&a), "(word) x");
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+        let mut a = app("word x", 0);
+        keys(&mut a, "viwS(");
+        assert_eq!(text(&a), "( word ) x");
+        let mut a = app("  foo\nbar\nbaz\n", 2);
+        keys(&mut a, "VjS)");
+        assert_eq!(text(&a), "  (\n  foo\nbar\n  )\nbaz\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "  foo\nbar\nbaz\n");
+    }
+
+    #[test]
+    fn dot_repeats_a_surround() {
+        let mut a = app("foo bar", 1);
+        keys(&mut a, "ysiw)$.");
+        assert_eq!(text(&a), "(foo) (bar)");
+        let mut a = app("\"a\" \"b\"", 1);
+        keys(&mut a, "cs\"'");
+        keys(&mut a, "4l.");
+        assert_eq!(text(&a), "'a' 'b'");
+        let mut a = app("(a) (b)", 1);
+        keys(&mut a, "ds(");
+        keys(&mut a, "w.");
+        assert_eq!(text(&a), "a b");
+    }
+
+    #[test]
+    fn dot_repeats_visual_changes() {
+        let mut a = app("abcdef", 0);
+        keys(&mut a, "vld.");
+        assert_eq!(text(&a), "ef");
+        let mut a = app("1\n2\n3\n4\n5\n6\n", 0);
+        keys(&mut a, "Vjd.");
+        assert_eq!(text(&a), "5\n6\n");
+        let mut a = app("a\nb\nc\nd\n", 0);
+        keys(&mut a, "Vj>2j.");
+        let lines: Vec<String> = text(&a).lines().map(String::from).collect();
+        assert!(lines[0].starts_with(' ') && lines[1].starts_with(' ') && lines[2].starts_with(' ') && lines[3].starts_with(' '), "{lines:?}");
+        assert_eq!(lines, ["    a", "    b", "    c", "    d"]);
+        let mut a = app("abc def ghi", 0);
+        keys(&mut a, "vecX<esc>w.");
+        assert_eq!(text(&a), "X X ghi");
+        let mut a = app("abcd\nefgh\nijkl\nmnop\n", 0);
+        keys(&mut a, "<c-v>jld2j.");
+        assert_eq!(text(&a), "cd\ngh\nkl\nop\n");
+        let mut a = app("abc def", 0);
+        keys(&mut a, "vlUw.");
+        assert_eq!(text(&a), "ABc DEf");
+        // A Visual yank is not a change: . still repeats the last one.
+        let mut a = app("abcdef", 0);
+        keys(&mut a, "vld");
+        keys(&mut a, "vy.");
+        assert_eq!(text(&a), "ef");
+    }
+
+    #[test]
+    fn tag_objects_pick_the_nearest_enclosing_pair() {
+        let src = "<div><p>hi</p><p>yo</p></div>";
+        let mut a = app(src, 8);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<div><p></p><p>yo</p></div>");
+        let mut a = app(src, 8);
+        keys(&mut a, "dat");
+        assert_eq!(text(&a), "<div><p>yo</p></div>");
+        // On the tag itself, and out in the outer one.
+        let mut a = app(src, 1);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<div></div>");
+        // Same names nest.
+        let mut a = app("<a><a>x</a></a>", 6);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<a><a></a></a>");
+        let mut a = app("<a><a>x</a></a>", 1);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<a></a>");
+        // Attributes with > in them, and self-closing tags inside.
+        let mut a = app("<div class=\"a>b\"><br/>x</div>", 22);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<div class=\"a>b\"></div>");
+        let mut a = app("<Foo bar={a > b}>x</Foo>", 18);
+        keys(&mut a, "cit");
+        keys(&mut a, "y<esc>");
+        assert_eq!(text(&a), "<Foo bar={a > b}>y</Foo>");
+        // Outside any tag: nothing happens.
+        let mut a = app("plain <b>x</b>", 1);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "plain <b>x</b>");
+        // Visual it.
+        let mut a = app("<b>hello</b>", 5);
+        keys(&mut a, "vitd");
+        assert_eq!(text(&a), "<b></b>");
+    }
+
+    #[test]
+    fn ds_and_cs_work_on_tags() {
+        let mut a = app("<b>hi</b> x", 4);
+        keys(&mut a, "dst");
+        assert_eq!(text(&a), "hi x");
+        let mut a = app("<b class=\"k\">hi</b>", 15);
+        keys(&mut a, "cst\"");
+        assert_eq!(text(&a), "\"hi\"");
+        let mut a = app("<ul><li>a</li></ul>", 9);
+        keys(&mut a, "dst");
+        assert_eq!(text(&a), "<ul>a</ul>");
+    }
+
+    #[test]
+    fn gp_and_gp_leave_the_cursor_after_the_paste() {
+        let mut a = app("ab\ncd\n", 0);
+        keys(&mut a, "yygp");
+        assert_eq!(text(&a), "ab\nab\ncd\n");
+        assert_eq!(cursor(&a), 6);
+        let mut a = app("ab\ncd\n", 3);
+        keys(&mut a, "yygP");
+        assert_eq!(text(&a), "ab\ncd\ncd\n");
+        assert_eq!(cursor(&a), 6);
+        let mut a = app("ab\ncd\n", 0);
+        keys(&mut a, "yy2gp");
+        assert_eq!(text(&a), "ab\nab\nab\ncd\n");
+        assert_eq!(cursor(&a), 9);
+        let mut a = app("abc", 0);
+        keys(&mut a, "ylgp");
+        assert_eq!(text(&a), "aabc");
+        assert_eq!(cursor(&a), 2);
+        let mut a = app("abc", 1);
+        keys(&mut a, "ylgP");
+        assert_eq!(text(&a), "abbc");
+        assert_eq!(cursor(&a), 2);
+        // p and P are unchanged.
+        let mut a = app("abc", 0);
+        keys(&mut a, "ylp");
+        assert_eq!(cursor(&a), 1);
+        // gp repeats with the dot.
+        let mut a = app("ab\ncd\n", 0);
+        keys(&mut a, "yygp.");
+        assert_eq!(text(&a), "ab\nab\ncd\nab\n");
     }
 }
