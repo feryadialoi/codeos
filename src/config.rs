@@ -74,11 +74,11 @@ impl Config {
                     }
                 }
                 match table.get("theme").and_then(|v| v.as_str()) {
-                    Some(t) if t == "auto" || crate::theme::THEMES.iter().any(|x| x.0 == t) => config.theme = t.into(),
+                    Some(t) if t == "auto" || crate::theme::named(t).is_some() => config.theme = t.into(),
                     None => {}
                     Some(other) => config.problems.push(format!(
                         "theme = {other:?}: use \"auto\" or one of {}",
-                        crate::theme::THEMES.iter().map(|t| format!("\"{}\"", t.0)).collect::<Vec<_>>().join(", ")
+                        crate::theme::names().iter().map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(", ")
                     )),
                 }
                 match table.get("format_on_save") {

@@ -426,6 +426,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('f', Action::GoToFile),
     (',', Action::GoToOpenEditor),
     ('A', Action::ReviewAgentWork),
+    ('C', Action::PickTheme),
     ('P', Action::CommandPalette),
     (' ', Action::CommandPalette),
     ('o', Action::GoToSymbol),
@@ -3269,6 +3270,30 @@ mod tests {
         // & repeats the last :s on another line.
         keys(&mut a, "jj:s/foo/bar/<cr>j&");
         assert_eq!(text(&a), "x = 10;\ny = -1;\nbar foo\nbar\n");
+    }
+
+    #[test]
+    fn color_theme_previews_while_moving_and_esc_puts_it_back() {
+        let shown = || Some(crate::theme::current_name());
+        let mut a = app("x\n", 0);
+        a.theme_setting = "one-dark".into();
+        crate::theme::set("one-dark");
+        keys(&mut a, " C");
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.mode, crate::palette::Mode::Themes);
+        assert_eq!(p.selected_item().unwrap().label, "one-dark");
+        // Moving shows the next theme; Esc twice (picker Normal mode, then close) goes back.
+        keys(&mut a, "<c-j>");
+        assert_eq!(shown(), Some("gruvbox-dark"));
+        keys(&mut a, "<esc><esc>");
+        assert!(a.palette.is_none());
+        assert_eq!(shown(), Some("one-dark"));
+        assert_eq!(a.theme_setting, "one-dark");
+        // Enter keeps the one shown.
+        keys(&mut a, " C<c-j><cr>");
+        assert_eq!(a.theme_setting, "gruvbox-dark");
+        assert_eq!(shown(), Some("gruvbox-dark"));
+        crate::theme::set("dark");
     }
 
     #[test]

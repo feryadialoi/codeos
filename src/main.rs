@@ -26,6 +26,7 @@ mod settings;
 mod skill;
 mod terminal;
 mod theme;
+mod themefile;
 mod file;
 mod help;
 mod icons;
@@ -70,6 +71,7 @@ Usage: codeos [PATH]
        codeos config check [FILE]
        codeos lsp warm [PATH] | stop
        codeos skill install | list | show <name>
+       codeos theme list | new <name> [--from <base>] | check <name> | path
 
 For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
@@ -91,6 +93,7 @@ fn main() -> io::Result<()> {
         Some(c @ ("refs" | "def" | "hover" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("skill") => std::process::exit(skill::run(&args[1..])),
+        Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         _ => {}
     }
     let mut path = None;
@@ -128,7 +131,9 @@ fn main() -> io::Result<()> {
         }
     };
 
-    let (keymap, problems) = Keymap::load(&config::dir().join("keybindings.toml"));
+    let (keymap, mut problems) = Keymap::load(&config::dir().join("keybindings.toml"));
+    // Theme files in themes/: read before config.toml names one of them.
+    problems.extend(theme::reload_user().into_iter().map(|e| format!("theme {e}")));
     let config = Config::load();
 
     // Before the screen is taken over: the terminal answers on stdin.

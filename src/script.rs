@@ -386,8 +386,8 @@ fn install(lua: &Lua) -> mlua::Result<()> {
                 (Value::Boolean(b), true) => b.to_string(),
                 (Value::String(s), false) => {
                     let s = s.to_str()?.to_string();
-                    if s != "auto" && !crate::theme::THEMES.iter().any(|t| t.0 == s) {
-                        let names: Vec<&str> = crate::theme::THEMES.iter().map(|t| t.0).collect();
+                    if s != "auto" && crate::theme::named(&s).is_none() {
+                        let names = crate::theme::names();
                         return Err(mlua::Error::runtime(format!("theme {s:?}: use \"auto\" or one of {}", names.join(", "))));
                     }
                     s
