@@ -21,6 +21,8 @@ pub enum Mode {
     Replace,
     /// Find in Project: text search across the project's files.
     Search,
+    NewPath,
+    RenamePath,
 }
 
 impl Mode {
@@ -38,6 +40,8 @@ impl Mode {
             Mode::CodeActions => "Refactor / Quick Fix",
             Mode::Replace => "Replace",
             Mode::Search => "Find in Project",
+            Mode::NewPath => "New File or Folder",
+            Mode::RenamePath => "Rename / Move",
         }
     }
 
@@ -55,6 +59,8 @@ impl Mode {
             Mode::CodeActions => "Filter actions",
             Mode::Replace => "Replace with",
             Mode::Search => "Search text in every file",
+            Mode::NewPath => "Path of the new file; end with / for a folder",
+            Mode::RenamePath => "New path",
         }
     }
 

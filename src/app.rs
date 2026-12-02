@@ -93,6 +93,8 @@ pub struct App {
     pub replace_text: String,
     /// The last Find in Project query.
     pub search_query: String,
+    /// The file or folder Rename / Move is moving.
+    pub moving: Option<PathBuf>,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
     dragging: bool,
@@ -133,6 +135,7 @@ impl App {
             replacing: false,
             replace_text: String::new(),
             search_query: String::new(),
+            moving: None,
             find_origin: 0,
             palette_origin: None,
             dragging: false,
@@ -239,6 +242,11 @@ impl App {
             self.save();
             self.explorer.reveal(&path);
         }
+    }
+
+    /// The next Move to Trash goes ahead.
+    pub fn confirm_delete(&mut self) {
+        self.confirm = Some(Action::DeletePath);
     }
 
     fn close_editor(&mut self, confirmed: bool) {
@@ -389,6 +397,14 @@ impl App {
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
+            }
+            Mode::NewPath => {
+                self.new_path();
+                return;
+            }
+            Mode::RenamePath => {
+                self.rename_path();
+                return;
             }
             Mode::Search => {
                 // The selected text, else the last search.
@@ -592,6 +608,16 @@ impl App {
             }
             Mode::Find => self.find_step(!shift),
             Mode::Replace => self.replace_one(),
+            Mode::NewPath => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.create_path(&input);
+            }
+            Mode::RenamePath => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.move_path(&input);
+            }
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
@@ -818,6 +844,9 @@ impl App {
                 }
             }
             Action::FindInProject => self.open_palette(Mode::Search),
+            Action::NewPath => self.new_path(),
+            Action::RenamePath => self.rename_path(),
+            Action::DeletePath => self.delete_path(confirmed),
             Action::Replace => {
                 if !self.tabs.is_empty() {
                     self.focus = Focus::Editor;
@@ -1011,6 +1040,18 @@ impl App {
         {
             self.confirm = None;
             self.run(action);
+            return;
+        }
+        // Explorer: a new file or folder, r rename or move, d move to the Trash.
+        if self.focus == Focus::Explorer
+            && chord.mods == 0
+            && let KeyCode::Char(c @ ('a' | 'r' | 'd')) = chord.key
+        {
+            self.run(match c {
+                'a' => Action::NewPath,
+                'r' => Action::RenamePath,
+                _ => Action::DeletePath,
+            });
             return;
         }
         if self.focus == Focus::Explorer && self.explorer_key(chord) {

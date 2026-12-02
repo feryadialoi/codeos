@@ -1858,6 +1858,37 @@ mod tests {
     }
 
     #[test]
+    fn explorer_creates_moves_and_asks_before_delete() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        a.focus = crate::app::Focus::Explorer;
+        a.explorer.selected = 0;
+        keys(&mut a, "asub/new.rs<cr>");
+        assert!(root.join("sub/new.rs").exists());
+        assert_eq!(a.current().unwrap().file.name(), "new.rs");
+        // Rename the open file from the Editor: its tab follows.
+        a.focus = crate::app::Focus::Editor;
+        a.run(crate::keymap::Action::RenamePath);
+        let p = a.palette.as_mut().unwrap();
+        assert_eq!(p.input, "sub/new.rs");
+        p.input = "other/moved.rs".into();
+        keys(&mut a, "<cr>");
+        assert!(root.join("other/moved.rs").exists() && !root.join("sub/new.rs").exists());
+        assert!(a.current().unwrap().file.path.as_ref().unwrap().ends_with("other/moved.rs"));
+        // A folder with a trailing slash.
+        a.focus = crate::app::Focus::Explorer;
+        // Next to a top-level file, so in the project folder.
+        a.explorer.selected = a.explorer.rows.iter().position(|r| r.name == "a.rs").unwrap();
+        keys(&mut a, "adocs/<cr>");
+        assert!(root.join("docs").is_dir());
+        // The first d only asks.
+        a.explorer.reveal(&root.join("other/moved.rs"));
+        keys(&mut a, "d");
+        assert!(a.message.as_deref().unwrap().contains("Press d again"));
+        assert!(root.join("other/moved.rs").exists());
+    }
+
+    #[test]
     fn explorer_moves_with_hjkl() {
         let mut a = app("x\n", 0);
         let root = a.root.clone();

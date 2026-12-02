@@ -306,6 +306,13 @@ characters, with Find's smart case. Each result is the line, marked where it mat
 on each keystroke in the main loop, fine for most projects; a background search is the
 next step if large ones feel slow.
 
+Built: **file actions**. In the Explorer, `a` New File or Folder (in the selected folder or
+next to the selected file; a path ending in `/` makes a folder, missing folders are made),
+`r` Rename / Move (the whole path is editable, so it moves too; open tabs follow), `d` Move
+to Trash (macOS Trash through the `trash` crate, so it can be put back; a second `d`
+confirms, and it refuses while a file inside has unsaved changes). The same three are in
+the Command Palette, working on the current file when the Editor has focus.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

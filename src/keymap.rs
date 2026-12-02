@@ -54,6 +54,9 @@ actions! {
     FindNext = "find.next", "Find Next";
     Replace = "find.replace", "Replace in File";
     FindInProject = "find.inProject", "Find in Project...";
+    NewPath = "file.newPath", "File: New File or Folder...";
+    RenamePath = "file.rename", "File: Rename / Move...";
+    DeletePath = "file.delete", "File: Move to Trash";
     FindPrevious = "find.previous", "Find Previous";
     GoToFile = "go.toFile", "Go to File...";
     GoToLine = "go.toLine", "Go to Line...";

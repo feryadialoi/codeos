@@ -10,6 +10,7 @@ mod debug;
 mod docs;
 mod editor;
 mod explorer;
+mod files;
 mod file;
 mod help;
 mod icons;
