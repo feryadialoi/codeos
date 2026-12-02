@@ -31,6 +31,8 @@ unicode-width = "0.2.3"
 unicode-segmentation = "1"
 trash = "5"
 similar = "2"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-yaml = "0.7"
 
 [profile.release]
 lto = "thin"

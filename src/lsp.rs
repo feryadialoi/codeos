@@ -57,6 +57,24 @@ pub const SPECS: &[Spec] = &[
         install: "npm install -g vscode-langservers-extracted",
     },
     Spec {
+        name: "json",
+        commands: &[&["vscode-json-language-server", "--stdio"]],
+        languages: &[Language::Json],
+        install: "npm install -g vscode-langservers-extracted",
+    },
+    Spec {
+        name: "yaml",
+        commands: &[&["yaml-language-server", "--stdio"]],
+        languages: &[Language::Yaml],
+        install: "npm install -g yaml-language-server",
+    },
+    Spec {
+        name: "toml",
+        commands: &[&["taplo", "lsp", "stdio"]],
+        languages: &[Language::Toml],
+        install: "brew install taplo",
+    },
+    Spec {
         name: "java",
         commands: &[&["jdtls"]],
         languages: &[Language::Java],
@@ -132,6 +150,9 @@ pub fn language_id(language: Language) -> &'static str {
         Language::Java => "java",
         Language::Swift => "swift",
         Language::Bend => "bend",
+        Language::Json => "json",
+        Language::Yaml => "yaml",
+        Language::Toml => "toml",
         _ => "plaintext",
     }
 }

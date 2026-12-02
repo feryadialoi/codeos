@@ -206,6 +206,9 @@ Servers (found on PATH, or `[lsp.<name>] command = [...]` in config.toml):
 | python | Python | pyright, basedpyright or pylsp | `npm install -g pyright` |
 | typescript | JS, TS, TSX | typescript-language-server | `npm install -g typescript typescript-language-server` |
 | html | HTML | vscode-html-language-server | `npm install -g vscode-langservers-extracted` |
+| json | JSON | vscode-json-language-server | `npm install -g vscode-langservers-extracted` |
+| yaml | YAML | yaml-language-server | `npm install -g yaml-language-server` |
+| toml | TOML | taplo | `brew install taplo` |
 | java | Java | jdtls | `brew install jdtls` |
 | swift | Swift | sourcekit-lsp | Xcode command line tools |
 | bend | Bend | bend-language-server | `cargo install bend-language-server` |
@@ -359,6 +362,10 @@ Built: **word wrap** (`⌥Z`, vim `Space z`, View: Toggle Word Wrap). Long lines
 on the next rows without a line number; Up and Down move by screen row keeping the column
 within the row, and clicks map through a per-row table (line, first column) that the
 view records as it draws, which folding uses too. No sideways scrolling while wrapped.
+
+Built: **config files**. YAML and TOML get tree-sitter highlighting (JSON had it), and
+the json, yaml and toml servers above give them diagnostics, completion and formatting
+when installed. The servers are not yet verified live: installing them was blocked here.
 
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.

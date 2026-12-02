@@ -139,6 +139,8 @@ impl Language {
             Language::Json => 6,
             Language::Shell => 7,
             Language::Bend => 8,
+            Language::Toml => 9,
+            Language::Yaml => 10,
             _ => return None,
         })
     }
@@ -203,8 +205,8 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 9] = [const { OnceLock::new() }; 9];
-static TAGS: [OnceLock<Option<Query>>; 9] = [const { OnceLock::new() }; 9];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 11] = [const { OnceLock::new() }; 11];
+static TAGS: [OnceLock<Option<Query>>; 11] = [const { OnceLock::new() }; 11];
 
 /// Definitions in Bend, for Go to Symbol: the grammar ships no tags query.
 const BEND_TAGS: &str = r#"
@@ -228,6 +230,8 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Json => tree_sitter_json::LANGUAGE.into(),
         Language::Shell => tree_sitter_bash::LANGUAGE.into(),
         Language::Bend => tree_sitter_bend::language(),
+        Language::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
+        Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         _ => return None,
     })
 }
@@ -248,6 +252,8 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::JavaScript => tree_sitter_javascript::HIGHLIGHT_QUERY,
                 Language::TypeScript | Language::Tsx => &ts_query,
                 Language::Json => tree_sitter_json::HIGHLIGHTS_QUERY,
+                Language::Toml => tree_sitter_toml_ng::HIGHLIGHTS_QUERY,
+                Language::Yaml => tree_sitter_yaml::HIGHLIGHTS_QUERY,
                 Language::Shell => tree_sitter_bash::HIGHLIGHT_QUERY,
                 Language::Bend => tree_sitter_bend::HIGHLIGHTS_QUERY,
                 _ => return None,
@@ -386,8 +392,22 @@ mod tests {
             Language::Json,
             Language::Shell,
             Language::Bend,
+            Language::Toml,
+            Language::Yaml,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
+        }
+    }
+
+    #[test]
+    fn config_files_highlight() {
+        for (language, src) in [
+            (Language::Toml, "[package]\nname = \"x\" # c\nn = 1\n"),
+            (Language::Yaml, "key: value # c\nlist:\n  - 1\n"),
+            (Language::Json, "{\"a\": [1, true]}\n"),
+        ] {
+            let spans = highlight(language, src.as_bytes()).unwrap_or_default();
+            assert!(spans.len() >= 3, "{} has {} colored runs", language.name(), spans.len());
         }
     }
 
