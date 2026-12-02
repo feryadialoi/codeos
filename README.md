@@ -103,6 +103,14 @@ Insert mode is the ordinary editor, so `⌘C`, `⌘V` and `⌘D` keep working th
 (kitty, Ghostty, WezTerm). Every `⌘` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...),
 and the Command Palette shows the keys that work in your terminal.
 
+## For AI agents
+
+CodeOS gives coding agents (Claude Code, Codex, agy, opencode, pi) language server answers on
+the command line (`codeos refs`, `def`, `hover`, `symbols`, `diagnostics`, `rename`), and
+gives you **Review Agent Work** (`Space A`) to accept or reject their worktrees' changes hunk
+by hunk. Two agent skills teach agents both; `install.sh` installs them, or run
+`codeos skill install`. The full guide is [docs/agents.md](docs/agents.md).
+
 ## Language servers
 
 CodeOS knows a server for each language and starts the one on your PATH.

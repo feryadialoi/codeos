@@ -1,0 +1,306 @@
+# CodeOS for AI agents
+
+CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, opencode, pi,
+ComOS workers):
+
+1. **For the agent:** command-line answers from the language server (`codeos refs`, `def`,
+   `hover`, `symbols`, `diagnostics`, `rename`). The agent gets what the compiler knows
+   instead of what grep finds.
+2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
+   its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
+   rejects each into their own checkout.
+
+Two agent skills teach agents both halves; see [Skills](#skills).
+
+- [Language server queries](#language-server-queries)
+  - [Positions and output](#positions-and-output)
+  - [refs](#codeos-refs) · [def](#codeos-def) · [hover](#codeos-hover) ·
+    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
+  - [The background daemon](#the-background-daemon)
+- [Review Agent Work](#review-agent-work)
+- [Skills](#skills)
+- [Recipes](#recipes)
+- [Troubleshooting](#troubleshooting)
+
+## Language server queries
+
+Each command starts (or reuses) the language server CodeOS uses for the file's language,
+waits until it has loaded the project, and asks it one question. The server is the one
+`codeos lsp status` shows; `codeos lsp install <name>` installs a missing one.
+
+| Language | Server |
+|---|---|
+| Rust | rust-analyzer |
+| Go | gopls |
+| Python | pyright |
+| JavaScript, TypeScript | typescript-language-server or tsc --lsp |
+| HTML | vscode-html-language-server |
+| Java | jdtls |
+| Swift | sourcekit-lsp |
+| TOML, JSON | taplo, vscode-json-language-server |
+
+### Positions and output
+
+- A position is `<file>:<line>:<column>`. **Lines and columns count from 1**, and a column
+  counts characters (not bytes, not UTF-16 units). Point at any character of the name.
+- The file may be relative to the current folder. The project is the nearest folder above
+  the file with `Cargo.toml`, `go.mod`, `package.json`, `pyproject.toml`, `setup.py`,
+  `pom.xml`, `build.gradle`, `Package.swift` or `.git`.
+- **Text output** is one result per line, `path:line:column  rest`, with `path` relative
+  to the project, so it reads like `grep -n` and editors can jump to it.
+- **`--json`** prints one JSON object. It always has `"ok"`; on failure it is
+  `{"ok": false, "error": "..."}`.
+- **Exit codes:** 0 answered (also when nothing was found: then text output prints
+  `nothing found` on stderr and nothing on stdout), 1 failed (no server, bad position,
+  server error), 2 bad usage.
+- `--no-daemon` answers in the command's own process; see [the daemon](#the-background-daemon).
+
+### codeos refs
+
+Every reference to the symbol at a position, its declaration included, sorted by file and
+line.
+
+```
+$ codeos refs src/review.rs:175:8
+src/review.rs:175:8  pub fn hunk_key(rel: &str, hunk: &[String]) -> u64 {
+src/review.rs:184:5  hunk_key(&f.rel, &f.header)
+src/review.rs:204:101  let hunks: Vec<&Vec<String>> = ...
+```
+
+```json
+{"ok": true, "server": "rust-analyzer",
+ "references": [{"path": "src/review.rs", "line": 175, "column": 8, "text": "pub fn hunk_key(..."}]}
+```
+
+`text` is the whole line, trimmed.
+
+### codeos def
+
+Where the symbol at a position is defined; several places for a trait method or an
+overloaded name.
+
+```
+$ codeos def src/review.rs:248:32
+src/review.rs:82:8  pub fn sources(top: &Path) -> Vec<Source> {
+```
+
+JSON: `{"ok": true, "server": "...", "definitions": [{path, line, column, text}]}`. Into a
+dependency the path is outside the project and printed in full.
+
+### codeos hover
+
+The symbol's type, signature and documentation, as the server's Markdown.
+
+```
+$ codeos hover src/review.rs:175:8
+```rust
+codeos::review
+```
+
+```rust
+pub fn hunk_key(rel: &str, hunk: &[String]) -> u64
+```
+```
+
+JSON: `{"ok": true, "server": "...", "hover": "<markdown>"}`.
+
+### codeos symbols
+
+A file's symbols (functions, types, fields, ...), or, with `--query`, symbols matching a
+text anywhere in the project.
+
+```
+$ codeos symbols src/review.rs
+src/review.rs:23:1  struct Source
+src/review.rs:26:5  field label  (in Source)
+...
+$ codeos symbols src/review.rs --query open_review
+src/review.rs:275:12  function open_review  (in App)
+```
+
+The file in the query form only chooses the language server and project. Servers that send
+a tree indent children by two spaces; servers that send a flat list name the holder as
+`(in X)`.
+
+JSON: `{"ok": true, "server": "...", "symbols": [{name, kind, container, path, line, column}]}`.
+`kind` is one of: file, module, namespace, package, class, method, property, field,
+constructor, enum, interface, function, variable, constant, string, number, boolean, array,
+object, key, null, enum member, struct, event, operator, type parameter.
+
+### codeos diagnostics
+
+Errors, warnings, information and hints for one or more files, once the server has
+checked them (for Rust that includes `cargo check`, for TypeScript `tsc`).
+
+```
+$ codeos diagnostics src/main.rs web/app.ts
+src/main.rs:3:18  error E0308  mismatched types [rustc]
+web/app.ts:2:41  error 2551  Property 'lenght' does not exist on type 'string'. Did you mean 'length'? [ts]
+```
+
+Each line is `path:line:column  severity code  first line of the message [source]`.
+Files of different languages are asked of their own servers in one call.
+
+```json
+{"ok": true, "servers": ["rust-analyzer"], "errors": 1, "warnings": 0,
+ "diagnostics": [{"path": "src/main.rs", "line": 3, "column": 18, "severity": "error",
+   "code": "E0308", "source": "rustc", "message": "mismatched types\n...", "text": "let n: i32 = \"x\";"}]}
+```
+
+`severity` is `error`, `warning`, `info` or `hint`; `message` is the full message; `text` is
+the line. The command exits 0 whatever it finds: read `errors` to decide.
+
+### codeos rename
+
+Renames the symbol at a position through the language server, in every file that refers
+to it, then lists the mentions of the old name the server did not change (comments, docs,
+strings, macros), so nothing is left behind silently.
+
+```
+$ codeos rename src/editor.rs:200:12 word_around
+Renamed word_at → word_around with rust-analyzer: 4 edits in 2 files
+  src/editor.rs    3
+  src/language.rs  1
+Not renamed: 1 mentions the language server does not track
+  README.md:12  `word_at`
+```
+
+`--dry-run` changes nothing and lists what would change. `--json`:
+`{"ok", "dry_run", "old_name", "new_name", "server", "edits", "files": [{path, edits}],
+"leftovers": [{path, line, text}]}`. `rename` always runs in its own process (no daemon).
+
+### The background daemon
+
+A language server needs seconds to load a project (rust-analyzer on a mid-size crate: 5 to 7
+s), and an agent would pay that on every call. So the first query in a project starts a
+daemon that keeps the servers loaded:
+
+| | Time (small Rust crate) |
+|---|---|
+| First query, cold | 6.4 s |
+| Next queries | 0.05 s |
+| `diagnostics` right after an edit | 3.1 s (waits for the server's check, rustc included) |
+
+- **One daemon per project**, started detached as `codeos lsp daemon <project>`. It holds one
+  server per language it was asked about.
+- **It stays current.** Before each answer it sends files that changed on disk to the server
+  (as an edit and a save, so full checks like `cargo check` run), and tells the server which
+  other project files were created, changed or deleted. Ignored files (`.gitignore`) and
+  `target`, `node_modules` and `.git` are not watched.
+- **It waits only when it must:** a warm server is asked at once; `diagnostics` waits for
+  the server to go quiet only when changes were sent since its last check.
+- **It ends itself** after 15 idle minutes, and when the `codeos` binary is replaced (so a
+  new install never answers with old code).
+- Sockets and logs: `~/.cache/codeos/daemons/<hash>.sock` and `.log` (or
+  `$XDG_CACHE_HOME/codeos/daemons`).
+
+| Command | Does |
+|---|---|
+| `codeos lsp warm [path]` | Start the daemon for the project at `path` (default `.`) and a server for each language found there, without waiting for them to load |
+| `codeos lsp stop` | Stop every daemon |
+| `--no-daemon`, `CODEOS_NO_DAEMON=1` | Answer in the command's own process (a fresh server each time) |
+
+The daemon runs on macOS and Linux.
+
+## Review Agent Work
+
+Agents work best in their own git worktree (Claude Code's `isolation: worktree`, ComOS
+workers, `git worktree add`), so they never touch the checkout the person is editing.
+Review Agent Work brings that work home.
+
+**Open it:** `Space A` in vim mode, or **Git: Review Agent Work** in the Command Palette.
+It lists:
+
+- every other worktree of the repository (label: its branch, or its folder when detached),
+  with how many files are uncommitted and how many commits it is ahead;
+- every local branch not merged into HEAD that no worktree has checked out.
+
+**The review tab** shows one diff per source, from where the work split off
+(`git merge-base HEAD <its HEAD>`) to its files now: commits, uncommitted changes and new
+untracked files together. The heading counts the hunks and files left.
+
+| Key | Does |
+|---|---|
+| `a` | Accept the hunk under the cursor: apply it to this checkout's files |
+| `x` | Reject the hunk: hide it from the review |
+| `A` / `X` | Accept or reject every hunk of the file under the cursor |
+| `]c` / `[c` | Next / previous hunk |
+| `r` | Read the agent's work again (it may still be working) |
+
+- Accepting writes files only. Nothing is staged or committed; Source Control, the gutter
+  and open tabs show the change, and `u` in the file or Discard in Source Control undo it.
+- **The agent's worktree is never written to.** Rejecting only hides a hunk.
+- After `a` or `x` the cursor is on the next hunk, so a review is `a`, `x`, `a`, ...
+- Decisions are remembered by the hunk's file and lines (not line numbers), so `r` shows
+  only what is new. They last until CodeOS quits.
+- A hunk that no longer applies (the same lines changed here) reports git's error and
+  stays; binary files are copied by hand.
+- A file with unsaved edits open is not changed: save or close it first.
+
+## Skills
+
+CodeOS carries two agent skills in its binary:
+
+| Skill | Teaches an agent to |
+|---|---|
+| `codeos-code-intel` | Use `codeos refs/def/hover/symbols/diagnostics/rename` instead of grep for finding definitions, callers, types and errors, and how to read their output |
+| `codeos-review-handoff` | Leave its work so the person can review it in CodeOS: its own worktree and branch, never main, clear commits, and how to tell the person to review it |
+
+```
+codeos skill install            # into ~/.claude/skills and ~/.agents/skills
+codeos skill install --dir DIR  # into DIR/<skill>/SKILL.md
+codeos skill show codeos-code-intel
+codeos skill list
+```
+
+`~/.claude/skills` is read by Claude Code; `~/.agents/skills` by Codex, agy, opencode and
+pi. `install.sh` runs `codeos skill install` for each of those folders whose parent
+(`~/.claude`, `~/.agents`) exists; `--no-skill` skips it. Run `codeos skill install` again
+after updating CodeOS to update the skills.
+
+## Recipes
+
+**Fail a CI job on type errors in changed files:**
+
+```sh
+git diff --name-only origin/main -- '*.rs' '*.ts' \
+  | xargs codeos diagnostics --json --no-daemon \
+  | jq -e '.errors == 0'
+```
+
+**Every caller of a function, as a list of files:**
+
+```sh
+codeos refs --json src/api.rs:40:8 | jq -r '.references[].path' | sort -u
+```
+
+**Warm the servers when an agent session starts** (Claude Code SessionStart hook, ComOS
+worker setup, or a shell alias):
+
+```sh
+codeos lsp warm . >/dev/null 2>&1 &
+```
+
+**Tell an agent about CodeOS in a project's CLAUDE.md or AGENTS.md** (when the skills are
+not installed):
+
+```markdown
+Use `codeos refs|def|hover <file>:<line>:<col>`, `codeos symbols <file> [--query X]` and
+`codeos diagnostics <files>` (add --json) to find definitions, callers, types and errors
+instead of grep. Lines and columns count from 1. Work in your own git worktree and branch;
+the owner reviews it with Space A in CodeOS.
+```
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `the rust language server is not installed` | `codeos lsp install rust` (or the language's name); `codeos lsp status` lists them |
+| `<file>: unknown language` | The file's extension has no language in CodeOS |
+| `nothing found` for a name that exists | The position is not on the name: columns count from 1, in characters. Use `codeos symbols <file>` to get exact positions |
+| The first query is slow | The server is loading the project. `codeos lsp warm .` ahead of time; later queries are fast |
+| Answers miss a change just made | The daemon reads changes from disk: save the file. Changes in ignored folders are not seen |
+| A query hangs about 180 s and fails | The server never finished loading; see `~/.cache/codeos/daemons/*.log`, `codeos lsp stop`, and retry with `--no-daemon` to see its errors |
+| Old behavior after updating CodeOS | Daemons stop when the binary changes; `codeos lsp stop` stops any left |
+| Review Agent Work lists nothing | No other worktree and no unmerged local branch; `git worktree list` shows what git knows |
+| `Can't apply to <file>` on `a` | The same lines changed in this checkout too: take the change by hand, or `x` it |

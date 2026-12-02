@@ -23,6 +23,7 @@ mod script;
 mod session;
 mod substitute;
 mod settings;
+mod skill;
 mod terminal;
 mod theme;
 mod file;
@@ -67,6 +68,10 @@ Usage: codeos [PATH]
        codeos diagnostics <file>... [--json]
        codeos lsp status | install <name>...
        codeos config check [FILE]
+       codeos lsp warm [PATH] | stop
+       codeos skill install | list | show <name>
+
+For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
 PATH is a folder to open as the project, or a file to open in it.
 Without PATH, the current folder is the project.
@@ -85,6 +90,7 @@ fn main() -> io::Result<()> {
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
         Some(c @ ("refs" | "def" | "hover" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
+        Some("skill") => std::process::exit(skill::run(&args[1..])),
         _ => {}
     }
     let mut path = None;
