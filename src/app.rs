@@ -1367,6 +1367,26 @@ impl App {
         // Without a file to type in (welcome screen, Explorer) plain letters are commands,
         // so they work in every terminal, whatever it keeps for itself.
         let no_editor = self.focus != Focus::SourceControl && (self.focus == Focus::Explorer || self.tabs.is_empty());
+        // In vim mode Space is the leader there too, with the same hint window.
+        if no_editor && let Some(v) = self.vim.as_mut() {
+            if v.pending == " " {
+                v.pending.clear();
+                if let KeyCode::Char(c) = ev.code
+                    && chord.mods & (CMD | CTRL | ALT) == 0
+                {
+                    let c = if chord.mods & SHIFT != 0 { c.to_ascii_uppercase() } else { c };
+                    match vim::leader_action(c) {
+                        Some(a) => self.run(a),
+                        None => self.message = Some(format!("Space {c} is not bound. Press ? for all keys")),
+                    }
+                }
+                return;
+            }
+            if chord.mods == 0 && chord.key == KeyCode::Char(' ') {
+                v.pending = " ".into();
+                return;
+            }
+        }
         if no_editor
             && chord.mods & (CMD | CTRL | ALT) == 0
             && let KeyCode::Char(c) = ev.code

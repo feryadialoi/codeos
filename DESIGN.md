@@ -571,6 +571,20 @@ The whole substitute is one undo step and the cursor ends on the last changed li
 from the cursor's line, which keeps its own number. Verified live: `:%s/foo/bar/g` gave
 "3 substitutions on 3 lines" and the gutter read 2 1 3 1 around line 3.
 
+Built: **vim Visual Block (`⌃v`)**. The block is the columns between the anchor's and
+the cursor's, on every line between them, and is drawn and typed through the editor's
+multi-cursor support: one selection per line. `d`/`x` and `y` act on each line's part (the
+copy is the parts joined by line breaks, pasted as ordinary text); `c`, `I` and `A` leave a
+cursor on every line in Insert mode, so typing goes into all of them, one undo step. `I`
+and `c` skip lines too short to reach the block; `A` pads them with spaces, as vim does.
+`~ u U` change case per line, `> <` and `gc` act on the whole lines. Columns count
+characters, so a tab counts as one.
+
+Built: **Space on the welcome screen and in the Explorer**. In vim mode `Space` is the
+leader there too, with the same hint window; before, the welcome screen only had its one
+letter commands and Space did nothing (in the Explorer it opened the file, which `Enter`
+still does).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

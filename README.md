@@ -77,13 +77,16 @@ Settings (`⌃,`), or **Vim Mode: Toggle** in the Command Palette.
 |---|---|
 | `Space p`, `Space Space`, `Space o` | Go to File, Command Palette, Go to Symbol |
 | `Space /`, `Space e`, `Space b`, `Space w`, `Space q` | Find, Focus Explorer, Show/Hide Explorer, Save, Close Editor |
-| `i a I A o O`, `v V`, `Esc` | Type, select, back to Normal |
+| `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
+| `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e 0 ^ $ gg G { } % f t ; ,` | Moves, with counts (`3j`) |
 | `d c y > < gc` + move or `iw i" i( ap ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`) |
 | `x D C s S r J ~ p P u ⌃R .` | Edits, paste, undo, repeat |
 | `qa` … `q`, `@a`, `@@`, `3@a` | Record a macro into a register, play it (with a count) |
 | `ma`, `'a`, `` `a `` | Set a mark; jump to its line or its exact spot |
 | `/ n N * #`, `:` | Find, Go to Line |
+
+`Space` works the same on the welcome screen and in the Explorer (`Enter` opens a file there).
 
 Insert mode is the ordinary editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 

@@ -25,6 +25,11 @@ pub struct Cursor {
 }
 
 impl Cursor {
+    /// A cursor with an optional selection from `anchor`.
+    pub fn at(cursor: usize, anchor: Option<usize>) -> Cursor {
+        Cursor { cursor, anchor, want_col: None }
+    }
+
     fn start(&self) -> usize {
         self.anchor.map_or(self.cursor, |a| a.min(self.cursor))
     }

@@ -38,7 +38,7 @@ impl Help {
         }
         match app.vim.as_ref().map(|v| v.mode) {
             Some(Mode::Normal) => &["Vim: Space", "Vim: Moving", "Vim: Changing", "Vim: Modes"],
-            Some(Mode::Visual | Mode::VisualLine) => &["Vim: Visual", "Vim: Text Objects", "Vim: Moving"],
+            Some(Mode::Visual | Mode::VisualLine | Mode::VisualBlock) => &["Vim: Visual", "Vim: Text Objects", "Vim: Moving"],
             Some(Mode::Insert) => &["Editing", "Selection and", "Vim: Modes"],
             None => &["Editing", "Selection and", "Go to and Commands", "Find"],
         }
