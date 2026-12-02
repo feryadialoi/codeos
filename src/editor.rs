@@ -63,6 +63,25 @@ pub fn char_width(c: char, col: usize) -> usize {
     }
 }
 
+/// The grapheme clusters of a line, as (char offset, char count, screen width) from
+/// screen column 0. An emoji with a skin tone, a ZWJ family or ❤️ (U+2764 U+FE0F) is one
+/// cluster, drawn in two cells.
+pub fn clusters(line: &str) -> Vec<(usize, usize, usize)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut out = Vec::new();
+    let (mut at, mut col) = (0, 0);
+    for g in line.graphemes(true) {
+        let n = g.chars().count();
+        let first = g.chars().next().unwrap_or(' ');
+        let w = if n == 1 || matches!(first, '\t' | '\n' | '\r') { char_width(first, col) } else { g.width() };
+        out.push((at, n, w));
+        at += n;
+        col += w;
+    }
+    out
+}
+
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -321,20 +340,40 @@ impl Editor {
     /// Screen column of a position, counting tabs and wide characters.
     pub fn screen_col(&self, pos: usize) -> usize {
         let line = self.line_of(pos);
-        let mut col = 0;
-        for c in self.file.text.slice(self.line_start(line)..pos).chars() {
-            col += char_width(c, col);
+        let start = self.line_start(line);
+        let text = self.file.text.slice(start..self.line_end(line)).to_string();
+        clusters(&text).into_iter().take_while(|(at, _, _)| start + at < pos).map(|(_, _, w)| w).sum()
+    }
+
+    /// The cluster boundary before `pos` (one char across a line break).
+    pub fn prev_boundary(&self, pos: usize) -> usize {
+        let line = self.line_of(pos);
+        let start = self.line_start(line);
+        if pos <= start {
+            return pos.saturating_sub(1);
         }
-        col
+        let text = self.file.text.slice(start..pos).to_string();
+        clusters(&text).last().map_or(pos - 1, |(at, _, _)| start + at)
+    }
+
+    /// The cluster boundary after `pos`.
+    pub fn next_boundary(&self, pos: usize) -> usize {
+        let line = self.line_of(pos);
+        let end = self.line_end(line);
+        if pos >= end {
+            return (pos + 1).min(self.len());
+        }
+        let text = self.file.text.slice(pos..end).to_string();
+        clusters(&text).first().map_or(pos + 1, |(_, n, _)| pos + n)
     }
 
     /// The position on `line` closest to screen column `col`.
     pub fn pos_at_screen_col(&self, line: usize, col: usize) -> usize {
         let start = self.line_start(line);
         let end = self.line_end(line);
+        let text = self.file.text.slice(start..end).to_string();
         let mut x = 0;
-        for (i, c) in self.file.text.slice(start..end).chars().enumerate() {
-            let w = char_width(c, x);
+        for (i, _, w) in clusters(&text) {
             if x + w / 2 >= col && w > 0 || x >= col {
                 return start + i;
             }
@@ -386,7 +425,7 @@ impl Editor {
         self.want_col = None;
         match self.selection() {
             Some((a, _)) if !select => self.move_to(a, false),
-            _ => self.move_to(self.cursor.saturating_sub(1), select),
+            _ => self.move_to(self.prev_boundary(self.cursor), select),
         }
     }
 
@@ -394,7 +433,7 @@ impl Editor {
         self.want_col = None;
         match self.selection() {
             Some((_, b)) if !select => self.move_to(b, false),
-            _ => self.move_to(self.cursor + 1, select),
+            _ => self.move_to(self.next_boundary(self.cursor), select),
         }
     }
 
@@ -772,7 +811,7 @@ impl Editor {
         let line = self.line_of(self.cursor);
         let start = self.line_start(line);
         let before = self.file.text.slice(start..self.cursor).to_string();
-        let mut from = self.cursor - 1;
+        let mut from = self.prev_boundary(self.cursor);
         if let Indent::Spaces(n) = self.file.indent
             && !before.is_empty()
             && before.chars().all(|c| c == ' ')
@@ -798,7 +837,7 @@ impl Editor {
             return;
         }
         self.begin(Change::Deleting);
-        let mut to = self.cursor + 1;
+        let mut to = self.next_boundary(self.cursor);
         if self.file.text.char(self.cursor) == '\r' && to < self.len() && self.file.text.char(to) == '\n' {
             to += 1;
         }
@@ -1044,6 +1083,21 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emoji_are_one_unit() {
+        let line = "a❤️👍🏽👨‍👩‍👧🇮🇩b";
+        let widths: Vec<usize> = clusters(line).iter().map(|c| c.2).collect();
+        assert_eq!(widths, [1, 2, 2, 2, 2, 1]);
+        let mut e = editor(line);
+        e.set_cursor(line.chars().count());
+        e.left(false);
+        e.left(false);
+        assert_eq!(e.screen_col(e.cursor), 7);
+        e.backspace();
+        assert_eq!(e.file.text.to_string(), "a❤️👍🏽🇮🇩b");
+        assert_eq!(e.screen_col(e.cursor), 5);
+    }
     use crate::syntax::Language;
     use ropey::Rope;
 

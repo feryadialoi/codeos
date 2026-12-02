@@ -273,6 +273,10 @@ code) and so are javadoc's `{@code}`, `{@link}`, `@param`, `@return`, `@throws` 
 Each comment line still takes one screen line, so line numbers, scrolling and search stay
 exact. The block holding the cursor is drawn raw, which is how a comment is edited.
 
+Built: **emoji**. Text is measured, drawn and moved through by grapheme cluster
+(unicode-segmentation), so ❤️ (U+2764 U+FE0F), 👍🏽 (skin tone), 👨‍👩‍👧 (ZWJ family) and 🇮🇩
+(flag) are each one two-cell unit for the cursor, arrows, Backspace, Delete and clicks.
+
 Next:
 - **Debugger** that is easy to use (DAP): breakpoints in the gutter, step, variables
 

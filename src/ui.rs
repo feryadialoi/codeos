@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Scrollbar, Scrollbar
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Focus};
-use crate::editor::{Editor, char_width};
+use crate::editor::Editor;
 use crate::keymap::Action;
 use crate::palette::Mode;
 use crate::syntax;
@@ -384,12 +384,15 @@ fn render_line(editor: &Editor, line: usize, width: usize, diags: &[(usize, usiz
     let mut si = spans.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut col = 0;
     let mut leading = true;
-    for (i, c) in text.slice(start..end).chars().enumerate() {
+    let line_text = text.slice(start..end).to_string();
+    let chars: Vec<char> = line_text.chars().collect();
+    for (i, n, w) in crate::editor::clusters(&line_text) {
         if col >= right {
             break;
         }
         let pos = start + i;
-        let w = char_width(c, col);
+        let c = chars[i];
+        let cluster: String = chars[i..i + n].iter().collect();
         if !matches!(c, ' ' | '\t') {
             leading = false;
         }
@@ -424,8 +427,7 @@ fn render_line(editor: &Editor, line: usize, width: usize, diags: &[(usize, usiz
             }
         } else if w > 0 {
             if col >= left && col + w <= right {
-                let mut buf = [0; 4];
-                push(c.encode_utf8(&mut buf), style, &mut out, &mut run);
+                push(&cluster, style, &mut out, &mut run);
             } else {
                 for x in col..col + w {
                     if x >= left && x < right {
@@ -435,7 +437,7 @@ fn render_line(editor: &Editor, line: usize, width: usize, diags: &[(usize, usiz
             }
         }
         col += w;
-        byte += c.len_utf8();
+        byte += cluster.len();
     }
     // A selected line break shows as one selected cell.
     if col >= left && col < right {
