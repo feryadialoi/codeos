@@ -11,6 +11,7 @@ mod docs;
 mod editor;
 mod explorer;
 mod files;
+mod git;
 mod file;
 mod help;
 mod icons;
@@ -124,7 +125,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() || app.git.refresh(false) {
                 dirty = true;
             }
             if !dirty {

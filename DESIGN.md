@@ -339,13 +339,21 @@ command. `⌃⇧Space` asks for it. Go to Implementation (`⌘F12`/`⌃F12`, vim
 Type Definition (vim `gy`, Command Palette) work like Go to Definition: one result jumps,
 several open a list. Verified with gopls (hints) and rust-analyzer (trait to impl).
 
+Built: **Git markers**. The Explorer colors files by `git status` with a letter after
+the name (`M` yellow, `A`/`U` green, `D`/conflict red), and folders take the color of what
+changed inside. The gutter's last column marks lines that differ from `HEAD` as you type:
+green ▎ added, yellow ▎ changed, red ▔ lines deleted above. Status is read every 2 s and
+after a save; the `HEAD` text is read once per file and again after a commit or checkout,
+and the line diff (similar crate) is redone only when the file's text changes. Outside a
+repository nothing shows.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
 ### Later
 - Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
-- Git status in Explorer and gutter
+- Git: diff view, stage and commit, blame
 
 ## 6. Distribution
 

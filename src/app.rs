@@ -99,6 +99,8 @@ pub struct App {
     pub moving: Option<PathBuf>,
     /// When open files were last compared with the disk.
     pub disk_checked: std::time::Instant,
+    /// Changed files and lines, from git.
+    pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
     dragging: bool,
@@ -109,6 +111,7 @@ impl App {
         let mut app = App {
             explorer: Explorer::new(root.clone()),
             branch: git_branch(&root),
+            git: crate::git::Git::new(&root),
             root,
             tabs: Vec::new(),
             active: 0,
@@ -209,6 +212,7 @@ impl App {
         let path = editor.file.path.clone();
         match editor.file.save() {
             Ok(()) => {
+                self.git.saved();
                 self.message = Some(format!("Saved {name}"));
                 if let Some(path) = path {
                     self.lsp_saved(&path);

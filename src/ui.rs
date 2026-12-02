@@ -164,9 +164,18 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         let icon = if row.dir { app.icons.folder(app.explorer.is_open(&row.path)) } else { app.icons.file(&row.path) };
         let is_active = active.as_deref() == Some(row.path.as_path());
         let dirty = is_active && app.current().is_some_and(|e| e.file.is_dirty());
-        let mut name = Style::default().fg(if row.dir { Color::Reset } else { Color::Gray });
+        let git = app.git.status(&row.path, row.dir);
+        let git_color = git.map(|s| match s {
+            crate::git::Status::Untracked | crate::git::Status::Added => Color::Green,
+            crate::git::Status::Modified => Color::Yellow,
+            crate::git::Status::Deleted | crate::git::Status::Conflict => Color::Red,
+        });
+        let mut name = Style::default().fg(git_color.unwrap_or(if row.dir { Color::Reset } else { Color::Gray }));
         if is_active {
-            name = name.fg(Color::White).add_modifier(Modifier::BOLD);
+            name = name.add_modifier(Modifier::BOLD);
+            if git_color.is_none() {
+                name = name.fg(Color::White);
+            }
         }
         let mut spans = vec![
             Span::raw(" ".repeat(1 + row.depth * 2)),
@@ -176,6 +185,9 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         ];
         if dirty {
             spans.push(Span::styled(" ●", Style::default().fg(Color::Yellow)));
+        }
+        if let (Some(s), Some(c), false) = (git, git_color, row.dir) {
+            spans.push(Span::styled(format!(" {}", s.letter()), Style::default().fg(c)));
         }
         let mut line = Line::from(spans);
         if i == app.explorer.selected && focused {
@@ -280,6 +292,11 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
     let exec_line = app.debug.as_ref().and_then(|d| d.exec()).filter(|(p, _)| Some(p) == tab_path.as_ref()).map(|(_, l)| l);
+    // Lines changed since the last commit.
+    let git_marks: Vec<Option<crate::git::Mark>> = match (tab_path.as_ref(), app.tabs.get(tab)) {
+        (Some(p), Some(e)) => app.git.marks(p, e.file.revision(), &e.file.text).map(<[_]>::to_vec).unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let crumbs = match app.tabs.get(tab).and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
         None => "Untitled".to_string(),
@@ -349,7 +366,12 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         numbers.push(Line::from(vec![
             Span::styled(format!("{:>w$}", line + 1, w = digits as usize), style),
             Span::styled(mark, mark_style),
-            Span::raw(" "),
+            match git_marks.get(line).copied().flatten() {
+                Some(crate::git::Mark::Added) => Span::styled("▎", Style::default().fg(Color::Green)),
+                Some(crate::git::Mark::Modified) => Span::styled("▎", Style::default().fg(Color::Yellow)),
+                Some(crate::git::Mark::DeletedAbove) => Span::styled("▔", Style::default().fg(Color::Red)),
+                None => Span::raw(" "),
+            },
         ]));
         let shown = match rendered.remove(&line) {
             Some(doc) => doc,
