@@ -55,6 +55,12 @@ actions! {
     FindPrevious = "find.previous", "Find Previous";
     GoToFile = "go.toFile", "Go to File...";
     GoToLine = "go.toLine", "Go to Line...";
+    GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
+    AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
+    AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
+    AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";
+    ExpandSelection = "selection.expand", "Selection: Expand Selection";
+    ShrinkSelection = "selection.shrink", "Selection: Shrink Selection";
     CommandPalette = "palette.open", "Show All Commands";
     ToggleExplorer = "explorer.toggle", "View: Toggle Explorer";
     FocusExplorer = "explorer.focus", "View: Focus Explorer";
@@ -103,7 +109,11 @@ impl Action {
     /// Actions that change or move inside the file in the Editor.
     pub fn is_editing(self) -> bool {
         let id = self.id();
-        (id.starts_with("edit.") || id.starts_with("cursor.") || id.starts_with("select.") || id.starts_with("find."))
+        (id.starts_with("edit.")
+            || id.starts_with("cursor.")
+            || id.starts_with("select.")
+            || id.starts_with("selection.")
+            || id.starts_with("find."))
             && self != Action::Find
     }
 
@@ -289,6 +299,16 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+p", Action::GoToFile),
     ("ctrl+p", Action::GoToFile),
     ("ctrl+g", Action::GoToLine),
+    ("cmd+shift+o", Action::GoToSymbol),
+    ("ctrl+shift+o", Action::GoToSymbol),
+    ("cmd+d", Action::AddNextMatch),
+    ("ctrl+d", Action::AddNextMatch),
+    ("cmd+alt+up", Action::AddCursorAbove),
+    ("cmd+alt+down", Action::AddCursorBelow),
+    ("ctrl+alt+up", Action::AddCursorAbove),
+    ("ctrl+alt+down", Action::AddCursorBelow),
+    ("alt+up", Action::ExpandSelection),
+    ("alt+down", Action::ShrinkSelection),
     ("cmd+shift+p", Action::CommandPalette),
     ("ctrl+shift+p", Action::CommandPalette),
     ("f1", Action::CommandPalette),

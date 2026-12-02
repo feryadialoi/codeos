@@ -25,6 +25,8 @@ pub enum Focus {
 pub struct Layout {
     pub text: Rect,
     pub tabs: Vec<(Rect, usize)>,
+    /// The × on each tab.
+    pub tab_close: Vec<(Rect, usize)>,
     pub explorer: Rect,
     pub palette_list: Rect,
 }
@@ -51,6 +53,8 @@ pub struct App {
     /// Find: the last query, and where the cursor was when Find opened.
     pub find_query: String,
     find_origin: usize,
+    /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
+    palette_origin: Option<(usize, Option<usize>, usize)>,
     dragging: bool,
 }
 
@@ -75,6 +79,7 @@ impl App {
             confirm: None,
             find_query: String::new(),
             find_origin: 0,
+            palette_origin: None,
             dragging: false,
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
@@ -219,11 +224,90 @@ impl App {
                 };
                 Vec::new()
             }
-            Mode::Line => Vec::new(),
+            Mode::Symbols => {
+                input = "@".into();
+                self.symbol_items()
+            }
+            Mode::Line => {
+                input = ":".into();
+                Vec::new()
+            }
         };
+        self.palette_origin = self.current().map(|e| (e.cursor, e.anchor, e.scroll_line));
         self.palette = Some(Palette::new(mode, items, input));
         if mode == Mode::Find {
             self.find_live();
+        }
+    }
+
+    /// The current file's definitions for Go to Symbol.
+    fn symbol_items(&mut self) -> Vec<Item> {
+        let icons = self.icons;
+        let Some(editor) = self.editor() else { return Vec::new() };
+        let symbols = editor.file.symbols();
+        symbols
+            .into_iter()
+            .map(|s| {
+                let pos = editor.file.text.byte_to_char(s.byte);
+                let line = editor.line_of(pos) + 1;
+                Item {
+                    label: s.name,
+                    detail: format!("{} {}  {line}", icons.symbol(&s.kind), s.kind),
+                    target: Target::Position(pos),
+                }
+            })
+            .collect()
+    }
+
+    /// Switches between Go to File, Go to Symbol (@) and Go to Line (:) as the first
+    /// character of the input changes, like VS Code's ⌘P.
+    fn palette_retarget(&mut self) {
+        let Some(p) = self.palette.as_ref() else { return };
+        let first = p.input.chars().next();
+        let wanted = match (p.mode, first) {
+            (Mode::Files, Some('@')) => Mode::Symbols,
+            (Mode::Files, Some(':')) => Mode::Line,
+            (Mode::Symbols | Mode::Line, f) if f != p.mode.prefix() => Mode::Files,
+            _ => return,
+        };
+        if wanted != Mode::Files && self.tabs.is_empty() {
+            return;
+        }
+        let input = p.input.clone();
+        let items = match wanted {
+            Mode::Files => palette::project_files(&self.root),
+            Mode::Symbols => self.symbol_items(),
+            _ => Vec::new(),
+        };
+        self.palette = Some(Palette::new(wanted, items, input));
+    }
+
+    /// Go to Symbol shows the selected symbol in the Editor while choosing.
+    fn palette_preview(&mut self) {
+        let Some(p) = self.palette.as_ref() else { return };
+        if p.mode != Mode::Symbols {
+            return;
+        }
+        let Some(Target::Position(pos)) = p.selected_item().map(|i| &i.target) else { return };
+        let pos = *pos;
+        if let Some(e) = self.editor() {
+            e.place(pos, false);
+            self.follow_cursor = true;
+        }
+    }
+
+    /// Esc in Go to Symbol puts the cursor back where it was.
+    fn palette_cancel(&mut self) {
+        let mode = self.palette.as_ref().map(|p| p.mode);
+        self.palette = None;
+        if mode == Some(Mode::Symbols)
+            && let Some((cursor, anchor, scroll)) = self.palette_origin
+            && let Some(e) = self.editor()
+        {
+            e.cursor = cursor.min(e.len());
+            e.anchor = anchor.map(|a| a.min(e.len()));
+            e.scroll_line = scroll;
+            self.follow_cursor = false;
         }
     }
 
@@ -284,7 +368,7 @@ impl App {
         match palette.mode {
             Mode::Find => self.find_step(!shift),
             Mode::Line => {
-                let input = palette.input.clone();
+                let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
                 let mut parts = input.split(':').map(|p| p.trim().parse::<usize>().ok());
                 if let Some(Some(line)) = parts.next() {
@@ -300,15 +384,22 @@ impl App {
                 self.palette = None;
                 self.save_as(&input);
             }
-            Mode::Commands | Mode::Files => {
+            Mode::Commands | Mode::Files | Mode::Symbols => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
+                    Target::Position(pos) => Target::Position(*pos),
                 });
                 self.palette = None;
                 match target {
                     Some(Target::Action(a)) => self.run(a),
                     Some(Target::File(p)) => self.open(&p),
+                    Some(Target::Position(pos)) => {
+                        if let Some(e) = self.editor() {
+                            e.place(pos, false);
+                        }
+                        self.follow_cursor = true;
+                    }
                     None => {}
                 }
             }
@@ -321,7 +412,7 @@ impl App {
         let mode = p.mode;
         match (chord.mods, chord.key) {
             (_, KeyCode::Esc) => {
-                self.palette = None;
+                self.palette_cancel();
                 return;
             }
             (m, KeyCode::Enter) => {
@@ -350,11 +441,18 @@ impl App {
                         p.insert(&text);
                     }
                 }
-                Some(a @ (Action::CommandPalette | Action::GoToFile | Action::GoToLine | Action::Find)) => {
+                Some(
+                    a @ (Action::CommandPalette
+                    | Action::GoToFile
+                    | Action::GoToLine
+                    | Action::GoToSymbol
+                    | Action::Find),
+                ) => {
                     let wanted = match a {
                         Action::CommandPalette => Mode::Commands,
                         Action::GoToFile => Mode::Files,
                         Action::GoToLine => Mode::Line,
+                        Action::GoToSymbol => Mode::Symbols,
                         _ => Mode::Find,
                     };
                     if wanted == mode && mode == Mode::Find {
@@ -369,9 +467,14 @@ impl App {
                 _ => {}
             },
         }
-        if mode == Mode::Find && matches!(chord.key, KeyCode::Char(_) | KeyCode::Backspace) {
+        let typed = matches!(chord.key, KeyCode::Char(_) | KeyCode::Backspace);
+        if mode == Mode::Find && typed {
             self.find_live();
         }
+        if typed {
+            self.palette_retarget();
+        }
+        self.palette_preview();
     }
 
     // ---- actions ---------------------------------------------------------------------
@@ -455,62 +558,65 @@ impl App {
             Action::Paste => {
                 let (text, whole) = self.clipboard.paste();
                 if let Some(e) = self.editor() {
-                    e.paste(&text, whole);
+                    e.each(|e| e.paste(&text, whole));
                 }
             }
             Action::ToggleComment => {
+                if let Some(e) = self.editor() {
+                    e.single_cursor();
+                    if !e.toggle_comment() {
+                        self.message = Some("This file type has no line comments".into());
+                    }
+                }
+            }
+            Action::GoToSymbol => {
+                if !self.tabs.is_empty() {
+                    self.open_palette(Mode::Symbols);
+                }
+            }
+            Action::AddNextMatch => {
                 if let Some(e) = self.editor()
-                    && !e.toggle_comment()
+                    && !e.add_next_match()
                 {
-                    self.message = Some("This file type has no line comments".into());
+                    self.message = Some("No more matches".into());
                 }
             }
             _ => {
                 let Some(e) = self.tabs.get_mut(self.active) else { return };
-                match action {
-                    Action::Undo => {
-                        e.undo();
-                    }
-                    Action::Redo => {
-                        e.redo();
-                    }
-                    Action::SelectAll => e.select_all(),
-                    Action::MoveLineUp => e.move_lines(true),
-                    Action::MoveLineDown => e.move_lines(false),
-                    Action::DuplicateLine => e.duplicate_lines(),
-                    Action::DeleteLine => e.delete_lines(),
-                    Action::Indent => e.indent(),
-                    Action::Outdent => e.outdent(),
-                    Action::Newline => e.newline(),
-                    Action::DeleteLeft => e.backspace(),
-                    Action::DeleteRight => e.delete_forward(),
-                    Action::DeleteWordLeft => e.delete_word_left(),
-                    Action::DeleteToLineStart => e.delete_to_line_start(),
-                    Action::CursorLeft => e.left(false),
-                    Action::CursorRight => e.right(false),
-                    Action::CursorUp => e.up(false),
-                    Action::CursorDown => e.down(false),
-                    Action::CursorWordLeft => e.word_left(false),
-                    Action::CursorWordRight => e.word_right(false),
-                    Action::CursorLineStart => e.line_home(false),
-                    Action::CursorLineEnd => e.line_end_move(false),
-                    Action::CursorTop => e.top(false),
-                    Action::CursorBottom => e.bottom(false),
-                    Action::CursorPageUp => e.page_up(page, false),
-                    Action::CursorPageDown => e.page_down(page, false),
-                    Action::SelectLeft => e.left(true),
-                    Action::SelectRight => e.right(true),
-                    Action::SelectUp => e.up(true),
-                    Action::SelectDown => e.down(true),
-                    Action::SelectWordLeft => e.word_left(true),
-                    Action::SelectWordRight => e.word_right(true),
-                    Action::SelectLineStart => e.line_home(true),
-                    Action::SelectLineEnd => e.line_end_move(true),
-                    Action::SelectTop => e.top(true),
-                    Action::SelectBottom => e.bottom(true),
-                    Action::SelectPageUp => e.page_up(page, true),
-                    Action::SelectPageDown => e.page_down(page, true),
-                    _ => {}
+                // Typing, deleting and moving happen at every cursor; everything else first
+                // goes back to one cursor.
+                let per_cursor = matches!(
+                    action,
+                    Action::Newline
+                        | Action::DeleteLeft
+                        | Action::DeleteRight
+                        | Action::DeleteWordLeft
+                        | Action::DeleteToLineStart
+                        | Action::Indent
+                        | Action::CursorLeft
+                        | Action::CursorRight
+                        | Action::CursorUp
+                        | Action::CursorDown
+                        | Action::CursorWordLeft
+                        | Action::CursorWordRight
+                        | Action::CursorLineStart
+                        | Action::CursorLineEnd
+                        | Action::SelectLeft
+                        | Action::SelectRight
+                        | Action::SelectUp
+                        | Action::SelectDown
+                        | Action::SelectWordLeft
+                        | Action::SelectWordRight
+                        | Action::SelectLineStart
+                        | Action::SelectLineEnd
+                        | Action::AddCursorAbove
+                        | Action::AddCursorBelow
+                );
+                if per_cursor {
+                    e.each(|e| apply(e, action, page));
+                } else {
+                    e.single_cursor();
+                    apply(e, action, page);
                 }
             }
         }
@@ -536,7 +642,7 @@ impl App {
         } else if self.focus == Focus::Editor
             && let Some(e) = self.editor()
         {
-            e.insert_text(text);
+            e.each(|e| e.insert_text(text));
             self.follow_cursor = true;
         }
     }
@@ -563,13 +669,18 @@ impl App {
                 if self.focus == Focus::Editor
                     && let Some(e) = self.editor()
                 {
-                    e.insert_char(c);
+                    e.each(|e| e.insert_char(c));
                     self.follow_cursor = true;
                 }
             }
             KeyCode::Esc => {
+                // Esc drops the extra cursors first, then the selection.
                 if let Some(e) = self.editor() {
-                    e.anchor = None;
+                    if e.extra.is_empty() {
+                        e.anchor = None;
+                    } else {
+                        e.single_cursor();
+                    }
                 }
                 if !self.tabs.is_empty() {
                     self.focus = Focus::Editor;
@@ -634,7 +745,10 @@ impl App {
                     }
                     return;
                 }
-                if let Some((_, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
+                if let Some(&(_, i)) = self.layout.tab_close.iter().find(|(r, _)| r.contains(at)) {
+                    self.active = i;
+                    self.close_editor(false);
+                } else if let Some((_, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
                     self.active = *i;
                     self.focus = Focus::Editor;
                     self.follow_cursor = true;
@@ -662,6 +776,12 @@ impl App {
                     self.scroll(-1);
                 } else if ev.row >= text.bottom() {
                     self.scroll(1);
+                }
+            }
+            MouseEventKind::Down(MouseButton::Middle) => {
+                if let Some(&(_, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
+                    self.active = i;
+                    self.close_editor(false);
                 }
             }
             MouseEventKind::Up(_) => self.dragging = false,
@@ -695,6 +815,59 @@ impl App {
         let pos = if line >= e.line_count() { e.len() } else { e.pos_at_screen_col(line, col) };
         e.place(pos, select);
         self.follow_cursor = true;
+    }
+}
+
+/// What an editing action does to one cursor of an Editor.
+fn apply(e: &mut Editor, action: Action, page: usize) {
+    match action {
+        Action::Undo => {
+            e.undo();
+        }
+        Action::Redo => {
+            e.redo();
+        }
+        Action::SelectAll => e.select_all(),
+        Action::MoveLineUp => e.move_lines(true),
+        Action::MoveLineDown => e.move_lines(false),
+        Action::DuplicateLine => e.duplicate_lines(),
+        Action::DeleteLine => e.delete_lines(),
+        Action::Indent => e.indent(),
+        Action::Outdent => e.outdent(),
+        Action::Newline => e.newline(),
+        Action::DeleteLeft => e.backspace(),
+        Action::DeleteRight => e.delete_forward(),
+        Action::DeleteWordLeft => e.delete_word_left(),
+        Action::DeleteToLineStart => e.delete_to_line_start(),
+        Action::ExpandSelection => e.expand_selection(),
+        Action::ShrinkSelection => e.shrink_selection(),
+        Action::AddCursorAbove => e.add_cursor_vertical(true),
+        Action::AddCursorBelow => e.add_cursor_vertical(false),
+        Action::CursorLeft => e.left(false),
+        Action::CursorRight => e.right(false),
+        Action::CursorUp => e.up(false),
+        Action::CursorDown => e.down(false),
+        Action::CursorWordLeft => e.word_left(false),
+        Action::CursorWordRight => e.word_right(false),
+        Action::CursorLineStart => e.line_home(false),
+        Action::CursorLineEnd => e.line_end_move(false),
+        Action::CursorTop => e.top(false),
+        Action::CursorBottom => e.bottom(false),
+        Action::CursorPageUp => e.page_up(page, false),
+        Action::CursorPageDown => e.page_down(page, false),
+        Action::SelectLeft => e.left(true),
+        Action::SelectRight => e.right(true),
+        Action::SelectUp => e.up(true),
+        Action::SelectDown => e.down(true),
+        Action::SelectWordLeft => e.word_left(true),
+        Action::SelectWordRight => e.word_right(true),
+        Action::SelectLineStart => e.line_home(true),
+        Action::SelectLineEnd => e.line_end_move(true),
+        Action::SelectTop => e.top(true),
+        Action::SelectBottom => e.bottom(true),
+        Action::SelectPageUp => e.page_up(page, true),
+        Action::SelectPageDown => e.page_down(page, true),
+        _ => {}
     }
 }
 

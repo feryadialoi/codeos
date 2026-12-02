@@ -4,6 +4,7 @@ use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 
 use ropey::Rope;
+use tree_sitter::Tree;
 
 use crate::syntax::{self, Language, Span};
 
@@ -59,6 +60,7 @@ pub struct File {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     highlights: Option<(u64, Option<Vec<Span>>)>,
+    tree: Option<(u64, Option<Tree>)>,
 }
 
 impl File {
@@ -87,6 +89,7 @@ impl File {
             undo: Vec::new(),
             redo: Vec::new(),
             highlights: None,
+            tree: None,
         }
     }
 
@@ -123,6 +126,7 @@ impl File {
         }
         self.path = Some(path);
         self.highlights = None;
+        self.tree = None;
     }
 
     pub fn name(&self) -> String {
@@ -183,6 +187,26 @@ impl File {
         self.highlights = Some((self.revision, syntax::highlight(language, source.as_bytes())));
     }
 
+    /// The syntax tree of the current text, parsed again only after a change.
+    pub fn tree(&mut self) -> Option<&Tree> {
+        let language = self.language?;
+        if !matches!(&self.tree, Some((rev, _)) if *rev == self.revision) {
+            let source = self.text.to_string();
+            self.tree = Some((self.revision, syntax::parse(language, source.as_bytes())));
+        }
+        self.tree.as_ref().and_then(|(_, tree)| tree.as_ref())
+    }
+
+    /// The definitions in the file, for Go to Symbol.
+    pub fn symbols(&mut self) -> Vec<syntax::Symbol> {
+        let Some(language) = self.language else { return Vec::new() };
+        let source = self.text.to_string();
+        match self.tree() {
+            Some(tree) => syntax::symbols(language, tree, source.as_bytes()),
+            None => Vec::new(),
+        }
+    }
+
     /// The colored runs of the current text, if they are up to date.
     pub fn highlights(&self) -> Option<&[Span]> {
         match &self.highlights {
@@ -192,26 +216,42 @@ impl File {
     }
 }
 
-/// Guesses the indentation from the first indented lines, else from the language.
+/// Guesses the indentation from how much each line indents past the one before it, taking
+/// the most common step, so a few odd lines (text inside a string) do not decide it.
+/// Without indented lines it goes by the language.
 fn detect_indent(text: &Rope, language: Option<Language>) -> Indent {
-    let (mut tabs, mut spaces, mut smallest) = (0, 0, usize::MAX);
+    let (mut tabs, mut spaces) = (0, 0);
+    // Votes for a step of 2, 4 and 8 spaces.
+    let mut steps = [0usize; 3];
+    let mut previous = 0;
     for line in text.lines().take(2000) {
-        match line.chars().next() {
-            Some('\t') => tabs += 1,
-            Some(' ') => {
-                let n = line.chars().take_while(|c| *c == ' ').count();
-                if line.chars().nth(n).is_some_and(|c| !c.is_whitespace()) {
-                    spaces += 1;
-                    smallest = smallest.min(n);
-                }
-            }
-            _ => {}
+        let n = line.chars().take_while(|c| *c == ' ').count();
+        if line.chars().nth(n).is_none_or(|c| c == '\n' || c == '\r') {
+            continue; // blank lines say nothing
         }
+        if line.chars().next() == Some('\t') {
+            tabs += 1;
+            previous = 0;
+            continue;
+        }
+        if n > 0 {
+            spaces += 1;
+        }
+        if n > previous {
+            match n - previous {
+                2 => steps[0] += 1,
+                4 => steps[1] += 1,
+                8 => steps[2] += 1,
+                _ => {}
+            }
+        }
+        previous = n;
     }
+    let best = (0..3).max_by_key(|&i| (steps[i], i == 1)).filter(|&i| steps[i] > 0);
     if tabs > spaces {
         Indent::Tabs
-    } else if spaces > 0 && (smallest == 2 || smallest == 4 || smallest == 8) {
-        Indent::Spaces(smallest)
+    } else if let Some(i) = best {
+        Indent::Spaces([2, 4, 8][i])
     } else if language.is_some_and(Language::uses_tabs) {
         Indent::Tabs
     } else {
@@ -227,6 +267,9 @@ mod tests {
     fn indent_detection() {
         assert_eq!(detect_indent(&Rope::from_str("a\n  b\n    c\n"), None), Indent::Spaces(2));
         assert_eq!(detect_indent(&Rope::from_str("a\n\tb\n"), None), Indent::Tabs);
+        // Mostly 4-space code with a 2-space block of text inside a string.
+        let code = "fn a() {\n    let s = \"\n  -h help\n  -V version\";\n    if x {\n        y();\n    }\n}\n";
+        assert_eq!(detect_indent(&Rope::from_str(code), None), Indent::Spaces(4));
         assert_eq!(detect_indent(&Rope::from_str(""), Some(Language::Go)), Indent::Tabs);
         assert_eq!(detect_indent(&Rope::from_str(""), Some(Language::Rust)), Indent::Spaces(4));
     }

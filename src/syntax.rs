@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use ratatui::style::{Color, Modifier, Style};
+use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator, Tree};
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 
 /// The languages CodeOS knows by name. Only some have a grammar for highlighting.
@@ -194,6 +195,22 @@ pub struct Span {
 }
 
 static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 8] = [const { OnceLock::new() }; 8];
+static TAGS: [OnceLock<Option<Query>>; 8] = [const { OnceLock::new() }; 8];
+
+/// The tree-sitter grammar of a language.
+fn grammar(language: Language) -> Option<tree_sitter::Language> {
+    Some(match language {
+        Language::Rust => tree_sitter_rust::LANGUAGE.into(),
+        Language::Go => tree_sitter_go::LANGUAGE.into(),
+        Language::Python => tree_sitter_python::LANGUAGE.into(),
+        Language::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        Language::Json => tree_sitter_json::LANGUAGE.into(),
+        Language::Shell => tree_sitter_bash::LANGUAGE.into(),
+        _ => return None,
+    })
+}
 
 fn config(language: Language) -> Option<&'static HighlightConfiguration> {
     let slot = language.grammar()?;
@@ -204,25 +221,95 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 tree_sitter_typescript::HIGHLIGHTS_QUERY,
                 tree_sitter_javascript::HIGHLIGHT_QUERY
             );
-            let (lang, query): (tree_sitter::Language, &str) = match language {
-                Language::Rust => (tree_sitter_rust::LANGUAGE.into(), tree_sitter_rust::HIGHLIGHTS_QUERY),
-                Language::Go => (tree_sitter_go::LANGUAGE.into(), tree_sitter_go::HIGHLIGHTS_QUERY),
-                Language::Python => (tree_sitter_python::LANGUAGE.into(), tree_sitter_python::HIGHLIGHTS_QUERY),
-                Language::JavaScript => (
-                    tree_sitter_javascript::LANGUAGE.into(),
-                    tree_sitter_javascript::HIGHLIGHT_QUERY,
-                ),
-                Language::TypeScript => (tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), &ts_query),
-                Language::Tsx => (tree_sitter_typescript::LANGUAGE_TSX.into(), &ts_query),
-                Language::Json => (tree_sitter_json::LANGUAGE.into(), tree_sitter_json::HIGHLIGHTS_QUERY),
-                Language::Shell => (tree_sitter_bash::LANGUAGE.into(), tree_sitter_bash::HIGHLIGHT_QUERY),
+            let query: &str = match language {
+                Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
+                Language::Go => tree_sitter_go::HIGHLIGHTS_QUERY,
+                Language::Python => tree_sitter_python::HIGHLIGHTS_QUERY,
+                Language::JavaScript => tree_sitter_javascript::HIGHLIGHT_QUERY,
+                Language::TypeScript | Language::Tsx => &ts_query,
+                Language::Json => tree_sitter_json::HIGHLIGHTS_QUERY,
+                Language::Shell => tree_sitter_bash::HIGHLIGHT_QUERY,
                 _ => return None,
             };
-            let mut config = HighlightConfiguration::new(lang, language.name(), query, "", "").ok()?;
+            let mut config = HighlightConfiguration::new(grammar(language)?, language.name(), query, "", "").ok()?;
             config.configure(NAMES);
             Some(config)
         })
         .as_ref()
+}
+
+/// The query that finds definitions (functions, types, ...), for Go to Symbol.
+fn tags(language: Language) -> Option<&'static Query> {
+    let slot = language.grammar()?;
+    TAGS[slot]
+        .get_or_init(|| {
+            let ts_query = format!("{}\n{}", tree_sitter_typescript::TAGS_QUERY, tree_sitter_javascript::TAGS_QUERY);
+            let query: &str = match language {
+                Language::Rust => tree_sitter_rust::TAGS_QUERY,
+                Language::Go => tree_sitter_go::TAGS_QUERY,
+                Language::Python => tree_sitter_python::TAGS_QUERY,
+                Language::JavaScript => tree_sitter_javascript::TAGS_QUERY,
+                Language::TypeScript | Language::Tsx => &ts_query,
+                _ => return None,
+            };
+            Query::new(&grammar(language)?, query).ok()
+        })
+        .as_ref()
+}
+
+thread_local! {
+    static PARSER: RefCell<Parser> = RefCell::new(Parser::new());
+}
+
+/// The syntax tree of `source`, or None when the language has no grammar.
+pub fn parse(language: Language, source: &[u8]) -> Option<Tree> {
+    if source.len() > MAX_HIGHLIGHT_BYTES {
+        return None;
+    }
+    let grammar = grammar(language)?;
+    PARSER.with_borrow_mut(|parser| {
+        parser.set_language(&grammar).ok()?;
+        parser.parse(source, None)
+    })
+}
+
+/// A definition in a file, for Go to Symbol.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Symbol {
+    pub name: String,
+    /// function, method, class, interface, module, ...
+    pub kind: String,
+    /// Byte offset of the name.
+    pub byte: usize,
+}
+
+/// The definitions in a parsed file, in file order.
+pub fn symbols(language: Language, tree: &Tree, source: &[u8]) -> Vec<Symbol> {
+    let Some(query) = tags(language) else { return Vec::new() };
+    let names = query.capture_names();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(query, tree.root_node(), source);
+    let mut out: Vec<Symbol> = Vec::new();
+    while let Some(m) = matches.next() {
+        let mut name = None;
+        let mut kind = None;
+        for capture in m.captures() {
+            let capture_name = names[capture.index as usize];
+            if capture_name == "name" {
+                name = Some(capture.node);
+            } else if let Some(k) = capture_name.strip_prefix("definition.") {
+                kind = Some(k);
+            }
+        }
+        if let (Some(node), Some(kind)) = (name, kind) {
+            let text = String::from_utf8_lossy(&source[node.byte_range()]).into_owned();
+            out.push(Symbol { name: text, kind: kind.to_string(), byte: node.start_byte() });
+        }
+    }
+    out.sort_by_key(|s| s.byte);
+    // A method also matches the plain function pattern; keep the first (more specific) one.
+    out.dedup_by_key(|s| s.byte);
+    out
 }
 
 /// Files larger than this are shown without colors, to keep typing fast.
@@ -278,6 +365,27 @@ mod tests {
             Language::Shell,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
+        }
+    }
+
+    #[test]
+    fn rust_symbols_in_order_with_methods() {
+        let src = b"struct A;\nimpl A {\n    fn go(&self) {}\n}\nfn main() {}\n";
+        let tree = parse(Language::Rust, src).unwrap();
+        let found: Vec<(String, String)> =
+            symbols(Language::Rust, &tree, src).into_iter().map(|s| (s.name, s.kind)).collect();
+        assert_eq!(
+            found,
+            [("A".into(), "class".into()), ("go".into(), "method".into()), ("main".into(), "function".into())]
+        );
+    }
+
+    #[test]
+    fn every_tags_query_loads() {
+        for language in
+            [Language::Rust, Language::Go, Language::Python, Language::JavaScript, Language::TypeScript, Language::Tsx]
+        {
+            assert!(tags(language).is_some(), "{} tags failed to load", language.name());
         }
     }
 
