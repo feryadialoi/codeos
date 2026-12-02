@@ -80,6 +80,8 @@ pub struct App {
     pub signature: Option<crate::language::Signature>,
     /// The Test Results panel under the Editors.
     pub test: Option<crate::testrun::TestRun>,
+    /// The call hierarchy the Call Hierarchy picker shows.
+    pub calls: Option<crate::calls::Hierarchy>,
     /// Doc comments drawn rendered, except the one at the cursor.
     pub read_docs: bool,
     /// Long lines wrap at the Editor's width.
@@ -195,6 +197,7 @@ impl App {
             completion: None,
             signature: None,
             test: None,
+            calls: None,
             read_docs: false,
             wrap: config.wrap,
             recent: Vec::new(),
@@ -661,7 +664,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -992,7 +995,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1095,6 +1098,9 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        if self.call_hierarchy_key(chord, ev) {
+            return;
+        }
         // Up and Down in the `:` prompt walk the command history.
         if chord.mods == 0
             && matches!(chord.key, KeyCode::Up | KeyCode::Down)
@@ -1285,6 +1291,7 @@ impl App {
             }
             Action::GoToDefinition => self.go_to_definition(),
             Action::FindReferences => self.find_references(),
+            Action::ShowCallHierarchy => self.show_call_hierarchy(),
             Action::Hover => self.hover(),
             Action::TriggerCompletion => self.trigger_completion(),
             Action::RenameSymbol => self.start_rename(),

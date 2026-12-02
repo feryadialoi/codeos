@@ -99,6 +99,7 @@ actions! {
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
     GoToDefinition = "go.toDefinition", "Go to Definition";
     FindReferences = "go.toReferences", "Find All References";
+    ShowCallHierarchy = "references.callHierarchy", "Show Call Hierarchy";
     Hover = "editor.hover", "Show Hover";
     TriggerCompletion = "editor.complete", "Trigger Suggest";
     RenameSymbol = "refactor.rename", "Rename Symbol";
@@ -425,6 +426,7 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("shift+f6", Action::FocusPreviousEditor),
     ("f12", Action::GoToDefinition),
     ("shift+f12", Action::FindReferences),
+    ("shift+alt+h", Action::ShowCallHierarchy),
     ("f9", Action::Hover),
     ("ctrl+space", Action::TriggerCompletion),
     ("f2", Action::RenameSymbol),
