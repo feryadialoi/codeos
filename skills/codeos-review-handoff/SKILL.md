@@ -1,6 +1,6 @@
 ---
 name: codeos-review-handoff
-description: Leave coding work so its owner can review and accept it hunk by hunk in the CodeOS editor (Review Agent Work, Space A). Use when doing a code change in a git repository whose owner uses CodeOS, when working in a git worktree or as a delegated or parallel agent, and when reporting finished work for review.
+description: Leave coding work so its owner can review and accept it hunk by hunk in the CodeOS editor (Review Agent Work, Space A), and act on their review comments (codeos review comments, review done). Use when doing a code change in a git repository whose owner uses CodeOS, when working in a git worktree or as a delegated or parallel agent, when reporting finished work for review, and when the person says they reviewed or commented on the work.
 ---
 
 # Handing work to a person who reviews in CodeOS
@@ -52,6 +52,29 @@ The person's accepted hunks land as uncommitted changes in their checkout; they 
 them. Do not merge or rebase your branch into theirs yourself. If they ask for changes,
 make them in the same worktree: their review shows only what is new (decided hunks stay
 hidden), so keep earlier hunks byte for byte unless you are asked to change them.
+
+## Review comments
+
+The person can leave a comment on any hunk (`c` in the review). Read them from your
+worktree when you report work, when you come back to it, and whenever the person says they
+reviewed it:
+
+```sh
+codeos review comments          # open comments: number, file:line, the comment, the hunk
+```
+
+(or the `review_comments` MCP tool). For each one: make the change it asks for in the same
+worktree, check it (`codeos diagnostics`, the tests), then mark it done with a one-line
+reply saying what changed, or why you did not change it:
+
+```sh
+codeos review done 1 "added const TAX; total uses it"
+```
+
+(or `review_done`). The reply shows under the comment in their review. Don't mark a comment
+done before its change is made, and don't argue in the reply: if you disagree, say so in one
+line and leave it to the person. When none are open, tell the person the comments are
+addressed and the work is ready for another look.
 
 When the person says the work is taken, the worktree can go:
 `git worktree remove <path>` and `git branch -D <branch>`, only when they ask.

@@ -4,6 +4,7 @@ mod app;
 mod cli;
 mod clipboard;
 mod completion;
+mod comments;
 mod config;
 mod daemon;
 mod dap;
@@ -76,6 +77,7 @@ Usage: codeos [PATH]
        codeos theme list | new <name> [--from <base>] | check <name> | path
        codeos mcp [install [--agents LIST] | tools]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
+       codeos review comments [--all] | done <id> [reply]
 
 For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
@@ -100,6 +102,7 @@ fn main() -> io::Result<()> {
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
         Some("debug") => std::process::exit(snapshot::cli(&args[1..])),
+        Some("review") => std::process::exit(comments::cli(&args[1..])),
         _ => {}
     }
     let mut path = None;

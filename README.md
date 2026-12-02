@@ -88,6 +88,7 @@ the final say over what lands in your checkout.
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |
 | Agent | All of the above as tools | `codeos mcp` (registered by `codeos mcp install`) |
 | You | Accept or reject an agent's changes hunk by hunk | `Space A`: Review Agent Work |
+| Both | You comment on a hunk (`c`); the agent reads it, fixes it, and replies | `codeos review comments`, `codeos review done <id> "reply"` |
 | Both | Skills that teach agents these, and theme making | `codeos skill install` |
 
 ```
@@ -222,7 +223,7 @@ there).
 |---|---|
 | `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
 | `s`, `d` in a diff tab | Stage (or unstage) the hunk under the cursor; discard it (asks first, keeps a copy in the Trash) |
-| vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
+| vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `c` comments on it for the agent, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
 | `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |
 | `F7` / `⇧F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |

@@ -275,11 +275,13 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
+| `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
+| `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename` changes and saves files; `debug_snapshot` runs the test or program; the others
-only read.
+as the commands. `rename` changes and saves files, `debug_snapshot` runs the test or program, and
+`review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:
 
@@ -316,6 +318,7 @@ untracked files together. The heading counts the hunks and files left.
 |---|---|
 | `a` | Accept the hunk under the cursor: apply it to this checkout's files |
 | `x` | Reject the hunk: hide it from the review |
+| `c` | Comment on the hunk for the agent (see [Review comments](#review-comments)) |
 | `A` / `X` | Accept or reject every hunk of the file under the cursor |
 | `]c` / `[c` | Next / previous hunk |
 | `r` | Read the agent's work again (it may still be working) |
@@ -329,6 +332,35 @@ untracked files together. The heading counts the hunks and files left.
 - A hunk that no longer applies (the same lines changed here) reports git's error and
   stays; binary files are copied by hand.
 - A file with unsaved edits open is not changed: save or close it first.
+
+### Review comments
+
+When a hunk is nearly right, `c` on it asks for a comment ("use a TAX constant instead of
+11") and saves it for the agent. The agent reads it, changes its work, and marks it done
+with a reply; `r` in the review shows the reply.
+
+```
+# ▸ #1 open: use a TAX constant instead of 11          under the hunk, while it is unchanged
+
+# Comments on hunks that changed since:                in the heading, once the agent changed it
+# ▸ #1 lib.rs:1 done: use a TAX constant instead of 11
+#   agent: added const TAX, total uses it
+```
+
+**The agent's side**, run from its worktree (or as MCP tools):
+
+| Command | MCP tool | Does |
+|---|---|---|
+| `codeos review comments [--all] [--json]` | `review_comments` | The open comments on the branch checked out here: number, file and line, the comment, and the hunk it is about (`--all`: done ones too) |
+| `codeos review done <id> [reply...]` | `review_done` | Mark one done, with a reply the person sees |
+
+`--branch <name>` reads another branch's comments and `-C <dir>` runs as if in `<dir>`.
+
+Comments are stored per branch (or detached worktree's folder name) in the repository's
+shared git folder, `<git common dir>/codeos/review/<branch>.json`, which every worktree of
+the repository reads. So the agent's worktree is still never written to, and comments never
+show up in a diff or a commit. The Review Agent Work list shows how many are open for each
+source.
 
 ## Skills
 

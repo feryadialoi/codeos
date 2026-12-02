@@ -25,6 +25,8 @@ pub enum Mode {
     RenamePath,
     /// The commit message, from Source Control.
     Commit,
+    /// A comment for the agent on a hunk in Review Agent Work.
+    ReviewComment,
     /// Replace in Project's second step: the replacement, Find in Project's matches listed.
     ProjectReplace,
     /// Preferences: Settings; Enter changes the selected one.
@@ -55,6 +57,7 @@ impl Mode {
             Mode::NewPath => "New File or Folder",
             Mode::RenamePath => "Rename / Move",
             Mode::Commit => "Commit",
+            Mode::ReviewComment => "Comment for the agent",
             Mode::ProjectReplace => "Replace in Project",
             Mode::Settings => "Settings",
             Mode::Buffers => "Open Editors",
@@ -80,6 +83,7 @@ impl Mode {
             Mode::NewPath => "Path of the new file; end with / for a folder",
             Mode::RenamePath => "New path",
             Mode::Commit => "Commit message (Enter commits the staged files)",
+            Mode::ReviewComment => "What should change in this hunk (Enter saves it for the agent)",
             Mode::ProjectReplace => "Replace with (Enter shows the count, Enter again replaces)",
             Mode::Settings => "Filter settings   (Enter changes one, saved to config.toml)",
             Mode::Buffers => "Switch to an open editor",

@@ -102,6 +102,32 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
+            "name": "review_comments",
+            "description": "The person's review comments on this branch's work, written in CodeOS's Review Agent Work: each with its number, file and line, the comment, and the hunk it is about. Check after reporting work for review, and when the person says they left comments. Fix each, then mark it with review_done.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "all": { "type": "boolean", "description": "Done comments too" },
+                    "branch": { "type": "string", "description": "Another branch than the one checked out here" },
+                },
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "review_done",
+            "description": "Marks a review comment done once its change is made, with an optional reply the person sees under it in the review.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "minimum": 1, "description": "The comment's number" },
+                    "reply": { "type": "string", "description": "What was changed, or why not" },
+                    "branch": { "type": "string", "description": "Another branch than the one checked out here" },
+                },
+                "required": ["id"],
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        },
+        {
             "name": "rename",
             "description": "Renames the symbol at a position everywhere the language server knows it is used, and saves the files. Reports the files changed and mentions it could not rename (comments, strings). Set dry_run to only see what would change.",
             "inputSchema": position_schema(json!({
@@ -179,6 +205,9 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
 /// Runs one tool. Queries go through the project's daemon, else this process's own
 /// servers (kept between calls); rename runs `codeos rename` as a child, since it prints.
 fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
+    if let Some(result) = review_tool(name, args) {
+        return result;
+    }
     let (command, list) = match command_for(name, args) {
         Ok(c) => c,
         Err(e) => return text_result(e, true),
@@ -201,6 +230,24 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
         Ok(out) => text_result(out.text, false),
         Err(e) => text_result(e, true),
     }
+}
+
+/// review_comments and review_done, answered here from the working folder's repository.
+fn review_tool(name: &str, args: &Value) -> Option<Value> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let branch = args["branch"].as_str().filter(|b| !b.is_empty());
+    let result = match name {
+        "review_comments" => crate::comments::list(&cwd, branch, args["all"] == true).map(|(text, _)| text),
+        "review_done" => match args["id"].as_u64() {
+            Some(id) => crate::comments::done(&cwd, branch, id as u32, args["reply"].as_str()),
+            None => Err("id is required: the comment's number".into()),
+        },
+        _ => return None,
+    };
+    Some(match result {
+        Ok(text) => text_result(text, false),
+        Err(e) => text_result(e, true),
+    })
 }
 
 fn rename(list: &[String]) -> Value {
@@ -384,7 +431,8 @@ Usage:
                                              agy, opencode, pi
   codeos mcp tools                           The tools it offers
 
-Tools: definition, refs, hover, symbols, diagnostics, debug_snapshot, rename. They answer like the codeos
+Tools: definition, refs, hover, symbols, diagnostics, debug_snapshot, review_comments,
+review_done, rename. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -472,7 +520,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "debug_snapshot", "rename"]);
+        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "debug_snapshot", "review_comments", "review_done", "rename"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }

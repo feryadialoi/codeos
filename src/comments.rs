@@ -1,0 +1,294 @@
+//! Review comments: what the person says about an agent's hunk in Review Agent Work (`c`),
+//! kept where the agent can read it and answer.
+//!
+//! They live in the repository's shared git folder, `<git common dir>/codeos/review/<branch>.json`,
+//! which every worktree of the repository sees. So the agent's worktree is never written to,
+//! and comments never show up in a diff. The agent reads them with `codeos review comments`
+//! (or the `review_comments` MCP tool) from its own worktree and answers with `codeos review
+//! done <id> [reply]`; the reply shows in the review.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub id: u32,
+    /// The file, relative to the repository.
+    pub file: String,
+    /// The hunk's first line in the agent's version of the file (from 1).
+    pub line: usize,
+    /// The hunk as it was when commented on, its `@@` line first.
+    pub hunk: Vec<String>,
+    /// `review::hunk_key` of the hunk, to show the comment under it while it is unchanged.
+    pub key: u64,
+    pub text: String,
+    /// Done once the agent says so.
+    pub done: bool,
+    pub reply: Option<String>,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+impl Comment {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id, "file": self.file, "line": self.line, "hunk": self.hunk,
+            // As a string: JSON numbers lose a u64's last digits in some readers.
+            "key": self.key.to_string(), "text": self.text, "done": self.done, "reply": self.reply, "at": self.at,
+        })
+    }
+
+    fn from_json(v: &Value) -> Option<Comment> {
+        Some(Comment {
+            id: v["id"].as_u64()? as u32,
+            file: v["file"].as_str()?.to_string(),
+            line: v["line"].as_u64().unwrap_or(1) as usize,
+            hunk: v["hunk"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(String::from)).collect(),
+            key: v["key"].as_str().and_then(|k| k.parse().ok()).unwrap_or(0),
+            text: v["text"].as_str().unwrap_or("").to_string(),
+            done: v["done"].as_bool().unwrap_or(false),
+            reply: v["reply"].as_str().map(String::from),
+            at: v["at"].as_u64().unwrap_or(0),
+        })
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The folder holding a repository's review comments, from any of its worktrees.
+pub fn dir_of(worktree: &Path) -> Option<PathBuf> {
+    let common = git(worktree, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    Some(PathBuf::from(common).join("codeos").join("review"))
+}
+
+/// A branch name as a file name: `/` and other unsafe characters escaped, reversibly enough
+/// to keep two branches apart.
+fn file_name(label: &str) -> String {
+    let mut out = String::new();
+    for c in label.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+            out.push(c);
+        } else {
+            out.push_str(&format!("%{:02X}", c as u32));
+        }
+    }
+    format!("{out}.json")
+}
+
+pub fn load(dir: &Path, label: &str) -> Vec<Comment> {
+    let Some(v) = std::fs::read_to_string(dir.join(file_name(label))).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Vec::new() };
+    v.as_array().into_iter().flatten().filter_map(Comment::from_json).collect()
+}
+
+pub fn save(dir: &Path, label: &str, comments: &[Comment]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(file_name(label));
+    let tmp = path.with_extension(format!("json.{}", std::process::id()));
+    let list: Vec<Value> = comments.iter().map(Comment::to_json).collect();
+    std::fs::write(&tmp, serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into()) + "\n")?;
+    std::fs::rename(&tmp, &path)
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The first line of the hunk in the new file, from its `@@ -a,b +c,d @@` line.
+pub fn new_line(header: &str) -> usize {
+    header.split_whitespace().find_map(|p| p.strip_prefix('+')).and_then(|p| p.split(',').next()).and_then(|n| n.parse().ok()).unwrap_or(1)
+}
+
+/// Adds a comment; its id.
+pub fn add(dir: &Path, label: &str, file: &str, hunk: &[String], key: u64, text: &str) -> std::io::Result<u32> {
+    let mut all = load(dir, label);
+    let id = all.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    let line = hunk.first().map_or(1, |h| new_line(h));
+    all.push(Comment { id, file: file.to_string(), line, hunk: hunk.to_vec(), key, text: text.to_string(), done: false, reply: None, at: now() });
+    save(dir, label, &all)?;
+    Ok(id)
+}
+
+/// The label Review Agent Work gives the work in `worktree`: its branch, or the folder's name
+/// when it is detached.
+pub fn label_of(worktree: &Path) -> Option<String> {
+    let branch = git(worktree, &["branch", "--show-current"]).filter(|b| !b.is_empty());
+    branch.or_else(|| {
+        let top = git(worktree, &["rev-parse", "--show-toplevel"])?;
+        Path::new(&top).file_name().map(|n| n.to_string_lossy().into_owned())
+    })
+}
+
+/// The comments as the agent reads them: each with its place, the hunk it is about, and the
+/// reply if done.
+pub fn text(label: &str, list: &[&Comment]) -> String {
+    if list.is_empty() {
+        return format!("No open review comments on {label}.\n");
+    }
+    let mut out = String::new();
+    for c in list {
+        let state = if c.done { "done" } else { "open" };
+        out.push_str(&format!("#{} {}:{} ({state})\n", c.id, c.file, c.line));
+        for l in c.text.lines() {
+            out.push_str(&format!("  {l}\n"));
+        }
+        if let Some(r) = &c.reply {
+            out.push_str(&format!("  reply: {r}\n"));
+        }
+        out.push_str("  on this hunk:\n");
+        for l in c.hunk.iter().take(40) {
+            out.push_str(&format!("    {l}\n"));
+        }
+        if c.hunk.len() > 40 {
+            out.push_str(&format!("    ... {} more lines\n", c.hunk.len() - 40));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+const USAGE: &str = "\
+Usage (from the agent's worktree or branch checkout):
+  codeos review comments [--all] [--json]     The person's open review comments on this branch
+                                              (--all: done ones too)
+  codeos review done <id> [reply...]          Mark a comment done, with an optional reply the
+                                              person sees in the review
+  Options: --branch <name> for another branch, -C <dir> to run as if in <dir>
+
+The person writes them in CodeOS's Review Agent Work (Space A, then c on a hunk).";
+
+pub struct Where {
+    dir: PathBuf,
+    label: String,
+}
+
+fn locate(cwd: &Path, branch: Option<&str>) -> Result<Where, String> {
+    let dir = dir_of(cwd).ok_or_else(|| format!("{}: not in a git repository", cwd.display()))?;
+    let label = match branch {
+        Some(b) => b.to_string(),
+        None => label_of(cwd).ok_or("no branch here: give --branch <name>")?,
+    };
+    Ok(Where { dir, label })
+}
+
+/// The open comments (or all), as text and JSON.
+pub fn list(cwd: &Path, branch: Option<&str>, all: bool) -> Result<(String, serde_json::Value), String> {
+    let w = locate(cwd, branch)?;
+    let comments = load(&w.dir, &w.label);
+    let shown: Vec<&Comment> = comments.iter().filter(|c| all || !c.done).collect();
+    let json = json!({ "ok": true, "branch": w.label, "comments": shown.iter().map(|c| c.to_json()).collect::<Vec<_>>() });
+    Ok((text(&w.label, &shown), json))
+}
+
+/// Marks a comment done, with an optional reply; what was done.
+pub fn done(cwd: &Path, branch: Option<&str>, id: u32, reply: Option<&str>) -> Result<String, String> {
+    let w = locate(cwd, branch)?;
+    let mut comments = load(&w.dir, &w.label);
+    let c = comments.iter_mut().find(|c| c.id == id).ok_or_else(|| format!("no comment #{id} on {}", w.label))?;
+    c.done = true;
+    if let Some(r) = reply.map(str::trim).filter(|r| !r.is_empty()) {
+        c.reply = Some(r.to_string());
+    }
+    save(&w.dir, &w.label, &comments).map_err(|e| e.to_string())?;
+    let open = comments.iter().filter(|c| !c.done).count();
+    Ok(format!("#{id} done; {open} open left on {}", w.label))
+}
+
+/// `codeos review ...`; the exit code.
+pub fn cli(args: &[String]) -> i32 {
+    let mut json = false;
+    let mut all = false;
+    let mut branch: Option<String> = None;
+    let mut cwd = std::env::current_dir().unwrap_or_default();
+    let mut rest: Vec<String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--all" => all = true,
+            "--branch" | "-C" => {
+                let Some(v) = it.next() else {
+                    eprintln!("codeos review: {a} needs a value\n\n{USAGE}");
+                    return 2;
+                };
+                if a == "-C" {
+                    cwd = PathBuf::from(v);
+                } else {
+                    branch = Some(v.clone());
+                }
+            }
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return 0;
+            }
+            _ => rest.push(a.clone()),
+        }
+    }
+    let result = match rest.first().map(String::as_str) {
+        Some("comments") => list(&cwd, branch.as_deref(), all).map(|(t, j)| if json { j.to_string() + "\n" } else { t }),
+        Some("done") => match rest.get(1).and_then(|n| n.trim_start_matches('#').parse::<u32>().ok()) {
+            Some(id) => {
+                let reply = rest[2..].join(" ");
+                done(&cwd, branch.as_deref(), id, Some(&reply)).map(|t| if json { json!({ "ok": true, "message": t }).to_string() + "\n" } else { t + "\n" })
+            }
+            None => Err("give the comment's number: codeos review done <id> [reply]".into()),
+        },
+        _ => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+    };
+    match result {
+        Ok(out) => {
+            print!("{out}");
+            0
+        }
+        Err(e) => {
+            if json {
+                println!("{}", json!({ "ok": false, "error": e }));
+            } else {
+                eprintln!("codeos review: {e}");
+            }
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_names_become_distinct_file_names() {
+        assert_eq!(file_name("fix/login"), "fix%2Flogin.json");
+        assert_ne!(file_name("a/b"), file_name("a_b"));
+        assert_eq!(new_line("@@ -10,3 +12,5 @@ fn x"), 12);
+        assert_eq!(new_line("@@ -0,0 +1 @@"), 1);
+    }
+
+    #[test]
+    fn comments_round_trip_and_get_done_with_a_reply() {
+        let dir = std::env::temp_dir().join(format!("codeos-comments-{}", std::process::id()));
+        let hunk = vec!["@@ -4 +4,2 @@".to_string(), "-a".into(), "+b".into(), "+c".into()];
+        assert_eq!(add(&dir, "fix/x", "src/a.rs", &hunk, 7, "why two lines?").unwrap(), 1);
+        assert_eq!(add(&dir, "fix/x", "src/b.rs", &hunk, 8, "rename this").unwrap(), 2);
+        let all = load(&dir, "fix/x");
+        assert_eq!((all[0].line, all[0].key, all[1].id), (4, 7, 2));
+        assert!(load(&dir, "other").is_empty());
+        let mut all = all;
+        all[0].done = true;
+        all[0].reply = Some("merged them".into());
+        save(&dir, "fix/x", &all).unwrap();
+        let loaded = load(&dir, "fix/x");
+        assert_eq!(loaded[0].reply.as_deref(), Some("merged them"));
+        let open: Vec<&Comment> = loaded.iter().filter(|c| !c.done).collect();
+        assert_eq!(open.len(), 1);
+        let t = text("fix/x", &open);
+        assert!(t.starts_with("#2 src/b.rs:4 (open)\n  rename this\n  on this hunk:\n    @@ -4 +4,2 @@\n"), "{t}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
