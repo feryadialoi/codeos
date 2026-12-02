@@ -764,6 +764,22 @@ into `path:line` plus message. A filter that matched nothing counts as a failure
 `cargo test nosuchname` exits 0. The run is its own process group, so `--timeout` kills
 cargo's test binary or node's workers too, not only the shell.
 
+Built: **snippets** (`src/snippet.rs`). Completion now tells servers it takes snippets,
+and a snippet item goes in with its placeholders' text: `$1`, `${1:default}`, `${1|a,b|}`
+(the first choice), nested placeholders, `\$` escapes, and the common `TM_` variables
+(file name, directory, line; others are empty, and regex transforms keep the value as it is).
+Lines after the first get the current line's indent and a tab becomes the file's indent
+unit. The first tabstop is selected so typing replaces it (vim stays in Insert mode); `Tab`
+and `⇧Tab` move between tabstops, and `$0` (or the end) is last and ends the snippet. A
+tabstop used twice is a mirror: each copy gets a cursor, so the existing multi-cursor typing
+edits both. The session lives on the Editor and every edit through `Editor::replace` moves
+its ranges; text typed at a boundary two tabstops share belongs to the one being edited.
+`Esc`, the cursor leaving the snippet, or a change the session did not see (undo, a
+server's edits: the text length no longer matches) ends it. While the completion list is
+open `Tab` still accepts. User snippets come from `snippets/<language id>.toml` in the
+config folder (`[name]` with `prefix` and `body`), offered in completion as kind snippet,
+also in files without a language server.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

@@ -68,6 +68,8 @@ pub struct Editor {
     pub wrap_width: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
     expansions: Vec<(usize, Option<usize>)>,
+    /// The inserted snippet whose tabstops Tab walks, moved by every edit.
+    pub snippet: Option<crate::snippet::Session>,
 }
 
 /// The on-screen width of a character at screen column `col`.
@@ -122,6 +124,7 @@ impl Editor {
             marks: std::collections::HashMap::new(),
             tracked: Vec::new(),
             expansions: Vec::new(),
+            snippet: None,
         }
     }
 
@@ -970,6 +973,9 @@ impl Editor {
                 // Anything touching the hidden lines opens the fold.
             }
             self.folds = kept;
+        }
+        if let Some(snippet) = self.snippet.as_mut() {
+            snippet.edited(start, end, text.chars().count());
         }
         if end > start {
             self.file.text.remove(start..end);

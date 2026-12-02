@@ -136,6 +136,8 @@ impl App {
             .and_then(|spec| self.lsp.servers.get(spec.name))
             .is_some_and(|s| s.ready && !s.capabilities["completionProvider"].is_null());
         if !has_provider {
+            // The user's snippets still complete.
+            self.on_completion(&Value::Array(Vec::new()), true, start);
             return;
         }
         if let Some((server, params)) = self.lsp_here() {
@@ -150,10 +152,13 @@ impl App {
     }
 
     pub fn on_completion(&mut self, result: &Value, utf8: bool, start: usize) {
-        let items = match result {
+        let mut items = match result {
             Value::Array(a) => a.clone(),
             other => other["items"].as_array().cloned().unwrap_or_default(),
         };
+        if let Some(language) = self.current().and_then(|e| e.file.language) {
+            items.extend(crate::snippet::user_items(&crate::config::dir(), lsp::language_id(language)));
+        }
         // Only if the cursor is still in the word it was asked for.
         let Some((now_start, prefix)) = self.word_before_cursor() else { return };
         if items.is_empty() || now_start != start {
@@ -162,7 +167,9 @@ impl App {
         let mut list = Completion { start, items, shown: Vec::new(), selected: 0, utf8 };
         list.filter(&prefix);
         // Nothing to offer once the word is already exactly the only suggestion.
-        let only_itself = list.shown.len() == 1 && Completion::label(&list.items[list.shown[0]]) == prefix;
+        let only_itself = list.shown.len() == 1
+            && Completion::label(&list.items[list.shown[0]]) == prefix
+            && list.items[list.shown[0]]["insertTextFormat"].as_u64() != Some(2);
         if !list.shown.is_empty() && !only_itself {
             self.completion = Some(list);
         }
@@ -201,7 +208,15 @@ impl App {
                 (lsp::to_position(&e.file.text, list.start, list.utf8), text.to_string())
             }
         };
-        let text = if item["insertTextFormat"].as_u64() == Some(2) { strip_snippet(&text) } else { text };
+        // A snippet goes in with its placeholders' text, indented like the line it is in.
+        let snippet = (item["insertTextFormat"].as_u64() == Some(2)).then(|| {
+            let mut exp = crate::snippet::parse(&text, &|name| crate::snippet::variable(e, name));
+            let line = e.line_of(lsp::from_position(&e.file.text, &start, list.utf8));
+            let indent: String = e.line_text(line).chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+            crate::snippet::reindent(&mut exp, &indent, &e.file.indent.unit());
+            exp
+        });
+        let text = snippet.as_ref().map_or(text, |exp| exp.text.clone());
         let mut edits = vec![lsp::TextEdit { start, end, text }];
         // Imports and the like that come with the item.
         for extra in item["additionalTextEdits"].as_array().into_iter().flatten() {
@@ -212,70 +227,22 @@ impl App {
             });
         }
         e.apply_lsp_edits(&edits, list.utf8);
+        // The cursor ends after the item's text; the snippet starts that far before it.
+        if let Some(exp) = snippet {
+            let at = e.cursor.saturating_sub(exp.text.chars().count());
+            self.start_snippet(&exp, at);
+        }
         self.follow_cursor = true;
     }
 }
 
-/// Snippet text without its placeholders: `foo(${1:x})$0` becomes `foo(x)`.
-pub fn strip_snippet(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                if let Some(n) = chars.next() {
-                    out.push(n);
-                }
-            }
-            '$' if chars.peek() == Some(&'{') => {
-                chars.next();
-                // Skip the tab stop number and the colon, keep the default text.
-                while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
-                    chars.next();
-                }
-                if chars.peek() == Some(&':') {
-                    chars.next();
-                }
-                let mut depth = 1;
-                for c in chars.by_ref() {
-                    match c {
-                        '{' => depth += 1,
-                        '}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    out.push(c);
-                }
-            }
-            '$' if chars.peek().is_some_and(|c| c.is_ascii_digit()) => {
-                while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
-                    chars.next();
-                }
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 pub fn completion_capability() -> Value {
-    json!({ "completionItem": { "snippetSupport": false, "insertReplaceSupport": true }, "contextSupport": false })
+    json!({ "completionItem": { "snippetSupport": true, "insertReplaceSupport": true }, "contextSupport": false })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn snippets_lose_placeholders() {
-        assert_eq!(strip_snippet("foo(${1:x}, ${2:y})$0"), "foo(x, y)");
-        assert_eq!(strip_snippet("vec![$1]"), "vec![]");
-        assert_eq!(strip_snippet("a\\$b"), "a$b");
-    }
 
     #[test]
     fn filter_ranks_by_match_then_sort_text() {

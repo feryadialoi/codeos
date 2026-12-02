@@ -1505,6 +1505,7 @@ impl App {
             Event::Mouse(ev) => self.mouse(ev),
             _ => {}
         }
+        self.snippet_check();
     }
 
     fn paste_text(&mut self, text: &str) {
@@ -1557,6 +1558,9 @@ impl App {
             return;
         }
         if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
+        if self.snippet_key(chord) {
             return;
         }
         // Esc closes parameter hints, and still does its usual job.
