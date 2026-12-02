@@ -787,6 +787,9 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
         if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
             style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
         }
+        if let Some(r) = editor.refs.iter().find(|r| pos >= r.0 && pos < r.1) {
+            style = style.bg(theme().reference[r.2 as usize]);
+        }
         if in_selection(pos) {
             style = style.bg(theme().selection);
         }

@@ -31,6 +31,7 @@ mod theme;
 mod themefile;
 mod file;
 mod help;
+mod highlight;
 mod icons;
 mod keymap;
 mod language;
@@ -174,6 +175,7 @@ fn main() -> io::Result<()> {
         while !app.quit {
             app.lsp_sync();
             app.inlay_sync();
+            app.highlight_sync();
             app.diagnostic_sync();
             if app.lsp_poll() {
                 dirty = true;

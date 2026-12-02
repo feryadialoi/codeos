@@ -59,6 +59,8 @@ pub struct Editor {
     pub folds: Vec<(usize, usize)>,
     /// Inlay hints from the language server: text drawn before the character at `pos`.
     pub inlay: Vec<(usize, String)>,
+    /// Other uses of the symbol under the cursor (see highlight.rs): start, end, is a write.
+    pub refs: Vec<(usize, usize, bool)>,
     /// Vim marks (m a): character positions, moved by edits before them.
     pub marks: std::collections::HashMap<char, usize>,
     /// Line starts :g marked before acting, moved by edits like marks; usize::MAX once the
@@ -119,6 +121,7 @@ impl Editor {
             folds: Vec::new(),
             wrap_width: None,
             inlay: Vec::new(),
+            refs: Vec::new(),
             marks: std::collections::HashMap::new(),
             tracked: Vec::new(),
             expansions: Vec::new(),

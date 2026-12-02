@@ -180,6 +180,7 @@ impl App {
             lsp: {
                 let mut lsp = Lsp::new(config.lsp.clone());
                 lsp.inlay_on = config.inlay_hints;
+                lsp.refs.on = config.highlight_references;
                 lsp
             },
             popup: None,
