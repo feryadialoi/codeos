@@ -12,6 +12,7 @@ mod editor;
 mod explorer;
 mod files;
 mod git;
+mod session;
 mod file;
 mod help;
 mod icons;
@@ -114,7 +115,13 @@ fn main() -> io::Result<()> {
     }
     execute!(out, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::SteadyBar)?;
 
+    let arg = open.clone();
     let mut app = App::new(root, open, keymap, problems, config);
+    // Last time's tabs, then the file asked for in front.
+    app.restore_session();
+    if let Some(f) = arg {
+        app.open(&f);
+    }
     app.keymap.cmd_works = enhanced;
 
     let result = (|| -> io::Result<()> {
@@ -148,6 +155,7 @@ fn main() -> io::Result<()> {
         Ok(())
     })();
 
+    app.save_session();
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }

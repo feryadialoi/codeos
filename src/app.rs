@@ -74,6 +74,8 @@ pub struct App {
     pub read_docs: bool,
     /// Long lines wrap at the Editor's width.
     pub wrap: bool,
+    /// Recently opened files, newest first, across projects.
+    pub recent: Vec<PathBuf>,
     /// What was just clicked, lit up for a moment as feedback.
     pub flash: Option<(Rect, std::time::Instant)>,
     /// The debug session and its Debug panel.
@@ -133,6 +135,7 @@ impl App {
             test: None,
             read_docs: false,
             wrap: false,
+            recent: Vec::new(),
             flash: None,
             debug: None,
             breakpoints: Default::default(),
@@ -205,6 +208,7 @@ impl App {
         self.focus = Focus::Editor;
         self.follow_cursor = true;
         self.explorer.reveal(&path);
+        crate::session::State::touch(&mut self.recent, &path);
     }
 
     fn save(&mut self) {
@@ -293,6 +297,47 @@ impl App {
         self.message = Some(notes.join(" · "));
         self.explorer.refresh();
         true
+    }
+
+    /// The project's files, the recently opened ones first.
+    fn files_recent_first(&self) -> Vec<Item> {
+        let mut items = palette::project_files(&self.root);
+        let rank = |item: &Item| match &item.target {
+            Target::File(p) => {
+                let p = std::fs::canonicalize(p).unwrap_or(p.clone());
+                self.recent.iter().position(|r| *r == p).unwrap_or(usize::MAX)
+            }
+            _ => usize::MAX,
+        };
+        let mut ranked: Vec<(usize, Item)> = items.drain(..).map(|i| (rank(&i), i)).collect();
+        ranked.sort_by_key(|r| r.0);
+        ranked
+            .into_iter()
+            .map(|(r, mut i)| {
+                if r != usize::MAX {
+                    i.detail = if i.detail.is_empty() { "recently opened".into() } else { format!("{} · recently opened", i.detail) };
+                }
+                i
+            })
+            .collect()
+    }
+
+    /// Recently opened files from every project.
+    fn open_recent(&mut self) {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let items: Vec<Item> = self
+            .recent
+            .iter()
+            .filter(|p| p.is_file())
+            .map(|p| {
+                let label = match home.as_ref().and_then(|h| p.strip_prefix(h).ok()) {
+                    Some(rest) => format!("~/{}", rest.display()),
+                    None => p.display().to_string(),
+                };
+                Item { label, detail: String::new(), target: Target::File(p.clone()) }
+            })
+            .collect();
+        self.palette = Some(Palette::new(Mode::Files, items, String::new()));
     }
 
     fn with_editor(&mut self, f: impl FnOnce(&mut Editor)) {
@@ -425,7 +470,7 @@ impl App {
                     target: Target::Action(*a),
                 })
                 .collect(),
-            Mode::Files => palette::project_files(&self.root),
+            Mode::Files => self.files_recent_first(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
                 input = selected.unwrap_or_else(|| self.find_query.clone());
@@ -515,7 +560,7 @@ impl App {
         }
         let input = p.input.clone();
         let items = match wanted {
-            Mode::Files => palette::project_files(&self.root),
+            Mode::Files => self.files_recent_first(),
             Mode::Symbols => self.symbol_items(),
             _ => Vec::new(),
         };
@@ -909,6 +954,7 @@ impl App {
             Action::ToggleFold => self.with_editor(Editor::toggle_fold),
             Action::FoldAll => self.with_editor(Editor::fold_all),
             Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
+            Action::OpenRecent => self.open_recent(),
             Action::ToggleWrap => {
                 self.wrap = !self.wrap;
                 for e in self.tabs.iter_mut() {

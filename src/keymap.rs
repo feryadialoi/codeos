@@ -56,6 +56,7 @@ actions! {
     FindInProject = "find.inProject", "Find in Project...";
     FormatDocument = "editor.format", "Format Document";
     ToggleWrap = "view.toggleWordWrap", "View: Toggle Word Wrap";
+    OpenRecent = "file.openRecent", "File: Open Recent...";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";
@@ -360,6 +361,7 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+shift+f", Action::FindInProject),
     ("shift+alt+f", Action::FormatDocument),
     ("alt+z", Action::ToggleWrap),
+    ("ctrl+r", Action::OpenRecent),
     ("cmd+alt+[", Action::Fold),
     ("cmd+alt+]", Action::Unfold),
     ("ctrl+shift+[", Action::Fold),

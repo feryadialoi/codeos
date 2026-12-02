@@ -300,6 +300,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('F', Action::FindInProject),
     ('=', Action::FormatDocument),
     ('z', Action::ToggleWrap),
+    ('O', Action::OpenRecent),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),

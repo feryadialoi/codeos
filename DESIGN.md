@@ -367,6 +367,13 @@ Built: **config files**. YAML and TOML get tree-sitter highlighting (JSON had it
 the json, yaml and toml servers above give them diagnostics, completion and formatting
 when installed. The servers are not yet verified live: installing them was blocked here.
 
+Built: **sessions and recent files**. On quit CodeOS writes each project's open tabs
+(cursor, scroll, which was active) and the last 50 opened files to
+`~/.config/codeos/state.json`; starting in the project opens those tabs again, and a file
+named on the command line opens in front of them. Go to File lists recently opened files
+first, marked "recently opened"; Open Recent (`⌃R`, vim `Space O`, since vim keeps `⌃R` for
+redo) lists them across projects.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
