@@ -110,6 +110,7 @@ $ codeos lsp install python typescript html
 | `⌥⌘F` / `⌃⌥F`, vim `Space R` | Replace: type what to find, Enter, the replacement; Enter replaces one, `⌥Enter` all |
 | `⇧⌘F` / `⌃⇧F`, vim `Space F` | Find in Project: every line with the text, Enter opens it |
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
+| `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
 
 Use another server for a language in `config.toml`:

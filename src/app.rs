@@ -884,6 +884,7 @@ impl App {
             }
             Action::FindInProject => self.open_palette(Mode::Search),
             Action::NewPath => self.new_path(),
+            Action::FormatDocument => self.format_document(),
             Action::RenamePath => self.rename_path(),
             Action::DeletePath => self.delete_path(confirmed),
             Action::Replace => {

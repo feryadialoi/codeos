@@ -320,6 +320,11 @@ unsaved edits is not touched: one warning says Save will overwrite the disk copy
 deleted on disk stays open with a note that Save writes it again. Covers `git checkout`,
 formatters and other tools writing files.
 
+Built: **Format Document**. `⇧⌥F` (vim `Space =`) asks the language server to format the
+file with its indent settings (rustfmt through rust-analyzer, gofmt through gopls, ...).
+The edits apply as one undo step, and only if the file was not typed into while waiting.
+Verified with rust-analyzer. Format on save is a later option.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

@@ -205,6 +205,7 @@ impl App {
                         Pending::Resolve => self.apply_code_action(server, result, utf8),
                         Pending::Execute => {}
                         Pending::Completion { start } => self.on_completion(result, utf8, start),
+                        Pending::Format { path, revision } => self.on_format(result, utf8, &path, revision),
                     }
                 }
                 _ => {}
@@ -235,6 +236,56 @@ impl App {
             "position": position
         });
         Some((server, params))
+    }
+
+    /// Asks the language server to format the whole file.
+    pub fn format_document(&mut self) {
+        let Some(e) = self.current() else { return };
+        let (Some(path), revision) = (e.file.path.clone(), e.file.revision()) else { return };
+        let (tab_size, spaces) = match e.file.indent {
+            crate::file::Indent::Spaces(n) => (n, true),
+            crate::file::Indent::Tabs => (4, false),
+        };
+        let Some((server, params)) = self.lsp_here() else { return };
+        if server.capabilities["documentFormattingProvider"].is_null() || server.capabilities["documentFormattingProvider"] == false {
+            self.message = Some("This language server does not format".into());
+            return;
+        }
+        server.request(
+            "textDocument/formatting",
+            json!({
+                "textDocument": params["textDocument"],
+                "options": { "tabSize": tab_size, "insertSpaces": spaces, "trimTrailingWhitespace": true, "insertFinalNewline": true }
+            }),
+            Pending::Format { path, revision },
+        );
+        self.message = Some("Formatting...".into());
+    }
+
+    fn on_format(&mut self, result: &Value, utf8: bool, path: &Path, revision: u64) {
+        let Some(e) = self.tabs.iter_mut().find(|e| e.file.path.as_deref() == Some(path)) else { return };
+        // Typed into since it was asked: the edits no longer fit.
+        if e.file.revision() != revision {
+            self.message = Some("The file changed while formatting: format again".into());
+            return;
+        }
+        let edits: Vec<lsp::TextEdit> = result
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| lsp::TextEdit {
+                start: t["range"]["start"].clone(),
+                end: t["range"]["end"].clone(),
+                text: t["newText"].as_str().unwrap_or("").to_string(),
+            })
+            .collect();
+        let name = e.file.name();
+        if edits.is_empty() {
+            self.message = Some(format!("{name} is already formatted"));
+            return;
+        }
+        e.apply_lsp_edits(&edits, utf8);
+        self.message = Some(format!("Formatted {name}"));
     }
 
     pub fn go_to_definition(&mut self) {

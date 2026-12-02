@@ -54,6 +54,7 @@ actions! {
     FindNext = "find.next", "Find Next";
     Replace = "find.replace", "Replace in File";
     FindInProject = "find.inProject", "Find in Project...";
+    FormatDocument = "editor.format", "Format Document";
     NewPath = "file.newPath", "File: New File or Folder...";
     RenamePath = "file.rename", "File: Rename / Move...";
     DeletePath = "file.delete", "File: Move to Trash";
@@ -348,6 +349,7 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("f7", Action::RunTest),
     ("cmd+alt+f", Action::Replace),
     ("cmd+shift+f", Action::FindInProject),
+    ("shift+alt+f", Action::FormatDocument),
     ("ctrl+shift+f", Action::FindInProject),
     ("ctrl+alt+f", Action::Replace),
     ("f5", Action::StartDebugging),

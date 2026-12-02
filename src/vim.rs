@@ -298,6 +298,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('B', Action::ToggleBreakpoint),
     ('R', Action::Replace),
     ('F', Action::FindInProject),
+    ('=', Action::FormatDocument),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),

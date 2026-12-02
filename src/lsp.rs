@@ -303,6 +303,8 @@ pub enum Pending {
     Execute,
     /// Completion for the word starting at this char index.
     Completion { start: usize },
+    /// Format Document for this file at this revision.
+    Format { path: std::path::PathBuf, revision: u64 },
 }
 
 pub struct Server {
@@ -369,6 +371,7 @@ impl Server {
                     "definition": { "linkSupport": false },
                     "references": {},
                     "rename": { "prepareSupport": false },
+                    "formatting": { "dynamicRegistration": false },
                     "completion": crate::completion::completion_capability(),
                     "codeAction": {
                         "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
