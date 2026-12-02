@@ -3,7 +3,7 @@
 //! (selection, current row, indent guides, accent).
 
 use std::io::{Read, Write};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use ratatui::style::Color;
 
@@ -62,11 +62,31 @@ pub const LIGHT: Theme = Theme {
     ],
 };
 
-static CURRENT: OnceLock<&'static Theme> = OnceLock::new();
+/// The theme in use: 1 light, else dark. AUTO: what "auto" found at startup (0 not asked,
+/// 1 dark, 2 light), so switching back to auto needs no new question to the terminal.
+static LIGHT_ON: AtomicU8 = AtomicU8::new(0);
+static AUTO: AtomicU8 = AtomicU8::new(0);
 
 /// The theme in use (dark until one is chosen).
 pub fn theme() -> &'static Theme {
-    CURRENT.get().copied().unwrap_or(&DARK)
+    if LIGHT_ON.load(Ordering::Relaxed) == 1 { &LIGHT_THEME } else { &DARK }
+}
+
+const LIGHT_THEME: Theme = LIGHT;
+
+/// Changes the theme while running: "dark", "light", or "auto" (what startup found).
+pub fn set(setting: &str) {
+    let light = match setting {
+        "light" => true,
+        "dark" => false,
+        _ => AUTO.load(Ordering::Relaxed) == 2,
+    };
+    LIGHT_ON.store(light as u8, Ordering::Relaxed);
+}
+
+/// Whether startup asked the terminal, so "auto" is known now.
+pub fn auto_known() -> bool {
+    AUTO.load(Ordering::Relaxed) != 0
 }
 
 /// Chooses the theme once at startup: "dark", "light", or "auto" (the terminal's background).
@@ -74,9 +94,13 @@ pub fn choose(setting: &str) {
     let light = match setting {
         "light" => true,
         "dark" => false,
-        _ => terminal_background().is_some_and(|(r, g, b)| luminance(r, g, b) > 0.5),
+        _ => {
+            let light = terminal_background().is_some_and(|(r, g, b)| luminance(r, g, b) > 0.5);
+            AUTO.store(if light { 2 } else { 1 }, Ordering::Relaxed);
+            light
+        }
     };
-    let _ = CURRENT.set(if light { &LIGHT } else { &DARK });
+    LIGHT_ON.store(light as u8, Ordering::Relaxed);
 }
 
 fn luminance(r: u16, g: u16, b: u16) -> f64 {

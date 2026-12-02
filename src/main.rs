@@ -16,6 +16,7 @@ mod conflict;
 mod replace;
 mod scm;
 mod session;
+mod settings;
 mod terminal;
 mod theme;
 mod file;

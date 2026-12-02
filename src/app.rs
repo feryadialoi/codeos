@@ -90,6 +90,8 @@ pub struct App {
     pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
     /// Format on save is on (config.toml).
     pub format_on_save: bool,
+    /// The theme setting as config.toml writes it: auto, dark or light.
+    pub theme_setting: String,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
@@ -154,13 +156,17 @@ impl App {
             palette: None,
             help: None,
             vim: config.vim.then(Vim::new),
-            lsp: Lsp::new(config.lsp.clone()),
+            lsp: {
+                let mut lsp = Lsp::new(config.lsp.clone());
+                lsp.inlay_on = config.inlay_hints;
+                lsp
+            },
             popup: None,
             completion: None,
             signature: None,
             test: None,
             read_docs: false,
-            wrap: false,
+            wrap: config.wrap,
             recent: Vec::new(),
             terminals: Vec::new(),
             terminal_active: 0,
@@ -171,6 +177,7 @@ impl App {
             keymap,
             icons: config.icons,
             format_on_save: config.format_on_save,
+            theme_setting: config.theme.clone(),
             scm: Default::default(),
             show_scm: false,
             blame_on: false,
@@ -430,6 +437,47 @@ impl App {
         }
     }
 
+    /// Vim's commands in the `:` prompt: q, q!, w, wq, x, wa, qa, qa!, wqa. False for
+    /// anything else (a line number).
+    fn ex_command(&mut self, cmd: &str) -> bool {
+        // :q on the last tab quits, as in vim.
+        let close = |a: &mut App, force: bool| {
+            if a.tabs.len() <= 1 { a.quit(force) } else { a.close_editor(force) }
+        };
+        match cmd {
+            "q" | "quit" => close(self, false),
+            "q!" | "quit!" => close(self, true),
+            "w" | "write" => self.save(),
+            // Written at once (no format on save), so the close never waits on a server.
+            "wq" | "x" | "xit" => {
+                let dirty = self.current().is_some_and(|e| e.file.is_dirty());
+                if dirty || cmd == "wq" {
+                    self.save_now();
+                }
+                if self.current().is_none_or(|e| !e.file.is_dirty()) {
+                    close(self, false);
+                }
+            }
+            "wa" | "wall" | "wqa" | "xa" => {
+                let active = self.active;
+                for i in 0..self.tabs.len() {
+                    if self.tabs[i].file.is_dirty() && self.tabs[i].file.path.is_some() {
+                        self.active = i;
+                        self.save_now();
+                    }
+                }
+                self.active = active;
+                if cmd != "wa" && cmd != "wall" {
+                    self.quit(false);
+                }
+            }
+            "qa" | "qall" => self.quit(false),
+            "qa!" | "qall!" => self.quit(true),
+            _ => return false,
+        }
+        true
+    }
+
     fn quit(&mut self, confirmed: bool) {
         let dirty = self.tabs.iter().filter(|e| e.file.is_dirty()).count();
         if dirty > 0 && !confirmed {
@@ -518,6 +566,7 @@ impl App {
                 })
                 .collect(),
             Mode::Files => self.files_recent_first(),
+            Mode::Settings => self.settings_items(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
                 input = selected.unwrap_or_else(|| self.find_query.clone());
@@ -765,6 +814,12 @@ impl App {
                 self.project_replace_prompt();
             }
             Mode::ProjectReplace => self.project_replace_accept(),
+            Mode::Settings => {
+                if let Some(Target::Setting(key)) = palette.selected_item().map(|i| &i.target) {
+                    let key = *key;
+                    self.next_setting(key);
+                }
+            }
             // Replace: the query is set, now the replacement.
             Mode::Find if self.replacing => {
                 if !self.find_query.is_empty() {
@@ -791,6 +846,9 @@ impl App {
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
+                if self.ex_command(input.trim()) {
+                    return;
+                }
                 let mut parts = input.split(':').map(|p| p.trim().parse::<usize>().ok());
                 if let Some(Some(line)) = parts.next() {
                     let col = parts.next().flatten().unwrap_or(1);
@@ -817,6 +875,7 @@ impl App {
                     Target::Position(pos) => Target::Position(*pos),
                     Target::Location(p, at, utf8) => Target::Location(p.clone(), at.clone(), *utf8),
                     Target::CodeAction(i) => Target::CodeAction(*i),
+                    Target::Setting(k) => Target::Setting(k),
                 });
                 self.palette = None;
                 match target {
@@ -840,6 +899,7 @@ impl App {
                         }
                     }
                     Some(Target::CodeAction(i)) => self.run_code_action(i),
+                    Some(Target::Setting(_)) => {}
                     None => {}
                 }
             }
@@ -1018,6 +1078,7 @@ impl App {
                 self.open_palette(Mode::Search);
             }
             Action::ReplaceInProject => self.replace_in_project(),
+            Action::OpenSettings => self.open_settings(),
             Action::ConflictYours | Action::ConflictTheirs | Action::ConflictBoth | Action::ConflictBase => {
                 use crate::conflict::Choice;
                 let choice = match action {

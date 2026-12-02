@@ -27,6 +27,8 @@ pub enum Mode {
     Commit,
     /// Replace in Project's second step: the replacement, Find in Project's matches listed.
     ProjectReplace,
+    /// Preferences: Settings; Enter changes the selected one.
+    Settings,
 }
 
 impl Mode {
@@ -48,6 +50,7 @@ impl Mode {
             Mode::RenamePath => "Rename / Move",
             Mode::Commit => "Commit",
             Mode::ProjectReplace => "Replace in Project",
+            Mode::Settings => "Settings",
         }
     }
 
@@ -56,7 +59,7 @@ impl Mode {
             Mode::Commands => "Type a command",
             Mode::Files => "Search files by name   (@ symbols, : line)",
             Mode::Symbols => "Search symbols in this file",
-            Mode::Line => "Line number, or line:column",
+            Mode::Line => "Line number, or line:column   (or q, w, wq, q!, qa)",
             Mode::Find => "Find in file",
             Mode::SaveAs => "Path of the new file",
             Mode::Rename => "New name",
@@ -69,6 +72,7 @@ impl Mode {
             Mode::RenamePath => "New path",
             Mode::Commit => "Commit message (Enter commits the staged files)",
             Mode::ProjectReplace => "Replace with (Enter shows the count, Enter again replaces)",
+            Mode::Settings => "Filter settings   (Enter changes one, saved to config.toml)",
         }
     }
 
@@ -93,6 +97,7 @@ impl Mode {
                 | Mode::CodeActions
                 | Mode::Search
                 | Mode::ProjectReplace
+                | Mode::Settings
         )
     }
 }
@@ -106,6 +111,8 @@ pub enum Target {
     Location(PathBuf, serde_json::Value, bool),
     /// One of the code actions the server offered, by index.
     CodeAction(usize),
+    /// A setting, by its config.toml key.
+    Setting(&'static str),
 }
 
 pub struct Item {

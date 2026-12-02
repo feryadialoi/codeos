@@ -66,6 +66,7 @@ actions! {
     GitPull = "git.pull", "Git: Pull";
     GitPush = "git.push", "Git: Push";
     ReplaceInProject = "search.replaceInProject", "Replace in Project";
+    OpenSettings = "preferences.settings", "Preferences: Settings";
     ConflictYours = "merge.acceptYours", "Merge: Keep Yours (⌥1 in a conflict)";
     ConflictTheirs = "merge.acceptTheirs", "Merge: Keep Theirs (⌥2 in a conflict)";
     ConflictBoth = "merge.acceptBoth", "Merge: Keep Both (⌥3 in a conflict)";
@@ -383,6 +384,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+`", Action::ToggleTerminal),
     ("ctrl+shift+`", Action::NewTerminal),
     ("cmd+j", Action::ToggleTerminal),
+    ("cmd+,", Action::OpenSettings),
+    ("ctrl+,", Action::OpenSettings),
     ("cmd+shift+h", Action::ReplaceInProject),
     ("ctrl+shift+h", Action::ReplaceInProject),
     ("cmd+shift+g", Action::ShowSourceControl),

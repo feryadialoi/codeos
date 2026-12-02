@@ -15,6 +15,10 @@ pub struct Config {
     pub format_on_save: bool,
     /// `theme = "auto" | "dark" | "light"`: the UI's colors; auto follows the terminal.
     pub theme: String,
+    /// `wrap = true`: long lines wrap.
+    pub wrap: bool,
+    /// `inlay_hints = false`: no inlay hints.
+    pub inlay_hints: bool,
 }
 
 pub fn dir() -> PathBuf {
@@ -38,7 +42,7 @@ impl Config {
     /// ```
     pub fn load() -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: false, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into() };
+            Config { icons: Icons::Nerd, vim: false, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true };
         let path = dir().join("config.toml");
         let Ok(text) = std::fs::read_to_string(&path) else { return config };
         match text.parse::<toml::Table>() {
@@ -72,6 +76,13 @@ impl Config {
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints)] {
+                    match table.get(key) {
+                        Some(toml::Value::Boolean(b)) => *slot = *b,
+                        None => {}
+                        Some(other) => config.problems.push(format!("{key} = {other}: use true or false")),
+                    }
+                }
                 match table.get("mode").and_then(|v| v.as_str()) {
                     Some("vim") => config.vim = true,
                     Some("default") | None => {}
@@ -85,24 +96,34 @@ impl Config {
 
     /// Remembers the editing mode in config.toml, keeping the rest of the file as it is.
     pub fn save_mode(vim: bool) -> std::io::Result<()> {
-        let path = dir().join("config.toml");
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        std::fs::create_dir_all(dir())?;
-        std::fs::write(&path, with_mode(&text, if vim { "vim" } else { "default" }))
+        save_setting("mode", if vim { "\"vim\"" } else { "\"default\"" })
     }
 }
 
-/// The config text with its top-level `mode` set, added at the top when missing.
-fn with_mode(text: &str, mode: &str) -> String {
-    let line = format!("mode = \"{mode}\"");
+/// Sets one top-level setting in config.toml to `literal` (`true`, `"dark"`), keeping the
+/// rest of the file as it is.
+pub fn save_setting(key: &str, literal: &str) -> std::io::Result<()> {
+    let path = dir().join("config.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::create_dir_all(dir())?;
+    std::fs::write(&path, with_setting(&text, key, literal))
+}
+
+/// The config text with its top-level `key` set, added at the top when missing. A comment
+/// after the old value is kept.
+fn with_setting(text: &str, key: &str, literal: &str) -> String {
+    let line = format!("{key} = {literal}");
     let mut out = Vec::new();
     let mut done = false;
     let mut in_table = false;
     for l in text.lines() {
         let t = l.trim_start();
         in_table |= t.starts_with('[');
-        if !in_table && !done && (t.starts_with("mode ") || t.starts_with("mode=")) {
-            out.push(line.clone());
+        if !in_table && !done && t.strip_prefix(key).is_some_and(|r| r.trim_start().starts_with('=')) {
+            // A trailing comment stays (a # inside a string value is not one here: the values
+            // written are booleans and plain words).
+            let comment = l.find('#').map(|i| &l[l[..i].trim_end().len()..]).unwrap_or("");
+            out.push(format!("{line}{comment}"));
             done = true;
         } else {
             out.push(l.to_string());
@@ -118,8 +139,12 @@ fn with_mode(text: &str, mode: &str) -> String {
 mod mode_tests {
     #[test]
     fn mode_line_is_set_in_place() {
-        assert_eq!(super::with_mode("", "vim"), "mode = \"vim\"\n");
-        assert_eq!(super::with_mode("icons = \"none\"\nmode = \"vim\"\n[lsp.x]\nmode = 1\n", "default"), "icons = \"none\"\nmode = \"default\"\n[lsp.x]\nmode = 1\n");
-        assert_eq!(super::with_mode("[lsp.x]\ncommand = []\n", "vim"), "mode = \"vim\"\n[lsp.x]\ncommand = []\n");
+        let with_mode = |t: &str, m: &str| super::with_setting(t, "mode", &format!("\"{m}\""));
+        assert_eq!(with_mode("", "vim"), "mode = \"vim\"\n");
+        assert_eq!(with_mode("icons = \"none\"\nmode = \"vim\"\n[lsp.x]\nmode = 1\n", "default"), "icons = \"none\"\nmode = \"default\"\n[lsp.x]\nmode = 1\n");
+        assert_eq!(with_mode("[lsp.x]\ncommand = []\n", "vim"), "mode = \"vim\"\n[lsp.x]\ncommand = []\n");
+        // Another key, its comment kept; a key that only starts the same is not it.
+        assert_eq!(super::with_setting("theme = \"auto\"   # or dark\nthemes = 1\n", "theme", "\"light\""), "theme = \"light\"   # or dark\nthemes = 1\n");
+        assert_eq!(super::with_setting("wrapper = 1\n", "wrap", "true"), "wrap = true\nwrapper = 1\n");
     }
 }

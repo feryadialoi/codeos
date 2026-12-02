@@ -110,6 +110,8 @@ $ codeos lsp install python typescript html
 | `⌥⌘F` / `⌃⌥F`, vim `Space R` | Replace: type what to find, Enter, the replacement; Enter replaces one, `⌥Enter` all |
 | `⇧⌘F` / `⌃⇧F`, vim `Space F` | Find in Project: every line with the text, Enter opens it |
 | `⇧⌘H` / `⌃⇧H`, vim `Space H` | Replace in Project: search, Enter, type the replacement; Enter shows the count, Enter again replaces |
+| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, icons; Enter changes one and saves it to config.toml |
+| vim `:q` `:q!` `:w` `:wq` `:x` `:wa` `:qa` `:qa!` | Close (quits on the last tab), write, or both, as in vim; `:` with a number still goes to that line |
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
 | `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
 | `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |

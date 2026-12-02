@@ -1679,7 +1679,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into() };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -2029,6 +2029,26 @@ mod tests {
         // Each choice is one undo step.
         a.editor().unwrap().undo();
         assert!(a.current().unwrap().file.text.to_string().contains("<<<<<<< HEAD\nx"));
+    }
+
+    #[test]
+    fn colon_commands_write_and_quit() {
+        let mut a = app("abc\n", 0);
+        keys(&mut a, "x");
+        assert!(a.current().unwrap().file.is_dirty());
+        // :q refuses unsaved changes, :wq writes and (last tab) quits.
+        keys(&mut a, ":q<cr>");
+        assert!(!a.quit && a.message.as_deref().unwrap_or("").contains("unsaved"));
+        keys(&mut a, ":wq<cr>");
+        let path = a.current().unwrap().file.path.clone().unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "bc\n");
+        assert!(a.quit);
+        // A line number still goes to the line.
+        let mut b = app("1\n2\n3\n", 0);
+        keys(&mut b, ":3<cr>");
+        assert_eq!(b.current().unwrap().line_of(b.current().unwrap().cursor), 2);
+        keys(&mut b, ":q!<cr>");
+        assert!(b.quit);
     }
 
     #[test]

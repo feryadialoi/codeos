@@ -514,6 +514,22 @@ Verified with a real `git merge` with zdiff3: the colors in a styled capture, a 
 refused too early, ⌥2 and ⌥⏎ resolving both conflicts, then stage and commit
 `Merge branch 'feature'` leaving a clean tree.
 
+Built: **Settings in the Command Palette** (`⌘,`/`⌃,`, Preferences: Settings). A list of
+the config.toml settings with their values: color theme (auto, dark, light), keys
+(default, vim), format on save, word wrap, inlay hints and file icons. Enter moves the
+selected one to its next value, applies it at once and writes that one line of
+config.toml, keeping comments, other lines and tables; a missing key is added at the top.
+The theme now switches while running; "auto" uses what the terminal said at startup, and
+only when startup did not ask (theme was dark or light) does auto wait for the next
+start. `wrap` and `inlay_hints` are new config.toml keys. Verified with a scratch config:
+theme and wrap changed, `theme = "dark"   # keep this comment` kept its comment.
+
+Built: **vim's `:` commands**. The `:` prompt (Go to Line) also takes `q`, `q!`, `w`, `wq`,
+`x`, `wa`, `qa`, `qa!` and `wqa`. `:q` closes the tab and quits on the last one, as vim
+quits with its last window, and refuses unsaved changes like Close does; `:wq` and `:x`
+write without format on save so the close never waits on a server. A number still goes
+to that line.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
