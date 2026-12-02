@@ -18,6 +18,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
   - [refs](#codeos-refs) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
   - [The background daemon](#the-background-daemon)
+- [Debug snapshots](#debug-snapshots)
 - [MCP server](#mcp-server)
 - [Review Agent Work](#review-agent-work)
 - [Skills](#skills)
@@ -204,6 +205,62 @@ daemon that keeps the servers loaded:
 
 The daemon runs on macOS and Linux.
 
+## Debug snapshots
+
+`codeos debug` runs a test or the program under a debugger and, at each breakpoint hit,
+records the call stack and the local variables (one level into structures and lists), then
+lets it go on. It replaces rounds of "add a print, rebuild, rerun" with one call, and it does
+not change the code.
+
+```
+codeos debug --break src/order.rs:142 [--break ...] [--when "qty > 10"] \
+             [--run tests/api.rs:20] [--hits 3] [--timeout 120] [--json]
+```
+
+| Option | Meaning |
+|---|---|
+| `--break <file>:<line>` | Where to stop (lines from 1). Repeat for more |
+| `--when <expr>` | Stop only when it is true, in the debugger's language (`qty > 10` works in lldb, dlv and Python) |
+| `--run <file>:<line>` | What runs: the test at that line, or the program when the line is in no test. Default: the first `--break` |
+| `--hits <n>` | Hits recorded before the program is stopped (default 3) |
+| `--timeout <s>` | Seconds for the run, the build not counted (default 120) |
+
+**Crashes stop it too:** a Rust panic, a Python exception that leaves your code (a failing
+`assert` in a test), and a Go panic are recorded as a hit where they happen, so a failing
+test shows the values at the line that failed.
+
+```
+$ codeos debug --break src/lib.rs:11 --when "line > 1000" --run src/lib.rs:21
+Debugged test totals_the_cart: 1 hit, the program exited with code 0
+
+Hit 1: breakpoint 1.1 at src/lib.rs:11 in shop::total
+  stack:
+    src/lib.rs:11  shop::total
+    src/lib.rs:26  shop::tests::totals_the_cart
+    (7 frames outside the project)
+  locals:
+    sum: long = 600
+    item: shop::Item * = 0x00000001006a5418
+      qty: int = 12
+      price: long = 450
+    line: long = 5400
+
+Output (last 6 lines):
+  ...
+```
+
+| Language | Debugger | Install |
+|---|---|---|
+| Rust, C, C++, Swift | lldb-dap | `xcode-select --install` on macOS, or LLVM's lldb-dap |
+| Go | dlv | `go install github.com/go-delve/delve/cmd/dlv@latest` |
+| Python | debugpy | `python3 -m pip install debugpy` (in the project's environment; tests run with pytest) |
+
+Rust builds with `cargo test --no-run` or `cargo build` first. Apple's lldb has no Rust
+plugin, so a `String` shows as an address; numbers, structs, slices and `Vec` lengths read
+fine. Breakpoints on lines with no code move to the next line with code, and the report says
+so in a `note:` line. `--json` gives `hits[]` with `reason`, `stack` and `locals` (each with
+`name`, `type`, `value`, `fields`), plus `ended` and `output`.
+
 ## MCP server
 
 `codeos mcp` serves the same answers as MCP tools over stdio, for agents that call tools
@@ -217,10 +274,12 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `hover` | `file`, `line`, `column` | `codeos hover` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
+| `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename` changes and saves files; the others only read.
+as the commands. `rename` changes and saves files; `debug_snapshot` runs the test or program; the others
+only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:
 
@@ -335,6 +394,7 @@ the owner reviews it with Space A in CodeOS.
 | `nothing found` for a name that exists | The position is not on the name: columns count from 1, in characters. Use `codeos symbols <file>` to get exact positions |
 | The first query is slow | The server is loading the project. `codeos lsp warm .` ahead of time; later queries are fast |
 | Answers miss a change just made | The daemon reads changes from disk: save the file. Changes in ignored folders are not seen |
+| `codeos debug` reports 0 hits | The breakpoint's line did not run: check the `note:` lines, that `--run` points inside the right test, and the output tail |
 | A query hangs about 180 s and fails | The server never finished loading; see `~/.cache/codeos/daemons/*.log`, `codeos lsp stop`, and retry with `--no-daemon` to see its errors |
 | Old behavior after updating CodeOS | Daemons stop when the binary changes; `codeos lsp stop` stops any left |
 | Review Agent Work lists nothing | No other worktree and no unmerged local branch; `git worktree list` shows what git knows |

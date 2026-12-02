@@ -23,11 +23,12 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
+| The values at a line while a test runs, or where a test panics | `codeos debug --break <file>:<line> --run <test file>:<line> [--when <expr>]` |
 
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
 **As MCP tools.** If your tools include `definition`, `refs`, `hover`, `symbols`,
-`diagnostics` and `rename` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `debug_snapshot` and `rename` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 ## Positions
@@ -72,6 +73,11 @@ Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 ba
 - **Before changing a function's signature, run `codeos refs`** on it to see every caller.
 - **Rename with `codeos rename`, not search and replace.** Read its "Not renamed" list:
   mentions in comments, docs and strings that you should update by hand.
+- **When a test fails and the cause is not obvious, take a debug snapshot before adding
+  prints.** Break on the line you suspect, `--run` the failing test, add `--when` to catch
+  only the bad case. A panic or failing assert is a hit too, so even one breakpoint early in
+  the test shows the values at the line that failed. It never changes the code, so there is
+  nothing to clean up after.
 - `nothing found` usually means the position is off by a column. Recheck with `codeos
   symbols <file>`.
 

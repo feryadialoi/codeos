@@ -717,6 +717,23 @@ comment on what it colors, `check` adds WCAG contrast warnings (text 4.5:1, synt
 comments 2:1; the bundled themes pass), and the `codeos-theme-creator` skill teaches an
 agent the format.
 
+Built: **debug snapshots** (`src/snapshot.rs`): the debugger for agents. An agent cannot
+hold an interactive session (one call, one answer), so `codeos debug` runs a test or the
+program to its breakpoints and returns what a person would look at: the stack (frames inside
+the project, the rest counted) and the top project frame's locals, one level into each
+structure. It reuses `debug::plan` (which test, which build, which launch) and `dap::Client`,
+driven synchronously: `Session::call` sends a request and waits for its answer, keeping
+events that arrive meanwhile for the main loop. Breakpoints take `--when` as a DAP
+condition. Crashes are hits: in Rust a function breakpoint on `rust_panic` and
+`__rustc::rust_panic` (v0 mangling, which Apple's lldb only resolves by its demangled name),
+named by matching the stop's `hitBreakpointIds`; in Python debugpy's `userUnhandled`
+exception filter (a failing assert inside pytest); Go's dlv stops on panics itself. After
+`--hits` hits the client is dropped, which disconnects and ends the program. Verified live
+with lldb-dap, dlv 1.x and debugpy 1.8. The `debug_snapshot` MCP tool runs it in the MCP
+process (the adapter's output goes through DAP, never to stdout). Writing it found a bug in
+F5 too: a Rust test was launched as `<name> --exact`, which matches nothing for a test in a
+module (its name is `tests::<name>`); it now filters by name as the test runner does.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
