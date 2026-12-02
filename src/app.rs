@@ -682,9 +682,16 @@ impl App {
             }
             return;
         }
+        // Without a file to type in (welcome screen, Explorer) plain letters are commands,
+        // so they work in every terminal, whatever it keeps for itself.
         let no_editor = self.focus == Focus::Explorer || self.tabs.is_empty();
-        if no_editor && chord.mods & (CMD | CTRL | ALT) == 0 && ev.code == KeyCode::Char('?') {
-            self.run(Action::ShowShortcuts);
+        if no_editor
+            && chord.mods & (CMD | CTRL | ALT) == 0
+            && let KeyCode::Char(c) = ev.code
+            && let Some(action) = letter_command(c, self.tabs.is_empty())
+        {
+            self.confirm = None;
+            self.run(action);
             return;
         }
         if self.focus == Focus::Explorer && self.explorer_key(chord) {
@@ -941,6 +948,27 @@ fn apply(e: &mut Editor, action: Action, page: usize) {
 }
 
 /// The checked-out branch, read from .git/HEAD.
+/// The one-letter commands on the welcome screen and in the Explorer. The welcome screen
+/// lists the same table.
+pub const LETTERS: &[(char, Action)] = &[
+    ('?', Action::ShowShortcuts),
+    ('p', Action::GoToFile),
+    ('c', Action::CommandPalette),
+    ('n', Action::NewFile),
+    ('e', Action::FocusExplorer),
+    ('b', Action::ToggleExplorer),
+    ('v', Action::ToggleVimMode),
+    ('q', Action::Quit),
+];
+
+fn letter_command(c: char, welcome: bool) -> Option<Action> {
+    // q quits only from the welcome screen, never with files open.
+    if c == 'q' && !welcome {
+        return None;
+    }
+    LETTERS.iter().find(|(k, _)| *k == c).map(|(_, a)| *a)
+}
+
 fn git_branch(root: &Path) -> Option<String> {
     let mut dir = Some(root);
     while let Some(d) = dir {

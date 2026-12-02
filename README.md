@@ -25,7 +25,7 @@ codeos src/main.rs  # open a file
 ## Features
 
 - Explorer, Tabs, Status Bar with git branch, line and column
-- Syntax highlighting with tree-sitter: Rust, Go, Python, JavaScript, TypeScript, TSX, JSON, Shell
+- Syntax highlighting with tree-sitter: Rust, Go, Python, JavaScript, TypeScript, TSX, JSON, Shell, Bend
 - File icons from Nerd Fonts, colored per language
 - Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Command Palette, Go to Line,
   Find in File

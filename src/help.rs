@@ -34,7 +34,7 @@ impl Help {
             return &["Explorer", "View and Tabs", "Files"];
         }
         if app.tabs.is_empty() {
-            return &["Files", "Go to and Commands", "Explorer"];
+            return &["Explorer", "Files", "Go to and Commands"];
         }
         match app.vim.as_ref().map(|v| v.mode) {
             Some(Mode::Normal) => &["Vim: Space", "Vim: Moving", "Vim: Changing", "Vim: Modes"],
@@ -205,13 +205,17 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Enter  ⇧Enter", "In Find: next / previous match");
     row(&mut rows, "Esc", "Close (Go to Symbol puts the cursor back)");
 
-    heading(&mut rows, "Explorer");
+    heading(&mut rows, "Explorer and Welcome Screen");
     row(&mut rows, "↑ ↓", "Move");
     row(&mut rows, "← →", "Collapse / expand a folder");
     row(&mut rows, "Enter  Space", "Open the file, or open / close the folder");
     row(&mut rows, "Home  End", "First / last entry");
     row(&mut rows, "Esc", "Back to the Editor");
-    row(&mut rows, "?", "This help");
+    for (key, action) in crate::app::LETTERS {
+        let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
+        let what = if *key == 'q' { "Quit (welcome screen only)".to_string() } else { what.to_string() };
+        row(&mut rows, &key.to_string(), &what);
+    }
 
     heading(&mut rows, "Mouse");
     row(&mut rows, "click", "Place the cursor, pick a file or tab");

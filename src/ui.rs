@@ -339,35 +339,70 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
 
 // ---- Welcome -----------------------------------------------------------------------------
 
+const LOGO: [&str; 6] = [
+    " ██████╗ ██████╗ ██████╗ ███████╗ ██████╗ ███████╗",
+    "██╔════╝██╔═══██╗██╔══██╗██╔════╝██╔═══██╗██╔════╝",
+    "██║     ██║   ██║██║  ██║█████╗  ██║   ██║███████╗",
+    "██║     ██║   ██║██║  ██║██╔══╝  ██║   ██║╚════██║",
+    "╚██████╗╚██████╔╝██████╔╝███████╗╚██████╔╝███████║",
+    " ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝ ╚═════╝ ╚══════╝",
+];
+const LOGO_WIDTH: usize = 50;
+/// Cyan at the top fading to violet at the bottom.
+const LOGO_COLORS: [Color; 6] = [
+    Color::Rgb(86, 214, 230),
+    Color::Rgb(84, 190, 236),
+    Color::Rgb(90, 165, 240),
+    Color::Rgb(110, 142, 240),
+    Color::Rgb(136, 122, 236),
+    Color::Rgb(160, 106, 228),
+];
+
 fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
     let block = card(Line::from(" Welcome "), false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let rows: [(&str, Action); 7] = [
-        ("Keyboard Shortcuts", Action::ShowShortcuts),
-        ("Go to File", Action::GoToFile),
-        ("Show All Commands", Action::CommandPalette),
-        ("New File", Action::NewFile),
-        ("Focus Explorer", Action::FocusExplorer),
-        ("Toggle Explorer", Action::ToggleExplorer),
-        ("Quit", Action::Quit),
-    ];
-    let mut lines = vec![
-        Line::from(Span::styled("CodeOS", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
-        Line::from(Span::styled("A code editor for the terminal", Style::default().fg(DIM))),
-        Line::raw(""),
-    ];
-    for (label, action) in rows {
-        lines.push(Line::from(vec![
-            Span::styled(format!("{label:<22}"), Style::default().fg(Color::Gray)),
-            Span::styled(
-                format!("{:>8}", if action == Action::ShowShortcuts { "?".into() } else { app.keymap.shortcut_label(action) }),
-                Style::default().fg(ACCENT),
-            ),
-        ]));
+    // Single letters: no terminal keeps them, unlike ⌘ and many ⌃ keys.
+    let rows: Vec<(&str, char)> = crate::app::LETTERS
+        .iter()
+        .map(|(c, a)| {
+            let label = match a {
+                Action::ShowShortcuts => "Keyboard Shortcuts",
+                Action::GoToFile => "Go to File",
+                Action::CommandPalette => "Show All Commands",
+                Action::NewFile => "New File",
+                Action::FocusExplorer => "Focus Explorer",
+                Action::ToggleExplorer => "Toggle Explorer",
+                Action::ToggleVimMode if app.vim_enabled() => "Vim Mode: Turn Off",
+                Action::ToggleVimMode => "Vim Mode: Turn On",
+                _ => "Quit",
+            };
+            (label, *c)
+        })
+        .collect();
+    // The big logo when there is room for it, else the name in one line.
+    let big = inner.width as usize >= LOGO_WIDTH + 2 && inner.height as usize >= LOGO.len() + rows.len() + 5;
+    let mut lines = Vec::new();
+    if big {
+        for (row, colour) in LOGO.iter().zip(LOGO_COLORS) {
+            lines.push(Line::from(Span::styled(*row, Style::default().fg(colour).add_modifier(Modifier::BOLD))).centered());
+        }
+    } else {
+        lines.push(Line::from(Span::styled("CodeOS", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))).centered());
+    }
+    lines.push(Line::from(Span::styled("A code editor for the terminal", Style::default().fg(DIM))).centered());
+    lines.push(Line::raw(""));
+    for (label, key) in &rows {
+        lines.push(
+            Line::from(vec![
+                Span::styled(format!("{label:<24}"), Style::default().fg(Color::Gray)),
+                Span::styled(format!("{key:>6}"), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            ])
+            .centered(),
+        );
     }
     let height = lines.len() as u16;
-    let width = 30;
+    let width = if big { LOGO_WIDTH as u16 } else { 30 };
     let x = inner.x + inner.width.saturating_sub(width) / 2;
     let y = inner.y + inner.height.saturating_sub(height) / 2;
     let rect = Rect::new(x, y, width.min(inner.width), height.min(inner.height));
@@ -406,7 +441,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(vim) = app.vim.as_ref().filter(|v| !v.pending.is_empty()) {
         right.push(Span::styled(format!("{}   ", vim.pending.replace(' ', "␣")), Style::default().fg(Color::Yellow)));
     }
-    let help_key = if app.vim.as_ref().is_some_and(|v| v.mode != crate::vim::Mode::Insert) { "?" } else { "F10" };
+    let letters_work = app.tabs.is_empty() || app.focus == Focus::Explorer;
+    let vim_normal = app.vim.as_ref().is_some_and(|v| v.mode != crate::vim::Mode::Insert);
+    let help_key = if letters_work || vim_normal { "?" } else { "F10" };
     right.push(Span::styled(format!("{help_key} keys   "), dim));
     if let Some(e) = app.current() {
         let (line, col) = e.line_col(e.display_cursor.unwrap_or(e.cursor));
