@@ -36,6 +36,64 @@ pub enum Mark {
     DeletedAbove,
 }
 
+/// One changed region of a file against its base (the index): 0-based line ranges.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hunk {
+    pub old_start: usize,
+    pub old_len: usize,
+    pub new_start: usize,
+    pub new_len: usize,
+}
+
+impl Hunk {
+    /// Whether `line` of the new text belongs to the hunk (a pure deletion sits on the line below it).
+    pub fn contains(&self, line: usize) -> bool {
+        line >= self.new_start && line < self.new_start + self.new_len.max(1)
+    }
+
+    /// `@@ -10,3 +10,4 @@`, 1-based like git (a start is the line before when a side is empty).
+    pub fn header(&self) -> String {
+        let side = |start: usize, len: usize| {
+            let first = if len == 0 { start } else { start + 1 };
+            if len == 1 { format!("{first}") } else { format!("{first},{len}") }
+        };
+        format!("@@ -{} +{} @@", side(self.old_start, self.old_len), side(self.new_start, self.new_len))
+    }
+}
+
+/// The changed hunks of `text` against `base`, in order.
+pub fn hunks(base: &str, text: &str) -> Vec<Hunk> {
+    use similar::{DiffOp, TextDiff};
+    TextDiff::from_lines(base, text)
+        .ops()
+        .iter()
+        .filter_map(|op| match *op {
+            DiffOp::Equal { .. } => None,
+            DiffOp::Insert { old_index, new_index, new_len } => Some(Hunk { old_start: old_index, old_len: 0, new_start: new_index, new_len }),
+            DiffOp::Delete { old_index, old_len, new_index } => Some(Hunk { old_start: old_index, old_len, new_start: new_index, new_len: 0 }),
+            DiffOp::Replace { old_index, old_len, new_index, new_len } => Some(Hunk { old_start: old_index, old_len, new_start: new_index, new_len }),
+        })
+        .collect()
+}
+
+/// The removed and added lines of a hunk with their `-` and `+`.
+pub fn hunk_lines(base: &str, text: &str, h: &Hunk) -> Vec<String> {
+    let old = base.split_inclusive('\n').skip(h.old_start).take(h.old_len);
+    let new = text.split_inclusive('\n').skip(h.new_start).take(h.new_len);
+    let mut out = Vec::new();
+    for (sign, lines) in [('-', old.collect::<Vec<_>>()), ('+', new.collect())] {
+        for l in lines {
+            out.push(if l.ends_with('\n') { format!("{sign}{l}") } else { format!("{sign}{l}\n\\ No newline at end of file\n") });
+        }
+    }
+    out
+}
+
+/// A patch of one hunk, for `git apply --cached --unidiff-zero`.
+pub fn hunk_patch_of(rel: &str, base: &str, text: &str, h: &Hunk) -> String {
+    format!("diff --git a/{rel} b/{rel}\n--- a/{rel}\n+++ b/{rel}\n{}\n{}", h.header(), hunk_lines(base, text, h).concat())
+}
+
 pub struct Git {
     /// The repository's top folder; None outside a repository.
     pub top: Option<PathBuf>,
@@ -48,6 +106,8 @@ pub struct Git {
     base: HashMap<PathBuf, Option<String>>,
     marks: HashMap<PathBuf, (u64, Vec<Option<Mark>>)>,
     checked: Instant,
+    /// The index file and its last modified time: staging elsewhere changes the base text.
+    index: Option<(PathBuf, Option<std::time::SystemTime>)>,
 }
 
 fn git(top: &Path, args: &[&str]) -> Option<Vec<u8>> {
@@ -122,7 +182,16 @@ impl Git {
             base: HashMap::new(),
             marks: HashMap::new(),
             checked: Instant::now() - Duration::from_secs(60),
+            index: None,
         };
+        if let Some(top) = &g.top
+            && let Some(out) = git(top, &["rev-parse", "--git-path", "index"])
+        {
+            let path = PathBuf::from(String::from_utf8_lossy(&out).trim());
+            let path = if path.is_absolute() { path } else { top.join(path) };
+            let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            g.index = Some((path, stamp));
+        }
         g.refresh(true);
         g
     }
@@ -163,6 +232,16 @@ impl Git {
             }
             files.insert(path, status);
         }
+        // Staging (here or in a terminal) rewrites the index: the base texts are new.
+        if let Some((path, stamp)) = self.index.as_mut() {
+            let now = std::fs::metadata(&*path).and_then(|m| m.modified()).ok();
+            if now != *stamp {
+                *stamp = now;
+                self.base.clear();
+                self.marks.clear();
+                changed = true;
+            }
+        }
         if files != self.files {
             changed = true;
         }
@@ -182,19 +261,31 @@ impl Git {
         self.untracked_dirs.iter().any(|d| path.starts_with(d)).then_some(Status::Untracked)
     }
 
-    /// The line marks of an open file, computed again only when its text changed.
-    pub fn marks(&mut self, path: &Path, revision: u64, text: &ropey::Rope) -> Option<&[Option<Mark>]> {
+    /// The text of an open file in the index (what the gutter compares with); None when git
+    /// does not track it.
+    pub fn base_text(&mut self, path: &Path) -> Option<&str> {
         let top = self.top.clone()?;
         let rel = path.strip_prefix(&top).ok()?.to_string_lossy().replace('\\', "/");
         if !self.base.contains_key(path) {
-            let base = git(&top, &["show", &format!("HEAD:{rel}")]).and_then(|o| String::from_utf8(o).ok());
+            let base = git(&top, &["show", &format!(":{rel}")]).and_then(|o| String::from_utf8(o).ok());
             self.base.insert(path.to_path_buf(), base);
             self.marks.remove(path);
         }
-        let base = self.base.get(path)?.as_ref()?;
+        self.base.get(path)?.as_deref()
+    }
+
+    /// Forgets a file's base text and marks (after staging), so they are read again.
+    pub fn invalidate(&mut self, path: &Path) {
+        self.base.remove(path);
+        self.marks.remove(path);
+    }
+
+    /// The line marks of an open file, computed again only when its text changed.
+    pub fn marks(&mut self, path: &Path, revision: u64, text: &ropey::Rope) -> Option<&[Option<Mark>]> {
+        self.base_text(path)?;
         let fresh = self.marks.get(path).is_some_and(|(r, _)| *r == revision);
         if !fresh {
-            let marks = line_marks(base, &text.to_string());
+            let marks = line_marks(self.base.get(path)?.as_ref()?, &text.to_string());
             self.marks.insert(path.to_path_buf(), (revision, marks));
         }
         self.marks.get(path).map(|(_, m)| m.as_slice())

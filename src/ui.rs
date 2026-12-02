@@ -94,8 +94,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.completion.is_some() && app.palette.is_none() {
         draw_completion(frame, app, main);
     }
-    if let Some((key, keys)) = app.vim.as_ref().and_then(|v| crate::vim::follow_ups(&v.pending)) {
-        draw_follow_ups(frame, key, &keys, main);
+    if let Some((key, keys)) = crate::script::follow_ups(app) {
+        draw_follow_ups(frame, &key, &keys, main);
     }
     if app.help.is_some() {
         draw_help(frame, app, body);
@@ -116,7 +116,23 @@ fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
     let width = 80.min(area.width.saturating_sub(2)).max(20);
     let inner_width = width.saturating_sub(2) as usize;
     let language = app.current().and_then(|e| e.file.language);
-    let lines = markdown_lines(&popup.text, language);
+    let lines = if popup.diff {
+        popup
+            .text
+            .lines()
+            .map(|l| {
+                let color = match l.chars().next() {
+                    Some('+') => Color::Green,
+                    Some('-') => Color::Red,
+                    Some('@') => Color::Cyan,
+                    _ => Color::Gray,
+                };
+                Line::styled(l.to_string(), Style::default().fg(color))
+            })
+            .collect()
+    } else {
+        markdown_lines(&popup.text, language)
+    };
     // Rows once wrapped (code is not expected to wrap, prose may).
     let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner_width.max(1))).sum();
     let below = area.bottom().saturating_sub(at.y + 1);
@@ -444,6 +460,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let blame = if is_focused_pane { app.blame_here() } else { None };
     let read_docs = app.read_docs;
     let wrap = app.wrap;
+    let inline_on = app.inline_diagnostics;
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
@@ -510,6 +527,16 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let w = text.width as usize;
     let conflicts = crate::conflict::find(&editor.file.text);
     let cursor_conflict = conflicts.iter().find(|c| c.contains(cursor_line)).copied();
+    // The most severe diagnostic of each line, for its end.
+    let mut inline: std::collections::HashMap<usize, (u8, &str)> = std::collections::HashMap::new();
+    if inline_on {
+        for d in &diags {
+            let line = editor.line_of(d.0);
+            if inline.get(&line).is_none_or(|(sev, _)| d.2 < *sev) {
+                inline.insert(line, (d.2, d.3.as_str()));
+            }
+        }
+    }
     for line in editor.view_lines(height) {
         if rows.len() >= height {
             break;
@@ -573,6 +600,14 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 Some(doc) if k == 0 => doc,
                 _ => render_line(editor, line, left, w, &diags),
             };
+            // The line's worst diagnostic, in the room the text leaves.
+            if k == segments - 1
+                && let Some((sev, message)) = inline.get(&line)
+                && let Some(text) = inline_diagnostic(message, w.saturating_sub(shown.width()))
+            {
+                let color = if *sev == 4 { Color::Gray } else { severity_color(*sev) };
+                shown.spans.push(Span::styled(text, Style::default().fg(color).add_modifier(Modifier::DIM)));
+            }
             // Blame: the cursor line's last commit, after its text.
             if line == cursor_line && k == segments - 1 && is_focused_pane && let Some(b) = &blame {
                 shown.spans.push(Span::styled(format!("      {b}"), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)));
@@ -645,6 +680,33 @@ fn severity_color(severity: u8) -> Color {
         2 => Color::Yellow,
         _ => Color::Blue,
     }
+}
+
+/// A diagnostic's message for the end of a line: two spaces, a marker and the first line of
+/// the message, cut with an ellipsis to fit `free` columns. None when it would not fit.
+fn inline_diagnostic(message: &str, free: usize) -> Option<String> {
+    const LEAD: &str = "  ● ";
+    let room = free.checked_sub(crate::editor::text_width(LEAD))?;
+    let first = message.lines().next().unwrap_or("").trim();
+    // At least a character and the ellipsis, or the marker would stand alone.
+    if first.is_empty() || room < 2 {
+        return None;
+    }
+    if crate::editor::text_width(first) <= room {
+        return Some(format!("{LEAD}{first}"));
+    }
+    let mut out = String::from(LEAD);
+    let mut used = 0;
+    for c in first.chars() {
+        let w = crate::editor::text_width(c.encode_utf8(&mut [0; 4]));
+        if used + w + 1 > room {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push('…');
+    Some(out)
 }
 
 fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
@@ -957,31 +1019,49 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
                 Paragraph::new(Line::from(vec![Span::styled(" Find  ", Style::default().fg(DIM)), Span::raw(find_query)])),
                 query,
             );
-            draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), input);
+            draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), input, false);
             frame.render_widget(Paragraph::new(Line::styled(" Enter replace · ⌥Enter replace all · Esc close", Style::default().fg(DIM))), hint);
         } else {
             let placeholder = if replacing { "Find, then Enter for the replacement" } else { p.mode.placeholder() };
-            draw_input(frame, &p.input, p.cursor, placeholder, inner);
+            draw_input(frame, &p.input, p.cursor, placeholder, inner, false);
         }
         return;
     }
 
-    let width = 72.min(main.width.saturating_sub(4)).max(20);
+    // Wide terminals draw a preview of the selected item's file beside the list.
+    let wide = p.mode.has_preview() && frame.area().width >= PREVIEW_MIN_WIDTH;
+    let width = if wide { (main.width * 9 / 10).max(20) } else { 72.min(main.width.saturating_sub(4)).max(20) };
     let rows = if p.mode.has_list() { p.matches.len().clamp(1, 14) as u16 } else { 0 };
-    let height = (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height);
+    let height = if wide { (main.height * 7 / 10).max(8).min(main.height) } else { (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height) };
     let rect = Rect::new(main.x + main.width.saturating_sub(width) / 2, main.y + 1, width, height);
     frame.render_widget(Clear, rect);
     let block = card(Line::from(format!(" {} ", p.mode.title())).bold(), true);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), Rect { height: 1, ..inner });
+    draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), Rect { height: 1, ..inner }, p.normal);
     if rows == 0 {
         return;
     }
     let rule = Rect { y: inner.y + 1, height: 1, ..inner };
     frame.render_widget(Paragraph::new("─".repeat(rule.width as usize)).style(Style::default().fg(DIM)), rule);
-    let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+    let body = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+    let (list, preview) = if wide {
+        let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
+        (l, Some(r))
+    } else {
+        (body, None)
+    };
     app.layout.palette_list = list;
+    if let Some(area) = preview {
+        // The selected item's file, read through the cache; the editor is borrowed by field.
+        let current = app.tabs.get(app.active);
+        let shown = p
+            .selected_item()
+            .and_then(|item| {
+                crate::palette::preview_target(item, current.and_then(|e| e.file.path.as_deref()), |pos| current.map_or(0, |e| e.line_of(pos)))
+            });
+        draw_preview(frame, &mut app.preview, shown, &app.root, icons, area);
+    }
     let p = app.palette.as_mut().unwrap();
     p.reveal_selected(list.height as usize);
     if p.matches.is_empty() {
@@ -1036,7 +1116,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
             continue;
         }
         let mut spans = vec![Span::raw(" ")];
-        if let crate::palette::Target::File(path) = &item.target {
+        if let crate::palette::Target::File(path) | crate::palette::Target::Tab(_, Some(path)) = &item.target {
             let icon = icons.file(path);
             spans.push(Span::styled(icon.glyph, Style::default().fg(icon.color)));
             spans.push(Span::raw(" "));
@@ -1086,7 +1166,64 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     frame.render_widget(Paragraph::new(lines), list);
 }
 
-fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect) {
+/// The width from which the pickers draw a preview pane.
+const PREVIEW_MIN_WIDTH: u16 = 110;
+
+/// The picker's preview: the file with line numbers, the target line centered and marked.
+fn draw_preview(
+    frame: &mut Frame,
+    cache: &mut crate::palette::PreviewCache,
+    shown: Option<(std::path::PathBuf, Option<usize>)>,
+    root: &std::path::Path,
+    icons: crate::icons::Icons,
+    area: Rect,
+) {
+    let title = match &shown {
+        Some((path, _)) => {
+            let icon = icons.file(path);
+            let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+            Line::from(vec![Span::raw(" "), Span::styled(icon.glyph, Style::default().fg(icon.color)), Span::raw(format!(" {rel} "))])
+        }
+        None => Line::from(" Preview "),
+    };
+    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::default().fg(DIM)).title(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let preview = shown.as_ref().and_then(|(path, _)| {
+        cache.get(path, |lines| code_lines(lines, crate::syntax::Language::detect(path)))
+    });
+    let Some(preview) = preview else {
+        frame.render_widget(Paragraph::new(Span::styled(" No preview", Style::default().fg(DIM))), inner);
+        return;
+    };
+    let target = shown.as_ref().and_then(|(_, t)| *t);
+    let (first, marked) = crate::palette::preview_window(preview.lines.len(), target, inner.height as usize);
+    let digits = preview.lines.len().to_string().len();
+    let lines: Vec<Line> = preview
+        .styled
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(inner.height as usize)
+        .map(|(i, styled)| {
+            let mut spans = vec![Span::styled(format!(" {:>digits$} ", i + 1), Style::default().fg(DIM))];
+            spans.extend(styled.spans.iter().cloned());
+            let line = Line::from(spans);
+            if marked == Some(i - first) { line.style(Style::default().bg(theme().row)) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect, normal: bool) {
+    // The picker's Normal mode: the input stops taking letters, and says so.
+    if normal {
+        let prompt = Span::styled(" NORMAL ", Style::default().fg(Color::Black).bg(theme().accent).add_modifier(Modifier::BOLD));
+        let rest = if input.is_empty() { placeholder.to_string() } else { input.to_string() };
+        let hint = Span::styled(format!("  {rest}   j/k move · Enter open · i type · Esc close"), Style::default().fg(DIM));
+        frame.render_widget(Paragraph::new(Line::from(vec![prompt, hint])), area);
+        return;
+    }
     let prompt = Span::styled(" › ", Style::default().fg(theme().accent));
     let line = if input.is_empty() {
         Line::from(vec![prompt, Span::styled(placeholder.to_string(), Style::default().fg(DIM))])
@@ -1112,7 +1249,7 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
         .title(Line::from(" type to filter · Esc to close ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    draw_input(frame, &query, query.chars().count(), "Filter: save, cursor, vim, delete ...", Rect { height: 1, ..inner });
+    draw_input(frame, &query, query.chars().count(), "Filter: save, cursor, vim, delete ...", Rect { height: 1, ..inner }, false);
     let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
 
     let visible = list.height as usize;
@@ -1483,5 +1620,21 @@ mod tests {
         let code = lines.iter().find(|l| l.spans.iter().any(|s| s.content == "pub")).expect("pub span");
         let pub_span = code.spans.iter().find(|s| s.content == "pub").unwrap();
         assert_ne!(pub_span.style, Style::default());
+    }
+
+    #[test]
+    fn inline_diagnostic_fits_or_truncates() {
+        assert_eq!(inline_diagnostic("oops", 20).as_deref(), Some("  ● oops"));
+        // Only the first line of the message.
+        assert_eq!(inline_diagnostic("oops\nmore", 20).as_deref(), Some("  ● oops"));
+        // Exactly fitting stays whole; one column less gets the ellipsis.
+        assert_eq!(inline_diagnostic("abcdef", 10).as_deref(), Some("  ● abcdef"));
+        assert_eq!(inline_diagnostic("abcdef", 9).as_deref(), Some("  ● abcd…"));
+        // Wide characters count two columns.
+        assert_eq!(inline_diagnostic("漢字漢字", 9).as_deref(), Some("  ● 漢字…"));
+        // No room for the marker and one character plus the ellipsis: nothing.
+        assert_eq!(inline_diagnostic("abcdef", 5), None);
+        assert_eq!(inline_diagnostic("abcdef", 0), None);
+        assert_eq!(inline_diagnostic("", 30), None);
     }
 }

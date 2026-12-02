@@ -1,0 +1,83 @@
+---
+name: codeos-code-intel
+description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, def, hover, symbols, diagnostics, rename) instead of grep. Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, or when renaming a symbol across files, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
+---
+
+# Code answers from the language server (codeos)
+
+`codeos` asks the same language server an editor uses (rust-analyzer, gopls, pyright,
+typescript-language-server, ...). It knows which `new` is which, follows imports and
+traits, and ignores comments and strings. grep does none of that.
+
+Check it is there once: `command -v codeos`. If a server is missing, the error says which
+`codeos lsp install <name>` adds it.
+
+## Which command
+
+| You want | Run |
+|---|---|
+| Every use of a symbol (callers, readers, implementations' uses) | `codeos refs <file>:<line>:<col>` |
+| Where a symbol is defined | `codeos def <file>:<line>:<col>` |
+| Its type, signature and docs | `codeos hover <file>:<line>:<col>` |
+| What a file declares, with positions | `codeos symbols <file>` |
+| A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
+| Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
+| Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
+
+Still use grep for plain text: log messages, config keys, TODOs, file names.
+
+## Positions
+
+- `<file>:<line>:<col>`, **both counting from 1**, column in characters. Any character of
+  the name works.
+- To get a position without counting columns, run `codeos symbols <file>` and copy the
+  `path:line:col` of the symbol, or take the line number from your editor/grep and the
+  column of the name in that line.
+- Output paths are relative to the project root (the folder with Cargo.toml, go.mod,
+  package.json, pyproject.toml, .git, ...), not to your current folder.
+
+## Reading the output
+
+Text output is one result per line, like `grep -n`:
+
+```
+$ codeos refs src/api.rs:40:8
+src/api.rs:40:8  pub fn load(id: u64) -> Result<User> {
+src/http.rs:112:20  let user = api::load(id)?;
+$ codeos diagnostics src/api.rs
+src/api.rs:41:9  error E0308  mismatched types [rustc]
+```
+
+Add `--json` for one object to parse:
+
+- refs: `{"ok":true,"server":..,"references":[{"path","line","column","text"}]}`
+- def: same with `"definitions"`; hover: `{"ok":true,"hover":"<markdown>"}`
+- symbols: `{"ok":true,"symbols":[{"name","kind","container","path","line","column"}]}`
+- diagnostics: `{"ok":true,"errors":N,"warnings":N,"diagnostics":[{"path","line","column","severity","code","source","message","text"}]}`
+- rename: `{"ok":true,"edits":N,"files":[{"path","edits"}],"leftovers":[{"path","line","text"}]}`
+- any failure: `{"ok":false,"error":"..."}`
+
+Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 bad usage.
+`diagnostics` exits 0 even with errors: read the lines or `errors`.
+
+## Habits that pay off
+
+- **After editing code, run `codeos diagnostics` on the files you changed** before
+  saying the change works. It includes the compiler's own check (cargo check, tsc) and is
+  much faster than a full build when the server is warm.
+- **Before changing a function's signature, run `codeos refs`** on it to see every caller.
+- **Rename with `codeos rename`, not search and replace.** Read its "Not renamed" list:
+  mentions in comments, docs and strings that you should update by hand.
+- `nothing found` usually means the position is off by a column. Recheck with `codeos
+  symbols <file>`.
+
+## Speed
+
+The first query in a project starts a background daemon that loads the server (a few
+seconds, up to a minute on a large project); after that queries answer in well under a
+second, and the daemon picks up files changed on disk by itself. Start it early with
+`codeos lsp warm .` (returns at once). `codeos lsp stop` ends it; `--no-daemon` runs one
+query on its own.
+
+Full reference: `docs/agents.md` in the CodeOS repository
+(https://github.com/feryadialoi/codeos/blob/main/docs/agents.md).

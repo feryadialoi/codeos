@@ -67,6 +67,8 @@ pub struct File {
     pub title: Option<String>,
     /// A diff view's file (relative to the repository) and whether it shows staged changes.
     pub diff_of: Option<(String, bool)>,
+    /// A review tab's source (Review Agent Work), by its label.
+    pub review_of: Option<String>,
 }
 
 /// A file's modification time and size on disk.
@@ -119,6 +121,7 @@ impl File {
             disk: None,
             title: None,
             diff_of: None,
+            review_of: None,
         }
     }
 
@@ -191,6 +194,18 @@ impl File {
     pub fn checkpoint(&mut self, cursor: usize, anchor: Option<usize>) {
         self.undo.push(self.snapshot(cursor, anchor));
         self.redo.clear();
+    }
+
+    /// How many undo steps there are.
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Folds every step recorded after `depth` into one (the state before the first).
+    pub fn collapse_undo(&mut self, depth: usize) {
+        if self.undo.len() > depth + 1 {
+            self.undo.truncate(depth + 1);
+        }
     }
 
     /// Marks the text as changed.

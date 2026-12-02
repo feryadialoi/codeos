@@ -12,6 +12,51 @@ use crate::lsp::{self, Diagnostic, Incoming, Pending, Server};
 use crate::palette::{Item, Mode, Palette, Target};
 
 /// The language servers of a project, and what they reported.
+/// One diagnostic on a line, for the diagnostics popup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineDiagnostic {
+    pub severity: u8,
+    pub source: Option<String>,
+    pub code: Option<String>,
+    pub message: String,
+}
+
+/// The popup text for diagnostics: a heading per diagnostic (severity, source and code
+/// when present), then its full message.
+pub fn diagnostics_text(list: &[LineDiagnostic]) -> String {
+    list.iter()
+        .map(|d| {
+            let severity = match d.severity {
+                1 => "Error",
+                2 => "Warning",
+                3 => "Info",
+                _ => "Hint",
+            };
+            let origin: Vec<&str> = d.source.as_deref().into_iter().chain(d.code.as_deref()).collect();
+            let head = if origin.is_empty() { format!("**{severity}**") } else { format!("**{severity}** {}", origin.join(" ")) };
+            format!("{head}\n{}", d.message.trim_end())
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Where ]d / [d land: the `count`th start in `starts` (sorted, unique) after or before
+/// `cursor`, wrapping around the ends.
+pub fn diagnostic_jump(starts: &[usize], cursor: usize, forward: bool, count: usize) -> Option<usize> {
+    let len = starts.len();
+    if len == 0 {
+        return None;
+    }
+    let count = count.max(1);
+    let at = if forward {
+        (starts.partition_point(|s| *s <= cursor) + count - 1) % len
+    } else {
+        let before = starts.partition_point(|s| *s < cursor);
+        (before + len - count % len) % len
+    };
+    starts.get(at).copied()
+}
+
 pub struct Lsp {
     pub servers: HashMap<&'static str, Server>,
     /// Servers that are missing or failed to start: not tried again.
@@ -98,6 +143,8 @@ pub struct Signature {
 pub struct Popup {
     pub title: String,
     pub text: String,
+    /// The text is a hunk (lines with - and +), drawn red and green.
+    pub diff: bool,
 }
 
 impl App {
@@ -695,9 +742,14 @@ impl App {
     fn on_hover(&mut self, result: &Value) {
         let text = lsp::hover_text(result);
         if text.is_empty() {
-            self.message = Some("Nothing to show here".into());
+            // No hover text: the line's diagnostics still have something to say.
+            if self.line_diagnostics().is_empty() {
+                self.message = Some("Nothing to show here".into());
+            } else {
+                self.show_line_diagnostics();
+            }
         } else {
-            self.popup = Some(Popup { title: "Hover".into(), text });
+            self.popup = Some(Popup { title: "Hover".into(), text: self.with_line_diagnostics(text), diff: false });
         }
     }
 
@@ -846,6 +898,77 @@ impl App {
         list.iter()
             .map(|d| (lsp::from_position(&e.file.text, &d.start, utf8), lsp::from_position(&e.file.text, &d.end, utf8), d.raw.clone()))
             .collect()
+    }
+
+    /// The diagnostics whose range touches the cursor's line, most severe first.
+    pub fn line_diagnostics(&self) -> Vec<LineDiagnostic> {
+        let Some(e) = self.current() else { return Vec::new() };
+        let line = e.line_of(e.cursor);
+        let mut found: Vec<(u8, usize, LineDiagnostic)> = self
+            .file_diagnostics_raw()
+            .into_iter()
+            .filter(|(a, b, _)| e.line_of(*a) <= line && line <= e.line_of(b.saturating_sub(1).max(*a)))
+            .map(|(a, _, raw)| {
+                let severity = raw["severity"].as_u64().unwrap_or(1) as u8;
+                let code = match &raw["code"] {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                };
+                let source = raw["source"].as_str().map(String::from);
+                (severity, a, LineDiagnostic { severity, source, code, message: raw["message"].as_str().unwrap_or("").to_string() })
+            })
+            .collect();
+        found.sort_by_key(|(s, a, _)| (*s, *a));
+        found.into_iter().map(|f| f.2).collect()
+    }
+
+    /// Opens a popup with every diagnostic on the cursor's line.
+    pub fn show_line_diagnostics(&mut self) {
+        let found = self.line_diagnostics();
+        if found.is_empty() {
+            self.message = Some("No diagnostics on this line".into());
+        } else {
+            self.popup = Some(Popup { title: "Diagnostics".into(), text: diagnostics_text(&found), diff: false });
+        }
+    }
+
+    /// Hover text with the cursor line's diagnostics above it.
+    pub fn with_line_diagnostics(&self, hover: String) -> String {
+        let found = self.line_diagnostics();
+        if found.is_empty() {
+            hover
+        } else {
+            format!("{}\n\n---\n\n{hover}", diagnostics_text(&found))
+        }
+    }
+
+    /// ]d [d ]e [e: moves the cursor to the `count`th next or previous diagnostic of this
+    /// file (errors only when asked), wrapping around, and shows its message.
+    pub fn jump_diagnostic(&mut self, forward: bool, count: usize, errors_only: bool) {
+        let mut all: Vec<(usize, u8, String)> =
+            self.file_diagnostics().into_iter().filter(|d| !errors_only || d.2 == 1).map(|d| (d.0, d.2, d.3)).collect();
+        if all.is_empty() {
+            self.message = Some(if errors_only { "No errors in this file" } else { "No diagnostics in this file" }.into());
+            return;
+        }
+        all.sort_by_key(|d| (d.0, d.1));
+        let mut starts: Vec<usize> = all.iter().map(|d| d.0).collect();
+        starts.dedup();
+        let Some(e) = self.editor() else { return };
+        let Some(target) = diagnostic_jump(&starts, e.cursor, forward, count) else { return };
+        e.set_cursor(target);
+        e.anchor = None;
+        self.follow_cursor = true;
+        if let Some((_, severity, message)) = all.iter().find(|d| d.0 == target) {
+            let label = match severity {
+                1 => "error",
+                2 => "warning",
+                3 => "info",
+                _ => "hint",
+            };
+            self.message = Some(format!("{label}: {}", message.lines().next().unwrap_or("")));
+        }
     }
 
     pub fn show_problems(&mut self) {

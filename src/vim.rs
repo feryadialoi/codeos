@@ -90,6 +90,11 @@ impl Vim {
             jump_at: 0,
         }
     }
+
+    /// No command half typed and no register or mark letter awaited.
+    pub fn idle(&self) -> bool {
+        self.pending.is_empty() && self.wait.is_none()
+    }
 }
 
 // ---- parsing -------------------------------------------------------------------------
@@ -149,6 +154,14 @@ enum Kind {
     Z(char),
     /// ]x [x: the next and previous merge conflict.
     Bracket(char, char),
+    /// ys{target}{char}: surround the target (Target::Line is yss: the line without its indent).
+    Ys(Target, char),
+    /// cs{old}{new}: change a surrounding.
+    Cs(char, char),
+    /// ds{char}: delete a surrounding.
+    Ds(char),
+    /// Visual S{char}: surround the selection.
+    VisualS(char),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -263,6 +276,9 @@ fn parse(text: &str) -> Parsed {
             }
             let t = s[i];
             i += 1;
+            if t == 's' && matches!(c, 'y' | 'c' | 'd') {
+                return parse_surround(c, count, &s, i);
+            }
             let target = if t == c {
                 Target::Line
             } else if t == 'i' || t == 'a' {
@@ -368,15 +384,53 @@ fn parse(text: &str) -> Parsed {
     }
 }
 
+/// ys, cs and ds (vim-surround): `i` is just after the s.
+fn parse_surround(op: char, count: Option<usize>, s: &[char], mut i: usize) -> Parsed {
+    let kind = match op {
+        'd' => match s.get(i) {
+            Some(&ch) => Kind::Ds(ch),
+            None => return Parsed::Need,
+        },
+        'c' => match (s.get(i), s.get(i + 1)) {
+            (Some(&old), Some(&new)) => Kind::Cs(old, new),
+            _ => return Parsed::Need,
+        },
+        _ => {
+            let Some(&t) = s.get(i) else { return Parsed::Need };
+            i += 1;
+            let target = if t == 's' {
+                Target::Line
+            } else if t == 'i' || t == 'a' {
+                let Some(&o) = s.get(i) else { return Parsed::Need };
+                i += 1;
+                Target::Object(t == 'i', o)
+            } else {
+                match parse_motion(t, s, &mut i) {
+                    MotionParse::Need => return Parsed::Need,
+                    MotionParse::No => return Parsed::Bad,
+                    MotionParse::Yes(m) => Target::Motion(m),
+                }
+            };
+            match s.get(i) {
+                Some(&ch) => Kind::Ys(target, ch),
+                None => return Parsed::Need,
+            }
+        }
+    };
+    Parsed::Done(Command { count, kind })
+}
+
 /// What Space then a key runs in Normal mode. The Help overlay lists the same table.
 pub const LEADER: &[(char, Action)] = &[
     ('p', Action::GoToFile),
     ('f', Action::GoToFile),
+    (',', Action::GoToOpenEditor),
+    ('A', Action::ReviewAgentWork),
     ('P', Action::CommandPalette),
     (' ', Action::CommandPalette),
     ('o', Action::GoToSymbol),
     ('s', Action::GoToSymbol),
-    ('/', Action::Find),
+    ('/', Action::ToggleComment),
     ('g', Action::GoToLine),
     ('e', Action::FocusExplorer),
     ('b', Action::ToggleExplorer),
@@ -411,6 +465,9 @@ pub const LEADER: &[(char, Action)] = &[
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
     ('d', Action::GoToDefinition),
+    ('i', Action::PreviewHunk),
+    ('S', Action::StageHunk),
+    ('U', Action::ResetHunk),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -474,6 +531,9 @@ fn parse_visual(text: &str) -> Parsed {
         [op @ ('d' | 'c' | 'y' | '>' | '<')] => done(Kind::Simple(*op)),
         ['g'] => Parsed::Need,
         ['g', 'c'] => done(Kind::Simple('#')),
+        ['U'] => done(Kind::Simple('U')),
+        ['S'] => Parsed::Need,
+        ['S', ch] => done(Kind::VisualS(*ch)),
         ['i' | 'a'] => Parsed::Need,
         [ia @ ('i' | 'a'), ch] => done(Kind::Operator('v', Target::Object(*ia == 'i', *ch))),
         _ => parse(text),
@@ -485,7 +545,8 @@ fn is_change(kind: Kind) -> bool {
     match kind {
         Kind::Operator(op, _) => op != 'y',
         Kind::Simple(c) => "xXDCsSpPJ~iaIAoOR&".contains(c),
-        Kind::Replace(_) => true,
+        Kind::Replace(_) | Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => true,
+        Kind::G(c) => matches!(c, 'p' | 'P'),
         _ => false,
     }
 }
@@ -790,6 +851,10 @@ fn object(e: &Editor, pos: usize, inner: bool, ch: char) -> Option<(usize, usize
             let end = if b + 1 < e.line_count() { e.line_start(b + 1) } else { e.len() };
             Some((e.line_start(a), end, true))
         }
+        't' => {
+            let (os, oe, cs, ce) = tag_pair(e, pos)?;
+            Some(if inner { (oe, cs, false) } else { (os, ce, false) })
+        }
         _ => {
             let (open, close) = match ch {
                 '(' | ')' | 'b' => ('(', ')'),
@@ -845,6 +910,190 @@ fn object(e: &Editor, pos: usize, inner: bool, ch: char) -> Option<(usize, usize
             }
         }
     }
+}
+
+/// The nearest pair of HTML, XML or JSX tags around `pos`, as (open start, open end, close
+/// start, close end). Nested tags of the same name pair up the way a stack does; void and
+/// self-closing tags, comments and doctypes are skipped.
+fn tag_pair(e: &Editor, pos: usize) -> Option<(usize, usize, usize, usize)> {
+    let chars: Vec<char> = e.file.text.chars().collect();
+    let n = chars.len();
+    let name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | ':' | '.' | '-');
+    let mut stack: Vec<(String, usize, usize)> = Vec::new();
+    let mut best: Option<(usize, usize, usize, usize)> = None;
+    let mut i = 0;
+    while i < n {
+        if chars[i] != '<' {
+            i += 1;
+            continue;
+        }
+        let closing = chars.get(i + 1) == Some(&'/');
+        let mut j = i + 1 + closing as usize;
+        let name_start = j;
+        while j < n && name_char(chars[j]) {
+            j += 1;
+        }
+        if j == name_start || !chars[name_start].is_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let name: String = chars[name_start..j].iter().collect();
+        // To the closing >, skipping quoted values and JSX {braces}.
+        let mut quote = None;
+        let mut braces = 0;
+        let mut end = None;
+        while j < n {
+            let c = chars[j];
+            match quote {
+                Some(q) => {
+                    if c == q {
+                        quote = None;
+                    }
+                }
+                None if braces > 0 => match c {
+                    '{' => braces += 1,
+                    '}' => braces -= 1,
+                    _ => {}
+                },
+                None => match c {
+                    '"' | '\'' => quote = Some(c),
+                    '{' => braces += 1,
+                    '<' => break,
+                    '>' => {
+                        end = Some(j + 1);
+                        break;
+                    }
+                    _ => {}
+                },
+            }
+            j += 1;
+        }
+        let Some(end) = end else {
+            i += 1;
+            continue;
+        };
+        if closing {
+            if let Some(at) = stack.iter().rposition(|(n, _, _)| *n == name) {
+                let (_, os, oe) = stack[at].clone();
+                stack.truncate(at);
+                if os <= pos && pos < end && best.is_none_or(|(bs, _, _, be)| end - os < be - bs) {
+                    best = Some((os, oe, i, end));
+                }
+            }
+        } else if chars[end - 2] != '/' {
+            stack.push((name, i, end));
+        }
+        i = end;
+    }
+    best
+}
+
+/// The keys a Visual command that changes text is repeated with after the selection.
+fn visual_change_keys(kind: Kind) -> Option<String> {
+    Some(match kind {
+        Kind::Simple('x' | 'd' | 'X' | 'D') => "d".into(),
+        Kind::Simple('c' | 's' | 'C') => "c".into(),
+        Kind::Simple(c @ ('>' | '<' | 'J' | '~' | 'u' | 'U')) => c.to_string(),
+        Kind::Simple('#') => "gc".into(),
+        Kind::VisualS(ch) => format!("S{ch}"),
+        _ => return None,
+    })
+}
+
+/// Keys that select a region the size of the Visual selection (anchor to cursor) from
+/// wherever the cursor is, then `tail`: what `.` replays after a Visual change.
+fn visual_repeat_keys(e: &Editor, mode: Mode, anchor: usize, cursor: usize, tail: &str) -> Vec<KeyEvent> {
+    let (lo, hi) = (anchor.min(cursor), anchor.max(cursor));
+    let (first, last) = (e.line_of(lo), e.line_of(hi));
+    let col = |p: usize| p - e.line_start(e.line_of(p));
+    let rows = last - first;
+    let mut keys = String::new();
+    let mut ctrl_v = false;
+    match mode {
+        Mode::VisualLine => {
+            keys.push('V');
+            if rows > 0 {
+                keys.push_str(&format!("{rows}j"));
+            }
+        }
+        Mode::VisualBlock => {
+            ctrl_v = true;
+            if rows > 0 {
+                keys.push_str(&format!("{rows}j"));
+            }
+            let width = col(anchor).abs_diff(col(cursor));
+            if width > 0 {
+                keys.push_str(&format!("{width}l"));
+            }
+        }
+        _ if rows == 0 => {
+            keys.push('v');
+            if hi > lo {
+                keys.push_str(&format!("{}l", hi - lo));
+            }
+        }
+        _ => keys.push_str(&format!("v{rows}j{}|", col(hi) + 1)),
+    }
+    keys.push_str(tail);
+    let plain = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+    let mut out = Vec::new();
+    if ctrl_v {
+        out.push(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL));
+    }
+    out.extend(keys.chars().map(plain));
+    out
+}
+
+/// What a surround character puts around text: an opening bracket adds a space inside, a
+/// closing one does not, and quotes and other punctuation go on both sides as they are.
+fn surround_pair(ch: char) -> Option<(String, String)> {
+    let pair = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+    match ch {
+        '(' => pair("( ", " )"),
+        ')' | 'b' => pair("(", ")"),
+        '[' => pair("[ ", " ]"),
+        ']' | 'r' => pair("[", "]"),
+        '{' => pair("{ ", " }"),
+        '}' | 'B' => pair("{", "}"),
+        '<' => pair("< ", " >"),
+        '>' | 'a' => pair("<", ">"),
+        c if c.is_alphanumeric() || c.is_whitespace() || c.is_control() => None,
+        c => pair(&c.to_string(), &c.to_string()),
+    }
+}
+
+/// The surrounding `ch` names around `pos` for cs and ds: the whole span with its
+/// delimiters, and how long the opening and closing delimiter are.
+fn surround_span(e: &Editor, pos: usize, ch: char) -> Option<(usize, usize, usize, usize)> {
+    if ch == 't' {
+        let (os, oe, cs, ce) = tag_pair(e, pos)?;
+        return Some((os, ce, oe - os, ce - cs));
+    }
+    let ch = match ch {
+        'b' => '(',
+        'r' => '[',
+        'B' => '{',
+        'a' => '<',
+        c => c,
+    };
+    if !matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`') {
+        return None;
+    }
+    let (a, b, _) = object(e, pos, false, ch)?;
+    Some((a, b, 1, 1))
+}
+
+/// Puts `open` on a line of its own above `first` and `close` below `last`, indented like
+/// `first`. Returns where the opening line starts.
+fn surround_lines(e: &mut Editor, first: usize, last: usize, open: &str, close: &str) -> usize {
+    let indent: String = e.line_text(first).chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let start = e.line_start(first);
+    let end = e.line_end(last);
+    e.begin_group();
+    e.insert_at(end, &format!("\n{indent}{}", close.trim()));
+    e.insert_at(start, &format!("{indent}{}\n", open.trim()));
+    e.end_group();
+    start
 }
 
 impl App {
@@ -957,6 +1206,39 @@ impl App {
         e.set_cursor(start + from + new.chars().count() - 1);
     }
 
+    /// The first and last line (0-based) of the last Visual selection, for `'<` and `'>`.
+    pub(crate) fn vim_visual_lines(&self) -> Option<(usize, usize)> {
+        let (_, anchor, cursor) = self.vim.as_ref()?.last_visual?;
+        let e = self.current()?;
+        let (a, b) = (e.line_of(anchor.min(e.len())), e.line_of(cursor.min(e.len())));
+        Some((a.min(b), a.max(b)))
+    }
+
+    /// Runs `keys` as Normal mode keys, the way a macro replays them (`:normal`). A command
+    /// left unfinished, an Insert, is ended with Esc. Not recorded into a macro being recorded.
+    pub(crate) fn vim_feed(&mut self, keys: &str) {
+        use ratatui::crossterm::event::{Event, KeyEventKind};
+        let recording = self.vim.as_mut().and_then(|v| v.macro_rec.take());
+        let press = |code, mods| Event::Key(KeyEvent::new_with_kind(code, mods, KeyEventKind::Press));
+        for c in keys.chars() {
+            let ev = match c {
+                '\x1b' => press(KeyCode::Esc, KeyModifiers::NONE),
+                '\r' | '\n' => press(KeyCode::Enter, KeyModifiers::NONE),
+                '\t' => press(KeyCode::Tab, KeyModifiers::NONE),
+                c if (c as u32) < 0x20 => press(KeyCode::Char((c as u8 + 96) as char), KeyModifiers::CONTROL),
+                c if c.is_uppercase() => press(KeyCode::Char(c), KeyModifiers::SHIFT),
+                c => press(KeyCode::Char(c), KeyModifiers::NONE),
+            };
+            self.handle(ev);
+        }
+        if self.vim.as_ref().is_some_and(|v| v.mode != Mode::Normal || !v.pending.is_empty()) {
+            self.handle(press(KeyCode::Esc, KeyModifiers::NONE));
+        }
+        if let Some(v) = self.vim.as_mut() {
+            v.macro_rec = recording;
+        }
+    }
+
     /// The letter after q, @, m, ' or `.
     fn vim_register(&mut self, w: char, c: char, count: usize) {
         let Some(vim) = self.vim.as_mut() else { return };
@@ -1005,6 +1287,18 @@ impl App {
     /// Handles a key in vim mode. Returns false to let the ordinary editor have it (Insert
     /// mode, ⌘ keys, and Ctrl keys vim does not use).
     pub fn vim_key(&mut self, ev: KeyEvent) -> bool {
+        // init.lua's mappings come before the built-in keys.
+        let user_mode = self.vim.as_ref().filter(|v| v.wait.is_none() && !v.replaying).map(|v| match v.mode {
+            Mode::Normal => 'n',
+            Mode::Insert => 'i',
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock => 'v',
+            Mode::Replace => 'R',
+        });
+        if let Some(mode) = user_mode
+            && self.script_key(ev, mode)
+        {
+            return true;
+        }
         let Some(vim) = self.vim.as_mut() else { return false };
         let mods = ev.modifiers;
         let cmd = mods.intersects(KeyModifiers::SUPER | KeyModifiers::META);
@@ -1225,7 +1519,21 @@ impl App {
         vim.pending.clear();
         self.follow_cursor = true;
         if visual {
+            // The selection's size is read before the change moves the text under it.
+            let keys = self.vim.as_ref().and_then(|v| {
+                let tail = visual_change_keys(command.kind)?;
+                Some(visual_repeat_keys(self.current()?, v.mode, v.visual_anchor, v.vcursor, &tail))
+            });
             self.vim_visual(command);
+            let vim = self.vim.as_mut().unwrap();
+            if let (Some(keys), false) = (keys, vim.replaying) {
+                vim.recording = keys;
+                if vim.mode == Mode::Insert {
+                    vim.insert_change = true;
+                } else {
+                    vim.last_change = std::mem::take(&mut vim.recording);
+                }
+            }
         } else {
             let change = is_change(command.kind);
             let enters_insert = self.vim_normal(command);
@@ -1519,6 +1827,13 @@ impl App {
                 if k == 'x' && !self.jump_conflict(dir == ']') {
                     self.message = Some("No merge conflicts in this file".into());
                 }
+                // ]d [d: any diagnostic; ]e [e: errors only. A count steps that many.
+                if matches!(k, 'd' | 'e') {
+                    self.jump_diagnostic(dir == ']', n, k == 'e');
+                }
+                if k == 'c' {
+                    self.jump_hunk(dir == ']', n.max(1));
+                }
                 false
             }
             Kind::G(k) => {
@@ -1551,6 +1866,9 @@ impl App {
                             None => self.message = Some("No selection yet".into()),
                         }
                     }
+                    'p' | 'P' => {
+                        self.vim_paste(if k == 'p' { 'p' } else { 'P' }, n, pos, true);
+                    }
                     't' => self.run(Action::NextTab),
                     'T' => self.run(Action::PreviousTab),
                     'd' => self.run(Action::GoToDefinition),
@@ -1558,6 +1876,7 @@ impl App {
                     'i' => self.run(Action::GoToImplementation),
                     'y' => self.run(Action::GoToTypeDefinition),
                     'b' => self.run(Action::ToggleBlame),
+                    'l' => self.run(Action::ShowLineDiagnostics),
                     _ => {}
                 }
                 false
@@ -1586,7 +1905,47 @@ impl App {
                 false
             }
             Kind::Simple(c) => self.vim_simple(c, count, pos),
+            Kind::Ys(target, ch) => self.vim_surround(target, ch, count, pos),
+            Kind::Cs(old, new) => self.vim_surround_change(old, Some(new), pos),
+            Kind::Ds(old) => self.vim_surround_change(old, None, pos),
+            Kind::VisualS(_) => false,
         }
+    }
+
+    /// p and P (and gp, gP with `after`): put the register after or before the cursor, `n`
+    /// times. The cursor ends on the last pasted character, or with `after` just past the
+    /// pasted text (the start of the next line for whole lines).
+    fn vim_paste(&mut self, c: char, n: usize, pos: usize, after: bool) -> bool {
+        let (text, whole) = self.clipboard.paste();
+        let Some(e) = self.editor() else { return false };
+        let text = text.repeat(n);
+        if whole {
+            let line = e.line_of(pos);
+            let mut body = text.clone();
+            let at = if c == 'p' {
+                if line + 1 < e.line_count() {
+                    e.line_start(line + 1)
+                } else {
+                    // Last line without a line break: add one first.
+                    body = format!("\n{}", text.trim_end_matches('\n'));
+                    e.len()
+                }
+            } else {
+                e.line_start(line)
+            };
+            e.insert_at(at, &body);
+            let target_line = if c == 'p' { line + 1 } else { line };
+            let target_line = if after { target_line + text.trim_end_matches('\n').matches('\n').count() + 1 } else { target_line };
+            let p = if after { e.line_start(target_line.min(e.line_count() - 1)) } else { first_non_blank(e, target_line.min(e.line_count() - 1)) };
+            e.set_cursor(p);
+        } else {
+            let line_end = e.line_end(e.line_of(pos));
+            let at = if c == 'p' && pos < line_end { pos + 1 } else { pos };
+            e.insert_at(at, &text);
+            let end = at + text.chars().count();
+            e.set_cursor(if after { end } else { end.saturating_sub(1).max(at) });
+        }
+        false
     }
 
     fn vim_simple(&mut self, c: char, count: Option<usize>, pos: usize) -> bool {
@@ -1600,37 +1959,7 @@ impl App {
             's' => op(self, 'c', Motion::Right),
             'S' => self.vim_operator('c', Target::Line, count, pos),
             'Y' => self.vim_operator('y', Target::Line, count, pos),
-            'p' | 'P' => {
-                let (text, whole) = self.clipboard.paste();
-                let Some(e) = self.editor() else { return false };
-                let text = text.repeat(n);
-                if whole {
-                    let line = e.line_of(pos);
-                    let mut body = text.clone();
-                    let at = if c == 'p' {
-                        if line + 1 < e.line_count() {
-                            e.line_start(line + 1)
-                        } else {
-                            // Last line without a line break: add one first.
-                            body = format!("\n{}", text.trim_end_matches('\n'));
-                            e.len()
-                        }
-                    } else {
-                        e.line_start(line)
-                    };
-                    e.insert_at(at, &body);
-                    let target_line = if c == 'p' { line + 1 } else { line };
-                    let p = first_non_blank(e, target_line.min(e.line_count() - 1));
-                    e.set_cursor(p);
-                } else {
-                    let line_end = e.line_end(e.line_of(pos));
-                    let at = if c == 'p' && pos < line_end { pos + 1 } else { pos };
-                    e.insert_at(at, &text);
-                    let end = at + text.chars().count();
-                    e.set_cursor(end.saturating_sub(1).max(at));
-                }
-                false
-            }
+            'p' | 'P' => self.vim_paste(c, n, pos, false),
             'R' => {
                 if let Some(e) = self.editor() {
                     e.begin_group();
@@ -1839,19 +2168,19 @@ impl App {
         }
     }
 
-    /// Applies an operator (d c y > < and g for comments) to a motion, a line or a text
-    /// object. Returns whether it went into Insert mode.
-    fn vim_operator(&mut self, op: char, target: Target, count: Option<usize>, pos: usize) -> bool {
+    /// The range an operator works on for a motion, a line or a text object: start, end,
+    /// whether it covers whole lines, and whether the motion included its last character.
+    fn vim_range(&mut self, op: char, target: Target, count: Option<usize>, pos: usize) -> Option<(usize, usize, bool, bool)> {
         let n = count.unwrap_or(1);
-        let range = match target {
+        match target {
             Target::Line => {
-                let Some(e) = self.current() else { return false };
+                let e = self.current()?;
                 let line = e.line_of(pos);
                 let last = (line + n - 1).min(last_line(e).max(line));
                 Some((e.line_start(line), e.line_start(last), true, false))
             }
             Target::Object(inner, ch) => {
-                let Some(e) = self.current() else { return false };
+                let e = self.current()?;
                 object(e, pos, inner, ch).map(|(a, b, lines)| (a, b, lines, false))
             }
             Target::Motion(m) => {
@@ -1862,8 +2191,8 @@ impl App {
                     }
                     _ => m,
                 };
-                let Some((target_pos, linewise, inclusive)) = self.vim_motion(pos, m, count) else { return false };
-                let Some(e) = self.current() else { return false };
+                let (target_pos, linewise, inclusive) = self.vim_motion(pos, m, count)?;
+                let e = self.current()?;
                 let (mut a, mut b) = (pos.min(target_pos), pos.max(target_pos));
                 if inclusive {
                     b = (b + 1).min(e.len());
@@ -1880,7 +2209,13 @@ impl App {
                 }
                 Some((a, b, linewise, inclusive))
             }
-        };
+        }
+    }
+
+    /// Applies an operator (d c y > < and g for comments) to a motion, a line or a text
+    /// object. Returns whether it went into Insert mode.
+    fn vim_operator(&mut self, op: char, target: Target, count: Option<usize>, pos: usize) -> bool {
+        let range = self.vim_range(op, target, count, pos);
         let Some((start, end, linewise, _)) = range else { return false };
         let Some(e) = self.tabs.get_mut(self.active) else { return false };
 
@@ -1978,6 +2313,93 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// ys{target}{char}: puts the surrounding around the target. `yss` is the line without
+    /// its indent. Whole lines (ysip, ysj) get the delimiters on lines of their own.
+    fn vim_surround(&mut self, target: Target, ch: char, count: Option<usize>, pos: usize) -> bool {
+        let Some((open, close)) = surround_pair(ch) else { return false };
+        let range = match target {
+            Target::Line => {
+                let Some(e) = self.current() else { return false };
+                let line = e.line_of(pos);
+                Some((first_non_blank(e, line), e.line_end(line), false, false))
+            }
+            _ => self.vim_range('c', target, count, pos),
+        };
+        let Some((a, b, linewise, _)) = range else { return false };
+        let Some(e) = self.editor() else { return false };
+        if linewise {
+            let first = e.line_of(a);
+            let end = if b > a && e.line_start(e.line_of(b)) == b && e.line_of(b) > first { b - 1 } else { b };
+            let last = e.line_of(end.max(a));
+            let at = surround_lines(e, first, last, &open, &close);
+            e.set_cursor(at);
+        } else {
+            e.begin_group();
+            e.insert_at(b, &close);
+            e.insert_at(a, &open);
+            e.end_group();
+            e.set_cursor(a);
+        }
+        false
+    }
+
+    /// cs{old}{new} and, with no new, ds{old}. An opening bracket as the old one also trims
+    /// the space inside it.
+    fn vim_surround_change(&mut self, old: char, new: Option<char>, pos: usize) -> bool {
+        let wrap = match new {
+            Some(n) => match surround_pair(n) {
+                Some(pair) if n != 't' => Some(pair),
+                _ => return false,
+            },
+            None => None,
+        };
+        let Some(e) = self.editor() else { return false };
+        let Some((a, b, open_len, close_len)) = surround_span(e, pos, old) else { return false };
+        let inner = e.file.text.slice(a + open_len..b - close_len).to_string();
+        let inner = if matches!(old, '(' | '[' | '{') { inner.trim_matches([' ', '\t']).to_string() } else { inner };
+        let text = match wrap {
+            Some((open, close)) => format!("{open}{inner}{close}"),
+            None => inner,
+        };
+        e.begin_group();
+        e.replace_range(a, b, &text);
+        e.end_group();
+        e.set_cursor(a);
+        false
+    }
+
+    /// Visual S{char}: surrounds the selection; whole lines (V) get lines of their own.
+    fn vim_visual_surround(&mut self, ch: char) {
+        let Some(mode) = self.vim.as_ref().map(|v| v.mode) else { return };
+        let selection = self.current().and_then(|e| e.selection());
+        let pair = surround_pair(ch);
+        let (Some((open, close)), Some((a, b)), true) = (pair, selection, mode != Mode::VisualBlock) else {
+            self.vim_escape();
+            return;
+        };
+        if let Some(e) = self.editor() {
+            e.anchor = None;
+            e.display_cursor = None;
+        }
+        if let Some(v) = self.vim.as_mut() {
+            v.mode = Mode::Normal;
+        }
+        if let Some(e) = self.editor() {
+            if mode == Mode::VisualLine {
+                let (first, last) = (e.line_of(a), e.line_of(b.saturating_sub(1).max(a)));
+                let at = surround_lines(e, first, last, &open, &close);
+                e.set_cursor(at);
+            } else {
+                e.begin_group();
+                e.insert_at(b, &close);
+                e.insert_at(a, &open);
+                e.end_group();
+                e.set_cursor(a);
+            }
+        }
+        self.vim_settle();
     }
 
     // ---- Visual mode -----------------------------------------------------------------
@@ -2088,7 +2510,7 @@ impl App {
                     self.vim_sync();
                 }
                 'x' | 'd' | 'X' | 'D' => self.vim_visual_operator('d'),
-                'c' | 's' | 'S' | 'C' => self.vim_visual_operator('c'),
+                'c' | 's' | 'C' => self.vim_visual_operator('c'),
                 'y' | 'Y' => self.vim_visual_operator('y'),
                 '>' | '<' => self.vim_visual_operator(c),
                 // gc, which parse_visual spells as #.
@@ -2132,9 +2554,11 @@ impl App {
                     }
                     self.vim_escape();
                 }
+                // As in vim, the prompt starts with the selection's range.
                 ':' => {
+                    self.vim_sync();
                     self.vim_escape();
-                    self.run(Action::GoToLine);
+                    self.open_ex_prompt(":'<,'>");
                 }
                 'I' | 'A' if mode == Mode::VisualBlock => self.vim_block_insert(c == 'A'),
                 _ => {}
@@ -2142,6 +2566,10 @@ impl App {
             // The operator keys arrive here as an incomplete operator: d, c, y, >, < act on
             // the selection right away.
             Kind::Operator(op, _) => self.vim_visual_operator(op),
+            // Space / comments the selected lines, like gc.
+            Kind::Leader('/') => self.vim_visual_operator('g'),
+            Kind::VisualS(ch) => self.vim_visual_surround(ch),
+            Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
             Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Replace(_) => {
                 self.vim_escape();
                 self.vim_normal(command);
@@ -2313,7 +2741,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -2332,13 +2760,15 @@ mod tests {
         while let Some(c) = chars.next() {
             // <esc> and <cr> spell the keys without a character.
             let rest: String = chars.clone().collect();
-            let named = ["esc>", "cr>", "bs>", "c-"].iter().any(|n| rest.starts_with(n));
+            let named = ["esc>", "cr>", "bs>", "up>", "down>", "c-"].iter().any(|n| rest.starts_with(n));
             let code = if c == '<' && named {
                 let name: String = chars.by_ref().take_while(|c| *c != '>').collect();
                 match name.as_str() {
                     "esc" => KeyCode::Esc,
                     "cr" => KeyCode::Enter,
                     "bs" => KeyCode::Backspace,
+                    "up" => KeyCode::Up,
+                    "down" => KeyCode::Down,
                     ctrl if ctrl.starts_with("c-") => {
                         let k = ctrl.chars().nth(2).unwrap();
                         app.handle(Event::Key(KeyEvent::new_with_kind(KeyCode::Char(k), KeyModifiers::CONTROL, KeyEventKind::Press)));
@@ -2842,6 +3272,18 @@ mod tests {
     }
 
     #[test]
+    fn space_slash_toggles_comments() {
+        let mut a = app("let a = 1;\nlet b = 2;\nlet c = 3;\n", 0);
+        keys(&mut a, " /");
+        assert_eq!(text(&a), "// let a = 1;\nlet b = 2;\nlet c = 3;\n");
+        keys(&mut a, " /");
+        assert_eq!(text(&a), "let a = 1;\nlet b = 2;\nlet c = 3;\n");
+        keys(&mut a, "jVj /");
+        assert_eq!(text(&a), "let a = 1;\n// let b = 2;\n// let c = 3;\n");
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+    }
+
+    #[test]
     fn colon_commands_write_and_quit() {
         let mut a = app("abc\n", 0);
         keys(&mut a, "x");
@@ -3033,5 +3475,998 @@ mod tests {
         assert_eq!(cmd(" p").kind, Kind::Leader('p'));
         assert_eq!(cmd("0").kind, Kind::Motion(Motion::LineStart));
         assert_eq!(cmd("10j").count, Some(10));
+    }
+
+    /// An app with a.rs open and b.rs, c.rs beside it, and Go to File listed.
+    fn picker_app() -> App {
+        let mut a = app("fn a() {}\n", 0);
+        for name in ["b.rs", "cc.rs"] {
+            std::fs::write(a.root.join(name), "fn x() {}\n").unwrap();
+        }
+        keys(&mut a, " p");
+        assert_eq!(a.palette.as_ref().unwrap().mode, crate::palette::Mode::Files);
+        a
+    }
+
+    fn selected(a: &App) -> usize {
+        a.palette.as_ref().unwrap().selected
+    }
+
+    #[test]
+    fn ctrl_j_k_n_p_move_in_a_picker() {
+        let mut a = picker_app();
+        assert_eq!(selected(&a), 0);
+        keys(&mut a, "<c-j>");
+        assert_eq!(selected(&a), 1);
+        keys(&mut a, "<c-n>");
+        assert_eq!(selected(&a), 2);
+        keys(&mut a, "<c-k>");
+        assert_eq!(selected(&a), 1);
+        keys(&mut a, "<c-p>");
+        assert_eq!(selected(&a), 0);
+        // Letters still filter the list.
+        keys(&mut a, "jk");
+        assert_eq!(a.palette.as_ref().unwrap().input, "jk");
+        assert!(!a.palette.as_ref().unwrap().normal);
+    }
+
+    #[test]
+    fn picker_normal_mode_moves_with_hjkl_keys() {
+        let mut a = picker_app();
+        keys(&mut a, "<esc>");
+        assert!(a.palette.as_ref().unwrap().normal);
+        // In Normal mode letters move instead of typing.
+        keys(&mut a, "j");
+        assert_eq!(selected(&a), 1);
+        keys(&mut a, "jk");
+        assert_eq!(selected(&a), 1);
+        assert_eq!(a.palette.as_ref().unwrap().input, "");
+        keys(&mut a, "G");
+        let last = a.palette.as_ref().unwrap().matches.len() - 1;
+        assert_eq!(selected(&a), last);
+        keys(&mut a, "g");
+        assert_eq!(selected(&a), last);
+        keys(&mut a, "g");
+        assert_eq!(selected(&a), 0);
+        // i goes back to typing.
+        keys(&mut a, "i");
+        assert!(!a.palette.as_ref().unwrap().normal);
+        keys(&mut a, "b");
+        assert_eq!(a.palette.as_ref().unwrap().input, "b");
+        // Esc, then Enter opens the selected file.
+        keys(&mut a, "<esc><cr>");
+        assert!(a.palette.is_none());
+        assert_eq!(a.current().unwrap().file.name(), "b.rs");
+    }
+
+    #[test]
+    fn picker_second_esc_or_q_closes() {
+        let mut a = picker_app();
+        keys(&mut a, "<esc>");
+        assert!(a.palette.is_some());
+        keys(&mut a, "<esc>");
+        assert!(a.palette.is_none());
+        let mut a = picker_app();
+        keys(&mut a, "<esc>q");
+        assert!(a.palette.is_none());
+    }
+
+    #[test]
+    fn picker_esc_closes_at_once_without_vim_mode() {
+        let mut a = picker_app();
+        a.vim = None;
+        keys(&mut a, "<esc>");
+        assert!(a.palette.is_none());
+    }
+
+    #[test]
+    fn buffers_picker_lists_open_tabs_and_marks_the_current() {
+        let mut a = app("fn a() {}\n", 0);
+        let b = a.root.join("b.rs");
+        std::fs::write(&b, "fn b() {}\n").unwrap();
+        a.open(&b);
+        keys(&mut a, " ,");
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.mode, crate::palette::Mode::Buffers);
+        let labels: Vec<&str> = p.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["a.rs", "b.rs"]);
+        assert!(p.items[1].detail.contains("current"));
+        assert!(!p.items[0].detail.contains("current"));
+        // Fuzzy filter, then Enter switches to the tab.
+        keys(&mut a, "a.<cr>");
+        assert!(a.palette.is_none());
+        assert_eq!(a.current().unwrap().file.name(), "a.rs");
+    }
+
+    #[test]
+    fn leader_comma_is_in_the_hint_window() {
+        assert_eq!(leader_action(','), Some(Action::GoToOpenEditor));
+        let (_, rows) = follow_ups(" ").unwrap();
+        assert!(rows.iter().any(|(k, w)| k == "," && w == "Go to Open Editor"));
+    }
+
+    #[test]
+    fn wide_picker_draws_a_preview_and_narrow_does_not() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut a = picker_app();
+        keys(&mut a, "b.rs");
+        let render = |a: &mut App, w: u16| {
+            let mut term = Terminal::new(TestBackend::new(w, 30)).unwrap();
+            term.draw(|f| crate::ui::draw(f, a)).unwrap();
+            let buf = term.backend().buffer().clone();
+            (0..30).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        let wide = render(&mut a, 130);
+        assert!(wide.contains("fn x() {}"), "{wide}");
+        let narrow = render(&mut a, 90);
+        assert!(!narrow.contains("fn x() {}"));
+        // The list rows stay clickable: the list rect is set.
+        assert!(a.layout.palette_list.height > 0);
+    }
+
+    /// Gives the file a diagnostic (no server needed): line/col to line/col.
+    fn diag(app: &mut App, from: (u64, u64), to: (u64, u64), severity: u8, message: &str) {
+        let path = app.current().unwrap().file.path.clone().unwrap();
+        let raw = serde_json::json!({ "severity": severity, "message": message, "source": "rustc", "code": "E0308" });
+        app.lsp.diagnostics.entry(path).or_default().push(crate::lsp::Diagnostic {
+            start: serde_json::json!({ "line": from.0, "character": from.1 }),
+            end: serde_json::json!({ "line": to.0, "character": to.1 }),
+            severity,
+            message: message.into(),
+            raw,
+        });
+    }
+
+    /// Five lines "aaaa", "bbbb", ... with a warning on line 1, an error on line 2 and an
+    /// error on line 4; the diagnostics start at chars 6, 10 and 22.
+    fn diagnosed() -> App {
+        let mut a = app("aaaa\nbbbb\ncccc\ndddd\neeee\n", 0);
+        diag(&mut a, (1, 1), (1, 3), 2, "warn b");
+        diag(&mut a, (2, 0), (2, 2), 1, "err c");
+        diag(&mut a, (4, 2), (4, 4), 1, "err e\nmore");
+        a
+    }
+
+    #[test]
+    fn bracket_d_jumps_wraps_and_counts() {
+        let mut a = diagnosed();
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 6);
+        assert_eq!(a.message.as_deref(), Some("warning: warn b"));
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 22);
+        assert_eq!(a.message.as_deref(), Some("error: err e"));
+        // Past the last one it wraps to the first.
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 6);
+        keys(&mut a, "[d");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "[d");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "2[d");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "2]d");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "3]d");
+        assert_eq!(cursor(&a), 10);
+    }
+
+    #[test]
+    fn bracket_e_skips_warnings() {
+        let mut a = diagnosed();
+        keys(&mut a, "]e");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "]e");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "]e");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "[e");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "2[e");
+        assert_eq!(cursor(&a), 22);
+        let mut none = app("x\n", 0);
+        keys(&mut none, "]d");
+        assert_eq!(none.message.as_deref(), Some("No diagnostics in this file"));
+    }
+
+    #[test]
+    fn diagnostic_popup_lists_the_cursor_line() {
+        let mut a = diagnosed();
+        keys(&mut a, "jjgl");
+        let popup = a.popup.as_ref().expect("popup");
+        assert_eq!(popup.title, "Diagnostics");
+        assert_eq!(popup.text, "**Error** rustc E0308\nerr c");
+        // A clean line says so.
+        a.popup = None;
+        keys(&mut a, "jgl");
+        assert!(a.popup.is_none());
+        assert_eq!(a.message.as_deref(), Some("No diagnostics on this line"));
+    }
+
+    #[test]
+    fn hover_puts_line_diagnostics_above_its_text() {
+        let mut a = diagnosed();
+        keys(&mut a, "j");
+        let text = a.with_line_diagnostics("fn b()".into());
+        assert_eq!(text, "**Warning** rustc E0308\nwarn b\n\n---\n\nfn b()");
+        keys(&mut a, "jj");
+        assert_eq!(a.with_line_diagnostics("fn d()".into()), "fn d()");
+    }
+
+    #[test]
+    fn diagnostics_text_leaves_out_missing_source_and_code() {
+        use crate::language::{LineDiagnostic, diagnostics_text};
+        let list = [
+            LineDiagnostic { severity: 1, source: None, code: None, message: "bad\nsecond line".into() },
+            LineDiagnostic { severity: 3, source: Some("gopls".into()), code: None, message: "note".into() },
+        ];
+        assert_eq!(diagnostics_text(&list), "**Error**\nbad\nsecond line\n\n**Info** gopls\nnote");
+    }
+
+    /// An App on a.rs in a temp git repo whose HEAD holds `base`; the file on disk holds `now`.
+    fn git_app(base: &str, now: &str) -> (App, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("codeos-hunk-{}-{}", std::process::id(), rand_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.name", "t"]);
+        run(&["config", "user.email", "t@example.com"]);
+        std::fs::write(dir.join("a.rs"), base).unwrap();
+        run(&["add", "a.rs"]);
+        run(&["commit", "-q", "-m", "base"]);
+        std::fs::write(dir.join("a.rs"), now).unwrap();
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true };
+        let mut app = App::new(dir.clone(), Some(dir.join("a.rs")), Keymap::defaults(), Vec::new(), config);
+        app.clipboard = crate::clipboard::Clipboard::memory();
+        (app, dir)
+    }
+
+    fn line(app: &App) -> usize {
+        let e = app.current().unwrap();
+        e.line_of(e.cursor)
+    }
+
+    /// A repo whose a.rs is BASE (committed, unchanged here), and a worktree `agent` on a
+    /// branch of the same name that changed lines 2 and 5 (one committed, one not) and added
+    /// new.txt (untracked).
+    const LONG: &str = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n";
+
+    fn review_app() -> (App, std::path::PathBuf) {
+        let (mut a, dir) = git_app(LONG, LONG);
+        let run = |d: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(d).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        let wt = dir.join("wt");
+        run(&dir, &["worktree", "add", "-q", "-b", "agent", wt.to_str().unwrap()]);
+        std::fs::write(wt.join("a.rs"), LONG.replace("b\n", "B\n")).unwrap();
+        run(&wt, &["commit", "-qam", "agent: B"]);
+        std::fs::write(wt.join("a.rs"), LONG.replace("b\n", "B\n").replace("j\n", "J\n")).unwrap();
+        std::fs::write(wt.join("new.txt"), "hello\n").unwrap();
+        // The worktree folder is not part of the main checkout's changes.
+        std::fs::write(dir.join(".git/info/exclude"), "wt/\n").unwrap();
+        a.git.top = Some(std::fs::canonicalize(&dir).unwrap());
+        (a, dir)
+    }
+
+    #[test]
+    fn review_lists_the_worktree_and_accepts_or_rejects_hunks() {
+        let (mut a, dir) = review_app();
+        keys(&mut a, " A");
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.mode, crate::palette::Mode::Review);
+        assert_eq!(p.items.len(), 1);
+        assert_eq!(p.items[0].label, "agent");
+        assert!(p.items[0].detail.contains("1 commits"), "{}", p.items[0].detail);
+        keys(&mut a, "<cr>");
+        assert_eq!(a.current().unwrap().file.review_of.as_deref(), Some("agent"));
+        let view = text(&a);
+        assert!(view.contains("# 3 hunks in 2 files."), "{view}");
+        // The cursor starts on the first hunk (+B); a takes it into this checkout.
+        keys(&mut a, "a");
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), LONG.replace("b\n", "B\n"));
+        assert!(text(&a).contains("# 2 hunks in 2 files."), "{}", text(&a));
+        assert!(!text(&a).contains("+B"));
+        // The cursor is on the next hunk now; x hides it (+J) without touching any file.
+        keys(&mut a, "x");
+        assert!(!text(&a).contains("+J"));
+        assert_eq!(std::fs::read_to_string(dir.join("wt/a.rs")).unwrap(), LONG.replace("b\n", "B\n").replace("j\n", "J\n"));
+        // A takes the untracked file whole.
+        keys(&mut a, "A");
+        assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\n");
+        assert!(text(&a).contains("Nothing left to review"), "{}", text(&a));
+        // r reads it again; decided hunks stay hidden.
+        keys(&mut a, "r");
+        assert!(text(&a).contains("Nothing left to review"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn review_keys_wait_for_pending_vim_keys() {
+        let (mut a, dir) = review_app();
+        keys(&mut a, " A<cr>");
+        // fa is a find, not an accept.
+        keys(&mut a, "gg");
+        keys(&mut a, "fa");
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), LONG);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    const BASE: &str = "a\nb\nc\nd\ne\nf\n";
+    const NOW: &str = "a\nB\nc\nd\nE\nf\n";
+
+    #[test]
+    fn bracket_c_jumps_between_hunks() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "]c");
+        assert_eq!(line(&a), 1);
+        assert_eq!(a.message.as_deref(), Some("Change 1 of 2"));
+        keys(&mut a, "]c");
+        assert_eq!(line(&a), 4);
+        keys(&mut a, "]c");
+        assert_eq!(line(&a), 1, "wraps");
+        keys(&mut a, "[c");
+        assert_eq!(line(&a), 4, "wraps back");
+        keys(&mut a, "[c");
+        assert_eq!(line(&a), 1);
+        keys(&mut a, "gg2]c");
+        assert_eq!(line(&a), 4, "a count steps over hunks");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn preview_hunk_shows_the_diff() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "j");
+        keys(&mut a, " i");
+        let p = a.popup.as_ref().expect("a popup");
+        assert!(p.diff);
+        assert_eq!(p.text, "@@ -2 +2 @@\n-b\n+B\n");
+        keys(&mut a, "<esc>gg");
+        keys(&mut a, " i");
+        assert!(a.popup.is_none());
+        assert_eq!(a.message.as_deref(), Some("The cursor is not in a changed hunk"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn stage_hunk_writes_the_index_and_clears_the_marks() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "j S");
+        let cached = std::process::Command::new("git").arg("-C").arg(&dir).args(["diff", "--cached", "-U0"]).output().unwrap();
+        let cached = String::from_utf8_lossy(&cached.stdout).into_owned();
+        assert!(cached.contains("@@ -2 +2 @@") && cached.contains("-b\n+B\n"), "{cached}");
+        assert!(!cached.contains("+E"), "only the hunk under the cursor: {cached}");
+        // The file on disk is untouched, and the gutter no longer marks the staged line.
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), NOW);
+        let (path, rev, rope) = {
+            let e = a.current().unwrap();
+            (e.file.path.clone().unwrap(), e.file.revision(), e.file.text.clone())
+        };
+        let marks = a.git.marks(&path, rev, &rope).unwrap().to_vec();
+        assert_eq!(marks[1], None);
+        assert_eq!(marks[4], Some(crate::git::Mark::Modified));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reset_hunk_restores_the_line_in_one_undo_step() {
+        let (mut a, dir) = git_app(BASE, NOW);
+        keys(&mut a, "jjjj U");
+        assert_eq!(text(&a), "a\nB\nc\nd\ne\nf\n");
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), NOW, "disk is not touched");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), NOW);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reset_hunk_brings_back_deleted_lines() {
+        let (mut a, dir) = git_app(BASE, "a\nb\nf\n");
+        keys(&mut a, "jj U");
+        assert_eq!(text(&a), BASE);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "a\nb\nf\n");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn surround_parses_ys_cs_ds() {
+        assert_eq!(parse("ys"), Parsed::Need);
+        assert_eq!(parse("ysiw"), Parsed::Need);
+        assert_eq!(cmd("ysiw)").kind, Kind::Ys(Target::Object(true, 'w'), ')'));
+        assert_eq!(cmd("ys$\"").kind, Kind::Ys(Target::Motion(Motion::LineEnd), '"'));
+        assert_eq!(cmd("yss(").kind, Kind::Ys(Target::Line, '('));
+        assert_eq!(cmd("cs\"'").kind, Kind::Cs('"', '\''));
+        assert_eq!(cmd("ds(").kind, Kind::Ds('('));
+        assert_eq!(parse_visual("S"), Parsed::Need);
+        assert_eq!(parse_visual("S)"), Parsed::Done(Command { count: None, kind: Kind::VisualS(')') }));
+    }
+
+    #[test]
+    fn ys_surrounds_a_motion_or_object() {
+        let mut a = app("word here", 2);
+        keys(&mut a, "ysiw)");
+        assert_eq!(text(&a), "(word) here");
+        assert_eq!(cursor(&a), 0);
+        let mut a = app("word here", 2);
+        keys(&mut a, "ysiw(");
+        assert_eq!(text(&a), "( word ) here");
+        let mut a = app("word here", 0);
+        keys(&mut a, "ysiw\"");
+        assert_eq!(text(&a), "\"word\" here");
+        for (k, want) in [("b", "(word)"), ("]", "[word]"), ("[", "[ word ]"), ("r", "[word]"), ("B", "{word}"), ("{", "{ word }"), ("a", "<word>"), ("`", "`word`")] {
+            let mut a = app("word", 1);
+            keys(&mut a, &format!("ysiw{k}"));
+            assert_eq!(text(&a), want, "ysiw{k}");
+        }
+        let mut a = app("ab cd", 3);
+        keys(&mut a, "ys$\"");
+        assert_eq!(text(&a), "ab \"cd\"");
+        // A motion that lands on a word: ysw takes the word, like cw.
+        let mut a = app("foo bar", 0);
+        keys(&mut a, "ysw)");
+        assert_eq!(text(&a), "(foo) bar");
+    }
+
+    #[test]
+    fn yss_surrounds_the_line_without_its_indent() {
+        let mut a = app("    foo bar\nnext\n", 6);
+        keys(&mut a, "yss)");
+        assert_eq!(text(&a), "    (foo bar)\nnext\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "    foo bar\nnext\n");
+        let mut a = app("foo\n", 0);
+        keys(&mut a, "yss{");
+        assert_eq!(text(&a), "{ foo }\n");
+    }
+
+    #[test]
+    fn cs_and_ds_change_and_delete_surroundings() {
+        let mut a = app("say \"hi\" now", 6);
+        keys(&mut a, "cs\"'");
+        assert_eq!(text(&a), "say 'hi' now");
+        let mut a = app("f(hi)", 3);
+        keys(&mut a, "cs(]");
+        assert_eq!(text(&a), "f[hi]");
+        let mut a = app("f(hi)", 3);
+        keys(&mut a, "cs([");
+        assert_eq!(text(&a), "f[ hi ]");
+        // An opening bracket as the old one trims the space inside; a closing one keeps it.
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "cs(]");
+        assert_eq!(text(&a), "[hi]");
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "cs)]");
+        assert_eq!(text(&a), "[ hi ]");
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "ds(");
+        assert_eq!(text(&a), "hi");
+        let mut a = app("( hi )", 3);
+        keys(&mut a, "ds)");
+        assert_eq!(text(&a), " hi ");
+        let mut a = app("x = \"hi\";", 5);
+        keys(&mut a, "ds\"");
+        assert_eq!(text(&a), "x = hi;");
+        assert_eq!(cursor(&a), 4);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "x = \"hi\";");
+        // Nothing to surround: no change.
+        let mut a = app("plain", 1);
+        keys(&mut a, "ds(");
+        assert_eq!(text(&a), "plain");
+    }
+
+    #[test]
+    fn visual_s_surrounds_the_selection() {
+        let mut a = app("word x", 0);
+        keys(&mut a, "viwS)");
+        assert_eq!(text(&a), "(word) x");
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+        let mut a = app("word x", 0);
+        keys(&mut a, "viwS(");
+        assert_eq!(text(&a), "( word ) x");
+        let mut a = app("  foo\nbar\nbaz\n", 2);
+        keys(&mut a, "VjS)");
+        assert_eq!(text(&a), "  (\n  foo\nbar\n  )\nbaz\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "  foo\nbar\nbaz\n");
+    }
+
+    #[test]
+    fn dot_repeats_a_surround() {
+        let mut a = app("foo bar", 1);
+        keys(&mut a, "ysiw)$.");
+        assert_eq!(text(&a), "(foo) (bar)");
+        let mut a = app("\"a\" \"b\"", 1);
+        keys(&mut a, "cs\"'");
+        keys(&mut a, "4l.");
+        assert_eq!(text(&a), "'a' 'b'");
+        let mut a = app("(a) (b)", 1);
+        keys(&mut a, "ds(");
+        keys(&mut a, "w.");
+        assert_eq!(text(&a), "a b");
+    }
+
+    #[test]
+    fn dot_repeats_visual_changes() {
+        let mut a = app("abcdef", 0);
+        keys(&mut a, "vld.");
+        assert_eq!(text(&a), "ef");
+        let mut a = app("1\n2\n3\n4\n5\n6\n", 0);
+        keys(&mut a, "Vjd.");
+        assert_eq!(text(&a), "5\n6\n");
+        let mut a = app("a\nb\nc\nd\n", 0);
+        keys(&mut a, "Vj>2j.");
+        let lines: Vec<String> = text(&a).lines().map(String::from).collect();
+        assert!(lines[0].starts_with(' ') && lines[1].starts_with(' ') && lines[2].starts_with(' ') && lines[3].starts_with(' '), "{lines:?}");
+        assert_eq!(lines, ["    a", "    b", "    c", "    d"]);
+        let mut a = app("abc def ghi", 0);
+        keys(&mut a, "vecX<esc>w.");
+        assert_eq!(text(&a), "X X ghi");
+        let mut a = app("abcd\nefgh\nijkl\nmnop\n", 0);
+        keys(&mut a, "<c-v>jld2j.");
+        assert_eq!(text(&a), "cd\ngh\nkl\nop\n");
+        let mut a = app("abc def", 0);
+        keys(&mut a, "vlUw.");
+        assert_eq!(text(&a), "ABc DEf");
+        // A Visual yank is not a change: . still repeats the last one.
+        let mut a = app("abcdef", 0);
+        keys(&mut a, "vld");
+        keys(&mut a, "vy.");
+        assert_eq!(text(&a), "ef");
+    }
+
+    #[test]
+    fn tag_objects_pick_the_nearest_enclosing_pair() {
+        let src = "<div><p>hi</p><p>yo</p></div>";
+        let mut a = app(src, 8);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<div><p></p><p>yo</p></div>");
+        let mut a = app(src, 8);
+        keys(&mut a, "dat");
+        assert_eq!(text(&a), "<div><p>yo</p></div>");
+        // On the tag itself, and out in the outer one.
+        let mut a = app(src, 1);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<div></div>");
+        // Same names nest.
+        let mut a = app("<a><a>x</a></a>", 6);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<a><a></a></a>");
+        let mut a = app("<a><a>x</a></a>", 1);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<a></a>");
+        // Attributes with > in them, and self-closing tags inside.
+        let mut a = app("<div class=\"a>b\"><br/>x</div>", 22);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "<div class=\"a>b\"></div>");
+        let mut a = app("<Foo bar={a > b}>x</Foo>", 18);
+        keys(&mut a, "cit");
+        keys(&mut a, "y<esc>");
+        assert_eq!(text(&a), "<Foo bar={a > b}>y</Foo>");
+        // Outside any tag: nothing happens.
+        let mut a = app("plain <b>x</b>", 1);
+        keys(&mut a, "dit");
+        assert_eq!(text(&a), "plain <b>x</b>");
+        // Visual it.
+        let mut a = app("<b>hello</b>", 5);
+        keys(&mut a, "vitd");
+        assert_eq!(text(&a), "<b></b>");
+    }
+
+    #[test]
+    fn ds_and_cs_work_on_tags() {
+        let mut a = app("<b>hi</b> x", 4);
+        keys(&mut a, "dst");
+        assert_eq!(text(&a), "hi x");
+        let mut a = app("<b class=\"k\">hi</b>", 15);
+        keys(&mut a, "cst\"");
+        assert_eq!(text(&a), "\"hi\"");
+        let mut a = app("<ul><li>a</li></ul>", 9);
+        keys(&mut a, "dst");
+        assert_eq!(text(&a), "<ul>a</ul>");
+    }
+
+    #[test]
+    fn gp_and_gp_leave_the_cursor_after_the_paste() {
+        let mut a = app("ab\ncd\n", 0);
+        keys(&mut a, "yygp");
+        assert_eq!(text(&a), "ab\nab\ncd\n");
+        assert_eq!(cursor(&a), 6);
+        let mut a = app("ab\ncd\n", 3);
+        keys(&mut a, "yygP");
+        assert_eq!(text(&a), "ab\ncd\ncd\n");
+        assert_eq!(cursor(&a), 6);
+        let mut a = app("ab\ncd\n", 0);
+        keys(&mut a, "yy2gp");
+        assert_eq!(text(&a), "ab\nab\nab\ncd\n");
+        assert_eq!(cursor(&a), 9);
+        let mut a = app("abc", 0);
+        keys(&mut a, "ylgp");
+        assert_eq!(text(&a), "aabc");
+        assert_eq!(cursor(&a), 2);
+        let mut a = app("abc", 1);
+        keys(&mut a, "ylgP");
+        assert_eq!(text(&a), "abbc");
+        assert_eq!(cursor(&a), 2);
+        // p and P are unchanged.
+        let mut a = app("abc", 0);
+        keys(&mut a, "ylp");
+        assert_eq!(cursor(&a), 1);
+        // gp repeats with the dot.
+        let mut a = app("ab\ncd\n", 0);
+        keys(&mut a, "yygp.");
+        assert_eq!(text(&a), "ab\nab\ncd\nab\n");
+    }
+
+    // ---- ex commands ----------------------------------------------------------------
+
+    const FIVE: &str = "one\ntwo\nthree\nfour\nfive\n";
+
+    #[test]
+    fn ex_ranges_number_dot_dollar_percent_and_offsets() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":2,3d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        keys(&mut a, ":$d<cr>");
+        assert_eq!(text(&a), "one\nfour\n");
+        keys(&mut a, ":%d<cr>");
+        assert_eq!(text(&a), "");
+        let mut a = app(FIVE, 4);
+        keys(&mut a, ":.,+1d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        // Offsets count from the cursor, which sits on line 2 now.
+        keys(&mut a, ":+d<cr>");
+        assert_eq!(text(&a), "one\nfour\n");
+        keys(&mut a, ":-1d<cr>");
+        assert_eq!(text(&a), "four\n");
+        // Out of range, and a backwards range.
+        keys(&mut a, ":9d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E16: Invalid range"));
+        assert_eq!(text(&a), "four\n");
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":3,2d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+    }
+
+    #[test]
+    fn ex_ranges_with_marks_search_and_semicolon() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, "jmajjmbgg:'a,'bd<cr>");
+        assert_eq!(text(&a), "one\nfive\n");
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":/thr/d<cr>");
+        assert_eq!(text(&a), "one\ntwo\nfour\nfive\n");
+        keys(&mut a, ":/zzz/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E486: Pattern not found: zzz"));
+        keys(&mut a, ":'z,$d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E20: Mark not set"));
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":2;+1d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        keys(&mut a, ":2,/five/d<cr>");
+        assert_eq!(text(&a), "one\n");
+    }
+
+    #[test]
+    fn ex_visual_colon_opens_the_prompt_with_the_selection_range() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, "jVj:");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":'<,'>");
+        keys(&mut a, "d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        // '< and '> stay set for later commands, line-wise even after a characterwise select.
+        let mut a = app(FIVE, 0);
+        keys(&mut a, "jlvjl<esc>:'<,'>s/o/0/<cr>");
+        assert_eq!(text(&a), "one\ntw0\nthree\nfour\nfive\n");
+        keys(&mut a, ":'<,'>d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+    }
+
+    #[test]
+    fn ex_delete_is_one_undo_step_and_fills_the_register() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":2,4d<cr>");
+        assert_eq!(text(&a), "one\nfive\n");
+        assert_eq!(a.clipboard.paste().0, "two\nthree\nfour\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), FIVE);
+        keys(&mut a, ":delete<cr>");
+        assert_eq!(text(&a), "two\nthree\nfour\nfive\n");
+        keys(&mut a, ":d 2<cr>");
+        assert_eq!(text(&a), "four\nfive\n");
+        assert_eq!(a.message, None);
+        // A file with no final line break.
+        let mut a = app("a\nb", 0);
+        keys(&mut a, ":$d<cr>");
+        assert_eq!(text(&a), "a");
+        keys(&mut a, ":d<cr>");
+        assert_eq!(text(&a), "");
+    }
+
+    #[test]
+    fn ex_move_puts_lines_after_the_address() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":m$<cr>");
+        assert_eq!(text(&a), "two\nthree\nfour\nfive\none\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 4);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), FIVE);
+        keys(&mut a, ":$m0<cr>");
+        assert_eq!(text(&a), "five\none\ntwo\nthree\nfour\n");
+        keys(&mut a, ":m+1<cr>");
+        assert_eq!(text(&a), "one\nfive\ntwo\nthree\nfour\n");
+        keys(&mut a, ":2,3m4<cr>");
+        assert_eq!(text(&a), "one\nthree\nfive\ntwo\nfour\n");
+        keys(&mut a, ":2,3m2<cr>");
+        assert_eq!(a.message.as_deref(), Some("E134: Cannot move a range of lines into itself"));
+        keys(&mut a, ":m<cr>");
+        assert_eq!(a.message.as_deref(), Some("E471: Argument required"));
+        keys(&mut a, ":m99<cr>");
+        assert_eq!(a.message.as_deref(), Some("E16: Invalid range"));
+        // No final line break at the end: still lines.
+        let mut b = app("a\nb\nc", 0);
+        keys(&mut b, ":1m$<cr>");
+        assert_eq!(text(&b), "b\nc\na");
+        keys(&mut b, ":$m0<cr>");
+        assert_eq!(text(&b), "a\nb\nc");
+    }
+
+    #[test]
+    fn ex_copy_and_yank() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":t.<cr>");
+        assert_eq!(text(&a), "one\none\ntwo\nthree\nfour\nfive\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+        keys(&mut a, "u:2,3co0<cr>");
+        assert_eq!(text(&a), "two\nthree\none\ntwo\nthree\nfour\nfive\n");
+        keys(&mut a, "u:1t$<cr>");
+        assert_eq!(text(&a), "one\ntwo\nthree\nfour\nfive\none\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 5);
+        keys(&mut a, ":2,3y<cr>");
+        assert_eq!(a.clipboard.paste().0, "two\nthree\n");
+        assert_eq!(text(&a), "one\ntwo\nthree\nfour\nfive\none\n");
+        keys(&mut a, ":3yank<cr>:3<cr>p");
+        assert_eq!(text(&a), "one\ntwo\nthree\nthree\nfour\nfive\none\n");
+    }
+
+    #[test]
+    fn ex_join_and_shift() {
+        let mut a = app("a\n  b\nc\nd\n", 0);
+        keys(&mut a, ":j<cr>");
+        assert_eq!(text(&a), "a b\nc\nd\n");
+        keys(&mut a, ":1,3j<cr>");
+        assert_eq!(text(&a), "a b c d\n");
+        keys(&mut a, "u:j!<cr>");
+        assert_eq!(text(&a), "a bc\nd\n");
+        let mut a = app("a\n  b\nc\n", 0);
+        keys(&mut a, ":j!<cr>");
+        assert_eq!(text(&a), "a  b\nc\n");
+        let mut a = app("a\nb\nc\n", 0);
+        keys(&mut a, ":2,3><cr>");
+        assert_eq!(text(&a), "a\n    b\n    c\n");
+        keys(&mut a, ":%>><cr>");
+        assert_eq!(text(&a), "        a\n            b\n            c\n");
+        keys(&mut a, ":%<<cr>");
+        assert_eq!(text(&a), "    a\n        b\n        c\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "        a\n            b\n            c\n");
+    }
+
+    #[test]
+    fn ex_normal_runs_keys_on_each_line() {
+        let mut a = app("a\nb\nc\n", 0);
+        keys(&mut a, ":%norm Ax<cr>");
+        assert_eq!(text(&a), "ax\nbx\ncx\n");
+        // One undo step for all three lines.
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "a\nb\nc\n");
+        keys(&mut a, ":2,3normal! 0ihi <cr>");
+        assert_eq!(text(&a), "a\nhi b\nhi c\n");
+        keys(&mut a, ":norm dd<cr>");
+        assert_eq!(text(&a), "a\nhi b\n");
+        keys(&mut a, ":%norm >><cr>");
+        assert_eq!(text(&a), "    a\n    hi b\n");
+        keys(&mut a, ":norm<cr>");
+        assert_eq!(a.message.as_deref(), Some("E471: Argument required"));
+        // The vim state is back to Normal afterwards.
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+    }
+
+    #[test]
+    fn ex_global_deletes_and_keeps_matching_lines() {
+        let mut a = app("a1\nb\na2\nc\na3\n", 0);
+        keys(&mut a, ":g/a/d<cr>");
+        assert_eq!(text(&a), "b\nc\n");
+        // The whole :g is one undo step.
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "a1\nb\na2\nc\na3\n");
+        keys(&mut a, ":g!/a/d<cr>");
+        assert_eq!(text(&a), "a1\na2\na3\n");
+        keys(&mut a, "u:v/a2/d<cr>");
+        assert_eq!(text(&a), "a2\n");
+        keys(&mut a, ":g/zzz/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E486: Pattern not found: zzz"));
+        keys(&mut a, ":v/a/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E538: Pattern found in every line: a"));
+        // A range limits it, and \/ escapes the delimiter.
+        let mut a = app("x/y\nx/y\nx/y\n", 0);
+        keys(&mut a, ":2,3g/x\\/y/d<cr>");
+        assert_eq!(text(&a), "x/y\n");
+        // Adjacent matches are not skipped.
+        let mut a = app("a\na\na\na\nb\n", 0);
+        keys(&mut a, ":g/a/d<cr>");
+        assert_eq!(text(&a), "b\n");
+        assert_eq!(a.message.as_deref(), Some("4 fewer lines"));
+    }
+
+    #[test]
+    fn ex_global_substitutes_moves_copies_and_runs_normal() {
+        let mut a = app("foo 1\nbar\nfoo 2\n", 0);
+        keys(&mut a, ":g/foo/s/o/0/g<cr>");
+        assert_eq!(text(&a), "f00 1\nbar\nf00 2\n");
+        keys(&mut a, "u");
+        // An empty pattern in :s is the :g pattern.
+        keys(&mut a, ":g/foo/s//X/<cr>");
+        assert_eq!(text(&a), "X 1\nbar\nX 2\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "foo 1\nbar\nfoo 2\n");
+        // :g/^/m0 reverses the file.
+        let mut a = app("1\n2\n3\n4\n", 0);
+        keys(&mut a, ":g/^/m0<cr>");
+        assert_eq!(text(&a), "4\n3\n2\n1\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "1\n2\n3\n4\n");
+        keys(&mut a, ":g/[24]/t.<cr>");
+        assert_eq!(text(&a), "1\n2\n2\n3\n4\n4\n");
+        keys(&mut a, "u:g/[24]/m$<cr>");
+        assert_eq!(text(&a), "1\n3\n2\n4\n");
+        keys(&mut a, "u:g/[13]/norm Ahi<cr>");
+        assert_eq!(text(&a), "1hi\n2\n3hi\n4\n");
+        keys(&mut a, "u:g/[13]/d<cr>");
+        assert_eq!(text(&a), "2\n4\n");
+        // A command that deletes a later marked line takes it out of the work.
+        let mut a = app("a\nb\na\nb\n", 0);
+        keys(&mut a, ":g/a/.,+1d<cr>");
+        assert_eq!(text(&a), "");
+        let mut a = app("a\nx\na\ny\n", 0);
+        keys(&mut a, ":g/a/+1d<cr>");
+        assert_eq!(text(&a), "a\na\n");
+        // Not inside another :g, and a bad pattern or delimiter is an error.
+        keys(&mut a, ":g/a/g/a/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E147: Cannot do :global recursive"));
+        keys(&mut a, ":g!ax<cr>");
+        assert_eq!(a.message.as_deref(), Some("E146: Regular expressions can't be delimited by letters"));
+    }
+
+    #[test]
+    fn ex_sort_with_flags() {
+        let mut a = app("b\nA\nc\na\nB\n", 0);
+        keys(&mut a, ":sort<cr>");
+        assert_eq!(text(&a), "A\nB\na\nb\nc\n");
+        keys(&mut a, "u:sort!<cr>");
+        assert_eq!(text(&a), "c\nb\na\nB\nA\n");
+        keys(&mut a, "u:sort i<cr>");
+        assert_eq!(text(&a), "A\na\nb\nB\nc\n");
+        keys(&mut a, "u:sort iu<cr>");
+        assert_eq!(text(&a), "A\nb\nc\n");
+        keys(&mut a, "u:2,4sort<cr>");
+        assert_eq!(text(&a), "b\nA\na\nc\nB\n");
+        let mut a = app("x10\nx9\nnone\nx-3\nx100\nx9\n", 0);
+        keys(&mut a, ":sort n<cr>");
+        assert_eq!(text(&a), "none\nx-3\nx9\nx9\nx10\nx100\n");
+        keys(&mut a, ":sort nu<cr>");
+        assert_eq!(text(&a), "none\nx-3\nx9\nx10\nx100\n");
+        keys(&mut a, ":sort q<cr>");
+        assert_eq!(a.message.as_deref(), Some("E474: Invalid argument: q"));
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "none\nx-3\nx9\nx9\nx10\nx100\n");
+    }
+
+    #[test]
+    fn ex_goto_noh_edit_and_unknown() {
+        let mut a = app("a\n  b\nc\n", 0);
+        keys(&mut a, ":2<cr>");
+        assert_eq!(cursor(&a), 4);
+        keys(&mut a, ":$<cr>");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 2);
+        keys(&mut a, ":1,2<cr>");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+        keys(&mut a, ":99<cr>");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 2);
+        keys(&mut a, ":1:1<cr>");
+        assert_eq!(cursor(&a), 0);
+        keys(&mut a, ":noh<cr>");
+        assert_eq!(a.message, None);
+        keys(&mut a, ":nohlsearch<cr>");
+        keys(&mut a, ":frobnicate<cr>");
+        assert_eq!(a.message.as_deref(), Some("E492: Not an editor command: frobnicate"));
+        let dir = a.root.clone();
+        std::fs::write(dir.join("b.txt"), "other\n").unwrap();
+        keys(&mut a, ":e b.txt<cr>");
+        assert_eq!(a.current().unwrap().file.path.as_deref(), Some(dir.join("b.txt").canonicalize().unwrap().as_path()));
+        assert_eq!(text(&a), "other\n");
+        keys(&mut a, ":edit a.rs<cr>");
+        assert_eq!(text(&a), "a\n  b\nc\n");
+    }
+
+    #[test]
+    fn ex_substitute_takes_the_shared_ranges() {
+        let mut a = app("a\na\na\na\n", 0);
+        keys(&mut a, ":2,3s/a/b/<cr>");
+        assert_eq!(text(&a), "a\nb\nb\na\n");
+        keys(&mut a, ":$s/a/z/<cr>");
+        assert_eq!(text(&a), "a\nb\nb\nz\n");
+        keys(&mut a, ":/b/s/b/y/<cr>");
+        assert_eq!(text(&a), "a\ny\nb\nz\n");
+        keys(&mut a, ":.,+1s/[yb]/Q/<cr>");
+        assert_eq!(text(&a), "a\nQ\nQ\nz\n");
+        keys(&mut a, ":9s/a/b/<cr>");
+        assert_eq!(a.message.as_deref(), Some("E16: Invalid range"));
+        keys(&mut a, ":s//x/<cr>");
+        assert_eq!(a.message.as_deref(), Some("Pattern not found: [yb]"));
+    }
+
+    #[test]
+    fn ex_prompt_history_walks_with_up_and_down() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":s/one/1/<cr>:d<cr>:d<cr>:2<cr>");
+        assert_eq!(text(&a), "three\nfour\nfive\n");
+        // Up recalls the newest first.
+        keys(&mut a, ":<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":2");
+        keys(&mut a, "<up>");
+        // :d twice in a row was kept once.
+        assert_eq!(a.palette.as_ref().unwrap().input, ":d");
+        keys(&mut a, "<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":s/one/1/");
+        keys(&mut a, "<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":s/one/1/");
+        keys(&mut a, "<down>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":d");
+        keys(&mut a, "<down><down>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":");
+        keys(&mut a, "<cr>");
+        // What was typed is a prefix.
+        keys(&mut a, ":s<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":s/one/1/");
+        keys(&mut a, "<esc>:x<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":x");
+        keys(&mut a, "<esc>:<up><cr>");
+        assert_eq!(a.message, None);
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+    }
+
+    #[test]
+    fn ex_history_keeps_100_without_repeats() {
+        let mut s = crate::ex::ExState::default();
+        for i in 0..120 {
+            s.remember(&format!("{i}"));
+            s.remember(&format!("{i}"));
+        }
+        assert_eq!(s.walk("", true).as_deref(), Some("119"));
+        let mut shown = "119".to_string();
+        while let Some(older) = s.walk(&shown, true) {
+            shown = older;
+        }
+        assert_eq!(shown, "20");
+    }
+
+    #[test]
+    fn ex_commands_inside_normal_do_not_record_into_a_macro() {
+        let mut a = app("a\nb\n", 0);
+        keys(&mut a, "qq:%norm Ax<cr>q");
+        assert_eq!(text(&a), "ax\nbx\n");
+        // Replaying runs the :norm line once more, not its keys twice.
+        keys(&mut a, "@q");
+        assert_eq!(text(&a), "axx\nbxx\n");
     }
 }

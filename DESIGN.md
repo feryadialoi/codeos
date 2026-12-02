@@ -605,6 +605,98 @@ file. Replace in Project's list shows the same groups. Find in Project and Repla
 Project now also work with no file open (they were refused as editing actions, because
 their ids start with `find.`).
 
+Built: **Bun projects**. A project with `bun.lock`, `bun.lockb` or `bunfig.toml` runs its
+tests with `bun test ./file -t name` (or `bunx vitest run` when it uses vitest); the `./`
+makes bun take the file as a path instead of a filter. TypeScript in a Bun project needed
+nothing new: with `@types/bun` installed the server already completes `Bun.` (113
+entries), shows errors and hovers `bun` (checked on a `bun init` project).
+
+Built: **nvim parity, round three** (2026-12-02, six parts built in parallel and merged).
+The rest of this list was the last of what an nvim user reaches for daily.
+
+- **Ex commands** (`src/ex.rs`). One range parser (`N . $ % 'a '< '> /pat/ +N -N A,B
+  A;B`) feeds every command, `:s` included: `:d :m :t :co :y :j :> :< :norm :g :g! :v
+  :sort :noh :e`. A command's edits collapse into one undo step, so a whole `:g` or
+  `:normal` over a range undoes with one `u`. `:g` first records the matching lines in
+  `Editor.tracked`, which edits move like marks and which drops a line whose text was
+  deleted, then runs the command on each. `:normal` replays keys through the path macros
+  use. Visual `:` opens the prompt with `:'<,'>`. Up and Down walk a history of 100
+  commands, filtered by what was typed.
+- **Pickers like Telescope.** Every list picker moves with `⌃j`/`⌃n` and `⌃k`/`⌃p`. With
+  vim mode on, the first `Esc` puts the picker in its own Normal mode (`j`/`k`, `gg`/`G`,
+  `Enter`, `i`/`a` back to typing, `Esc` or `q` closes). Go to Open Editor (`Space ,`)
+  lists the tabs. On a terminal at least 110 columns wide the file pickers draw at 90% by
+  70% with a highlighted preview of the selected file on the right, the target line
+  centered and marked, read through a one-file cache keyed by path and mtime (no preview
+  over 1 MB or for binary files).
+- **Diagnostics like nvim's.** `]d`/`[d` and `]e`/`[e` (errors only) jump, wrap and take a
+  count, and show the message. With `inline_diagnostics` on (the default) each line's most
+  severe message is drawn after its text, dim and colored by severity, cut to the room
+  left so it never covers code. `gl` lists the line's diagnostics with source and code;
+  `K` puts them above the hover text.
+- **Git hunks like gitsigns** (`src/hunk.rs`). The base is the file in the index, which
+  the gutter marks now use too, so a staged hunk's mark goes away. `]c`/`[c` jump between
+  hunks, `Space i` previews one in red and green, `Space S` stages it with `git apply
+  --cached --unidiff-zero`, and `Space U` puts the index's lines back in the buffer as one
+  undo step without writing the file. A change of `.git/index` drops the cached base, so
+  staging in a shell updates the gutter. Side-by-side diff is not built yet.
+- **Surround and repeat.** `ys{motion}{c}`, `yss`, `cs`, `ds` and Visual `S` follow
+  vim-surround (an opening bracket adds inner spaces, a closing one does not); `ys` reuses
+  the operator range code, so any motion or text object works. `it`/`at` and `dst`/`cst`
+  find tag pairs with a name stack. `.` after a Visual change selects a same-size region at
+  the cursor and applies it again. `gp`/`gP` paste and leave the cursor after the text.
+  `Space /` toggles comments like `gcc`, on the line or the selection.
+- **Lua config** (`src/script.rs`, 兴来大人 chose Lua as nvim does). `init.lua` in the
+  config folder runs at startup in one embedded Lua 5.4 (mlua, vendored, so there is no
+  system dependency). Lua runs on the main thread between keys and never borrows the
+  editor: a callback reads a snapshot taken when it starts (the buffer as a cheap Rope
+  clone, plus the settings) and its requests (insert, notify, action, run, opt) are queued
+  and applied when it returns. Errors show with their line in init.lua and never stop the
+  editor. User mappings are checked before vim's own keys; a prefix waits and shows in the
+  hint window, and keys that match nothing go back to the built-in handling. `:source`
+  reloads, `:lua` runs a line, and `codeos config check` runs the loader without the
+  editor, for CI. Not yet: a timeout for pending keys, counts before user mappings.
+
+Built: **Review Agent Work** (`src/review.rs`), the first thing past nvim parity: CodeOS as
+the place where agents' work comes home. Agents (Claude Code, Codex, ComOS workers) work in
+their own git worktrees; `Space A` lists the other worktrees and the local branches not
+merged into HEAD, with uncommitted and commit counts. Choosing one opens a review tab: one
+diff from `git merge-base HEAD <its HEAD>` to its files now, uncommitted changes and
+untracked files (as new-file patches) included. `a` applies the hunk under the cursor to
+this checkout with `git apply` (not staged, not committed), `x` rejects it, `A` and `X` do
+the whole file, and the cursor moves on to the next hunk. Decided hunks are remembered by
+their file and lines (not line numbers) for the session, so `r` can read the agent's
+newest work again without showing them twice. The agent's tree is never written to. Not
+yet: remembering decisions across restarts, conflicts when a hunk no longer applies (it
+reports the error), and binary files (copied by hand).
+
+Built: **language server answers on the command line** (`src/query.rs`): `codeos refs`,
+`def`, `hover`, `symbols` (`--query` for the whole project) and `diagnostics`, next to
+`codeos rename`. Agents otherwise find code with grep, which cannot tell a definition from
+a comment or one `new` from another. Every command goes through `cli::Session`, which
+`rename` now uses too: it starts the file's server, opens the files, waits until loading
+($/progress) has ended and the server has been quiet, asks, and asks again when an early
+answer was empty or "content modified". `diagnostics` waits for 3 quiet seconds so checks
+that start after loading (cargo check, tsc) report, takes pushed diagnostics and pulls
+them where the server offers it, and shares one server between files of the same
+language and project. Output is `path:line:column` per result, relative to the project and
+counted from 1, or `--json`. Checked against rust-analyzer and the TypeScript server.
+
+Built: **the query daemon** (`src/daemon.rs`). A cold rust-analyzer takes 5 to 7 s before it
+answers, which an agent pays on every call. The first query in a project starts `codeos lsp
+daemon <root>` detached; it listens on a Unix socket named by the project's hash under
+`~/.cache/codeos/daemons`, and keeps one `cli::Session` per language server. Each request
+first syncs: open files whose stamp changed are sent again (didChange, then didSave so
+cargo check runs), and a walk of the project (gitignore respected; `target`,
+`node_modules` and `.git` skipped, since checks write there) reports created, changed and
+deleted files as workspace/didChangeWatchedFiles. A warm server is asked at once (a change
+it has not taken in yet answers "content modified" and is asked again); `diagnostics` waits
+for 3 quiet seconds only when changes were sent since the last check. Measured on a small
+crate: 6.4 s cold, 0.05 s warm, 3.1 s right after an edit (rustc's check included). The
+daemon exits after 15 idle minutes, or when the codeos binary's mtime changes, so a new
+install is never answered by old code. `codeos lsp warm` starts it and the servers for each
+language found; `codeos lsp stop` stops them all. Unix only.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

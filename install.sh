@@ -12,6 +12,7 @@ set -eu
 REPO="https://github.com/feryadialoi/codeos"
 DIR="${CODEOS_INSTALL_DIR:-$HOME/.local/bin}"
 BUILD=0
+SKILL=1
 
 usage() {
     cat <<'USAGE'
@@ -20,6 +21,10 @@ Install CodeOS, the code editor for the terminal.
   curl -fsSL https://raw.githubusercontent.com/feryadialoi/codeos/main/install.sh | sh
   curl -fsSL .../install.sh | sh -s -- --build        build main from source with cargo
   curl -fsSL .../install.sh | sh -s -- --dir DIR      install into DIR (default ~/.local/bin)
+  curl -fsSL .../install.sh | sh -s -- --no-skill     leave out the agent skills
+
+The agent skills (codeos skill list) go into ~/.claude/skills and ~/.agents/skills, each
+where ~/.claude or ~/.agents exists.
 
 CODEOS_INSTALL_DIR sets the folder too.
 USAGE
@@ -28,6 +33,7 @@ USAGE
 while [ $# -gt 0 ]; do
     case "$1" in
         --build) BUILD=1 ;;
+        --no-skill) SKILL=0 ;;
         --dir) shift; DIR="${1:?--dir needs a folder}" ;;
         -h|--help) usage; exit 0 ;;
         *) echo "codeos install: unknown option $1" >&2; exit 2 ;;
@@ -101,6 +107,10 @@ elif ! download; then
 fi
 
 say "installed $DIR/codeos ($("$DIR/codeos" --version))"
+# The agent skills, for the agents found; an older binary without them is fine.
+if [ "$SKILL" = 1 ]; then
+    "$DIR/codeos" skill install 2>/dev/null || true
+fi
 case ":$PATH:" in
     *":$DIR:"*) ;;
     *) say "note: $DIR is not on PATH; add it, for example: export PATH=\"$DIR:\$PATH\"" ;;

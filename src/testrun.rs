@@ -190,7 +190,18 @@ pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: us
             Scope::File => Ok((format!("python3 -m pytest -q {}", quote(&file)), file)),
         },
         Language::JavaScript | Language::TypeScript | Language::Tsx => {
-            let runner = if root.join("node_modules/.bin/vitest").exists() { "npx vitest run" } else { "npx jest" };
+            // A Bun project (bun.lock, bun.lockb or bunfig.toml) runs bun's own test runner,
+            // unless it uses vitest.
+            let bun = ["bun.lock", "bun.lockb", "bunfig.toml"].iter().any(|f| root.join(f).exists());
+            let vitest = root.join("node_modules/.bin/vitest").exists();
+            let runner = match (bun, vitest) {
+                (true, true) => "bunx vitest run",
+                (true, false) => "bun test",
+                (false, true) => "npx vitest run",
+                (false, false) => "npx jest",
+            };
+            // bun test takes words as filters on the path; ./ makes it the file itself.
+            let file = if runner == "bun test" && !file.starts_with('/') { format!("./{file}") } else { file };
             match scope {
                 Scope::Here => {
                     let name = js_test(&lines, line).ok_or_else(none_here)?;
@@ -344,5 +355,13 @@ mod tests {
         let js = "describe(\"math\", () => {\n  it('adds two', () => {\n    expect(1).toBe(1)\n  })\n})\n";
         let (cmd, _) = command(Language::TypeScript, root, Path::new("a.test.ts"), js, 2, Scope::Here).unwrap();
         assert_eq!(cmd, "npx jest 'a.test.ts' -t 'adds two'");
+
+        // A Bun project: bun test, with the file as a path.
+        let bun_root = std::env::temp_dir().join(format!("codeos-bun-{}", std::process::id()));
+        std::fs::create_dir_all(&bun_root).unwrap();
+        std::fs::write(bun_root.join("bun.lock"), "{}").unwrap();
+        let (cmd, _) = command(Language::TypeScript, &bun_root, Path::new("a.test.ts"), js, 2, Scope::Here).unwrap();
+        assert_eq!(cmd, "bun test './a.test.ts' -t 'adds two'");
+        let _ = std::fs::remove_dir_all(&bun_root);
     }
 }

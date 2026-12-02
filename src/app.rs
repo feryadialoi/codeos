@@ -96,8 +96,15 @@ pub struct App {
     pub transparent: bool,
     /// Line numbers count from the cursor's line.
     pub relative_numbers: bool,
+    /// The most severe diagnostic of a line is drawn at its end.
+    pub inline_diagnostics: bool,
     /// The last :s, as `s/old/new/flags`, for vim's &.
     pub last_substitute: Option<String>,
+    /// Review Agent Work: the sources last listed, and each opened review's state.
+    pub review_sources: Vec<crate::review::Source>,
+    pub reviews: std::collections::HashMap<String, crate::review::State>,
+    /// The `:` prompt's history and the other state of the ex commands.
+    pub(crate) ex: crate::ex::ExState,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
@@ -143,7 +150,11 @@ pub struct App {
     pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
+    /// The file the picker's preview pane shows, read once.
+    pub preview: palette::PreviewCache,
     dragging: bool,
+    /// init.lua: its Lua state, mappings, commands and event handlers.
+    pub script: crate::script::Script,
 }
 
 impl App {
@@ -186,7 +197,11 @@ impl App {
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
+            inline_diagnostics: config.inline_diagnostics,
             last_substitute: None,
+            review_sources: Vec::new(),
+            reviews: std::collections::HashMap::new(),
+            ex: Default::default(),
             scm: Default::default(),
             show_scm: false,
             blame_on: false,
@@ -209,7 +224,9 @@ impl App {
             disk_checked: std::time::Instant::now(),
             find_origin: 0,
             palette_origin: None,
+            preview: palette::PreviewCache::default(),
             dragging: false,
+            script: crate::script::Script::new(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -263,6 +280,7 @@ impl App {
         self.follow_cursor = true;
         self.explorer.reveal(&path);
         crate::session::State::touch(&mut self.recent, &path);
+        self.script_event("open", Some(&path));
     }
 
     fn save(&mut self) {
@@ -288,6 +306,7 @@ impl App {
                 self.message = Some(format!("Saved {name}"));
                 if let Some(path) = path {
                     self.lsp_saved(&path);
+                    self.script_event("save", Some(&path));
                 }
             }
             Err(e) => self.message = Some(format!("Can't save {name}: {e}")),
@@ -307,6 +326,7 @@ impl App {
         }
         for path in saved {
             self.lsp_saved(&path);
+            self.script_event("save", Some(&path));
         }
     }
 
@@ -448,7 +468,12 @@ impl App {
 
     /// Vim's commands in the `:` prompt: q, q!, w, wq, x, wa, qa, qa!, wqa. False for
     /// anything else (a line number).
-    pub(crate) fn ex_command(&mut self, cmd: &str) -> bool {
+    pub(crate) fn ex_command(&mut self, full: &str) -> bool {
+        let cmd = full.trim();
+        // init.lua's commands, :source and :lua.
+        if let Some(done) = self.script_ex(cmd) {
+            return done;
+        }
         // :q on the last tab quits, as in vim.
         let close = |a: &mut App, force: bool| {
             if a.tabs.len() <= 1 { a.quit(force) } else { a.close_editor(force) }
@@ -482,7 +507,7 @@ impl App {
             }
             "qa" | "qall" => self.quit(false),
             "qa!" | "qall!" => self.quit(true),
-            _ => return self.substitute(cmd),
+            _ => return self.ex_range_command(full),
         }
         true
     }
@@ -575,6 +600,8 @@ impl App {
                 })
                 .collect(),
             Mode::Files => self.files_recent_first(),
+            Mode::Buffers => self.buffer_items(),
+            Mode::Review => self.review_items(),
             Mode::Settings => self.settings_items(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
@@ -636,6 +663,32 @@ impl App {
         if mode == Mode::Find {
             self.find_live();
         }
+    }
+
+    /// The open editors for Go to Open Editor: name, folder, the current one marked.
+    fn buffer_items(&self) -> Vec<Item> {
+        let current = self.active;
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let path = e.file.path.clone();
+                let folder = path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(|d| self.relative(d))
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or_default();
+                let mut detail = folder;
+                if e.file.is_dirty() {
+                    detail = if detail.is_empty() { "modified".into() } else { format!("{detail} · modified") };
+                }
+                if i == current {
+                    detail = if detail.is_empty() { "current".into() } else { format!("{detail} · current") };
+                }
+                Item { label: e.file.name(), detail, target: Target::Tab(i, path) }
+            })
+            .collect()
     }
 
     /// The current file's definitions for Go to Symbol.
@@ -855,7 +908,9 @@ impl App {
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
-                if self.ex_command(input.trim()) {
+                self.ex.remember(input.trim_start());
+                // The end of the line counts: `:norm Ahi ` types the space.
+                if self.ex_command(input.trim_start()) {
                     return;
                 }
                 let mut parts = input.split(':').map(|p| p.trim().parse::<usize>().ok());
@@ -877,7 +932,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -886,6 +941,8 @@ impl App {
                     Target::CodeAction(i) => Target::CodeAction(*i),
                     Target::Setting(k) => Target::Setting(k),
                     Target::Group(p) => Target::Group(p.clone()),
+                    Target::Tab(i, p) => Target::Tab(*i, p.clone()),
+                    Target::Review(i) => Target::Review(*i),
                 });
                 self.palette = None;
                 match target {
@@ -912,17 +969,116 @@ impl App {
                     Some(Target::Setting(_)) => {}
                     // A file heading opens the file.
                     Some(Target::Group(p)) => self.open(&p),
+                    Some(Target::Tab(i, _)) if i < self.tabs.len() => {
+                        self.vim_reset();
+                        self.active = i;
+                        self.focus = Focus::Editor;
+                        self.follow_cursor = true;
+                    }
+                    Some(Target::Tab(..)) => {}
+                    Some(Target::Review(i)) => self.open_review(i),
                     None => {}
                 }
             }
         }
     }
 
+    /// Telescope's Normal mode inside a picker: j/k move, gg/G jump, Enter opens, i/a go back
+    /// to typing, Esc or q closes.
+    fn palette_normal_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        let Some(p) = self.palette.as_mut() else { return };
+        let g = std::mem::take(&mut p.pending_g);
+        match (chord.mods, chord.key) {
+            (_, KeyCode::Esc) => {
+                self.palette_cancel();
+                return;
+            }
+            (m, KeyCode::Enter) => {
+                self.palette_accept(m & SHIFT != 0);
+                return;
+            }
+            (0, KeyCode::Up) => p.up(),
+            (0, KeyCode::Down) => p.down(),
+            (m, KeyCode::Char(c)) if m & (CMD | CTRL | ALT) == 0 => {
+                let c = match ev.code {
+                    KeyCode::Char(original) => original,
+                    _ => c,
+                };
+                match c {
+                    'j' => p.down(),
+                    'k' => p.up(),
+                    'G' => p.bottom(),
+                    'g' if g => p.top(),
+                    'g' => p.pending_g = true,
+                    'i' | 'a' => p.normal = false,
+                    'q' => {
+                        self.palette_cancel();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        self.palette_preview();
+    }
+
+    /// Opens the `:` prompt with `text` typed in (vim's Visual `:` starts with `:'<,'>`).
+    pub fn open_ex_prompt(&mut self, text: &str) {
+        self.open_palette(Mode::Line);
+        if let Some(p) = self.palette.as_mut() {
+            p.input = text.to_string();
+            p.cursor = text.chars().count();
+        }
+    }
+
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        // Up and Down in the `:` prompt walk the command history.
+        if chord.mods == 0
+            && matches!(chord.key, KeyCode::Up | KeyCode::Down)
+            && let Some(p) = self.palette.as_mut()
+            && p.mode == Mode::Line
+        {
+            let shown = p.input.trim_start_matches(':').to_string();
+            if let Some(next) = self.ex.walk(&shown, chord.key == KeyCode::Up)
+                && let Some(p) = self.palette.as_mut()
+            {
+                p.input = format!(":{next}");
+                p.cursor = p.input.chars().count();
+            }
+            return;
+        }
+        let vim = self.vim.is_some();
         let Some(p) = self.palette.as_mut() else { return };
         let action = self.keymap.get(&chord);
         let mode = p.mode;
+        // Telescope's moves, in every list: ⌃j and ⌃n down, ⌃k and ⌃p up.
+        if mode.has_list() && chord.mods == CTRL {
+            match chord.key {
+                KeyCode::Char('j' | 'n') => {
+                    p.down();
+                    self.palette_preview();
+                    return;
+                }
+                KeyCode::Char('k' | 'p') => {
+                    p.up();
+                    self.palette_preview();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if p.normal {
+            self.palette_normal_key(chord, ev);
+            return;
+        }
         match (chord.mods, chord.key) {
+            // With vim mode on, the first Esc leaves the input for the picker's Normal mode.
+            (_, KeyCode::Esc) if vim && mode.has_normal() => {
+                p.normal = true;
+                p.pending_g = false;
+                return;
+            }
             (_, KeyCode::Esc) => {
                 self.palette_cancel();
                 return;
@@ -1072,7 +1228,18 @@ impl App {
             Action::RenameSymbol => self.start_rename(),
             Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
+            Action::NextProblem => self.jump_diagnostic(true, 1, false),
+            Action::PreviousProblem => self.jump_diagnostic(false, 1, false),
+            Action::ShowLineDiagnostics => self.show_line_diagnostics(),
             Action::GoToFile => self.open_palette(Mode::Files),
+            Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
+            Action::ReviewAgentWork => {
+                if self.git.top.is_none() {
+                    self.message = Some("Not a Git repository".into());
+                } else {
+                    self.open_palette(Mode::Review);
+                }
+            }
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);
@@ -1125,6 +1292,9 @@ impl App {
             Action::GitPush => self.git_sync(true),
             Action::Discard => self.discard(confirmed),
             Action::StageHunk => self.stage_hunk(),
+            Action::PreviewHunk => self.preview_hunk(),
+            Action::ResetHunk => self.reset_hunk(),
+            Action::NextHunk | Action::PreviousHunk => self.jump_hunk(action == Action::NextHunk, 1),
             Action::ToggleInlayHints => {
                 self.lsp.inlay_on = !self.lsp.inlay_on;
                 if !self.lsp.inlay_on {
@@ -1307,7 +1477,7 @@ impl App {
         }
     }
 
-    fn key(&mut self, ev: KeyEvent) {
+    pub(crate) fn key(&mut self, ev: KeyEvent) {
         let chord = Chord::from_event(&ev);
         self.message = None;
         // A popup closes on any key; Esc does nothing else.
@@ -1429,6 +1599,17 @@ impl App {
             self.run(Action::Discard);
             return;
         }
+        // A review tab: a accepts, x rejects (A, X the whole file), r reads it again. Only
+        // with no vim keys pending, so `fa` or `"a` still mean what they say.
+        if self.focus == Focus::Editor
+            && chord.mods & (CMD | CTRL | ALT) == 0
+            && self.current().is_some_and(|e| e.file.review_of.is_some())
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+            && let KeyCode::Char(c) = ev.code
+            && self.review_key(c)
+        {
+            return;
+        }
         // A diff tab: s stages (or unstages) the hunk under the cursor.
         if self.focus == Focus::Editor
             && chord.mods == 0
@@ -1443,6 +1624,11 @@ impl App {
             return;
         }
         if self.focus == Focus::Explorer && self.explorer_key(chord) {
+            self.confirm = None;
+            return;
+        }
+        // init.lua's mappings for the default (non-vim) keys; vim_key has its own.
+        if self.vim.is_none() && self.script_key(ev, 'd') {
             self.confirm = None;
             return;
         }

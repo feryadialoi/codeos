@@ -74,7 +74,11 @@ actions! {
     NextConflict = "merge.next", "Merge: Next Conflict (F7 in a file with conflicts)";
     PreviousConflict = "merge.previous", "Merge: Previous Conflict";
     Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
-    StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
+    StageHunk = "git.stageHunk", "Git: Stage Hunk (a diff tab unstages a staged hunk)";
+    PreviewHunk = "git.previewHunk", "Git: Preview Hunk";
+    ResetHunk = "git.resetHunk", "Git: Reset Hunk";
+    NextHunk = "git.nextHunk", "Git: Next Change";
+    PreviousHunk = "git.previousHunk", "Git: Previous Change";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";
@@ -88,6 +92,8 @@ actions! {
     DeletePath = "file.delete", "File: Move to Trash";
     FindPrevious = "find.previous", "Find Previous";
     GoToFile = "go.toFile", "Go to File...";
+    GoToOpenEditor = "go.toOpenEditor", "Go to Open Editor...";
+    ReviewAgentWork = "git.reviewAgentWork", "Git: Review Agent Work...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
     GoToDefinition = "go.toDefinition", "Go to Definition";
@@ -97,6 +103,9 @@ actions! {
     RenameSymbol = "refactor.rename", "Rename Symbol";
     CodeActions = "refactor.actions", "Refactor / Quick Fix...";
     ShowProblems = "view.problems", "View: Problems";
+    NextProblem = "go.nextProblem", "Go to Next Problem";
+    PreviousProblem = "go.previousProblem", "Go to Previous Problem";
+    ShowLineDiagnostics = "editor.lineDiagnostics", "Show Line Diagnostics";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";

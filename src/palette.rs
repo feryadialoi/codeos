@@ -29,6 +29,10 @@ pub enum Mode {
     ProjectReplace,
     /// Preferences: Settings; Enter changes the selected one.
     Settings,
+    /// The open editors, to switch between.
+    Buffers,
+    /// Review Agent Work: other worktrees and unmerged branches.
+    Review,
 }
 
 impl Mode {
@@ -51,6 +55,8 @@ impl Mode {
             Mode::Commit => "Commit",
             Mode::ProjectReplace => "Replace in Project",
             Mode::Settings => "Settings",
+            Mode::Buffers => "Open Editors",
+            Mode::Review => "Review Agent Work",
         }
     }
 
@@ -73,6 +79,8 @@ impl Mode {
             Mode::Commit => "Commit message (Enter commits the staged files)",
             Mode::ProjectReplace => "Replace with (Enter shows the count, Enter again replaces)",
             Mode::Settings => "Filter settings   (Enter changes one, saved to config.toml)",
+            Mode::Buffers => "Switch to an open editor",
+            Mode::Review => "Review a worktree or branch",
         }
     }
 
@@ -98,7 +106,19 @@ impl Mode {
                 | Mode::Search
                 | Mode::ProjectReplace
                 | Mode::Settings
+                | Mode::Buffers
+                | Mode::Review
         )
+    }
+
+    /// Whether the list can draw a preview of the selected item's file beside it.
+    pub fn has_preview(self) -> bool {
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems)
+    }
+
+    /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).
+    pub fn has_normal(self) -> bool {
+        self.has_list() && self != Mode::ProjectReplace
     }
 }
 
@@ -115,6 +135,10 @@ pub enum Target {
     Setting(&'static str),
     /// A file's heading over its matches in Find in Project; not something to choose.
     Group(PathBuf),
+    /// An open editor, by its tab index, with its file when it has one.
+    Tab(usize, Option<PathBuf>),
+    /// A worktree or branch to review, by its index in `App.review_sources`.
+    Review(usize),
 }
 
 pub struct Item {
@@ -138,12 +162,16 @@ pub struct Palette {
     pub matches: Vec<Match>,
     pub selected: usize,
     pub scroll: usize,
+    /// Telescope-style Normal mode: the input stops taking letters and j/k move.
+    pub normal: bool,
+    /// A `g` waiting for the second `g` in Normal mode.
+    pub pending_g: bool,
 }
 
 impl Palette {
     pub fn new(mode: Mode, items: Vec<Item>, input: String) -> Palette {
         let cursor = input.chars().count();
-        let mut p = Palette { mode, input, cursor, items, matches: Vec::new(), selected: 0, scroll: 0 };
+        let mut p = Palette { mode, input, cursor, items, matches: Vec::new(), selected: 0, scroll: 0, normal: false, pending_g: false };
         p.filter();
         p
     }
@@ -240,6 +268,19 @@ impl Palette {
         }
     }
 
+    pub fn top(&mut self) {
+        self.selected = 0;
+        self.scroll = 0;
+        self.skip_group();
+    }
+
+    pub fn bottom(&mut self) {
+        self.selected = self.matches.len().saturating_sub(1);
+        if self.is_group(self.selected) {
+            self.up();
+        }
+    }
+
     pub fn reveal_selected(&mut self, height: usize) {
         if self.selected < self.scroll {
             self.scroll = self.selected;
@@ -304,6 +345,67 @@ impl Palette {
 
     pub fn end(&mut self) {
         self.cursor = self.input.chars().count();
+    }
+}
+
+/// The first line and the marked row of a preview `height` rows tall over `total` lines,
+/// with `target` (0-based) centered where the file is long enough. No target shows the top.
+pub fn preview_window(total: usize, target: Option<usize>, height: usize) -> (usize, Option<usize>) {
+    if total == 0 || height == 0 {
+        return (0, None);
+    }
+    let Some(t) = target else { return (0, None) };
+    let t = t.min(total - 1);
+    let first = t.saturating_sub(height / 2).min(total.saturating_sub(height));
+    (first, Some(t - first))
+}
+
+/// The file an item points at and the line to show, 0-based. `current` is the path of the
+/// editor Go to Symbol lists, and `line_of` turns its character indexes into lines.
+pub fn preview_target(item: &Item, current: Option<&Path>, line_of: impl Fn(usize) -> usize) -> Option<(PathBuf, Option<usize>)> {
+    match &item.target {
+        Target::File(p) | Target::Group(p) => Some((p.clone(), None)),
+        Target::Tab(_, p) => p.clone().map(|p| (p, None)),
+        Target::Location(p, at, _) => Some((p.clone(), at.get("line").and_then(|l| l.as_u64()).map(|l| l as usize))),
+        Target::Position(pos) => current.map(|p| (p.to_path_buf(), Some(line_of(*pos)))),
+        _ => None,
+    }
+}
+
+/// A file read for the preview pane, kept until the path or the file's mtime changes.
+pub struct Preview {
+    pub lines: Vec<String>,
+    /// Highlighted once per load, filled by the drawing code.
+    pub styled: Vec<ratatui::text::Line<'static>>,
+}
+
+#[derive(Default)]
+pub struct PreviewCache {
+    path: Option<PathBuf>,
+    mtime: Option<std::time::SystemTime>,
+    /// None: nothing to show ("No preview").
+    content: Option<Preview>,
+}
+
+impl PreviewCache {
+    /// The preview of `path`, read only when it is not the cached file or has changed.
+    pub fn get(&mut self, path: &Path, style: impl FnOnce(&[String]) -> Vec<ratatui::text::Line<'static>>) -> Option<&Preview> {
+        let meta = std::fs::metadata(path).ok();
+        let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+        if self.path.as_deref() != Some(path) || self.mtime != mtime {
+            self.path = Some(path.to_path_buf());
+            self.mtime = mtime;
+            self.content = meta
+                .filter(|m| m.is_file() && m.len() <= 1_000_000)
+                .and_then(|_| std::fs::read(path).ok())
+                .and_then(|b| String::from_utf8(b).ok())
+                .map(|t| {
+                    let lines: Vec<String> = t.lines().map(|l| l.replace('\t', "    ")).collect();
+                    let styled = style(&lines);
+                    Preview { lines, styled }
+                });
+        }
+        self.content.as_ref()
     }
 }
 
@@ -440,6 +542,53 @@ pub fn fuzzy(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_window_centers_and_clamps() {
+        // No target: the top, nothing marked.
+        assert_eq!(preview_window(100, None, 20), (0, None));
+        // Centered in the middle of a long file.
+        assert_eq!(preview_window(100, Some(50), 20), (40, Some(10)));
+        // Near the top the window stays at line 0.
+        assert_eq!(preview_window(100, Some(3), 20), (0, Some(3)));
+        // Near the end it stops so the window stays full.
+        assert_eq!(preview_window(100, Some(98), 20), (80, Some(18)));
+        // A target past the end is clamped to the last line.
+        assert_eq!(preview_window(100, Some(500), 20), (80, Some(19)));
+        // A file shorter than the window starts at 0.
+        assert_eq!(preview_window(5, Some(4), 20), (0, Some(4)));
+        // Nothing to show.
+        assert_eq!(preview_window(0, Some(1), 20), (0, None));
+        assert_eq!(preview_window(10, Some(1), 0), (0, None));
+    }
+
+    #[test]
+    fn preview_target_reads_the_line_of_each_item() {
+        let loc = Item { label: String::new(), detail: String::new(), target: Target::Location("a.rs".into(), serde_json::json!({ "line": 7 }), true) };
+        assert_eq!(preview_target(&loc, None, |_| 0), Some(("a.rs".into(), Some(7))));
+        let file = Item { label: String::new(), detail: String::new(), target: Target::File("b.rs".into()) };
+        assert_eq!(preview_target(&file, None, |_| 0), Some(("b.rs".into(), None)));
+        let pos = Item { label: String::new(), detail: String::new(), target: Target::Position(30) };
+        assert_eq!(preview_target(&pos, Some(Path::new("c.rs")), |p| p / 10), Some(("c.rs".into(), Some(3))));
+        assert_eq!(preview_target(&pos, None, |p| p), None);
+    }
+
+    #[test]
+    fn preview_cache_skips_binary_and_big_files() {
+        let dir = std::env::temp_dir().join(format!("codeos-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = dir.join("a.txt");
+        std::fs::write(&text, "one\ntwo\n").unwrap();
+        let bin = dir.join("b.bin");
+        std::fs::write(&bin, [0xff, 0xfe, 0x00]).unwrap();
+        let big = dir.join("c.txt");
+        std::fs::write(&big, vec![b'a'; 1_000_001]).unwrap();
+        let mut cache = PreviewCache::default();
+        assert_eq!(cache.get(&text, |_| Vec::new()).map(|p| p.lines.len()), Some(2));
+        assert!(cache.get(&bin, |_| Vec::new()).is_none());
+        assert!(cache.get(&big, |_| Vec::new()).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn fuzzy_needs_every_character_in_order() {

@@ -1,0 +1,414 @@
+//! Language server answers on the command line, for AI agents and scripts: references,
+//! definitions, hover, symbols and diagnostics, from the same servers the editor uses.
+//! An agent gets what the compiler knows instead of what grep finds.
+//!
+//! Positions count from 1, columns in characters. Text output is one result per line as
+//! `path:line:column  ...` (paths relative to the project), so it reads like grep; `--json`
+//! prints one JSON object.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ropey::Rope;
+use serde_json::{Value, json};
+
+use crate::cli::{Session, Sessions, char_at, full_path, parse_target};
+use crate::lsp::{self, Pending};
+
+pub const USAGE: &str = "\
+Usage:
+  codeos refs <file>:<line>:<column> [--json]      Every reference to the symbol there
+  codeos def <file>:<line>:<column> [--json]       Where the symbol there is defined
+  codeos hover <file>:<line>:<column> [--json]     Its type and docs
+  codeos symbols <file> [--json]                   The file's symbols, nested
+  codeos symbols <file> --query <text> [--json]    Symbols in the whole project
+  codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
+
+Lines and columns count from 1. Output is path:line:column per result (like grep), paths
+relative to the project; --json prints one object with \"ok\" and the results.
+
+A background daemon per project keeps the servers loaded, so only the first query waits
+for one to start; `codeos lsp warm` starts it ahead of time and `codeos lsp stop` ends it.
+--no-daemon (or CODEOS_NO_DAEMON=1) answers in this process instead.";
+
+const KINDS: [&str; 26] = [
+    "file", "module", "namespace", "package", "class", "method", "property", "field", "constructor", "enum", "interface",
+    "function", "variable", "constant", "string", "number", "boolean", "array", "object", "key", "null", "enum member",
+    "struct", "event", "operator", "type parameter",
+];
+
+fn kind_name(kind: &Value) -> &'static str {
+    kind.as_u64().and_then(|k| KINDS.get((k as usize).wrapping_sub(1))).copied().unwrap_or("symbol")
+}
+
+fn severity_name(s: u64) -> &'static str {
+    match s {
+        1 => "error",
+        2 => "warning",
+        3 => "info",
+        _ => "hint",
+    }
+}
+
+/// A place in a file, 1-based, with its line's text.
+#[derive(Debug, PartialEq)]
+pub struct Place {
+    pub path: String,
+    pub line: usize,
+    pub column: usize,
+    pub text: String,
+}
+
+/// Files read for their text, to turn LSP positions into lines, columns and line text.
+struct Texts {
+    files: HashMap<PathBuf, Option<Rope>>,
+    utf8: bool,
+}
+
+impl Texts {
+    fn new(session: &Session) -> Texts {
+        Texts { files: session.texts().into_iter().map(|(p, t)| (p, Some(t))).collect(), utf8: session.utf8() }
+    }
+
+    fn place(&mut self, session: &Session, path: &Path, position: &Value) -> Place {
+        let text = self.files.entry(path.to_path_buf()).or_insert_with(|| std::fs::read_to_string(path).ok().map(|t| Rope::from_str(&t)));
+        let shown = session.shows(path);
+        let line0 = position["line"].as_u64().unwrap_or(0) as usize;
+        match text {
+            Some(t) if line0 < t.len_lines() => {
+                let at = lsp::from_position(t, position, self.utf8);
+                let line = t.char_to_line(at);
+                let column = at - t.line_to_char(line) + 1;
+                let text = t.line(line).to_string().trim().to_string();
+                Place { path: shown, line: line + 1, column, text }
+            }
+            _ => Place { path: shown, line: line0 + 1, column: position["character"].as_u64().unwrap_or(0) as usize + 1, text: String::new() },
+        }
+    }
+}
+
+pub struct Args {
+    pub json: bool,
+    /// --no-daemon: answer in this process.
+    pub local: bool,
+    pub query: Option<String>,
+    pub positional: Vec<String>,
+}
+
+pub fn args(list: &[String]) -> Result<Args, String> {
+    let mut out = Args { json: false, local: false, query: None, positional: Vec::new() };
+    let mut it = list.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => out.json = true,
+            "--no-daemon" => out.local = true,
+            "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
+            "-h" | "--help" => return Err(String::new()),
+            s if s.starts_with('-') => return Err(format!("unknown option {s}")),
+            _ => out.positional.push(a.clone()),
+        }
+    }
+    Ok(out)
+}
+
+/// Runs `codeos <command> ...` and prints the result; the exit code. Through the project's
+/// background daemon when it can (warm servers answer at once), else in this process.
+pub fn run(command: &str, list: &[String]) -> i32 {
+    let a = match args(list) {
+        Ok(a) => a,
+        Err(e) if e.is_empty() => {
+            println!("{USAGE}");
+            return 0;
+        }
+        Err(e) => {
+            eprintln!("codeos {command}: {e}\n\n{USAGE}");
+            return 2;
+        }
+    };
+    let result = match crate::daemon::ask(command, list) {
+        Some(answer) => answer,
+        None => answer(command, &a, &mut Sessions::default()),
+    };
+    print(command, a.json, result)
+}
+
+/// Prints an answer the way the command line shows it; the exit code.
+pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i32 {
+    match result {
+        Ok(out) => {
+            if as_json {
+                let mut v = out.json;
+                v["ok"] = json!(true);
+                println!("{v}");
+            } else if out.text.is_empty() {
+                eprintln!("codeos {command}: nothing found");
+            } else {
+                print!("{}", out.text);
+            }
+            0
+        }
+        Err(e) => {
+            if as_json {
+                println!("{}", json!({ "ok": false, "error": e }));
+            } else {
+                eprintln!("codeos {command}: {e}");
+            }
+            1
+        }
+    }
+}
+
+/// The answer to one command, from `sessions`.
+pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output, String> {
+    match command {
+        "refs" | "def" | "hover" => match a.positional.as_slice() {
+            [target] => at_position(sessions, command, target),
+            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
+        },
+        "symbols" => match a.positional.as_slice() {
+            [file] => symbols(sessions, file, a.query.as_deref()),
+            _ => Err(format!("give one file\n\n{USAGE}")),
+        },
+        "diagnostics" if !a.positional.is_empty() => diagnostics(sessions, &a.positional),
+        _ => Err(format!("give at least one file\n\n{USAGE}")),
+    }
+}
+
+pub struct Output {
+    pub text: String,
+    pub json: Value,
+}
+
+fn places_text(places: &[Place]) -> String {
+    places.iter().map(|p| format!("{}:{}:{}  {}\n", p.path, p.line, p.column, p.text)).collect()
+}
+
+fn places_json(places: &[Place]) -> Value {
+    json!(places.iter().map(|p| json!({ "path": p.path, "line": p.line, "column": p.column, "text": p.text })).collect::<Vec<_>>())
+}
+
+fn at_position(sessions: &mut Sessions, command: &str, target: &str) -> Result<Output, String> {
+    let (file, line, col) = parse_target(target)?;
+    let path = full_path(&file)?;
+    let session = sessions.for_path(&path)?;
+    let text = session.doc(&path)?;
+    let pos = char_at(&text, line, col)?;
+    let uri = lsp::path_to_uri(&path);
+    let doc = move |utf8: bool| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(&text, pos, utf8) });
+    match command {
+        "refs" => {
+            let result = session.ask(
+                "textDocument/references",
+                |utf8| {
+                    let mut p = doc(utf8);
+                    p["context"] = json!({ "includeDeclaration": true });
+                    p
+                },
+                || Pending::References,
+            )?;
+            let mut places = located(session, &result);
+            places.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+            places.dedup();
+            Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "references": places_json(&places) }) })
+        }
+        "def" => {
+            let result = session.ask("textDocument/definition", doc, || Pending::Definition)?;
+            let places = located(session, &result);
+            Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "definitions": places_json(&places) }) })
+        }
+        _ => {
+            let result = session.ask("textDocument/hover", doc, || Pending::Hover)?;
+            let hover = lsp::hover_text(&result);
+            let text = if hover.is_empty() { String::new() } else { format!("{hover}\n") };
+            Ok(Output { text, json: json!({ "server": session.program, "hover": hover }) })
+        }
+    }
+}
+
+fn located(session: &Session, result: &Value) -> Vec<Place> {
+    let mut texts = Texts::new(session);
+    lsp::locations(result).iter().map(|(path, at)| texts.place(session, path, at)).collect()
+}
+
+/// A symbol as printed: where it is, its kind and name, and what holds it.
+struct Symbol {
+    place: Place,
+    kind: &'static str,
+    name: String,
+    container: String,
+    depth: usize,
+}
+
+/// DocumentSymbol trees (selectionRange, children) and flat SymbolInformation lists.
+fn collect_symbols(session: &Session, file: &Path, texts: &mut Texts, list: &Value, depth: usize, container: &str, out: &mut Vec<Symbol>) {
+    for s in list.as_array().into_iter().flatten() {
+        let name = s["name"].as_str().unwrap_or("").to_string();
+        let (path, start) = if s["location"].is_object() {
+            let uri = s["location"]["uri"].as_str().unwrap_or("");
+            (lsp::uri_to_path(uri).unwrap_or_else(|| file.to_path_buf()), s["location"]["range"]["start"].clone())
+        } else {
+            let range = if s["selectionRange"].is_object() { &s["selectionRange"] } else { &s["range"] };
+            (file.to_path_buf(), range["start"].clone())
+        };
+        let held = s["containerName"].as_str().map(str::to_string).unwrap_or_else(|| container.to_string());
+        let place = texts.place(session, &path, &if start.is_null() { json!({ "line": 0, "character": 0 }) } else { start });
+        out.push(Symbol { place, kind: kind_name(&s["kind"]), name: name.clone(), container: held, depth });
+        if s["children"].is_array() {
+            collect_symbols(session, file, texts, &s["children"], depth + 1, &name, out);
+        }
+    }
+}
+
+fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<Output, String> {
+    let path = full_path(file)?;
+    let session = sessions.for_path(&path)?;
+    session.doc(&path)?;
+    let uri = lsp::path_to_uri(&path);
+    let result = match query {
+        Some(q) => session.ask("workspace/symbol", |_| json!({ "query": q }), || Pending::References)?,
+        None => session.ask("textDocument/documentSymbol", |_| json!({ "textDocument": { "uri": uri } }), || Pending::References)?,
+    };
+    let mut texts = Texts::new(session);
+    let mut list = Vec::new();
+    collect_symbols(session, &path, &mut texts, &result, 0, "", &mut list);
+    let text = list
+        .iter()
+        .map(|s| {
+            let mut line = if query.is_some() {
+                format!("{}:{}:{}  {} {}", s.place.path, s.place.line, s.place.column, s.kind, s.name)
+            } else {
+                format!("{}:{}:{}  {}{} {}", s.place.path, s.place.line, s.place.column, "  ".repeat(s.depth), s.kind, s.name)
+            };
+            // A nested list shows its holder by indent; a flat one names it.
+            if !s.container.is_empty() && (query.is_some() || s.depth == 0) {
+                line.push_str(&format!("  (in {})", s.container));
+            }
+            line.push('\n');
+            line
+        })
+        .collect();
+    let json = json!({
+        "server": session.program,
+        "symbols": list.iter().map(|s| json!({
+            "name": s.name, "kind": s.kind, "container": s.container,
+            "path": s.place.path, "line": s.place.line, "column": s.place.column,
+        })).collect::<Vec<_>>(),
+    });
+    Ok(Output { text, json })
+}
+
+/// One diagnostic as printed.
+struct Found {
+    place: Place,
+    severity: &'static str,
+    code: String,
+    source: String,
+    message: String,
+}
+
+fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
+    // Files for one server share it.
+    let mut asked: Vec<(usize, PathBuf)> = Vec::new();
+    for f in files {
+        let path = full_path(f)?;
+        sessions.for_path(&path)?.doc(&path)?;
+        let i = sessions.list.iter().position(|s| s.serves(&path)).unwrap_or(0);
+        asked.push((i, path));
+    }
+    let mut found = Vec::new();
+    let mut servers = Vec::new();
+    for (i, session) in sessions.list.iter_mut().enumerate() {
+        if !asked.iter().any(|(s, _)| *s == i) {
+            continue;
+        }
+        // Checks (cargo check, tsc) report after loading ends; wait for them to go quiet.
+        session.settle(Duration::from_secs(3))?;
+        servers.push(session.program.clone());
+        let mine: Vec<PathBuf> = asked.iter().filter(|(s, _)| *s == i).map(|(_, p)| p.clone()).collect();
+        for path in mine {
+            let mut list = session.pushed.get(&path).cloned().unwrap_or_default();
+            if session.pulls_diagnostics() {
+                let uri = lsp::path_to_uri(&path);
+                let p = path.clone();
+                if let Ok(r) = session.ask("textDocument/diagnostic", |_| json!({ "textDocument": { "uri": uri } }), || Pending::Diagnostic { path: p.clone() }) {
+                    list.extend(r["items"].as_array().cloned().unwrap_or_default());
+                }
+            }
+            let mut texts = Texts::new(session);
+            for d in &list {
+                let place = texts.place(session, &path, &d["range"]["start"]);
+                let code = match &d["code"] {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    _ => String::new(),
+                };
+                found.push(Found {
+                    place,
+                    severity: severity_name(d["severity"].as_u64().unwrap_or(1)),
+                    code,
+                    source: d["source"].as_str().unwrap_or("").to_string(),
+                    message: d["message"].as_str().unwrap_or("").to_string(),
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| (&a.place.path, a.place.line, a.place.column, &a.message).cmp(&(&b.place.path, b.place.line, b.place.column, &b.message)));
+    found.dedup_by(|a, b| a.place == b.place && a.message == b.message);
+    let text = found
+        .iter()
+        .map(|f| {
+            let mut tags = vec![f.severity.to_string()];
+            if !f.code.is_empty() {
+                tags.push(f.code.clone());
+            }
+            let first = f.message.lines().next().unwrap_or("");
+            let source = if f.source.is_empty() { String::new() } else { format!(" [{}]", f.source) };
+            format!("{}:{}:{}  {}  {first}{source}\n", f.place.path, f.place.line, f.place.column, tags.join(" "))
+        })
+        .collect();
+    let errors = found.iter().filter(|f| f.severity == "error").count();
+    let warnings = found.iter().filter(|f| f.severity == "warning").count();
+    let json = json!({
+        "servers": servers,
+        "errors": errors,
+        "warnings": warnings,
+        "diagnostics": found.iter().map(|f| json!({
+            "path": f.place.path, "line": f.place.line, "column": f.place.column,
+            "severity": f.severity, "code": f.code, "source": f.source, "message": f.message, "text": f.place.text,
+        })).collect::<Vec<_>>(),
+    });
+    Ok(Output { text, json })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds_and_severities_have_names() {
+        assert_eq!(kind_name(&json!(12)), "function");
+        assert_eq!(kind_name(&json!(23)), "struct");
+        assert_eq!(kind_name(&json!(0)), "symbol");
+        assert_eq!(kind_name(&json!(99)), "symbol");
+        assert_eq!(severity_name(1), "error");
+        assert_eq!(severity_name(4), "hint");
+    }
+
+    #[test]
+    fn args_take_json_and_a_query() {
+        let a = args(&["f.rs".into(), "--query".into(), "Foo".into(), "--json".into()]).unwrap();
+        assert!(a.json);
+        assert_eq!(a.query.as_deref(), Some("Foo"));
+        assert_eq!(a.positional, vec!["f.rs".to_string()]);
+        assert!(args(&["--bad".into()]).is_err());
+        assert!(args(&["--query".into()]).is_err());
+    }
+
+    #[test]
+    fn places_print_like_grep() {
+        let p = vec![Place { path: "src/a.rs".into(), line: 3, column: 9, text: "let x = 1;".into() }];
+        assert_eq!(places_text(&p), "src/a.rs:3:9  let x = 1;\n");
+        assert_eq!(places_json(&p)[0]["column"], 9);
+    }
+}
