@@ -52,10 +52,41 @@ actions! {
     DeleteToLineStart = "edit.deleteToLineStart", "Edit: Delete to Line Start";
     Find = "find.inFile", "Find in File";
     FindNext = "find.next", "Find Next";
+    Replace = "find.replace", "Replace in File";
+    FindInProject = "find.inProject", "Find in Project...";
+    FormatDocument = "editor.format", "Format Document";
+    ToggleWrap = "view.toggleWordWrap", "View: Toggle Word Wrap";
+    OpenRecent = "file.openRecent", "File: Open Recent...";
+    ToggleTerminal = "view.toggleTerminal", "View: Toggle Terminal";
+    ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
+    ShowSourceControl = "view.sourceControl", "View: Source Control";
+    ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
+    GitPull = "git.pull", "Git: Pull";
+    GitPush = "git.push", "Git: Push";
+    Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
+    StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
+    Fold = "fold.fold", "Fold";
+    Unfold = "fold.unfold", "Unfold";
+    ToggleFold = "fold.toggle", "Toggle Fold";
+    FoldAll = "fold.all", "Fold All";
+    UnfoldAll = "fold.unfoldAll", "Unfold All";
+    GoToImplementation = "go.toImplementation", "Go to Implementation";
+    GoToTypeDefinition = "go.toTypeDefinition", "Go to Type Definition";
+    SignatureHelp = "editor.signatureHelp", "Show Parameter Hints";
+    NewPath = "file.newPath", "File: New File or Folder...";
+    RenamePath = "file.rename", "File: Rename / Move...";
+    DeletePath = "file.delete", "File: Move to Trash";
     FindPrevious = "find.previous", "Find Previous";
     GoToFile = "go.toFile", "Go to File...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
+    GoToDefinition = "go.toDefinition", "Go to Definition";
+    FindReferences = "go.toReferences", "Find All References";
+    Hover = "editor.hover", "Show Hover";
+    TriggerCompletion = "editor.complete", "Trigger Suggest";
+    RenameSymbol = "refactor.rename", "Rename Symbol";
+    CodeActions = "refactor.actions", "Refactor / Quick Fix...";
+    ShowProblems = "view.problems", "View: Problems";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";
@@ -66,6 +97,21 @@ actions! {
     ToggleVimMode = "vim.toggle", "Vim Mode: Toggle";
     ToggleExplorer = "explorer.toggle", "View: Toggle Explorer";
     FocusExplorer = "explorer.focus", "View: Focus Explorer";
+    SplitEditor = "view.splitEditor", "View: Split Editor";
+    FocusNextEditor = "view.focusNextEditor", "View: Focus Next Split";
+    FocusPreviousEditor = "view.focusPreviousEditor", "View: Focus Previous Split";
+    CloseSplit = "view.closeSplit", "View: Close Split";
+    RunTest = "test.run", "Test: Run Test at Cursor";
+    RunFileTests = "test.runFile", "Test: Run Tests in File";
+    RerunTest = "test.rerun", "Test: Rerun Last Run";
+    CloseTestResults = "test.close", "Test: Close Test Results";
+    ToggleReadDocs = "view.toggleReadDocs", "View: Toggle Reading Mode for Doc Comments";
+    StartDebugging = "debug.start", "Debug: Start or Continue";
+    StopDebugging = "debug.stop", "Debug: Stop";
+    StepOver = "debug.stepOver", "Debug: Step Over";
+    StepInto = "debug.stepInto", "Debug: Step Into";
+    StepOut = "debug.stepOut", "Debug: Step Out";
+    ToggleBreakpoint = "debug.toggleBreakpoint", "Debug: Toggle Breakpoint";
     NextTab = "tab.next", "View: Next Tab";
     PreviousTab = "tab.previous", "View: Previous Tab";
     Tab1 = "tab.1", "View: Open Tab 1";
@@ -315,6 +361,52 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+shift+p", Action::CommandPalette),
     ("f1", Action::CommandPalette),
     ("f10", Action::ShowShortcuts),
+    ("cmd+\\", Action::SplitEditor),
+    ("ctrl+\\", Action::SplitEditor),
+    ("f6", Action::FocusNextEditor),
+    ("f7", Action::RunTest),
+    ("cmd+alt+f", Action::Replace),
+    ("cmd+shift+f", Action::FindInProject),
+    ("shift+alt+f", Action::FormatDocument),
+    ("alt+z", Action::ToggleWrap),
+    ("ctrl+r", Action::OpenRecent),
+    ("ctrl+`", Action::ToggleTerminal),
+    ("cmd+j", Action::ToggleTerminal),
+    ("cmd+shift+g", Action::ShowSourceControl),
+    ("ctrl+shift+g", Action::ShowSourceControl),
+    ("cmd+alt+b", Action::ToggleBlame),
+    ("ctrl+alt+b", Action::ToggleBlame),
+    ("cmd+alt+[", Action::Fold),
+    ("cmd+alt+]", Action::Unfold),
+    ("ctrl+shift+[", Action::Fold),
+    ("ctrl+shift+]", Action::Unfold),
+    ("cmd+f12", Action::GoToImplementation),
+    ("ctrl+f12", Action::GoToImplementation),
+    ("cmd+shift+space", Action::SignatureHelp),
+    ("ctrl+shift+space", Action::SignatureHelp),
+    ("ctrl+shift+f", Action::FindInProject),
+    ("ctrl+alt+f", Action::Replace),
+    ("f5", Action::StartDebugging),
+    ("shift+f5", Action::StopDebugging),
+    ("f11", Action::StepInto),
+    ("shift+f11", Action::StepOut),
+    ("ctrl+f8", Action::ToggleBreakpoint),
+    ("ctrl+alt+q", Action::ToggleReadDocs),
+    ("cmd+alt+q", Action::ToggleReadDocs),
+    ("shift+f7", Action::RunFileTests),
+    ("ctrl+f7", Action::RerunTest),
+    ("shift+f6", Action::FocusPreviousEditor),
+    ("f12", Action::GoToDefinition),
+    ("shift+f12", Action::FindReferences),
+    ("f9", Action::Hover),
+    ("ctrl+space", Action::TriggerCompletion),
+    ("f2", Action::RenameSymbol),
+    ("cmd+.", Action::CodeActions),
+    ("ctrl+.", Action::CodeActions),
+    ("alt+enter", Action::CodeActions),
+    ("f8", Action::ShowProblems),
+    ("cmd+shift+m", Action::ShowProblems),
+    ("ctrl+shift+m", Action::ShowProblems),
     ("cmd+b", Action::ToggleExplorer),
     ("ctrl+b", Action::ToggleExplorer),
     ("cmd+shift+e", Action::FocusExplorer),

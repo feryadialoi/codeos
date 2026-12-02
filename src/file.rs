@@ -61,6 +61,18 @@ pub struct File {
     redo: Vec<Snapshot>,
     highlights: Option<(u64, Option<Vec<Span>>)>,
     tree: Option<(u64, Option<Tree>)>,
+    /// Modification time and size of the copy on disk when last read or written.
+    pub disk: Option<(std::time::SystemTime, u64)>,
+    /// A view that is not a file on disk (a diff): its tab's name. Never unsaved.
+    pub title: Option<String>,
+    /// A diff view's file (relative to the repository) and whether it shows staged changes.
+    pub diff_of: Option<(String, bool)>,
+}
+
+/// A file's modification time and size on disk.
+pub fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 impl File {
@@ -72,7 +84,21 @@ impl File {
         let bytes = std::fs::read(path)?;
         let text = String::from_utf8(bytes)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a UTF-8 text file"))?;
-        Ok(File::with_text(Some(path.to_path_buf()), Rope::from_str(&text)))
+        let mut file = File::with_text(Some(path.to_path_buf()), Rope::from_str(&text));
+        file.disk = stamp(path);
+        Ok(file)
+    }
+
+    /// Whether the copy on disk changed since it was read or written here.
+    pub fn changed_on_disk(&self) -> bool {
+        let Some(path) = &self.path else { return false };
+        self.disk.is_some() && stamp(path) != self.disk
+    }
+
+    /// The text as it is now marked saved: after a reload from disk.
+    pub fn mark_saved(&mut self) {
+        self.saved_revision = self.revision;
+        self.disk = self.path.as_deref().and_then(stamp);
     }
 
     fn with_text(path: Option<PathBuf>, text: Rope) -> File {
@@ -90,7 +116,18 @@ impl File {
             redo: Vec::new(),
             highlights: None,
             tree: None,
+            disk: None,
+            title: None,
+            diff_of: None,
         }
+    }
+
+    /// A read-only view with a name instead of a path, such as a diff.
+    pub fn view(title: String, text: Rope, language: Option<Language>) -> File {
+        let mut file = File::with_text(None, text);
+        file.title = Some(title);
+        file.language = language;
+        file
     }
 
     /// Writes the text through a temporary file and a rename, so a crash never leaves half a
@@ -115,6 +152,7 @@ impl File {
         }
         result?;
         self.saved_revision = self.revision;
+        self.disk = stamp(&path);
         Ok(())
     }
 
@@ -130,6 +168,9 @@ impl File {
     }
 
     pub fn name(&self) -> String {
+        if let Some(t) = &self.title {
+            return t.clone();
+        }
         self.path
             .as_deref()
             .and_then(|p| p.file_name())
@@ -137,8 +178,13 @@ impl File {
             .unwrap_or_else(|| "Untitled".into())
     }
 
+    /// Changes with every edit, so a language server can be sent only new text.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn is_dirty(&self) -> bool {
-        self.revision != self.saved_revision
+        self.title.is_none() && self.revision != self.saved_revision
     }
 
     /// Records the state before an edit, so undo can return to it.

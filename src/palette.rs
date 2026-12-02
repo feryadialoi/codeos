@@ -13,6 +13,18 @@ pub enum Mode {
     Line,
     Find,
     SaveAs,
+    Rename,
+    References,
+    Problems,
+    CodeActions,
+    /// Replace's second step: the replacement for the Find query.
+    Replace,
+    /// Find in Project: text search across the project's files.
+    Search,
+    NewPath,
+    RenamePath,
+    /// The commit message, from Source Control.
+    Commit,
 }
 
 impl Mode {
@@ -24,6 +36,15 @@ impl Mode {
             Mode::Line => "Go to Line",
             Mode::Find => "Find",
             Mode::SaveAs => "Save As",
+            Mode::Rename => "Rename Symbol",
+            Mode::References => "References",
+            Mode::Problems => "Problems",
+            Mode::CodeActions => "Refactor / Quick Fix",
+            Mode::Replace => "Replace",
+            Mode::Search => "Find in Project",
+            Mode::NewPath => "New File or Folder",
+            Mode::RenamePath => "Rename / Move",
+            Mode::Commit => "Commit",
         }
     }
 
@@ -35,6 +56,15 @@ impl Mode {
             Mode::Line => "Line number, or line:column",
             Mode::Find => "Find in file",
             Mode::SaveAs => "Path of the new file",
+            Mode::Rename => "New name",
+            Mode::References => "Filter references",
+            Mode::Problems => "Filter problems",
+            Mode::CodeActions => "Filter actions",
+            Mode::Replace => "Replace with",
+            Mode::Search => "Search text in every file",
+            Mode::NewPath => "Path of the new file; end with / for a folder",
+            Mode::RenamePath => "New path",
+            Mode::Commit => "Commit message (Enter commits the staged files)",
         }
     }
 
@@ -49,7 +79,10 @@ impl Mode {
 
     /// Whether the mode lists items to pick from.
     pub fn has_list(self) -> bool {
-        matches!(self, Mode::Commands | Mode::Files | Mode::Symbols)
+        matches!(
+            self,
+            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search
+        )
     }
 }
 
@@ -58,6 +91,10 @@ pub enum Target {
     File(PathBuf),
     /// A place in the current file, as a character index.
     Position(usize),
+    /// A place in any file, as an LSP position, and whether it counts UTF-8 bytes.
+    Location(PathBuf, serde_json::Value, bool),
+    /// One of the code actions the server offered, by index.
+    CodeAction(usize),
 }
 
 pub struct Item {
@@ -96,6 +133,24 @@ impl Palette {
         self.scroll = 0;
         if !self.mode.has_list() {
             self.matches.clear();
+            return;
+        }
+        // Search results already match; mark where the text is in each line.
+        if self.mode == Mode::Search {
+            let needle = self.input.to_lowercase();
+            self.matches = (0..self.items.len())
+                .map(|i| {
+                    let label = self.items[i].label.to_lowercase();
+                    let hits = label
+                        .find(&needle)
+                        .map(|b| {
+                            let start = label[..b].chars().count();
+                            (start..start + needle.chars().count()).collect()
+                        })
+                        .unwrap_or_default();
+                    Match { item: i, hits }
+                })
+                .collect();
             return;
         }
         let query = match self.mode.prefix() {
@@ -218,6 +273,41 @@ pub fn project_files(root: &Path) -> Vec<Item> {
         }
     }
     items.sort_by(|a, b| a.label.len().cmp(&b.label.len()).then_with(|| a.label.cmp(&b.label)));
+    items
+}
+
+/// Every line in the project's files containing `query` (lowercase queries ignore case),
+/// at most `limit`, as items that open the file at the match.
+pub fn search_project(root: &Path, query: &str, limit: usize) -> Vec<Item> {
+    let ignore_case = !query.chars().any(char::is_uppercase);
+    let needle = if ignore_case { query.to_lowercase() } else { query.to_string() };
+    let walker = ignore::WalkBuilder::new(root).hidden(false).require_git(false).filter_entry(|e| e.file_name() != ".git").build();
+    let mut items = Vec::new();
+    for entry in walker.flatten() {
+        if !entry.file_type().is_some_and(|t| t.is_file()) || entry.metadata().is_ok_and(|m| m.len() > 2_000_000) {
+            continue;
+        }
+        // Not text: skipped.
+        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        let path = entry.into_path();
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+        for (n, line) in text.lines().enumerate() {
+            let hay = if ignore_case { line.to_lowercase() } else { line.to_string() };
+            // Lowercasing may change byte offsets; then search the line as it is.
+            let found = if hay.len() == line.len() { hay.find(&needle) } else { line.find(query) };
+            let Some(byte) = found else { continue };
+            let trimmed = line.trim_start();
+            let label: String = trimmed.chars().take(160).collect();
+            items.push(Item {
+                label,
+                detail: format!("{rel}:{}", n + 1),
+                target: Target::Location(path.clone(), serde_json::json!({ "line": n, "character": byte }), true),
+            });
+            if items.len() >= limit {
+                return items;
+            }
+        }
+    }
     items
 }
 

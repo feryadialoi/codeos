@@ -1,16 +1,30 @@
 //! CodeOS: a code editor for the terminal.
 
 mod app;
+mod cli;
 mod clipboard;
+mod completion;
 mod config;
+mod dap;
+mod debug;
+mod docs;
 mod editor;
 mod explorer;
+mod files;
+mod git;
+mod scm;
+mod session;
+mod terminal;
+mod theme;
 mod file;
 mod help;
 mod icons;
 mod keymap;
+mod language;
+mod lsp;
 mod palette;
 mod syntax;
+mod testrun;
 mod ui;
 mod vim;
 
@@ -22,7 +36,7 @@ use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
-use ratatui::crossterm::{execute, terminal};
+use ratatui::crossterm::{execute, terminal as tty};
 
 use crate::app::App;
 use crate::config::Config;
@@ -37,6 +51,8 @@ const USAGE: &str = "\
 CodeOS, a code editor for the terminal
 
 Usage: codeos [PATH]
+       codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
+       codeos lsp status | install <name>...
 
 PATH is a folder to open as the project, or a file to open in it.
 Without PATH, the current folder is the project.
@@ -49,6 +65,12 @@ Options:
   -V, --version    Show the version";
 
 fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
+        Some("rename") => std::process::exit(cli::rename(&args[1..])),
+        _ => {}
+    }
     let mut path = None;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
@@ -87,21 +109,47 @@ fn main() -> io::Result<()> {
     let (keymap, problems) = Keymap::load(&config::dir().join("keybindings.toml"));
     let config = Config::load();
 
+    // Before the screen is taken over: the terminal answers on stdin.
+    theme::choose(&config.theme);
     let mut term = ratatui::init();
     let mut out = io::stdout();
     // ⌘ keys reach a terminal app only through the kitty keyboard protocol.
-    let enhanced = terminal::supports_keyboard_enhancement().unwrap_or(false);
+    let enhanced = tty::supports_keyboard_enhancement().unwrap_or(false);
     if enhanced {
         execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
     }
     execute!(out, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::SteadyBar)?;
 
+    let arg = open.clone();
     let mut app = App::new(root, open, keymap, problems, config);
+    // Last time's tabs, then the file asked for in front.
+    app.restore_session();
+    if let Some(f) = arg {
+        app.open(&f);
+    }
     app.keymap.cmd_works = enhanced;
 
     let result = (|| -> io::Result<()> {
         let mut block = false;
+        let mut dirty = true;
         while !app.quit {
+            app.lsp_sync();
+            app.inlay_sync();
+            if app.lsp_poll() {
+                dirty = true;
+            }
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() {
+                dirty = true;
+            }
+            if !dirty {
+                // Wait for a key, a little at a time, so language server replies show up.
+                if event::poll(std::time::Duration::from_millis(50))? {
+                    app.handle(event::read()?);
+                    dirty = true;
+                }
+                continue;
+            }
+            dirty = false;
             term.draw(|frame| ui::draw(frame, &mut app))?;
             // A block cursor in vim Normal and Visual modes, a bar while typing.
             if app.block_cursor() != block {
@@ -109,11 +157,11 @@ fn main() -> io::Result<()> {
                 let style = if block { SetCursorStyle::SteadyBlock } else { SetCursorStyle::SteadyBar };
                 execute!(out, style)?;
             }
-            app.handle(event::read()?);
         }
         Ok(())
     })();
 
+    app.save_session();
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }

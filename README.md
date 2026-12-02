@@ -25,7 +25,7 @@ codeos src/main.rs  # open a file
 ## Features
 
 - Explorer, Tabs, Status Bar with git branch, line and column
-- Syntax highlighting with tree-sitter: Rust, Go, Python, JavaScript, TypeScript, TSX, JSON, Shell, Bend
+- Syntax highlighting with tree-sitter: Rust, Go, Python, JavaScript, TypeScript, TSX, JSON, YAML, TOML, Shell, Bend
 - File icons from Nerd Fonts, colored per language
 - Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Command Palette, Go to Line,
   Find in File
@@ -35,6 +35,10 @@ codeos src/main.rs  # open a file
 - Undo and Redo, Move Line, Duplicate Line, Delete Line, Toggle Comment, Indent and Outdent
 - Auto-indent on Enter, indent guides, mouse clicks, drag to select and wheel scrolling
 - Every key can be remapped
+- Language servers for Rust, Go, Python, JavaScript/TypeScript, HTML, Java, Swift and Bend:
+  Completion, Problems, Go to Definition, Find References, Hover, Rename Symbol and
+  Refactor / Quick Fix
+- `codeos rename` renames a symbol from the command line, for scripts and AI agents
 
 ## Keys
 
@@ -82,6 +86,63 @@ Insert mode is the ordinary editor, so `⌘C`, `⌘V` and `⌘D` keep working th
 (kitty, Ghostty, WezTerm). Every `⌘` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...),
 and the Command Palette shows the keys that work in your terminal.
 
+## Language servers
+
+CodeOS knows a server for each language and starts the one on your PATH.
+
+```
+$ codeos lsp status
+$ codeos lsp install python typescript html
+```
+
+| Key | Action |
+|---|---|
+| `F12`, vim `gd` | Go to Definition |
+| `⇧F12`, vim `gr` | Find All References |
+| `F9`, vim `K` | Hover |
+| `F2`, vim `Space r` | Rename Symbol |
+| `F8`, vim `Space x` | Problems |
+| `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
+| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` (vim `Space l` / `Space h`) move between splits |
+| `F7`, vim `Space t` | Run Test at cursor; `⇧F7` (`Space T`) the file's tests, `⌃F7` rerun |
+| `⌃⌥Q`, vim `Space m` | Doc comments: reading mode / editing mode |
+| `F5`, vim `Space D` | Debug the test at the cursor or the program; `⌃F8` or a line number click sets a breakpoint, `F10` / `F11` / `⇧F11` step, `⇧F5` stop |
+| `⌥⌘F` / `⌃⌥F`, vim `Space R` | Replace: type what to find, Enter, the replacement; Enter replaces one, `⌥Enter` all |
+| `⇧⌘F` / `⌃⇧F`, vim `Space F` | Find in Project: every line with the text, Enter opens it |
+| Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move, Move to Trash (press `d` twice) |
+| `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
+| `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
+| `⌥Z`, vim `Space z` | Toggle word wrap |
+| `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |
+| `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
+| `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
+| `s` in a diff tab | Stage the hunk under the cursor (unstage it in a staged diff) |
+| `d` in a diff tab | Discard the hunk under the cursor (asks first, keeps a copy in the Trash) |
+| `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
+| `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
+| typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
+| typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
+
+Use another server for a language in `config.toml`:
+
+```toml
+[lsp.java]
+command = ["my-java-server", "--stdio"]
+```
+
+### Rename from the command line
+
+```
+$ codeos rename src/editor.rs:200:12 word_around
+Renamed word_at → word_around with rust-analyzer: 4 edits in 2 files
+  src/editor.rs    3
+  src/language.rs  1
+Not renamed: 1 mentions the language server does not track
+  README.md:12  `word_at`
+```
+
+`--dry-run` changes nothing, `--json` prints the result for a program to read.
+
 ## Settings
 
 Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
@@ -100,6 +161,8 @@ Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 ```toml
 icons = "none"   # when your terminal font has no Nerd Font glyphs
 mode = "vim"     # vim keys, with Space for commands
+format_on_save = true   # Save formats with the language server first
+theme = "light"  # or "dark"; "auto" (the default) follows the terminal's background
 ```
 
 ## Design

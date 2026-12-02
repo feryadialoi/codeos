@@ -256,7 +256,7 @@ fn parse(text: &str) -> Parsed {
             None => Parsed::Need,
         },
         'x' | 'X' | 'D' | 'C' | 's' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
-        | 'O' | 'v' | 'V' | 'n' | 'N' | '*' | '#' | '.' | ':' | '/' | '?' => done(Kind::Simple(c)),
+        | 'O' | 'v' | 'V' | 'n' | 'N' | 'K' | '*' | '#' | '.' | ':' | '/' | '?' => done(Kind::Simple(c)),
         _ => match parse_motion(c, &s, &mut i) {
             MotionParse::Need => Parsed::Need,
             MotionParse::No => Parsed::Bad,
@@ -286,7 +286,76 @@ pub const LEADER: &[(char, Action)] = &[
     ('[', Action::PreviousTab),
     ('?', Action::ShowShortcuts),
     ('v', Action::ToggleVimMode),
+    ('r', Action::RenameSymbol),
+    ('a', Action::CodeActions),
+    ('\\', Action::SplitEditor),
+    ('l', Action::FocusNextEditor),
+    ('h', Action::FocusPreviousEditor),
+    ('c', Action::CloseSplit),
+    ('t', Action::RunTest),
+    ('T', Action::RunFileTests),
+    ('m', Action::ToggleReadDocs),
+    ('B', Action::ToggleBreakpoint),
+    ('R', Action::Replace),
+    ('F', Action::FindInProject),
+    ('=', Action::FormatDocument),
+    ('z', Action::ToggleWrap),
+    ('O', Action::OpenRecent),
+    ('j', Action::ToggleTerminal),
+    ('G', Action::ShowSourceControl),
+    ('D', Action::StartDebugging),
+    ('x', Action::ShowProblems),
+    ('k', Action::Hover),
+    ('d', Action::GoToDefinition),
 ];
+
+/// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
+pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)> {
+    let short = |a: Action| a.title().split_once(": ").map_or(a.title(), |(_, t)| t).trim_end_matches("...").to_string();
+    let list = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, w)| (k.to_string(), w.to_string())).collect();
+    // A count before the key does not change what follows.
+    match pending.trim_start_matches(|c: char| c.is_ascii_digit()) {
+        " " => Some((
+            "Space",
+            LEADER
+                .iter()
+                .filter(|(k, _)| !matches!(k, 'f' | 's'))
+                .map(|(k, a)| {
+                    let what = if *a == Action::ToggleVimMode { "Vim mode off".to_string() } else { short(*a) };
+                    (if *k == ' ' { "Space".into() } else { k.to_string() }, what)
+                })
+                .collect(),
+        )),
+        "g" => Some((
+            "g",
+            list(&[
+                ("g", "First line"),
+                ("d", "Go to Definition"),
+                ("r", "References"),
+                ("i", "Go to Implementation"),
+                ("y", "Go to Type Definition"),
+                ("b", "Toggle Blame"),
+                ("c", "Comment (gcc: this line)"),
+                ("t", "Next tab"),
+                ("T", "Previous tab"),
+            ]),
+        )),
+        "z" => Some((
+            "z",
+            list(&[
+                ("z", "Line to middle"),
+                ("t", "Line to top"),
+                ("b", "Line to bottom"),
+                ("a", "Toggle fold"),
+                ("c", "Fold"),
+                ("o", "Unfold"),
+                ("M", "Fold all"),
+                ("R", "Unfold all"),
+            ]),
+        )),
+        _ => None,
+    }
+}
 
 fn leader_action(k: char) -> Option<Action> {
     LEADER.iter().find(|(c, _)| *c == k).map(|(_, a)| *a)
@@ -651,6 +720,12 @@ impl App {
             self.vim = Some(Vim::new());
             self.message = Some("Vim mode on: Space for commands, i to type, Esc to stop".into());
         }
+        // Remembered for the next start.
+        if !cfg!(test)
+            && let Err(e) = crate::config::Config::save_mode(self.vim.is_some())
+        {
+            self.message = Some(format!("Could not save the mode in config.toml: {e}"));
+        }
     }
 
     /// Whether the cursor should be a block (vim Normal and Visual) rather than a bar.
@@ -736,6 +811,8 @@ impl App {
         }
 
         let c = match ev.code {
+            // With the kitty keyboard protocol, Shift+k can arrive as k with Shift.
+            KeyCode::Char(c) if mods.contains(KeyModifiers::SHIFT) && c.is_ascii_lowercase() => c.to_ascii_uppercase(),
             KeyCode::Char(c) => c,
             KeyCode::Esc => {
                 self.vim_escape();
@@ -788,6 +865,23 @@ impl App {
         }
         self.vim_settle();
         true
+    }
+
+    /// Back to Normal mode before another file is shown: Insert's typing ends as one undo
+    /// step in the file it was typed in.
+    pub fn vim_reset(&mut self) {
+        let Some(vim) = self.vim.as_mut() else { return };
+        if vim.mode == Mode::Normal {
+            return;
+        }
+        if vim.mode == Mode::Insert {
+            vim.recording.clear();
+            vim.insert_change = false;
+            if let Some(e) = self.editor() {
+                e.end_group();
+            }
+        }
+        self.vim_escape();
     }
 
     fn vim_escape(&mut self) {
@@ -940,9 +1034,6 @@ impl App {
             Kind::Leader(k) => {
                 match leader_action(k) {
                     Some(a) => self.run(a),
-                    None if matches!(k, 'r' | 'a') => {
-                        self.message = Some("Rename and Refactor arrive with the language server support".into())
-                    }
                     None => self.message = Some(format!("Space {k} is not bound. Press ? for all keys")),
                 }
                 false
@@ -951,9 +1042,11 @@ impl App {
                 match k {
                     't' => self.run(Action::NextTab),
                     'T' => self.run(Action::PreviousTab),
-                    'd' | 'r' => {
-                        self.message = Some("Go to Definition and References arrive with the language server support".into())
-                    }
+                    'd' => self.run(Action::GoToDefinition),
+                    'r' => self.run(Action::FindReferences),
+                    'i' => self.run(Action::GoToImplementation),
+                    'y' => self.run(Action::GoToTypeDefinition),
+                    'b' => self.run(Action::ToggleBlame),
                     _ => {}
                 }
                 false
@@ -963,13 +1056,22 @@ impl App {
                 if let Some(e) = self.editor() {
                     let line = e.line_of(e.cursor);
                     e.scroll_line = match k {
-                        'z' => line.saturating_sub(height / 2),
+                        'z' => e.back(line, height / 2),
                         't' => line,
-                        'b' => line.saturating_sub(height.saturating_sub(1)),
+                        'b' => e.back(line, height.saturating_sub(1)),
                         _ => e.scroll_line,
                     };
+                    // Folds: za toggle, zc close, zo open, zM all closed, zR all open.
+                    match k {
+                        'a' => e.toggle_fold(),
+                        'c' => e.fold(),
+                        'o' => e.unfold(),
+                        'M' => e.fold_all(),
+                        'R' => e.folds.clear(),
+                        _ => {}
+                    }
                 }
-                self.follow_cursor = false;
+                self.follow_cursor = matches!(k, 'a' | 'c' | 'o' | 'M' | 'R');
                 false
             }
             Kind::Simple(c) => self.vim_simple(c, count, pos),
@@ -1185,6 +1287,10 @@ impl App {
             }
             '?' => {
                 self.run(Action::ShowShortcuts);
+                false
+            }
+            'K' => {
+                self.run(Action::Hover);
                 false
             }
             _ => false,
@@ -1560,7 +1666,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, problems: Vec::new() };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into() };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -1695,6 +1801,277 @@ mod tests {
         assert_eq!(text(&a), "// a\nb\n");
         keys(&mut a, "gccJ");
         assert_eq!(text(&a), "a b\n");
+    }
+
+    #[test]
+    fn splits_follow_tabs() {
+        use crate::keymap::Action;
+        let mut a = app("x\n", 0);
+        assert!(a.keymap.all_shortcuts(Action::SplitEditor).iter().any(|k| k.key == ratatui::crossterm::event::KeyCode::Char('\\')));
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "b\n").unwrap();
+        a.open(&root.join("b.rs"));
+        a.run(Action::SplitEditor);
+        a.sync_panes();
+        assert_eq!(a.panes.len(), 2);
+        assert_eq!(a.pane, 1);
+        // The first split shows b.rs, the new one the other tab.
+        assert_ne!(a.panes[0], a.panes[1]);
+        a.run(Action::FocusNextEditor);
+        assert_eq!(a.pane, 0);
+        assert_eq!(a.active, a.panes[0]);
+        a.run(Action::CloseEditor);
+        a.sync_panes();
+        assert!(a.panes.iter().all(|&t| t < a.tabs.len()));
+        a.run(Action::CloseSplit);
+        assert_eq!(a.panes.len(), 1);
+    }
+
+    #[test]
+    fn a_click_lights_up_what_was_clicked() {
+        use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut a = app("x\n", 0);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        let row = a.layout.explorer.y;
+        a.handle(Event::Mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 3, row, modifiers: KeyModifiers::NONE }));
+        assert!(a.flash.is_some());
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        let cell = term.backend().buffer()[(3, row)].clone();
+        assert_eq!(cell.bg, crate::theme::theme().accent);
+        std::thread::sleep(crate::ui::FLASH);
+        assert!(a.flash_ended());
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        assert_ne!(term.backend().buffer()[(3, row)].bg, crate::theme::theme().accent);
+    }
+
+    #[test]
+    fn opening_a_file_returns_to_normal() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "b\n").unwrap();
+        keys(&mut a, "ihi");
+        a.open(&root.join("b.rs"));
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+        keys(&mut a, "x");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "\n");
+    }
+
+    #[test]
+    fn replace_one_then_all() {
+        let mut a = app("foo bar foo foo\n", 0);
+        keys(&mut a, " Rfoo<cr>baz<cr>");
+        let text = |a: &App| a.current().unwrap().file.text.to_string();
+        assert_eq!(text(&a), "baz bar foo foo\n");
+        // The next match is selected for the next Enter.
+        assert_eq!(a.current().unwrap().selection(), Some((8, 11)));
+        a.replace_all();
+        assert_eq!(text(&a), "baz bar baz baz\n");
+        assert!(a.palette.is_none());
+        // Replace all is one undo step.
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "baz bar foo foo\n");
+    }
+
+    #[test]
+    fn find_in_project_opens_the_match() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "fn one() {}\nlet Needle = 2;\n").unwrap();
+        keys(&mut a, " Fneedle");
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.matches.len(), 1);
+        assert_eq!(p.items[0].detail, "b.rs:2");
+        keys(&mut a, "<cr>");
+        let e = a.current().unwrap();
+        assert_eq!(e.file.name(), "b.rs");
+        // Vim Normal mode keeps no selection: the cursor is on the match.
+        assert_eq!(e.file.text.slice(e.cursor..e.cursor + 6).to_string(), "Needle");
+    }
+
+    #[test]
+    fn explorer_creates_moves_and_asks_before_delete() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        a.focus = crate::app::Focus::Explorer;
+        a.explorer.selected = 0;
+        keys(&mut a, "asub/new.rs<cr>");
+        assert!(root.join("sub/new.rs").exists());
+        assert_eq!(a.current().unwrap().file.name(), "new.rs");
+        // Rename the open file from the Editor: its tab follows.
+        a.focus = crate::app::Focus::Editor;
+        a.run(crate::keymap::Action::RenamePath);
+        let p = a.palette.as_mut().unwrap();
+        assert_eq!(p.input, "sub/new.rs");
+        p.input = "other/moved.rs".into();
+        keys(&mut a, "<cr>");
+        assert!(root.join("other/moved.rs").exists() && !root.join("sub/new.rs").exists());
+        assert!(a.current().unwrap().file.path.as_ref().unwrap().ends_with("other/moved.rs"));
+        // A folder with a trailing slash.
+        a.focus = crate::app::Focus::Explorer;
+        // Next to a top-level file, so in the project folder.
+        a.explorer.selected = a.explorer.rows.iter().position(|r| r.name == "a.rs").unwrap();
+        keys(&mut a, "adocs/<cr>");
+        assert!(root.join("docs").is_dir());
+        // The first d only asks.
+        a.explorer.reveal(&root.join("other/moved.rs"));
+        keys(&mut a, "d");
+        assert!(a.message.as_deref().unwrap().contains("Press d again"));
+        assert!(root.join("other/moved.rs").exists());
+    }
+
+    #[test]
+    fn reloads_files_changed_on_disk() {
+        let mut a = app("one\ntwo\n", 4);
+        let path = a.current().unwrap().file.path.clone().unwrap();
+        let check = |a: &mut App| {
+            a.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(2);
+            a.check_disk()
+        };
+        assert!(!check(&mut a));
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        assert!(check(&mut a));
+        let e = a.current().unwrap();
+        assert_eq!(e.file.text.to_string(), "one\ntwo\nthree\n");
+        assert!(!e.file.is_dirty());
+        assert_eq!(e.cursor, 4);
+        // Undo brings back the text before the reload.
+        keys(&mut a, "u");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "one\ntwo\n");
+        // Unsaved edits are kept, with a warning.
+        std::fs::write(&path, "disk\n").unwrap();
+        assert!(check(&mut a));
+        assert!(a.message.as_deref().unwrap().contains("unsaved edits are kept"));
+        assert_eq!(a.current().unwrap().file.text.to_string(), "one\ntwo\n");
+        assert!(!check(&mut a));
+    }
+
+    #[test]
+    fn signature_marks_the_active_parameter() {
+        let mut a = app("x\n", 0);
+        let label = "Printf(format string, a ...any) (n int, err error)";
+        // gopls gives offsets.
+        a.on_signature(&serde_json::json!({
+            "signatures": [{ "label": label, "parameters": [{ "label": [7, 20] }, { "label": [22, 30] }] }],
+            "activeParameter": 1
+        }));
+        let s = a.signature.as_ref().unwrap();
+        assert_eq!(&s.label[s.active.unwrap().0..s.active.unwrap().1], "a ...any");
+        // Others give the parameter's text.
+        a.on_signature(&serde_json::json!({
+            "signatures": [{ "label": "add(a: i32, b: i32)", "parameters": [{ "label": "a: i32" }, { "label": "b: i32" }], "activeParameter": 0 }]
+        }));
+        let s = a.signature.as_ref().unwrap();
+        assert_eq!(s.active, Some((4, 10)));
+        // Null: out of the call.
+        a.on_signature(&serde_json::Value::Null);
+        assert!(a.signature.is_none());
+    }
+
+    #[test]
+    fn ctrl_backtick_opens_the_terminal() {
+        use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+        for vim in [false, true] {
+            let mut a = app("x\n", 0);
+            if !vim {
+                a.vim = None;
+            }
+            a.handle(Event::Key(KeyEvent::new(KeyCode::Char('`'), KeyModifiers::CONTROL)));
+            assert!(a.terminal_open, "vim {vim}");
+            assert!(a.focus == crate::app::Focus::Terminal);
+            a.handle(Event::Key(KeyEvent::new(KeyCode::Char('`'), KeyModifiers::CONTROL)));
+            assert!(!a.terminal_open);
+        }
+    }
+
+    #[test]
+    fn inlay_hints_move_with_edits_and_map_columns() {
+        let mut a = app("let x = 1;\n", 0);
+        let e = a.editor().unwrap();
+        // `let x: i32 = 1;` with the hint after x.
+        e.inlay = vec![(5, ": i32".into())];
+        assert_eq!(e.hint_shift(5), 5);
+        assert_eq!(e.hint_shift(4), 0);
+        // Screen columns 5..10 are the hint: they map to its position; after it, text again.
+        assert_eq!(e.col_without_hints(0, 7), 5);
+        assert_eq!(e.col_without_hints(0, 11), 6);
+        // Typing in the name moves the hint along.
+        keys(&mut a, "4laz<esc>");
+        assert_eq!(a.current().unwrap().inlay, vec![(6, ": i32".to_string())]);
+        // Deleting across the hint drops it.
+        let e = a.editor().unwrap();
+        e.replace_range(4, 8, "");
+        assert!(e.inlay.is_empty());
+    }
+
+    #[test]
+    fn wrapped_lines_move_by_row() {
+        let mut a = app("abcdefghij\nxy\n", 0);
+        let e = a.editor().unwrap();
+        e.wrap_width = Some(4);
+        assert_eq!(e.rows_of(0), 3);
+        assert_eq!(e.rows_of(1), 1);
+        // j moves one screen row down within the long line, keeping the column.
+        keys(&mut a, "lj");
+        assert_eq!(a.current().unwrap().cursor, 5);
+        keys(&mut a, "jj");
+        assert_eq!(a.current().unwrap().line_of(a.current().unwrap().cursor), 1);
+        keys(&mut a, "k");
+        assert_eq!(a.current().unwrap().cursor, 9);
+    }
+
+    #[test]
+    fn folds_hide_lines_and_move_with_edits() {
+        let text = "fn a() {\n    one;\n    two;\n}\nfn b() {\n    three;\n}\n";
+        let mut a = app(text, 0);
+        keys(&mut a, "jza");
+        let e = a.current().unwrap();
+        assert_eq!(e.folds, vec![(0, 2)]);
+        assert_eq!(e.line_of(e.cursor), 0);
+        // j steps over the hidden lines.
+        keys(&mut a, "j");
+        assert_eq!(a.current().unwrap().line_of(a.current().unwrap().cursor), 3);
+        assert_eq!(a.current().unwrap().view_lines(10), vec![0, 3, 4, 5, 6, 7]);
+        // A line added above moves the fold down.
+        keys(&mut a, "ggO// top<esc>");
+        assert_eq!(a.current().unwrap().folds, vec![(1, 3)]);
+        // zM folds both functions, zR opens all.
+        keys(&mut a, "zM");
+        assert_eq!(a.current().unwrap().folds, vec![(1, 3), (5, 6)]);
+        keys(&mut a, "zR");
+        assert!(a.current().unwrap().folds.is_empty());
+        // Typing on the shown first line keeps the fold; an edit to a hidden line opens it.
+        keys(&mut a, "jzcx");
+        assert_eq!(a.current().unwrap().folds, vec![(1, 3)]);
+        let e = a.editor().unwrap();
+        let hidden = e.line_start(2);
+        e.replace_range(hidden, hidden + 1, "");
+        assert!(e.folds.is_empty());
+    }
+
+    #[test]
+    fn explorer_moves_with_hjkl() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::create_dir_all(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/b.rs"), "b\n").unwrap();
+        a.explorer.refresh();
+        a.focus = crate::app::Focus::Explorer;
+        a.explorer.selected = 0;
+        let name = |a: &App| a.explorer.rows[a.explorer.selected].name.clone();
+        assert_eq!(name(&a), "dir");
+        keys(&mut a, "l");
+        assert!(a.explorer.is_open(&root.join("dir")));
+        keys(&mut a, "j");
+        assert_eq!(name(&a), "b.rs");
+        keys(&mut a, "h");
+        assert_eq!(name(&a), "dir");
+        keys(&mut a, "G");
+        assert_eq!(name(&a), "a.rs");
+        keys(&mut a, "gk");
+        assert_eq!(name(&a), "dir");
+        keys(&mut a, "jl");
+        assert_eq!(a.current().unwrap().file.name(), "b.rs");
     }
 
     #[test]

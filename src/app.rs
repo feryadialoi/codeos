@@ -11,6 +11,7 @@ use crate::editor::Editor;
 use crate::explorer::Explorer;
 use crate::file::File;
 use crate::help::Help;
+use crate::language::{Lsp, Popup};
 use crate::icons::Icons;
 use crate::keymap::{ALT, Action, CMD, CTRL, Chord, Keymap, SHIFT};
 use crate::palette::{self, Item, Mode, Palette, Target};
@@ -20,6 +21,8 @@ use crate::vim::{self, Vim};
 pub enum Focus {
     Editor,
     Explorer,
+    Terminal,
+    SourceControl,
 }
 
 /// Where things were drawn last, for the mouse and for paging.
@@ -31,12 +34,28 @@ pub struct Layout {
     pub tab_close: Vec<(Rect, usize)>,
     pub explorer: Rect,
     pub palette_list: Rect,
+    /// Where the Editor's cursor was drawn, for popups.
+    pub cursor: Option<Position>,
+    /// Each split's area, for clicks.
+    pub panes: Vec<(Rect, usize)>,
+    /// The focused split's line numbers, where a click sets a breakpoint.
+    pub gutter: Rect,
+    /// The focused Editor's screen rows: line and first column shown, for clicks.
+    pub rows: Vec<(usize, usize)>,
+    /// The Terminal panel's inside.
+    pub terminal: Rect,
+    /// The Debug panel's call stack rows.
+    pub frames: Vec<(Rect, usize)>,
 }
 
 pub struct App {
     pub root: PathBuf,
     pub tabs: Vec<Editor>,
     pub active: usize,
+    /// The tab each split shows, left to right; `panes[pane]` is always `active`.
+    pub panes: Vec<usize>,
+    /// The split with focus.
+    pub pane: usize,
     pub explorer: Explorer,
     pub show_explorer: bool,
     pub focus: Focus,
@@ -45,6 +64,41 @@ pub struct App {
     pub help: Option<Help>,
     /// Vim keys, when vim mode is on.
     pub vim: Option<Vim>,
+    /// Language servers and their diagnostics.
+    pub lsp: Lsp,
+    /// Hover text next to the cursor; any key closes it.
+    pub popup: Option<Popup>,
+    /// Completion suggestions under the cursor while typing.
+    pub completion: Option<crate::completion::Completion>,
+    /// Parameter hints for the call the cursor is in.
+    pub signature: Option<crate::language::Signature>,
+    /// The Test Results panel under the Editors.
+    pub test: Option<crate::testrun::TestRun>,
+    /// Doc comments drawn rendered, except the one at the cursor.
+    pub read_docs: bool,
+    /// Long lines wrap at the Editor's width.
+    pub wrap: bool,
+    /// Recently opened files, newest first, across projects.
+    pub recent: Vec<PathBuf>,
+    /// The Source Control view and whether it shows in the sidebar instead of the Explorer.
+    pub scm: crate::scm::Scm,
+    pub show_scm: bool,
+    /// Git: Toggle Blame, and each file's blame: its revision, when, and one entry per line.
+    pub blame_on: bool,
+    pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
+    /// Format on save is on (config.toml).
+    pub format_on_save: bool,
+    /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
+    pub saving: Option<(PathBuf, std::time::Instant)>,
+    /// The Terminal panel's shell, kept while the panel is hidden.
+    pub terminal: Option<crate::terminal::Terminal>,
+    pub terminal_open: bool,
+    /// What was just clicked, lit up for a moment as feedback.
+    pub flash: Option<(Rect, std::time::Instant)>,
+    /// The debug session and its Debug panel.
+    pub debug: Option<crate::debug::Debug>,
+    /// Breakpoint lines (0-based) per file.
+    pub breakpoints: crate::debug::Breakpoints,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -55,10 +109,21 @@ pub struct App {
     pub follow_cursor: bool,
     pub quit: bool,
     /// A second Quit or Close press confirms dropping unsaved changes.
-    confirm: Option<Action>,
+    pub(crate) confirm: Option<Action>,
     /// Find: the last query, and where the cursor was when Find opened.
     pub find_query: String,
     find_origin: usize,
+    /// Find is Replace's first step; the last replacement typed.
+    pub replacing: bool,
+    pub replace_text: String,
+    /// The last Find in Project query.
+    pub search_query: String,
+    /// The file or folder Rename / Move is moving.
+    pub moving: Option<PathBuf>,
+    /// When open files were last compared with the disk.
+    pub disk_checked: std::time::Instant,
+    /// Changed files and lines, from git.
+    pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
     dragging: bool,
@@ -69,16 +134,38 @@ impl App {
         let mut app = App {
             explorer: Explorer::new(root.clone()),
             branch: git_branch(&root),
+            git: crate::git::Git::new(&root),
             root,
             tabs: Vec::new(),
             active: 0,
+            panes: vec![0],
+            pane: 0,
             show_explorer: true,
             focus: Focus::Editor,
             palette: None,
             help: None,
             vim: config.vim.then(Vim::new),
+            lsp: Lsp::new(config.lsp.clone()),
+            popup: None,
+            completion: None,
+            signature: None,
+            test: None,
+            read_docs: false,
+            wrap: false,
+            recent: Vec::new(),
+            terminal: None,
+            terminal_open: false,
+            flash: None,
+            debug: None,
+            breakpoints: Default::default(),
             keymap,
             icons: config.icons,
+            format_on_save: config.format_on_save,
+            scm: Default::default(),
+            show_scm: false,
+            blame_on: false,
+            blame: Default::default(),
+            saving: None,
             clipboard: Clipboard::new(),
             message: None,
             layout: Layout::default(),
@@ -86,6 +173,11 @@ impl App {
             quit: false,
             confirm: None,
             find_query: String::new(),
+            replacing: false,
+            replace_text: String::new(),
+            search_query: String::new(),
+            moving: None,
+            disk_checked: std::time::Instant::now(),
             find_origin: 0,
             palette_origin: None,
             dragging: false,
@@ -117,6 +209,7 @@ impl App {
 
     pub fn open(&mut self, path: &Path) {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.vim_reset();
         if let Some(i) = self.tabs.iter().position(|e| e.file.path.as_deref() == Some(&path)) {
             self.active = i;
         } else if !path.exists() {
@@ -140,6 +233,7 @@ impl App {
         self.focus = Focus::Editor;
         self.follow_cursor = true;
         self.explorer.reveal(&path);
+        crate::session::State::touch(&mut self.recent, &path);
     }
 
     fn save(&mut self) {
@@ -148,12 +242,43 @@ impl App {
             self.open_palette(Mode::SaveAs);
             return;
         }
+        if self.format_on_save && self.saving.is_none() && self.format_then_save() {
+            return;
+        }
+        self.save_now();
+    }
+
+    /// Writes the current file.
+    pub fn save_now(&mut self) {
+        let Some(editor) = self.tabs.get_mut(self.active) else { return };
         let name = editor.file.name();
+        let path = editor.file.path.clone();
         match editor.file.save() {
-            Ok(()) => self.message = Some(format!("Saved {name}")),
+            Ok(()) => {
+                self.git.saved();
+                self.message = Some(format!("Saved {name}"));
+                if let Some(path) = path {
+                    self.lsp_saved(&path);
+                }
+            }
             Err(e) => self.message = Some(format!("Can't save {name}: {e}")),
         }
         self.explorer.refresh();
+    }
+
+    /// Saves every changed file that has a path, before a test run.
+    pub fn save_all(&mut self) {
+        let mut saved = Vec::new();
+        for e in self.tabs.iter_mut().filter(|e| e.file.is_dirty()) {
+            if let Some(path) = e.file.path.clone()
+                && e.file.save().is_ok()
+            {
+                saved.push(path);
+            }
+        }
+        for path in saved {
+            self.lsp_saved(&path);
+        }
     }
 
     fn save_as(&mut self, input: &str) {
@@ -172,6 +297,95 @@ impl App {
         }
     }
 
+    /// Reloads files that changed on disk; files with unsaved edits get a warning instead.
+    /// Checked about once a second. Returns whether anything changed.
+    pub fn check_disk(&mut self) -> bool {
+        if self.disk_checked.elapsed() < std::time::Duration::from_secs(1) {
+            return false;
+        }
+        self.disk_checked = std::time::Instant::now();
+        let mut notes = Vec::new();
+        for e in self.tabs.iter_mut() {
+            if !e.file.changed_on_disk() {
+                continue;
+            }
+            let name = e.file.name();
+            let gone = e.file.path.as_deref().is_some_and(|p| !p.exists());
+            if gone {
+                e.file.disk = None;
+                notes.push(format!("{name} was deleted on disk; Save writes it again"));
+            } else if e.file.is_dirty() {
+                // Warned once: the stamp moves on, the edits stay.
+                e.file.disk = e.file.path.as_deref().and_then(crate::file::stamp);
+                notes.push(format!("{name} changed on disk; your unsaved edits are kept, and Save overwrites it"));
+            } else {
+                match e.reload() {
+                    Ok(()) => notes.push(format!("Reloaded {name}: it changed on disk")),
+                    Err(err) => notes.push(format!("Can't reload {name}: {err}")),
+                }
+            }
+        }
+        if notes.is_empty() {
+            return false;
+        }
+        self.message = Some(notes.join(" · "));
+        self.explorer.refresh();
+        true
+    }
+
+    /// The project's files, the recently opened ones first.
+    fn files_recent_first(&self) -> Vec<Item> {
+        let mut items = palette::project_files(&self.root);
+        let rank = |item: &Item| match &item.target {
+            Target::File(p) => {
+                let p = std::fs::canonicalize(p).unwrap_or(p.clone());
+                self.recent.iter().position(|r| *r == p).unwrap_or(usize::MAX)
+            }
+            _ => usize::MAX,
+        };
+        let mut ranked: Vec<(usize, Item)> = items.drain(..).map(|i| (rank(&i), i)).collect();
+        ranked.sort_by_key(|r| r.0);
+        ranked
+            .into_iter()
+            .map(|(r, mut i)| {
+                if r != usize::MAX {
+                    i.detail = if i.detail.is_empty() { "recently opened".into() } else { format!("{} · recently opened", i.detail) };
+                }
+                i
+            })
+            .collect()
+    }
+
+    /// Recently opened files from every project.
+    fn open_recent(&mut self) {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let items: Vec<Item> = self
+            .recent
+            .iter()
+            .filter(|p| p.is_file())
+            .map(|p| {
+                let label = match home.as_ref().and_then(|h| p.strip_prefix(h).ok()) {
+                    Some(rest) => format!("~/{}", rest.display()),
+                    None => p.display().to_string(),
+                };
+                Item { label, detail: String::new(), target: Target::File(p.clone()) }
+            })
+            .collect();
+        self.palette = Some(Palette::new(Mode::Files, items, String::new()));
+    }
+
+    fn with_editor(&mut self, f: impl FnOnce(&mut Editor)) {
+        if let Some(e) = self.editor() {
+            f(e);
+            self.follow_cursor = true;
+        }
+    }
+
+    /// The next Move to Trash goes ahead.
+    pub fn confirm_delete(&mut self) {
+        self.confirm = Some(Action::DeletePath);
+    }
+
     fn close_editor(&mut self, confirmed: bool) {
         let Some(editor) = self.tabs.get(self.active) else { return };
         if editor.file.is_dirty() && !confirmed {
@@ -183,8 +397,21 @@ impl App {
             self.confirm = Some(Action::CloseEditor);
             return;
         }
-        self.tabs.remove(self.active);
-        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        let removed = self.active;
+        let closed = self.tabs.remove(removed);
+        if let Some(path) = closed.file.path {
+            self.lsp_closed(&path);
+        }
+        // Splits showing later tabs move down one; a split that showed this tab shows a neighbor.
+        let last = self.tabs.len().saturating_sub(1);
+        for p in self.panes.iter_mut() {
+            if *p > removed {
+                *p -= 1;
+            } else if *p == removed {
+                *p = removed.min(last);
+            }
+        }
+        self.active = self.active.min(last);
         if self.tabs.is_empty() {
             self.focus = Focus::Explorer;
         }
@@ -204,6 +431,65 @@ impl App {
         self.quit = true;
     }
 
+    // ---- splits ----------------------------------------------------------------------
+
+    /// Keeps the splits pointing at tabs that exist, the focused one at the active tab.
+    pub fn sync_panes(&mut self) {
+        if self.tabs.is_empty() {
+            self.panes = vec![0];
+            self.pane = 0;
+            return;
+        }
+        let last = self.tabs.len() - 1;
+        self.pane = self.pane.min(self.panes.len().saturating_sub(1));
+        for p in self.panes.iter_mut() {
+            *p = (*p).min(last);
+        }
+        self.panes[self.pane] = self.active;
+    }
+
+    /// Opens a split to the right showing another open tab (the same one when it is the
+    /// only tab), and focuses it.
+    pub fn split_editor(&mut self) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        self.sync_panes();
+        if self.panes.len() >= 4 {
+            self.message = Some("Four splits at most".into());
+            return;
+        }
+        let shown: Vec<usize> = self.panes.clone();
+        let other = (0..self.tabs.len()).rev().find(|t| !shown.contains(t)).unwrap_or(self.active);
+        self.panes.insert(self.pane + 1, other);
+        self.pane += 1;
+        self.active = other;
+        self.focus = Focus::Editor;
+        self.follow_cursor = true;
+        let open = self.keymap.shortcut_label(Action::GoToFile);
+        self.message = Some(format!("Split: open a file here with {open} (vim: Space p)"));
+    }
+
+    pub fn focus_pane(&mut self, k: usize) {
+        self.sync_panes();
+        if let Some(&tab) = self.panes.get(k) {
+            self.pane = k;
+            self.active = tab;
+            self.focus = Focus::Editor;
+            self.completion = None;
+        }
+    }
+
+    pub fn close_split(&mut self) {
+        self.sync_panes();
+        if self.panes.len() <= 1 {
+            return;
+        }
+        self.panes.remove(self.pane);
+        self.pane = self.pane.min(self.panes.len() - 1);
+        self.active = self.panes[self.pane];
+    }
+
     // ---- palette ---------------------------------------------------------------------
 
     pub fn open_palette(&mut self, mode: Mode) {
@@ -218,7 +504,7 @@ impl App {
                     target: Target::Action(*a),
                 })
                 .collect(),
-            Mode::Files => palette::project_files(&self.root),
+            Mode::Files => self.files_recent_first(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
                 input = selected.unwrap_or_else(|| self.find_query.clone());
@@ -240,7 +526,36 @@ impl App {
                 input = ":".into();
                 Vec::new()
             }
+            Mode::Rename => {
+                self.start_rename();
+                return;
+            }
+            Mode::References | Mode::Problems | Mode::CodeActions => Vec::new(),
+            Mode::Replace => {
+                input = self.replace_text.clone();
+                Vec::new()
+            }
+            Mode::NewPath => {
+                self.new_path();
+                return;
+            }
+            Mode::RenamePath => {
+                self.rename_path();
+                return;
+            }
+            Mode::Commit => {
+                self.scm_commit_prompt();
+                return;
+            }
+            Mode::Search => {
+                // The selected text, else the last search.
+                input = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n')).unwrap_or_else(|| self.search_query.clone());
+                self.search_items(&input)
+            }
         };
+        if !matches!(mode, Mode::Find | Mode::Replace) {
+            self.replacing = false;
+        }
         self.palette_origin = self.current().map(|e| (e.cursor, e.anchor, e.scroll_line));
         self.palette = Some(Palette::new(mode, items, input));
         if mode == Mode::Find {
@@ -283,7 +598,7 @@ impl App {
         }
         let input = p.input.clone();
         let items = match wanted {
-            Mode::Files => palette::project_files(&self.root),
+            Mode::Files => self.files_recent_first(),
             Mode::Symbols => self.symbol_items(),
             _ => Vec::new(),
         };
@@ -354,6 +669,57 @@ impl App {
         self.follow_cursor = true;
     }
 
+    /// Find in Project results for a query of two characters or more.
+    fn search_items(&mut self, query: &str) -> Vec<Item> {
+        self.search_query = query.to_string();
+        if query.chars().count() < 2 {
+            return Vec::new();
+        }
+        palette::search_project(&self.root, query, 2000)
+    }
+
+    /// Replaces the selected match, then selects the next one.
+    pub fn replace_one(&mut self) {
+        let query = self.find_query.clone();
+        let text = self.replace_text.clone();
+        let Some(editor) = self.editor() else { return };
+        let matches = editor.find_all(&query);
+        let Some(sel) = editor.selection().filter(|s| matches.contains(s)) else {
+            self.find_step(true);
+            return;
+        };
+        editor.replace_range(sel.0, sel.1, &text);
+        let after = sel.0 + text.chars().count();
+        editor.set_cursor(after);
+        let matches = editor.find_all(&query);
+        match matches.iter().find(|m| m.0 >= after).or(matches.first()) {
+            Some(&(a, b)) => editor.select(a, b),
+            None => self.message = Some("All replaced".into()),
+        }
+        self.follow_cursor = true;
+    }
+
+    /// Replaces every match as one undo step.
+    pub fn replace_all(&mut self) {
+        let query = self.find_query.clone();
+        let text = self.replace_text.clone();
+        let Some(editor) = self.editor() else { return };
+        let matches = editor.find_all(&query);
+        if matches.is_empty() {
+            self.message = Some("No results".into());
+            return;
+        }
+        editor.begin_group();
+        for &(a, b) in matches.iter().rev() {
+            editor.replace_range(a, b, &text);
+        }
+        editor.end_group();
+        self.palette = None;
+        self.replacing = false;
+        self.message = Some(format!("Replaced {} occurrences", matches.len()));
+        self.follow_cursor = true;
+    }
+
     /// "3 of 12" for the Find box.
     pub fn find_status(&self) -> String {
         let Some(editor) = self.current() else { return String::new() };
@@ -373,8 +739,31 @@ impl App {
 
     fn palette_accept(&mut self, shift: bool) {
         let Some(palette) = self.palette.as_ref() else { return };
+        let mode = palette.mode;
         match palette.mode {
+            // Replace: the query is set, now the replacement.
+            Mode::Find if self.replacing => {
+                if !self.find_query.is_empty() {
+                    self.open_palette(Mode::Replace);
+                }
+            }
             Mode::Find => self.find_step(!shift),
+            Mode::Replace => self.replace_one(),
+            Mode::NewPath => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.create_path(&input);
+            }
+            Mode::RenamePath => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.move_path(&input);
+            }
+            Mode::Commit => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.scm_commit(&input);
+            }
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
@@ -392,11 +781,18 @@ impl App {
                 self.palette = None;
                 self.save_as(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Symbols => {
+            Mode::Rename => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.rename(&input);
+            }
+            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
                     Target::Position(pos) => Target::Position(*pos),
+                    Target::Location(p, at, utf8) => Target::Location(p.clone(), at.clone(), *utf8),
+                    Target::CodeAction(i) => Target::CodeAction(*i),
                 });
                 self.palette = None;
                 match target {
@@ -408,6 +804,18 @@ impl App {
                         }
                         self.follow_cursor = true;
                     }
+                    Some(Target::Location(path, at, utf8)) => {
+                        self.open_at(&path, &at, utf8);
+                        // Find in Project selects the text it found.
+                        if mode == Mode::Search {
+                            let n = self.search_query.chars().count();
+                            if let Some(e) = self.editor() {
+                                let at = e.cursor;
+                                e.select(at, (at + n).min(e.len()));
+                            }
+                        }
+                    }
+                    Some(Target::CodeAction(i)) => self.run_code_action(i),
                     None => {}
                 }
             }
@@ -421,6 +829,10 @@ impl App {
         match (chord.mods, chord.key) {
             (_, KeyCode::Esc) => {
                 self.palette_cancel();
+                return;
+            }
+            (m, KeyCode::Enter) if mode == Mode::Replace && m & (ALT | CMD | CTRL) != 0 => {
+                self.replace_all();
                 return;
             }
             (m, KeyCode::Enter) => {
@@ -483,6 +895,19 @@ impl App {
         if mode == Mode::Find && typed {
             self.find_live();
         }
+        if mode == Mode::Search && typed {
+            let input = self.palette.as_ref().map(|p| p.input.clone()).unwrap_or_default();
+            let items = self.search_items(&input);
+            if let Some(p) = self.palette.as_mut() {
+                p.items = items;
+                p.filter();
+            }
+        }
+        if mode == Mode::Replace
+            && let Some(p) = self.palette.as_ref()
+        {
+            self.replace_text = p.input.clone();
+        }
         if typed {
             self.palette_retarget();
         }
@@ -520,6 +945,37 @@ impl App {
                 self.help = Some(Help::new(context));
             }
             Action::ToggleVimMode => self.toggle_vim(),
+            Action::SplitEditor => self.split_editor(),
+            Action::FocusNextEditor => self.focus_pane((self.pane + 1) % self.panes.len().max(1)),
+            Action::FocusPreviousEditor => {
+                let n = self.panes.len().max(1);
+                self.focus_pane((self.pane + n - 1) % n);
+            }
+            Action::CloseSplit => self.close_split(),
+            Action::RunTest => self.run_test(crate::testrun::Scope::Here),
+            Action::RunFileTests => self.run_test(crate::testrun::Scope::File),
+            Action::RerunTest => self.rerun_test(),
+            Action::CloseTestResults => self.test = None,
+            Action::StartDebugging => self.start_debugging(),
+            Action::StopDebugging => self.stop_debugging(),
+            Action::StepOver => self.step("next"),
+            Action::StepInto => self.step("stepIn"),
+            Action::StepOut => self.step("stepOut"),
+            Action::ToggleBreakpoint => self.toggle_breakpoint_here(),
+            Action::ToggleReadDocs => {
+                self.read_docs = !self.read_docs;
+                self.message = Some(
+                    if self.read_docs { "Doc comments: reading mode (the one at the cursor stays editable)" } else { "Doc comments: editing mode" }
+                        .into(),
+                );
+            }
+            Action::GoToDefinition => self.go_to_definition(),
+            Action::FindReferences => self.find_references(),
+            Action::Hover => self.hover(),
+            Action::TriggerCompletion => self.trigger_completion(),
+            Action::RenameSymbol => self.start_rename(),
+            Action::CodeActions => self.code_actions(),
+            Action::ShowProblems => self.show_problems(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
@@ -529,6 +985,54 @@ impl App {
             Action::Find => {
                 if !self.tabs.is_empty() {
                     self.focus = Focus::Editor;
+                    self.replacing = false;
+                    self.open_palette(Mode::Find);
+                }
+            }
+            Action::FindInProject => self.open_palette(Mode::Search),
+            Action::NewPath => self.new_path(),
+            Action::FormatDocument => self.format_document(),
+            Action::Fold => self.with_editor(Editor::fold),
+            Action::Unfold => self.with_editor(Editor::unfold),
+            Action::ToggleFold => self.with_editor(Editor::toggle_fold),
+            Action::FoldAll => self.with_editor(Editor::fold_all),
+            Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
+            Action::OpenRecent => self.open_recent(),
+            Action::ToggleTerminal => self.toggle_terminal(),
+            Action::ShowSourceControl => self.toggle_scm(),
+            Action::ToggleBlame => self.toggle_blame(),
+            Action::GitPull => self.git_sync(false),
+            Action::GitPush => self.git_sync(true),
+            Action::Discard => self.discard(confirmed),
+            Action::StageHunk => self.stage_hunk(),
+            Action::ToggleInlayHints => {
+                self.lsp.inlay_on = !self.lsp.inlay_on;
+                if !self.lsp.inlay_on {
+                    for e in self.tabs.iter_mut() {
+                        e.inlay.clear();
+                    }
+                }
+                self.lsp.inlay_asked.clear();
+                self.message = Some(if self.lsp.inlay_on { "Inlay hints on" } else { "Inlay hints off" }.into());
+            }
+            Action::ToggleWrap => {
+                self.wrap = !self.wrap;
+                for e in self.tabs.iter_mut() {
+                    e.scroll_col = 0;
+                    e.forget_column();
+                }
+                self.follow_cursor = true;
+                self.message = Some(if self.wrap { "Word wrap on" } else { "Word wrap off" }.into());
+            }
+            Action::GoToImplementation => self.go_to("textDocument/implementation", "implementation"),
+            Action::GoToTypeDefinition => self.go_to("textDocument/typeDefinition", "type definition"),
+            Action::SignatureHelp => self.request_signature(),
+            Action::RenamePath => self.rename_path(),
+            Action::DeletePath => self.delete_path(confirmed),
+            Action::Replace => {
+                if !self.tabs.is_empty() {
+                    self.focus = Focus::Editor;
+                    self.replacing = true;
                     self.open_palette(Mode::Find);
                 }
             }
@@ -540,6 +1044,7 @@ impl App {
             }
             Action::FocusExplorer => {
                 self.show_explorer = true;
+                self.show_scm = false;
                 self.focus = Focus::Explorer;
             }
             Action::NextTab | Action::PreviousTab => {
@@ -653,6 +1158,13 @@ impl App {
     }
 
     fn paste_text(&mut self, text: &str) {
+        if self.palette.is_none()
+            && self.focus == Focus::Terminal
+            && let Some(t) = self.terminal.as_mut()
+        {
+            t.paste(text);
+            return;
+        }
         if let Some(p) = self.palette.as_mut() {
             p.insert(text);
             if p.mode == Mode::Find {
@@ -669,9 +1181,51 @@ impl App {
     fn key(&mut self, ev: KeyEvent) {
         let chord = Chord::from_event(&ev);
         self.message = None;
+        // A popup closes on any key; Esc does nothing else.
+        if self.popup.take().is_some() && ev.code == KeyCode::Esc {
+            return;
+        }
         if self.help.is_some() {
             self.help_key(chord, &ev);
             return;
+        }
+        // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.
+        if self.focus == Focus::Terminal && self.palette.is_none() && self.terminal_open {
+            let action = self.keymap.get(&chord);
+            if action == Some(Action::ToggleTerminal) || (chord.mods & CMD != 0 && action.is_some()) {
+                if let Some(a) = action {
+                    self.run(a);
+                }
+            } else if let Some(t) = self.terminal.as_mut() {
+                t.key(ev);
+            }
+            return;
+        }
+        if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
+        // Esc closes parameter hints, and still does its usual job.
+        if chord.key == KeyCode::Esc {
+            self.signature = None;
+        }
+        // While stopped in the debugger, F10 steps over (it opens the shortcuts otherwise).
+        if chord.mods == 0 && chord.key == KeyCode::F(10) && self.debug_stopped() && self.palette.is_none() {
+            self.step("next");
+            return;
+        }
+        // An ended debug session's panel closes with Esc.
+        if chord.mods == 0 && chord.key == KeyCode::Esc && self.debug.as_ref().is_some_and(|d| !d.is_live()) && self.palette.is_none() {
+            self.debug = None;
+            return;
+        }
+        // Esc closes Test Results when the Editor has nothing of its own to clear.
+        if chord.mods == 0 && chord.key == KeyCode::Esc && self.test.is_some() && self.palette.is_none() {
+            let plain = self.current().is_none_or(|e| e.extra.is_empty() && e.selection().is_none());
+            let vim_idle = self.vim.as_ref().is_none_or(|v| v.mode == vim::Mode::Normal);
+            if plain && vim_idle {
+                self.test = None;
+                return;
+            }
         }
         if self.palette.is_some() {
             self.confirm = None;
@@ -684,7 +1238,7 @@ impl App {
         }
         // Without a file to type in (welcome screen, Explorer) plain letters are commands,
         // so they work in every terminal, whatever it keeps for itself.
-        let no_editor = self.focus == Focus::Explorer || self.tabs.is_empty();
+        let no_editor = self.focus != Focus::SourceControl && (self.focus == Focus::Explorer || self.tabs.is_empty());
         if no_editor
             && chord.mods & (CMD | CTRL | ALT) == 0
             && let KeyCode::Char(c) = ev.code
@@ -692,6 +1246,40 @@ impl App {
         {
             self.confirm = None;
             self.run(action);
+            return;
+        }
+        // Explorer: a new file or folder, r rename or move, d move to the Trash.
+        if self.focus == Focus::Explorer
+            && chord.mods == 0
+            && let KeyCode::Char(c @ ('a' | 'r' | 'd')) = chord.key
+        {
+            self.run(match c {
+                'a' => Action::NewPath,
+                'r' => Action::RenamePath,
+                _ => Action::DeletePath,
+            });
+            return;
+        }
+        // Source Control or a diff tab: d discards (asking first, so it keeps the confirm).
+        if chord.mods == 0
+            && chord.key == KeyCode::Char('d')
+            && (self.focus == Focus::SourceControl
+                || (self.focus == Focus::Editor && self.current().is_some_and(|e| e.file.diff_of.is_some())))
+        {
+            self.run(Action::Discard);
+            return;
+        }
+        // A diff tab: s stages (or unstages) the hunk under the cursor.
+        if self.focus == Focus::Editor
+            && chord.mods == 0
+            && chord.key == KeyCode::Char('s')
+            && self.current().is_some_and(|e| e.file.diff_of.is_some())
+        {
+            self.stage_hunk();
+            return;
+        }
+        if self.focus == Focus::SourceControl && self.scm_key(chord) {
+            self.confirm = None;
             return;
         }
         if self.focus == Focus::Explorer && self.explorer_key(chord) {
@@ -704,6 +1292,21 @@ impl App {
         }
         if let Some(action) = self.keymap.get(&chord) {
             self.run(action);
+            // Deleting filters the suggestions again; anything else but typing closes them.
+            match action {
+                Action::DeleteLeft => {
+                    self.after_deleted();
+                    if self.signature.is_some() {
+                        self.request_signature();
+                    }
+                }
+                Action::TriggerCompletion => {}
+                Action::SignatureHelp => self.completion = None,
+                _ => {
+                    self.completion = None;
+                    self.signature = None;
+                }
+            }
             return;
         }
         self.confirm = None;
@@ -712,8 +1315,10 @@ impl App {
                 if self.focus == Focus::Editor
                     && let Some(e) = self.editor()
                 {
-                    e.each(|e| e.insert_char(c));
+                    e.each(|e| e.type_char(c));
                     self.follow_cursor = true;
+                    self.after_typed(c);
+                    self.signature_after_typed(c);
                 }
             }
             KeyCode::Esc => {
@@ -767,17 +1372,63 @@ impl App {
     }
 
     /// Keys the Explorer handles itself while it has focus.
-    fn explorer_key(&mut self, chord: Chord) -> bool {
+    /// Source Control's keys: move, Enter diff, s/Space stage or unstage, a stage all,
+    /// c commit, r refresh, Esc back to the Editor.
+    fn scm_key(&mut self, chord: Chord) -> bool {
+        // P (p with Shift) pushes; other keys take no modifier.
+        if chord.mods == SHIFT && chord.key == KeyCode::Char('p') {
+            self.git_sync(true);
+            return true;
+        }
         if chord.mods != 0 {
             return false;
         }
         match chord.key {
-            KeyCode::Up => self.explorer.up(),
-            KeyCode::Down => self.explorer.down(),
-            KeyCode::Left => self.explorer.collapse(),
+            KeyCode::Up | KeyCode::Char('k') => self.scm.up(),
+            KeyCode::Down | KeyCode::Char('j') => self.scm.down(),
+            KeyCode::Enter | KeyCode::Char('l') => {
+                // Into the diff, where s stages a hunk.
+                self.scm_open_diff();
+                if self.current().is_some_and(|e| e.file.diff_of.is_some()) {
+                    self.focus = Focus::Editor;
+                }
+            }
+            KeyCode::Char('s' | ' ') => self.scm_toggle_stage(),
+            KeyCode::Char('a') => self.scm_stage_all(),
+            KeyCode::Char('c') => self.scm_commit_prompt(),
+            KeyCode::Char('r') => self.scm_refresh(),
+            KeyCode::Char('p') => self.git_sync(false),
+            KeyCode::Esc => self.focus = Focus::Editor,
+            _ => return false,
+        }
+        true
+    }
+
+    fn explorer_key(&mut self, chord: Chord) -> bool {
+        let last = self.explorer.rows.len().saturating_sub(1);
+        // G arrives as g with Shift.
+        if chord.mods == SHIFT && chord.key == KeyCode::Char('g') {
+            self.explorer.selected = last;
+            return true;
+        }
+        if chord.mods != 0 {
+            return false;
+        }
+        match chord.key {
+            KeyCode::Up | KeyCode::Char('k') => self.explorer.up(),
+            KeyCode::Down | KeyCode::Char('j') => self.explorer.down(),
+            KeyCode::Left | KeyCode::Char('h') => self.explorer.collapse(),
             KeyCode::Right => self.explorer.expand(),
-            KeyCode::Home => self.explorer.selected = 0,
-            KeyCode::End => self.explorer.selected = self.explorer.rows.len().saturating_sub(1),
+            // l opens a folder, or the file itself.
+            KeyCode::Char('l') => {
+                if self.explorer.rows.get(self.explorer.selected).is_some_and(|r| r.dir) {
+                    self.explorer.expand();
+                } else {
+                    self.explorer_open(self.explorer.selected);
+                }
+            }
+            KeyCode::Home | KeyCode::Char('g') => self.explorer.selected = 0,
+            KeyCode::End => self.explorer.selected = last,
             KeyCode::Enter | KeyCode::Char(' ') => self.explorer_open(self.explorer.selected),
             KeyCode::Esc => {
                 if !self.tabs.is_empty() {
@@ -800,6 +1451,22 @@ impl App {
         }
     }
 
+    /// Lights up a clicked area for a moment.
+    fn flash_at(&mut self, rect: Rect) {
+        self.flash = Some((rect, std::time::Instant::now()));
+    }
+
+    /// Whether a click flash just ended, so the screen needs drawing again.
+    pub fn flash_ended(&mut self) -> bool {
+        match self.flash {
+            Some((_, at)) if at.elapsed() >= crate::ui::FLASH => {
+                self.flash = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn mouse(&mut self, ev: MouseEvent) {
         let at = Position::new(ev.column, ev.row);
         let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
@@ -810,6 +1477,7 @@ impl App {
                     let list = self.layout.palette_list;
                     if list.contains(at) && p.mode.has_list() {
                         let i = p.scroll + (ev.row - list.y) as usize;
+                        self.flash = Some((Rect::new(list.x, ev.row, list.width, 1), std::time::Instant::now()));
                         if let Some(p) = self.palette.as_mut()
                             && i < p.matches.len()
                         {
@@ -821,20 +1489,68 @@ impl App {
                     }
                     return;
                 }
-                if let Some(&(_, i)) = self.layout.tab_close.iter().find(|(r, _)| r.contains(at)) {
+                if self.layout.terminal.contains(at) {
+                    self.focus = Focus::Terminal;
+                    return;
+                }
+                // A click anywhere else leaves the Terminal for the Editor.
+                if self.focus == Focus::Terminal {
+                    self.focus = Focus::Editor;
+                }
+                if let Some(&(r, i)) = self.layout.tab_close.iter().find(|(r, _)| r.contains(at)) {
+                    self.flash_at(r);
                     self.active = i;
                     self.close_editor(false);
-                } else if let Some((_, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
-                    self.active = *i;
+                } else if let Some(&(r, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
+                    self.flash_at(r);
+                    self.active = i;
                     self.focus = Focus::Editor;
                     self.follow_cursor = true;
+                } else if self.show_scm && self.layout.explorer.contains(at) {
+                    // Source Control: a click selects the file and opens its diff.
+                    self.focus = Focus::SourceControl;
+                    let row = self.scm.scroll + (ev.row - self.layout.explorer.y) as usize;
+                    if matches!(self.scm.rows.get(row), Some(crate::scm::Row::File { .. })) {
+                        let e = self.layout.explorer;
+                        self.flash_at(Rect::new(e.x, ev.row, e.width, 1));
+                        self.scm.selected = row;
+                        self.scm_open_diff();
+                        self.focus = Focus::SourceControl;
+                    }
                 } else if self.layout.explorer.contains(at) {
                     self.focus = Focus::Explorer;
                     let row = self.explorer.scroll + (ev.row - self.layout.explorer.y) as usize;
                     if row < self.explorer.rows.len() {
+                        let e = self.layout.explorer;
+                        self.flash_at(Rect::new(e.x, ev.row, e.width, 1));
                         self.explorer.selected = row;
                         self.explorer_open(row);
                     }
+                } else if let Some(&(r, k)) = self.layout.panes.iter().find(|(r, _)| r.contains(at))
+                    && k != self.pane
+                {
+                    self.flash_at(Rect::new(r.x, r.y, r.width, 1));
+                    // A click in another split focuses it; the next click places the cursor.
+                    self.focus_pane(k);
+                } else if self.layout.gutter.contains(at) {
+                    // A click on a line number sets or clears a breakpoint.
+                    self.flash_at(Rect::new(self.layout.gutter.x, ev.row, self.layout.gutter.width, 1));
+                    if let Some(e) = self.current() {
+                        let row = (ev.row - self.layout.gutter.y) as usize;
+                        if let Some(&(line, _)) = self.layout.rows.get(row) {
+                            // A click on a fold's ▸ opens it; elsewhere it sets a breakpoint.
+                            if e.fold_at(line).is_some() {
+                                if let Some(e) = self.editor() {
+                                    e.folds.retain(|f| f.0 != line);
+                                }
+                            } else {
+                                self.toggle_breakpoint(line);
+                            }
+                        }
+                    }
+                } else if let Some(&(_, i)) = self.layout.frames.iter().find(|(r, _)| r.contains(at)) {
+                    self.flash_at(Rect::new(self.layout.frames[0].0.x, ev.row, self.layout.frames[0].0.width, 1));
+                    self.select_frame(i);
                 } else if self.layout.text.contains(at) {
                     self.focus = Focus::Editor;
                     self.click_text(at, shift);
@@ -863,7 +1579,11 @@ impl App {
             MouseEventKind::Up(_) => self.dragging = false,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
-                if self.layout.explorer.contains(at) {
+                if self.layout.terminal.contains(at) {
+                    if let Some(t) = self.terminal.as_mut() {
+                        t.scroll(-lines);
+                    }
+                } else if self.layout.explorer.contains(at) {
                     let max = self.explorer.rows.len().saturating_sub(1) as isize;
                     self.explorer.scroll = (self.explorer.scroll as isize + lines).clamp(0, max) as usize;
                 } else if let Some(p) = self.palette.as_mut() {
@@ -885,10 +1605,17 @@ impl App {
 
     fn click_text(&mut self, at: Position, select: bool) {
         let text = self.layout.text;
+        // The row's line and first column, as drawn (folds and wrapping).
+        let row = self.layout.rows.get((at.y - text.y) as usize).copied();
         let Some(e) = self.editor() else { return };
-        let line = e.scroll_line + (at.y - text.y) as usize;
-        let col = e.scroll_col + (at.x - text.x) as usize;
-        let pos = if line >= e.line_count() { e.len() } else { e.pos_at_screen_col(line, col) };
+        let pos = match row {
+            Some((line, left)) => {
+                let x = left + (at.x - text.x) as usize;
+                let x = if left == 0 && e.wrap_width.is_none() { e.col_without_hints(line, x) } else { x };
+                e.pos_at_screen_col(line, x)
+            }
+            None => e.len(),
+        };
         e.place(pos, select);
         self.follow_cursor = true;
     }
@@ -969,7 +1696,7 @@ fn letter_command(c: char, welcome: bool) -> Option<Action> {
     LETTERS.iter().find(|(k, _)| *k == c).map(|(_, a)| *a)
 }
 
-fn git_branch(root: &Path) -> Option<String> {
+pub fn git_branch(root: &Path) -> Option<String> {
     let mut dir = Some(root);
     while let Some(d) = dir {
         if let Ok(head) = std::fs::read_to_string(d.join(".git/HEAD")) {

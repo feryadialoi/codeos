@@ -1,5 +1,6 @@
 //! Drawing: Explorer, Tabs, Editor, Status Bar and the Command Palette.
 
+use crate::theme::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -8,21 +9,17 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Scrollbar, Scrollbar
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Focus};
-use crate::editor::{Editor, char_width};
+use crate::editor::Editor;
 use crate::keymap::Action;
 use crate::palette::Mode;
 use crate::syntax;
 
-const ACCENT: Color = Color::Cyan;
 const DIM: Color = Color::DarkGray;
-const SELECTION: Color = Color::Rgb(38, 79, 120);
-const ROW: Color = Color::Rgb(44, 49, 58);
-const GUIDE: Color = Color::Rgb(58, 62, 70);
 
 fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused { ACCENT } else { DIM }))
+        .border_style(Style::default().fg(if focused { theme().accent } else { DIM }))
         .title(title)
 }
 
@@ -33,29 +30,122 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.explorer = Rect::default();
     app.layout.text = Rect::default();
     app.layout.palette_list = Rect::default();
+    app.layout.cursor = None;
 
     let main = if app.show_explorer && body.width > 40 {
         let width = (body.width / 4).clamp(24, 40);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
-        draw_explorer(frame, app, left);
+        if app.show_scm {
+            draw_scm(frame, app, left);
+        } else {
+            draw_explorer(frame, app, left);
+        }
         right
     } else {
         body
+    };
+    app.layout.terminal = Rect::default();
+    let main = if app.terminal_open && main.height > 10 {
+        let size = (main.height * 2 / 5).clamp(6, 24);
+        let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(main);
+        draw_terminal(frame, app, panel);
+        top
+    } else {
+        main
     };
     if app.tabs.is_empty() {
         draw_welcome(frame, app, main);
     } else {
         let [tabs, editor] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
         draw_tabs(frame, app, tabs);
-        draw_editor(frame, app, editor);
+        app.layout.frames.clear();
+        let editor = if (app.test.is_some() || app.debug.is_some()) && editor.height > 12 {
+            let size = (editor.height * 2 / 5).clamp(6, 16);
+            let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
+            if app.debug.is_some() {
+                draw_debug(frame, app, panel);
+            } else {
+                draw_test_results(frame, app, panel);
+            }
+            top
+        } else {
+            editor
+        };
+        draw_editors(frame, app, editor);
     }
     draw_status(frame, app, status);
+    // Click feedback: what was clicked lights up briefly.
+    if let Some((rect, at)) = app.flash
+        && at.elapsed() < FLASH
+    {
+        let rect = rect.intersection(frame.area());
+        frame.buffer_mut().set_style(rect, Style::default().bg(theme().accent).fg(Color::Black));
+    }
     if app.palette.is_some() {
         draw_palette(frame, app, main);
+    }
+    if app.popup.is_some() {
+        draw_popup(frame, app, main);
+    }
+    if app.signature.is_some() && app.palette.is_none() {
+        draw_signature(frame, app, main);
+    }
+    if app.completion.is_some() && app.palette.is_none() {
+        draw_completion(frame, app, main);
+    }
+    if let Some((key, keys)) = app.vim.as_ref().and_then(|v| crate::vim::follow_ups(&v.pending)) {
+        draw_follow_ups(frame, key, &keys, main);
     }
     if app.help.is_some() {
         draw_help(frame, app, body);
     }
+}
+
+/// Hover text in a card under the cursor (above it near the bottom).
+fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(popup) = &app.popup else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let width = 80.min(area.width.saturating_sub(2)).max(20);
+    let inner_width = width.saturating_sub(2) as usize;
+    // Wrap by width, keeping the server's line breaks.
+    let mut lines: Vec<String> = Vec::new();
+    for raw in popup.text.lines() {
+        let raw = raw.trim_end();
+        if raw.starts_with("```") {
+            continue;
+        }
+        let mut current = String::new();
+        for word in raw.split(' ') {
+            if !current.is_empty() && current.width() + 1 + word.width() > inner_width {
+                lines.push(std::mem::take(&mut current));
+            }
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        lines.push(current);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let below = area.bottom().saturating_sub(at.y + 1);
+    let above = at.y.saturating_sub(area.y);
+    let wanted = lines.len() as u16 + 2;
+    let (y, height) = if below >= wanted.min(12) || below >= above {
+        (at.y + 1, wanted.min(below).max(3))
+    } else {
+        let h = wanted.min(above).max(3);
+        (at.y - h, h)
+    };
+    let x = at.x.min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(format!(" {} ", popup.title)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, Style::default().fg(Color::Gray))).collect();
+    frame.render_widget(Paragraph::new(text), inner);
 }
 
 // ---- Explorer ----------------------------------------------------------------------------
@@ -76,9 +166,18 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         let icon = if row.dir { app.icons.folder(app.explorer.is_open(&row.path)) } else { app.icons.file(&row.path) };
         let is_active = active.as_deref() == Some(row.path.as_path());
         let dirty = is_active && app.current().is_some_and(|e| e.file.is_dirty());
-        let mut name = Style::default().fg(if row.dir { Color::Reset } else { Color::Gray });
+        let git = app.git.status(&row.path, row.dir);
+        let git_color = git.map(|s| match s {
+            crate::git::Status::Untracked | crate::git::Status::Added => Color::Green,
+            crate::git::Status::Modified => Color::Yellow,
+            crate::git::Status::Deleted | crate::git::Status::Conflict => Color::Red,
+        });
+        let mut name = Style::default().fg(git_color.unwrap_or(if row.dir { Color::Reset } else { Color::Gray }));
         if is_active {
-            name = name.fg(Color::White).add_modifier(Modifier::BOLD);
+            name = name.add_modifier(Modifier::BOLD);
+            if git_color.is_none() {
+                name = name.fg(theme().strong);
+            }
         }
         let mut spans = vec![
             Span::raw(" ".repeat(1 + row.depth * 2)),
@@ -89,13 +188,86 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         if dirty {
             spans.push(Span::styled(" ●", Style::default().fg(Color::Yellow)));
         }
+        if let (Some(s), Some(c), false) = (git, git_color, row.dir) {
+            spans.push(Span::styled(format!(" {}", s.letter()), Style::default().fg(c)));
+        }
         let mut line = Line::from(spans);
         if i == app.explorer.selected && focused {
-            line = line.style(Style::default().bg(ROW));
+            line = line.style(Style::default().bg(theme().row));
         }
         lines.push(line);
     }
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
+    use crate::scm::Row;
+    let focused = app.focus == Focus::SourceControl && app.palette.is_none();
+    let mut branch = app.branch.clone().map(|b| format!(" · {b}")).unwrap_or_default();
+    if let Some((ahead, behind)) = app.scm.ahead_behind {
+        if ahead > 0 {
+            branch.push_str(&format!(" ↑{ahead}"));
+        }
+        if behind > 0 {
+            branch.push_str(&format!(" ↓{behind}"));
+        }
+    }
+    if let Some((what, _)) = &app.scm.job {
+        branch.push_str(&format!(" · {}…", what.to_lowercase()));
+    }
+    let block = card(Line::from(format!(" SOURCE CONTROL{branch} ")).bold(), focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    app.layout.explorer = inner;
+    let height = inner.height.saturating_sub(1) as usize;
+    let scm = &mut app.scm;
+    if scm.selected < scm.scroll {
+        scm.scroll = scm.selected;
+    } else if height > 0 && scm.selected >= scm.scroll + height {
+        scm.scroll = scm.selected + 1 - height;
+    }
+    let mut lines = Vec::with_capacity(height + 1);
+    for (i, row) in scm.rows.iter().enumerate().skip(scm.scroll).take(height) {
+        let mut line = match row {
+            Row::Header { staged, count } => Line::from(vec![Span::styled(
+                format!(" {} ({count})", if *staged { "STAGED" } else { "CHANGES" }),
+                Style::default().fg(DIM).bold(),
+            )]),
+            Row::File { rel, status, .. } => {
+                let color = match status {
+                    'A' | 'U' => Color::Green,
+                    'D' => Color::Red,
+                    'R' | 'C' => Color::Cyan,
+                    _ => Color::Yellow,
+                };
+                let path = std::path::Path::new(rel);
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let dir = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                let icon = app.icons.file(path);
+                Line::from(vec![
+                    Span::raw("   "),
+                    Span::styled(icon.glyph, Style::default().fg(icon.color)),
+                    Span::raw(" "),
+                    Span::styled(name, Style::default().fg(color)),
+                    Span::styled(if dir.is_empty() { String::new() } else { format!("  {dir}") }, Style::default().fg(DIM)),
+                    Span::styled(format!(" {status}"), Style::default().fg(color)),
+                ])
+            }
+        };
+        if i == scm.selected && focused {
+            line = line.style(Style::default().bg(theme().row));
+        }
+        lines.push(line);
+    }
+    if scm.rows.len() <= 1 {
+        lines.push(Line::styled("   Nothing changed", Style::default().fg(DIM)));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+    // The keys, on the last row.
+    if inner.height > 2 {
+        let hint = Rect { y: inner.y + inner.height - 1, height: 1, ..inner };
+        frame.render_widget(Paragraph::new(Line::styled(" ⏎ diff  s stage  d discard  c commit  p/P pull/push", Style::default().fg(DIM))), hint);
+    }
 }
 
 // ---- Tabs --------------------------------------------------------------------------------
@@ -112,7 +284,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
                 None => app.icons.file(std::path::Path::new("untitled.txt")),
             };
             let name_style = if active {
-                Style::default().fg(Color::White).add_modifier(Modifier::BOLD)
+                Style::default().fg(theme().strong).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(DIM)
             };
@@ -164,14 +336,44 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// How long a clicked area stays lit.
+pub const FLASH: std::time::Duration = std::time::Duration::from_millis(160);
+
 // ---- Editor ------------------------------------------------------------------------------
 
-fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focused = app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
-    let follow = app.follow_cursor;
-    let crumbs = match app.current().and_then(|e| e.file.path.clone()) {
+/// The Editors side by side, one per split.
+fn draw_editors(frame: &mut Frame, app: &mut App, area: Rect) {
+    app.sync_panes();
+    let panes = app.panes.clone();
+    let constraints = vec![Constraint::Ratio(1, panes.len() as u32); panes.len()];
+    let areas = Layout::horizontal(constraints).split(area);
+    app.layout.panes.clear();
+    for (k, (&tab, &rect)) in panes.iter().zip(areas.iter()).enumerate() {
+        app.layout.panes.push((rect, k));
+        draw_editor(frame, app, rect, tab, k);
+    }
+}
+
+fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: usize) {
+    let is_focused_pane = pane == app.pane;
+    let focused = is_focused_pane && app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
+    let diags = app.tab_diagnostics(tab);
+    let follow = app.follow_cursor && is_focused_pane;
+    let blame = if is_focused_pane { app.blame_here() } else { None };
+    let read_docs = app.read_docs;
+    let wrap = app.wrap;
+    // Breakpoints and the line the debugger stopped on, for this tab's file.
+    let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
+    let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
+    let exec_line = app.debug.as_ref().and_then(|d| d.exec()).filter(|(p, _)| Some(p) == tab_path.as_ref()).map(|(_, l)| l);
+    // Lines changed since the last commit.
+    let git_marks: Vec<Option<crate::git::Mark>> = match (tab_path.as_ref(), app.tabs.get(tab)) {
+        (Some(p), Some(e)) => app.git.marks(p, e.file.revision(), &e.file.text).map(<[_]>::to_vec).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let crumbs = match app.tabs.get(tab).and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
-        None => "Untitled".to_string(),
+        None => app.tabs.get(tab).map(|e| e.file.name()).unwrap_or_default(),
     };
     let mut title = vec![Span::raw(" ")];
     let parts: Vec<&str> = crumbs.split('/').collect();
@@ -182,7 +384,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
         let last = i + 1 == parts.len();
         title.push(Span::styled(
             part.to_string(),
-            if last { Style::default().fg(Color::White) } else { Style::default().fg(Color::Gray) },
+            if last { Style::default().fg(theme().strong) } else { Style::default().fg(Color::Gray) },
         ));
     }
     title.push(Span::raw(" "));
@@ -190,11 +392,12 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let Some(editor) = app.tabs.get_mut(app.active) else { return };
+    let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
     let digits = editor.line_count().to_string().len().max(3) as u16;
     let gutter = digits + 2;
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
+    editor.wrap_width = wrap.then_some(text.width as usize);
     if follow {
         editor.reveal_cursor(text.height as usize, text.width as usize);
     }
@@ -203,13 +406,83 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     let shown_cursor = editor.display_cursor.unwrap_or(editor.cursor);
     let cursor_line = editor.line_of(shown_cursor);
     let height = inner.height as usize;
+    // Reading mode: rendered doc comments for the visible lines, except the cursor's block.
+    let mut rendered: std::collections::HashMap<usize, Line<'static>> = std::collections::HashMap::new();
+    if read_docs && let Some(language) = editor.file.language {
+        let all: Vec<String> = editor.file.text.lines().map(|l| l.to_string().trim_end_matches(['\n', '\r']).to_string()).collect();
+        let view = editor.scroll_line..editor.scroll_line + height;
+        for block in crate::docs::blocks(language, &all) {
+            if block.contains(cursor_line) || block.last < view.start || block.first >= view.end {
+                continue;
+            }
+            for (k, line) in crate::docs::render(&block, &all).into_iter().enumerate() {
+                rendered.insert(block.first + k, line);
+            }
+        }
+    }
 
     let mut numbers = Vec::with_capacity(height);
     let mut lines = Vec::with_capacity(height);
-    for line in editor.scroll_line..(editor.scroll_line + height).min(editor.line_count()) {
-        let style = if line == cursor_line { Style::default().fg(Color::White) } else { Style::default().fg(DIM) };
-        numbers.push(Line::styled(format!("{:>w$}  ", line + 1, w = digits as usize), style));
-        lines.push(render_line(editor, line, text.width as usize));
+    // Each screen row: its line and the first column it shows.
+    let mut rows: Vec<(usize, usize)> = Vec::with_capacity(height);
+    let w = text.width as usize;
+    for line in editor.view_lines(height) {
+        if rows.len() >= height {
+            break;
+        }
+        let (ls, le) = (editor.line_start(line), editor.line_end(line));
+        let worst = diags.iter().filter(|d| d.0 >= ls && d.0 <= le).map(|d| d.2).min();
+        let style = match worst {
+            Some(sev) => Style::default().fg(severity_color(sev)),
+            None if line == cursor_line => Style::default().fg(theme().strong),
+            None => Style::default().fg(DIM),
+        };
+        let folded = editor.fold_at(line);
+        let (mark, mark_style) = if exec_line == Some(line) {
+            ("▶", Style::default().fg(Color::Yellow).bold())
+        } else if marks.contains(&line) {
+            ("●", Style::default().fg(Color::Red))
+        } else if folded.is_some() {
+            ("▸", Style::default().fg(theme().accent))
+        } else {
+            (" ", Style::default())
+        };
+        numbers.push(Line::from(vec![
+            Span::styled(format!("{:>w$}", line + 1, w = digits as usize), style),
+            Span::styled(mark, mark_style),
+            match git_marks.get(line).copied().flatten() {
+                Some(crate::git::Mark::Added) => Span::styled("▎", Style::default().fg(Color::Green)),
+                Some(crate::git::Mark::Modified) => Span::styled("▎", Style::default().fg(Color::Yellow)),
+                Some(crate::git::Mark::DeletedAbove) => Span::styled("▔", Style::default().fg(Color::Red)),
+                None => Span::raw(" "),
+            },
+        ]));
+        let segments = if wrap && w > 0 { editor.rows_of(line) } else { 1 };
+        for k in 0..segments {
+            if rows.len() >= height {
+                break;
+            }
+            let left = if wrap { k * w } else { editor.scroll_col };
+            if k > 0 {
+                // A wrapped line's next rows have no number.
+                numbers.push(Line::styled(format!("{:>w$}  ", "", w = digits as usize), Style::default().fg(DIM)));
+            }
+            let mut shown = match rendered.remove(&line) {
+                Some(doc) if k == 0 => doc,
+                _ => render_line(editor, line, left, w, &diags),
+            };
+            // Blame: the cursor line's last commit, after its text.
+            if line == cursor_line && k == segments - 1 && is_focused_pane && let Some(b) = &blame {
+                shown.spans.push(Span::styled(format!("      {b}"), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)));
+            }
+            // A folded line says how much it hides.
+            if let Some((s, e)) = folded.filter(|_| k == segments - 1) {
+                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(theme().row)));
+            }
+            // The line the debugger stopped on.
+            lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(theme().exec)) } else { shown });
+            rows.push((line, left));
+        }
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
@@ -222,26 +495,46 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
             .begin_symbol(None)
             .end_symbol(None)
             .track_symbol(Some("│"))
-            .track_style(Style::default().fg(if focused { ACCENT } else { DIM }))
+            .track_style(Style::default().fg(if focused { theme().accent } else { DIM }))
             .thumb_symbol("┃")
             .thumb_style(Style::default().fg(Color::Gray));
         frame.render_stateful_widget(bar, area.inner(Margin::new(0, 1)), &mut state);
     }
 
-    app.layout.text = text;
+    if is_focused_pane {
+        app.layout.text = text;
+        app.layout.gutter = Rect { width: gutter, ..inner };
+        app.layout.rows = rows.clone();
+    }
     if focused {
-        let (line, col) = (cursor_line, editor.screen_col(shown_cursor));
-        if line >= editor.scroll_line && col >= editor.scroll_col {
-            let (y, x) = ((line - editor.scroll_line) as u16, (col - editor.scroll_col) as u16);
+        let col = editor.screen_col(shown_cursor);
+        // The cursor's row: its line, and the part of it holding the column.
+        let at = rows.iter().rposition(|&(l, left)| l == cursor_line && left <= col).filter(|&r| rows[r].1 <= col);
+        if let Some(r) = at {
+            let shift = if rows[r].1 == 0 && !wrap { editor.hint_shift(shown_cursor) } else { 0 };
+            let (y, x) = (r as u16, (col + shift - rows[r].1) as u16);
             if y < text.height && x < text.width {
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
+                app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
             }
         }
     }
 }
 
 /// One line of text, with colors, the selection and indent guides.
-fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
+/// The color of a diagnostic severity: 1 error, 2 warning, else information.
+fn severity_color(severity: u8) -> Color {
+    match severity {
+        1 => Color::Red,
+        2 => Color::Yellow,
+        _ => Color::Blue,
+    }
+}
+
+fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
+    // Inlay hints only when nothing scrolls sideways or wraps (their columns are extra).
+    let hints = if left == 0 && editor.wrap_width.is_none() { editor.line_hints(line) } else { Vec::new() };
+    let mut next_hint = 0;
     let text = &editor.file.text;
     let start = editor.line_start(line);
     let end = editor.line_end(line);
@@ -251,7 +544,7 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
     // Extra cursors are drawn as a reversed cell; the terminal's own cursor shows the main one.
     let extra: Vec<usize> = editor.extra.iter().map(|c| c.cursor).filter(|c| *c >= start && *c <= end).collect();
     let indent_width = editor.file.indent.width().max(1);
-    let (left, right) = (editor.scroll_col, editor.scroll_col + width);
+    let mut right = left + width;
 
     let mut out: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
@@ -267,17 +560,44 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
     let mut byte = text.char_to_byte(start);
     let mut si = spans.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut col = 0;
-    let mut leading = true;
-    for (i, c) in text.slice(start..end).chars().enumerate() {
+    let line_text = text.slice(start..end).to_string();
+    // Diffs: each line colored by what it is; no indent guides.
+    let is_diff = editor.file.language == Some(crate::syntax::Language::Diff);
+    let diff_style = if !is_diff {
+        Style::default()
+    } else if line_text.starts_with("+++") || line_text.starts_with("---") || line_text.starts_with("diff ") || line_text.starts_with("index ") || line_text.starts_with("new file") {
+        Style::default().fg(DIM).add_modifier(Modifier::BOLD)
+    } else if line_text.starts_with('+') {
+        Style::default().fg(Color::Green)
+    } else if line_text.starts_with('-') {
+        Style::default().fg(Color::Red)
+    } else if line_text.starts_with("@@") {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    };
+    let mut leading = !is_diff;
+    let chars: Vec<char> = line_text.chars().collect();
+    for (i, n, w) in crate::editor::clusters(&line_text) {
         if col >= right {
             break;
         }
+        // Hints before this character take columns from the right edge.
+        while next_hint < hints.len() && hints[next_hint].0 <= i {
+            let w = crate::editor::text_width(hints[next_hint].1);
+            if col < right {
+                push(hints[next_hint].1, Style::default().fg(DIM).add_modifier(Modifier::ITALIC), &mut out, &mut run);
+            }
+            right = right.saturating_sub(w);
+            next_hint += 1;
+        }
         let pos = start + i;
-        let w = char_width(c, col);
+        let c = chars[i];
+        let cluster: String = chars[i..i + n].iter().collect();
         if !matches!(c, ' ' | '\t') {
             leading = false;
         }
-        let mut style = Style::default();
+        let mut style = diff_style;
         if let Some(sp) = spans {
             while si < sp.len() && sp[si].end <= byte {
                 si += 1;
@@ -286,8 +606,11 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
                 style = syntax::style(sp[si].highlight);
             }
         }
+        if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
+            style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
+        }
         if in_selection(pos) {
-            style = style.bg(SELECTION);
+            style = style.bg(theme().selection);
         }
         if extra.contains(&pos) {
             style = style.add_modifier(Modifier::REVERSED);
@@ -298,15 +621,14 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
                     continue;
                 }
                 if leading && x % indent_width == 0 {
-                    push("│", style.fg(GUIDE), &mut out, &mut run);
+                    push("│", style.fg(theme().guides[(x / indent_width) % theme().guides.len()]), &mut out, &mut run);
                 } else {
                     push(" ", style, &mut out, &mut run);
                 }
             }
         } else if w > 0 {
             if col >= left && col + w <= right {
-                let mut buf = [0; 4];
-                push(c.encode_utf8(&mut buf), style, &mut out, &mut run);
+                push(&cluster, style, &mut out, &mut run);
             } else {
                 for x in col..col + w {
                     if x >= left && x < right {
@@ -316,13 +638,20 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
             }
         }
         col += w;
-        byte += c.len_utf8();
+        byte += cluster.len();
+    }
+    // Hints at the end of the line.
+    for h in &hints[next_hint..] {
+        if col < right {
+            push(h.1, Style::default().fg(DIM).add_modifier(Modifier::ITALIC), &mut out, &mut run);
+        }
+        right = right.saturating_sub(crate::editor::text_width(h.1));
     }
     // A selected line break shows as one selected cell.
     if col >= left && col < right {
         let mut style = Style::default();
         if in_selection(end) {
-            style = style.bg(SELECTION);
+            style = style.bg(theme().selection);
         }
         if extra.contains(&end) {
             style = style.add_modifier(Modifier::REVERSED);
@@ -388,7 +717,7 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
             lines.push(Line::from(Span::styled(*row, Style::default().fg(colour).add_modifier(Modifier::BOLD))).centered());
         }
     } else {
-        lines.push(Line::from(Span::styled("CodeOS", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))).centered());
+        lines.push(Line::from(Span::styled("CodeOS", Style::default().fg(theme().accent).add_modifier(Modifier::BOLD))).centered());
     }
     lines.push(Line::from(Span::styled("A code editor for the terminal", Style::default().fg(DIM))).centered());
     lines.push(Line::raw(""));
@@ -396,7 +725,7 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
         lines.push(
             Line::from(vec![
                 Span::styled(format!("{label:<24}"), Style::default().fg(Color::Gray)),
-                Span::styled(format!("{key:>6}"), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("{key:>6}"), Style::default().fg(theme().accent).add_modifier(Modifier::BOLD)),
             ])
             .centered(),
         );
@@ -416,7 +745,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let mut left = vec![Span::raw(" ")];
     if let Some(vim) = &app.vim {
         let color = match vim.mode {
-            crate::vim::Mode::Normal => ACCENT,
+            crate::vim::Mode::Normal => theme().accent,
             crate::vim::Mode::Insert => Color::Green,
             _ => Color::Magenta,
         };
@@ -427,10 +756,23 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         left.push(Span::styled(format!("{} {branch}", app.icons.branch()), Style::default().fg(Color::Magenta)));
         left.push(Span::raw("   "));
     }
+    let (errors, warnings) = app.lsp.counts();
+    if errors + warnings > 0 {
+        left.push(Span::styled(format!("✖ {errors}"), Style::default().fg(if errors > 0 { Color::Red } else { DIM })));
+        left.push(Span::styled(format!(" ⚠ {warnings}"), Style::default().fg(if warnings > 0 { Color::Yellow } else { DIM })));
+        left.push(Span::raw("   "));
+    }
+    // The problem under the cursor, when there is no other message.
+    let here = app.current().and_then(|e| {
+        let c = e.cursor;
+        app.file_diagnostics().into_iter().filter(|d| c >= d.0 && c <= d.1).min_by_key(|d| d.2)
+    });
     if let Some(message) = &app.message {
         left.push(Span::styled(message.clone(), Style::default().fg(Color::Yellow)));
+    } else if let Some((_, _, sev, message)) = here {
+        left.push(Span::styled(message.lines().next().unwrap_or("").to_string(), Style::default().fg(severity_color(sev))));
     } else if let Some(e) = app.current() {
-        let path = e.file.path.as_deref().map(|p| app.relative(p)).unwrap_or_else(|| "Untitled".into());
+        let path = e.file.path.as_deref().map(|p| app.relative(p)).unwrap_or_else(|| e.file.name());
         left.push(Span::styled(path, Style::default().fg(Color::Gray)));
         if e.file.is_dirty() {
             left.push(Span::styled(" ●", Style::default().fg(Color::Yellow)));
@@ -448,7 +790,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(e) = app.current() {
         let (line, col) = e.line_col(e.display_cursor.unwrap_or(e.cursor));
         if !e.extra.is_empty() {
-            right.push(Span::styled(format!("{} cursors   ", e.extra.len() + 1), Style::default().fg(ACCENT)));
+            right.push(Span::styled(format!("{} cursors   ", e.extra.len() + 1), Style::default().fg(theme().accent)));
         } else if let Some((a, b)) = e.selection() {
             right.push(Span::styled(format!("{} selected   ", b - a), dim));
         }
@@ -474,18 +816,33 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     let find_status = app.find_status();
     let icons = app.icons;
+    let replacing = app.replacing;
+    let find_query = app.find_query.clone();
     let Some(p) = app.palette.as_mut() else { return };
 
-    if p.mode == Mode::Find {
+    if matches!(p.mode, Mode::Find | Mode::Replace) {
         // A small box in the top right of the Editor, like other editors.
-        let width = 48.min(main.width);
-        let rect = Rect::new(main.right().saturating_sub(width + 2), main.y + 2, width, 3);
+        let replace = p.mode == Mode::Replace;
+        let width = 52.min(main.width);
+        let rect = Rect::new(main.right().saturating_sub(width + 2), main.y + 2, width, if replace { 5 } else { 3 });
         frame.render_widget(Clear, rect);
-        let block = card(Line::from(format!(" {} Find ", icons.search())), true)
+        let title = if replace || replacing { "Replace" } else { "Find" };
+        let block = card(Line::from(format!(" {} {title} ", icons.search())), true)
             .title(Line::from(format!(" {find_status} ")).right_aligned());
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
-        draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), inner);
+        if replace {
+            let [query, input, hint] = Layout::vertical([Constraint::Length(1); 3]).areas(inner);
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![Span::styled(" Find  ", Style::default().fg(DIM)), Span::raw(find_query)])),
+                query,
+            );
+            draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), input);
+            frame.render_widget(Paragraph::new(Line::styled(" Enter replace · ⌥Enter replace all · Esc close", Style::default().fg(DIM))), hint);
+        } else {
+            let placeholder = if replacing { "Find, then Enter for the replacement" } else { p.mode.placeholder() };
+            draw_input(frame, &p.input, p.cursor, placeholder, inner);
+        }
         return;
     }
 
@@ -531,9 +888,9 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         for (ci, c) in label.chars().enumerate() {
             let hit = m.hits.contains(&(ci + offset));
             let style = if hit {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default().fg(theme().accent).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::White)
+                Style::default().fg(theme().strong)
             };
             spans.push(Span::styled(c.to_string(), style));
         }
@@ -559,7 +916,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         }
         let mut line = Line::from(spans);
         if selected {
-            line = line.style(Style::default().bg(ROW));
+            line = line.style(Style::default().bg(theme().row));
         }
         lines.push(line);
     }
@@ -567,7 +924,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
 }
 
 fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect) {
-    let prompt = Span::styled(" › ", Style::default().fg(ACCENT));
+    let prompt = Span::styled(" › ", Style::default().fg(theme().accent));
     let line = if input.is_empty() {
         Line::from(vec![prompt, Span::styled(placeholder.to_string(), Style::default().fg(DIM))])
     } else {
@@ -608,7 +965,7 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     for r in rows.iter().skip(scroll).take(visible) {
         if r.heading {
-            lines.push(Line::styled(format!(" {}", r.what), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)));
+            lines.push(Line::styled(format!(" {}", r.what), Style::default().fg(theme().accent).add_modifier(Modifier::BOLD)));
         } else {
             let pad = keys_width.saturating_sub(r.keys.width());
             lines.push(Line::from(vec![
@@ -631,4 +988,301 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
             .thumb_style(Style::default().fg(Color::Gray));
         frame.render_stateful_widget(bar, rect.inner(Margin::new(0, 1)), &mut state);
     }
+}
+
+/// After Space (or g, z) in vim Normal mode: the keys that can come next, in a small
+/// window at the bottom.
+fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area: Rect) {
+    let cell = keys.iter().map(|(k, w)| k.width() + w.width() + 4).max().unwrap_or(10) as u16;
+    let inner_width = area.width.saturating_sub(4).max(cell);
+    let columns = (inner_width / cell).max(1) as usize;
+    let rows = keys.len().div_ceil(columns);
+    let height = (rows as u16 + 2).min(area.height);
+    let rect = Rect::new(area.x + 1, area.bottom().saturating_sub(height), area.width.saturating_sub(2), height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(format!(" {key} … ")).bold(), true).title(Line::from(" Esc to cancel ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let mut lines = Vec::new();
+    for r in 0..rows {
+        let mut spans = Vec::new();
+        // Column-major, so the list reads top to bottom.
+        for c in 0..columns {
+            let Some((k, what)) = keys.get(c * rows + r) else { continue };
+            let used = k.width() + what.width() + 3;
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(k.clone(), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled(" → ", Style::default().fg(DIM)));
+            spans.push(Span::styled(what.clone(), Style::default().fg(Color::Gray)));
+            spans.push(Span::raw(" ".repeat((cell as usize).saturating_sub(used + 1))));
+        }
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The completion list under the cursor (above it near the bottom).
+fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
+    use crate::completion::Completion;
+    let Some(list) = &app.completion else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let visible = list.shown.len().min(10);
+    if visible == 0 {
+        return;
+    }
+    // Keep the selected row in view.
+    let first = list.selected.saturating_sub(visible - 1);
+    let rows: Vec<(String, &str, String)> = list.shown[first..first + visible]
+        .iter()
+        .map(|&i| {
+            let item = &list.items[i];
+            (Completion::label(item), Completion::kind(item), item["detail"].as_str().unwrap_or("").lines().next().unwrap_or("").to_string())
+        })
+        .collect();
+    let label_width = rows.iter().map(|r| r.0.width()).max().unwrap_or(0).min(40);
+    let detail_width = rows.iter().map(|r| r.2.width()).max().unwrap_or(0).min(30);
+    let width = ((label_width + 12 + detail_width + 4) as u16).min(area.width.saturating_sub(2)).max(20);
+    let height = visible as u16 + 2;
+    let below = area.bottom().saturating_sub(at.y + 1);
+    let y = if below >= height { at.y + 1 } else { at.y.saturating_sub(height) };
+    let typed = app.current().map_or(0, |e| e.cursor.saturating_sub(list.start)) as u16;
+    let x = at.x.saturating_sub(typed + 2).min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let title = format!(" {} of {} ", list.selected + 1, list.shown.len());
+    let block = card(Line::from(""), true).title(Line::from(title).right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let room = inner.width as usize;
+    let lines: Vec<Line> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(n, (label, kind, detail))| {
+            let label: String = label.chars().take(label_width).collect();
+            let mut spans = vec![
+                Span::raw(" "),
+                Span::styled(format!("{label:<label_width$}"), Style::default().fg(theme().strong)),
+                Span::styled(format!("  {kind:<10}"), Style::default().fg(theme().accent)),
+            ];
+            let used: usize = spans.iter().map(|s| s.content.width()).sum();
+            if room > used + 2 {
+                let detail: String = detail.chars().take(room - used - 1).collect();
+                spans.push(Span::styled(detail, Style::default().fg(DIM)));
+            }
+            let line = Line::from(spans);
+            if first + n == list.selected { line.style(Style::default().bg(theme().row)) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+// ---- Terminal ------------------------------------------------------------------------------
+
+fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
+    let focused = app.focus == Focus::Terminal && app.palette.is_none();
+    let key = app.keymap.shortcut_label(crate::keymap::Action::ToggleTerminal);
+    let title = Line::from(vec![
+        Span::styled(" Terminal ", Style::default().fg(theme().strong).bold()),
+        Span::styled(format!("{key} to hide "), Style::default().fg(DIM)),
+    ]);
+    let block = card(title, focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    app.layout.terminal = inner;
+    let Some(t) = app.terminal.as_mut() else { return };
+    t.resize(inner.height, inner.width);
+    let Ok(parser) = t.parser.lock() else { return };
+    let screen = parser.screen();
+    let mut lines = Vec::with_capacity(inner.height as usize);
+    for row in 0..inner.height {
+        let mut spans: Vec<Span> = Vec::new();
+        let mut run = String::new();
+        let mut run_style = Style::default();
+        for col in 0..inner.width {
+            let Some(cell) = screen.cell(row, col) else { break };
+            if cell.is_wide_continuation() {
+                continue;
+            }
+            let (mut fg, mut bg) = (crate::terminal::color(cell.fgcolor()), crate::terminal::color(cell.bgcolor()));
+            if cell.inverse() {
+                std::mem::swap(&mut fg, &mut bg);
+                if fg == Color::Reset {
+                    fg = Color::Black;
+                }
+                if bg == Color::Reset {
+                    bg = theme().strong;
+                }
+            }
+            let mut style = Style::default().fg(fg).bg(bg);
+            if cell.bold() {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            if cell.dim() {
+                style = style.add_modifier(Modifier::DIM);
+            }
+            if cell.italic() {
+                style = style.add_modifier(Modifier::ITALIC);
+            }
+            if cell.underline() {
+                style = style.add_modifier(Modifier::UNDERLINED);
+            }
+            if style != run_style && !run.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut run), run_style));
+            }
+            run_style = style;
+            run.push_str(if cell.has_contents() { cell.contents() } else { " " });
+        }
+        if !run.is_empty() {
+            spans.push(Span::styled(run, run_style));
+        }
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+    if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
+        let (r, c) = screen.cursor_position();
+        if r < inner.height && c < inner.width {
+            frame.set_cursor_position(Position::new(inner.x + c, inner.y + r));
+            app.layout.cursor = Some(Position::new(inner.x + c, inner.y + r));
+        }
+    }
+}
+
+/// The Test Results panel: the run's output, newest at the bottom, and how it ended.
+fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
+    use crate::testrun::Status;
+    let Some(run) = &app.test else { return };
+    let (badge, color) = match run.status {
+        Status::Running => ("running".to_string(), Color::Yellow),
+        Status::Passed => ("passed".to_string(), Color::Green),
+        Status::Failed(code) => (format!("failed (exit {code})"), Color::Red),
+    };
+    let title = Line::from(vec![
+        Span::styled(" Test Results ", Style::default().fg(theme().strong).bold()),
+        Span::styled(format!("{} ", run.label), Style::default().fg(Color::Gray)),
+        Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
+        Span::raw(" "),
+    ]);
+    let block = card(title, false).title(Line::from(" Esc close · F7 run · ⌃F7 rerun ").right_aligned().fg(DIM));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let height = inner.height as usize;
+    let end = run.lines.len().saturating_sub(run.scroll);
+    let start = end.saturating_sub(height);
+    let lines: Vec<Line> = run.lines[start..end]
+        .iter()
+        .map(|l| {
+            let lower = l.to_lowercase();
+            let style = if l.starts_with("$ ") {
+                Style::default().fg(theme().accent)
+            } else if lower.contains("fail") || lower.contains("panicked") || lower.contains("error") {
+                Style::default().fg(Color::Red)
+            } else if lower.contains(" ok") || lower.contains("pass") {
+                Style::default().fg(Color::Green)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            Line::styled(format!(" {l}"), style)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The Debug panel: state, call stack, variables and the program's output.
+fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
+    use crate::debug::State;
+    let Some(d) = &app.debug else { return };
+    let (badge, color) = match &d.state {
+        State::Building => ("building".to_string(), Color::Yellow),
+        State::Starting => ("starting".to_string(), Color::Yellow),
+        State::Running => ("running".to_string(), Color::Green),
+        State::Stopped { reason, .. } => (format!("paused: {reason}"), Color::Yellow),
+        State::Ended(why) => (format!("ended: {why}"), Color::Gray),
+    };
+    let title = Line::from(vec![
+        Span::styled(" Debug ", Style::default().fg(theme().strong).bold()),
+        Span::styled(format!("{} ", d.label), Style::default().fg(Color::Gray)),
+        Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
+        Span::raw(" "),
+    ]);
+    let hint = if d.is_live() { " F5 continue · F10 over · F11 into · ⇧F11 out · ⇧F5 stop " } else { " Esc close · F5 debug again " };
+    let block = card(title, false).title(Line::from(hint).right_aligned().fg(DIM));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [stack, vars, out] = Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(35), Constraint::Percentage(35)]).areas(inner);
+    let heading = |t: &str| Line::styled(format!(" {t}"), Style::default().fg(DIM).bold());
+
+    // Call stack: function and file:line, the selected frame marked.
+    let mut lines = vec![heading("CALL STACK")];
+    let mut rows = Vec::new();
+    for (i, f) in d.frames.iter().enumerate().take(stack.height.saturating_sub(1) as usize) {
+        let place = f.path.as_ref().map(|p| format!("{}:{}", p.file_name().unwrap_or_default().to_string_lossy(), f.line + 1)).unwrap_or_default();
+        let selected = i == d.frame;
+        let style = if selected { Style::default().fg(theme().strong).bg(theme().row) } else { Style::default().fg(Color::Gray) };
+        lines.push(Line::from(vec![
+            Span::styled(if selected { " ▶ " } else { "   " }, Style::default().fg(Color::Yellow)),
+            Span::styled(f.name.clone(), style),
+            Span::styled(format!("  {place}"), Style::default().fg(DIM)),
+        ]));
+        rows.push((Rect::new(stack.x, stack.y + 1 + i as u16, stack.width, 1), i));
+    }
+    frame.render_widget(Paragraph::new(lines), stack);
+
+    // Variables of the selected frame.
+    let mut lines = vec![heading("VARIABLES")];
+    for (name, value, ty) in d.variables.iter().take(vars.height.saturating_sub(1) as usize) {
+        let mut spans = vec![
+            Span::styled(format!(" {name}"), Style::default().fg(theme().accent)),
+            Span::styled(" = ", Style::default().fg(DIM)),
+            Span::styled(value.replace('\n', " "), Style::default().fg(theme().strong)),
+        ];
+        if !ty.is_empty() {
+            spans.push(Span::styled(format!("  {ty}"), Style::default().fg(DIM)));
+        }
+        lines.push(Line::from(spans));
+    }
+    if d.variables.is_empty() && matches!(d.state, State::Running) {
+        lines.push(Line::styled(" (running)", Style::default().fg(DIM)));
+    }
+    frame.render_widget(Paragraph::new(lines), vars);
+
+    // Output, newest at the bottom.
+    let room = out.height.saturating_sub(1) as usize;
+    let mut lines = vec![heading("OUTPUT")];
+    let start = d.output.len().saturating_sub(room);
+    lines.extend(d.output[start..].iter().map(|l| Line::styled(format!(" {l}"), Style::default().fg(Color::Gray))));
+    frame.render_widget(Paragraph::new(lines), out);
+    app.layout.frames = rows;
+}
+
+/// Parameter hints: the call's signature above the cursor, the current parameter lit.
+fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(sig) = &app.signature else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let room = area.width.saturating_sub(4) as usize;
+    let label: String = sig.label.chars().take(room).collect();
+    let mut spans = vec![Span::raw(" ")];
+    match sig.active.filter(|(s, e)| s < e && *e <= label.len() && label.is_char_boundary(*s) && label.is_char_boundary(*e)) {
+        Some((s, e)) => {
+            spans.push(Span::styled(label[..s].to_string(), Style::default().fg(Color::Gray)));
+            spans.push(Span::styled(label[s..e].to_string(), Style::default().fg(theme().accent).bold().underlined()));
+            spans.push(Span::styled(label[e..].to_string(), Style::default().fg(Color::Gray)));
+        }
+        None => spans.push(Span::styled(label.clone(), Style::default().fg(Color::Gray))),
+    }
+    let mut lines = vec![Line::from(spans)];
+    if !sig.doc.is_empty() {
+        let doc: String = sig.doc.chars().take(room).collect();
+        lines.push(Line::styled(format!(" {doc}"), Style::default().fg(DIM)));
+    }
+    let width = (lines.iter().map(|l| l.width()).max().unwrap_or(0) as u16 + 3).min(area.width);
+    let height = lines.len() as u16 + 2;
+    // Above the cursor, so the completion list below stays visible.
+    let y = if at.y >= area.y + height { at.y - height } else { at.y + 1 };
+    let x = at.x.saturating_sub(2).min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(""), false);
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    frame.render_widget(Paragraph::new(lines), inner);
 }

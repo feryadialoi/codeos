@@ -3,8 +3,9 @@
 CodeOS is a code editor written fully in Rust that runs in the terminal. It grew out of
 building terminal-files (tfx) and reuses what that project learned.
 
-Status: v0.1 released, v0.2 (modern editing) built; next is v0.3, LSP and refactoring
-(see section 5).
+Status: v0.1.2 released (modern editing, vim mode, Keyboard Shortcuts overlay, Bend). v0.3
+(language servers and refactoring) is built on the local `feat/lsp` branch, not pushed
+yet (see section 5).
 
 ### Vision
 
@@ -21,8 +22,12 @@ a comprehensive workflow tool around the code, beyond editing alone.
   fall back to text. Editing never depends on kitty.
 - **Speak the user's language.** Names come from what VS Code and IntelliJ show their users,
   never from vim, emacs or editor internals (see section 2).
-- **Non-modal.** Typing types. No normal/insert modes. Familiar shortcuts first, with modern
-  keyboard-driven features on top (see section 3).
+- **Non-modal by default.** Typing types. Familiar shortcuts first, with modern
+  keyboard-driven features on top (see section 3). Vim mode is opt-in, because some
+  terminals keep `⌘` keys for themselves (see "Terminals and the ⌘ key").
+- **Text styles, not only colors.** Terminals draw bold, italic, underline (with its own
+  color) and dim. Comments are italic, headings and the logo bold, Problems underlined
+  in red or yellow.
 - **Everything is remappable.**
 
 ## 2. Naming
@@ -95,13 +100,24 @@ themselves. That is why vim mode exists.
 
 ### Vim mode (opt-in)
 
-`mode = "vim"` in config.toml, or **Vim Mode: Toggle**. The non-modal keys stay the default.
+`mode = "vim"` in config.toml, or **Vim Mode: Toggle**, which writes that line so the choice
+lasts. The non-modal keys stay the default. Opening a file always starts in Normal mode.
 
 - Normal mode commands use a `Space` leader (`Space p` Go to File, `Space Space` Command
   Palette, ...), so nothing depends on keys a terminal may keep.
 - Motions, operators with counts and text objects, Visual and Visual Line, `.` repeat.
   A change and the typing after it undo as one step.
 - Insert mode is the ordinary editor: `⌘C`, `⌘V`, `⌘D` and the rest still work.
+
+### Keys no terminal takes
+
+Where nothing is typed, plain letters are commands:
+
+- Welcome screen and Explorer: `p` Go to File, `c` Command Palette, `n` New File,
+  `e` Explorer, `b` toggle Explorer, `v` vim mode, `q` Quit (welcome screen only), `?` keys.
+- Explorer moves with arrows or `h j k l` (`l` opens a file), `g` and `G` for first and last.
+- Vim Normal mode: `Space` then a letter. After `Space` (and `g`, `z`) a small window at
+  the bottom lists the keys that can follow, which-key style.
 
 ### Keyboard Shortcuts overlay
 
@@ -128,13 +144,16 @@ Actions have stable ids, listed in the Command Palette next to their current key
 | UI | ratatui + crossterm | Same stack as tfx, so its code can be reused |
 | Text storage | `ropey`, wrapped inside `struct File` | Edits are O(log n), large files stay fast, line and UTF-8 indexing built in |
 | Syntax | `tree-sitter` + grammar crates | Incremental parsing for highlighting and syntax-aware selection |
-| Language features | LSP client (`lsp-types`, tokio over stdio) | Definition, references, Problems, completion via gopls, rust-analyzer, etc. |
+| Language features | Own LSP client: `serde_json`, one reader thread per server, an mpsc channel | Small and synchronous; the main loop polls keys every 50 ms and drains server messages |
 | Project files | `ignore` crate | Walks the project and respects `.gitignore` |
 | Clipboard | `arboard`, OSC 52 as fallback | System clipboard locally, OSC 52 over SSH |
 | Config | `toml` | Same as tfx |
 
-Planned modules: `file`, `editor`, `tabs`, `explorer`, `command_palette`, `go_to_file`,
-`find`, `keymap`, `status_bar`, `clipboard`, `syntax`, `lsp`, `ui`.
+Modules: `file` (text, undo, save), `editor` (cursors, selections, edits), `explorer`,
+`palette` (Command Palette, Go to File/Symbol/Line, Find, Rename, References, Problems),
+`keymap`, `vim`, `help` (Keyboard Shortcuts), `syntax` (tree-sitter), `lsp` (server table,
+JSON-RPC, positions, edits), `language` (what the editor does with servers), `cli`
+(`codeos lsp`, `codeos rename`), `clipboard`, `config`, `icons`, `ui`, `app`.
 
 Undo keeps snapshots of the rope (cloning a rope is cheap because its nodes are shared).
 Consecutive typed characters merge into one undo step.
@@ -170,11 +189,45 @@ the 2 MiB cap, incremental parsing comes later); Find and Go to File rescan on e
 - Tabs close with the `×` on the tab or a middle click.
 - Indent detection takes the most common indent step, not the smallest indent.
 
-### v0.3: code intelligence and refactoring (LSP)
-- LSP client: Problems, Go to Definition, Find References, completion, hover
-- **Rename Symbol** (`F2`): every reference in the project, through the language server
-- **Refactor / Quick Fix** (`⌘.`): the server's code actions (extract function or variable,
-  inline, add import, ...)
+### v0.3: code intelligence and refactoring (LSP) (in progress)
+
+Built: server table with PATH detection and `codeos lsp status|install`, config override per
+server, full-text sync, Problems (underlines, gutter colors, counts, list), Go to Definition,
+Find References, Hover, Rename Symbol (open files get one undo step each, others are written),
+headless `codeos rename` that waits for the server to finish loading ($/progress) and reports
+leftover mentions. Verified with rust-analyzer and gopls. Not yet: completion, code actions.
+
+Servers (found on PATH, or `[lsp.<name>] command = [...]` in config.toml):
+
+| Name | Languages | Server | Install |
+|---|---|---|---|
+| rust | Rust | rust-analyzer | `rustup component add rust-analyzer` |
+| go | Go | gopls | `go install golang.org/x/tools/gopls@latest` |
+| python | Python | pyright, basedpyright or pylsp | `npm install -g pyright` |
+| typescript | JS, TS, TSX | typescript-language-server | `npm install -g typescript typescript-language-server` |
+| html | HTML | vscode-html-language-server | `npm install -g vscode-langservers-extracted` |
+| json | JSON | vscode-json-language-server | `npm install -g vscode-langservers-extracted` |
+| yaml | YAML | yaml-language-server | `npm install -g yaml-language-server` |
+| toml | TOML | taplo | `brew install taplo` |
+| java | Java | jdtls | `brew install jdtls` |
+| swift | Swift | sourcekit-lsp | Xcode command line tools |
+| bend | Bend | bend-language-server | `cargo install bend-language-server` |
+
+Java: JetBrains' Java server is better but ships only inside its VS Code extension under a
+preview license, with no supported standalone launch, so jdtls is the default.
+
+Refactor / Quick Fix (`⌘.`, `⌥Enter`, vim `Space a`): the server's code actions for the cursor
+or selection, with the problems there sent along. Preferred fixes first. Actions without an
+edit are resolved (`codeAction/resolve`), commands run with `workspace/executeCommand`, and
+edits the server pushes back (`workspace/applyEdit`) are applied. Verified with rust-analyzer.
+
+Completion: asked for on a word's first letter and on the server's trigger characters
+(`.`, `::`, ...), or with `⌃Space`; filtered locally by fuzzy match while typing. `↑ ↓`
+(`⌃N ⌃P`) choose, `Enter`/`Tab` accept, `Esc` closes. The server's edit is stretched to the
+cursor, and its extra edits (imports) are applied in the same undo step. Snippets are
+asked off; any that arrive lose their placeholders. Verified with gopls (auto-import).
+
+Still to do in v0.3:
 - Rename File, with import updates where the server supports it
 
 ### Refactoring from the command line, for AI agents
@@ -200,10 +253,207 @@ Not renamed: 2 mentions the language server does not track
 - Fails with a non-zero exit when the server returns no edits, or when a file it would
   change has unsaved edits open in CodeOS.
 
+### v0.4: in progress
+Built: **Split Editor**. `⌃\` (`⌘\`, vim `Space \`) opens a split to the right showing
+another open tab, up to four. Each split shows one tab; the focused split always shows the
+active tab, so Go to File, the tab bar and `⌃Tab` change what the focused split shows. `F6`
+and `⇧F6` (vim `Space l`, `Space h`) move between splits, a click focuses one, and `Space c`
+(View: Close Split) closes it. Closing a tab moves any split showing it to a neighbor. Two
+splits on the same tab share its cursor and scroll for now.
+
+Built: **Run Test**. `F7` (vim `Space t`) runs the test the cursor is in, `⇧F7` (`Space T`)
+the file's tests, `⌃F7` reruns the last run. CodeOS saves changed files, then runs the
+project's own tool from the project folder: `cargo test <name>` (`--test x` under tests/),
+`go test ./pkg -run '^Name$'`, `python3 -m pytest file::Class::name`, `npx vitest run` or
+`npx jest -t`. Output streams into a Test Results panel under the Editors with a running,
+passed or failed badge; Esc closes it when the Editor has nothing else to clear. Verified
+with cargo.
+
+Built: **reading mode for doc comments**. `⌃⌥Q` (`⌘⌥Q`, vim `Space m`, View: Toggle Reading
+Mode for Doc Comments) draws rustdoc (`///`, `//!`), godoc (a `//` run above a
+declaration), javadoc, JSDoc and Swift (`/** */`) and Python docstrings without their
+markers. Markdown is styled (`code`, **bold**, *italic*, links, headings, lists, fenced
+code) and so are javadoc's `{@code}`, `{@link}`, `@param`, `@return`, `@throws` and its HTML.
+Each comment line still takes one screen line, so line numbers, scrolling and search stay
+exact. The block holding the cursor is drawn raw, which is how a comment is edited.
+
+Built: **emoji**. Text is measured, drawn and moved through by grapheme cluster
+(unicode-segmentation), so ❤️ (U+2764 U+FE0F), 👍🏽 (skin tone), 👨‍👩‍👧 (ZWJ family) and 🇮🇩
+(flag) are each one two-cell unit for the cursor, arrows, Backspace, Delete and clicks.
+
+Built: **click feedback**. A click on a tab, a tab's close button, an Explorer row, a list
+row or another split's title lights it in the accent color for 160 ms, so a click is
+seen to land. A click in text needs none: the cursor moves there.
+
+Built: **Debugger** (Debug Adapter Protocol, own client in `dap.rs`). Easy by default: `F5`
+debugs the test the cursor is in, or else the program, with no launch file. Rust builds with
+`cargo test --no-run` or `cargo build` first and debugs the result with lldb-dap (found with
+`xcrun` on macOS); Go uses `dlv dap` (TCP), Python `debugpy` (`pytest` for a test).
+Breakpoints: click a line number, `⌃F8`, or vim `Space B`; a red ● marks them, sent to the
+debugger at start and whenever they change. When it stops, the file opens at the line,
+marked ▶ with a yellow band, and the Debug panel shows the call stack (click a frame to
+see it), the frame's local variables and the program's output. `F5` continue, `F10` step
+over (only while paused; otherwise F10 is the shortcuts), `F11` into, `⇧F11` out, `⇧F5`
+stop; vim `Space D` starts or continues. Verified with lldb-dap: breakpoints in a program
+and in a test, step over, continue, stop. Go and Python are written but not yet verified
+(dlv and debugpy are not installed here).
+
+Built: **Replace in File**. `⌥⌘F` (`⌃⌥F`, vim `Space R`) opens Find as Replace's first
+step: the query highlights live, Enter moves to the replacement. There Enter replaces the
+selected match and selects the next; `⌥Enter` replaces every match as one undo step.
+
+Built: **Find in Project**. `⇧⌘F` (`⌃⇧F`, vim `Space F`) searches every file the Explorer
+shows (.gitignore respected, files over 2 MB and non-text skipped) as you type, from two
+characters, with Find's smart case. Each result is the line, marked where it matched, with
+`path:line`; Enter opens it with the match selected. At most 2000 results. The search runs
+on each keystroke in the main loop, fine for most projects; a background search is the
+next step if large ones feel slow.
+
+Built: **file actions**. In the Explorer, `a` New File or Folder (in the selected folder or
+next to the selected file; a path ending in `/` makes a folder, missing folders are made),
+`r` Rename / Move (the whole path is editable, so it moves too; open tabs follow), `d` Move
+to Trash (macOS Trash through the `trash` crate, so it can be put back; a second `d`
+confirms, and it refuses while a file inside has unsaved changes). The same three are in
+the Command Palette, working on the current file when the Editor has focus.
+
+Built: **reload on change**. About once a second the open files' modification time and
+size are compared with what was read or saved. A clean file reloads as one undoable change
+(Undo brings back the text before), keeping the cursor's line and column. A file with
+unsaved edits is not touched: one warning says Save will overwrite the disk copy. A file
+deleted on disk stays open with a note that Save writes it again. Covers `git checkout`,
+formatters and other tools writing files.
+
+Built: **Format Document**. `⇧⌥F` (vim `Space =`) asks the language server to format the
+file with its indent settings (rustfmt through rust-analyzer, gofmt through gopls, ...).
+The edits apply as one undo step, and only if the file was not typed into while waiting.
+Verified with rust-analyzer. Format on save is a later option.
+
+Built: **auto-closing pairs**. `( [ {` add their closer when the next character is a
+space, the end of the line or a closer; `" \` '` pair the same way unless typed right after a
+letter (so `don't` stays as typed), and Rust never pairs `'` because of lifetimes. Typing a
+closer that is already next steps over it, an opener typed over a selection wraps it, and
+Backspace inside an empty pair deletes both. Works with every cursor.
+
+Built: **parameter hints and more Go to**. Typing one of the server's trigger characters
+(`(` and `,` usually) shows the call's signature above the cursor, the current parameter
+underlined in the accent color, with the first line of its documentation; it follows the
+typing and closes when the server says the cursor left the call, on Esc, or on any other
+command. `⌃⇧Space` asks for it. Go to Implementation (`⌘F12`/`⌃F12`, vim `gi`) and Go to
+Type Definition (vim `gy`, Command Palette) work like Go to Definition: one result jumps,
+several open a list. Verified with gopls (hints) and rust-analyzer (trait to impl).
+
+Built: **Git markers**. The Explorer colors files by `git status` with a letter after
+the name (`M` yellow, `A`/`U` green, `D`/conflict red), and folders take the color of what
+changed inside. The gutter's last column marks lines that differ from `HEAD` as you type:
+green ▎ added, yellow ▎ changed, red ▔ lines deleted above. Status is read every 2 s and
+after a save; the `HEAD` text is read once per file and again after a commit or checkout,
+and the line diff (similar crate) is redone only when the file's text changes. Outside a
+repository nothing shows.
+
+Built: **folding**, by indentation so it works for every language: a line folds the more
+indented lines after it, and a closing `}` at the same indent stays visible. `⌥⌘[` /
+`⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za` `zc` `zo` `zM` `zR`, and Fold All / Unfold All in the
+Command Palette. A folded line shows ▸ in the gutter and `⋯ N lines`; clicking the ▸ opens
+it. Up, Down, page keys, scrolling and clicks step over hidden lines, and a cursor sent
+into a fold (search, Go to, undo) opens it. Folds move with lines added or removed above;
+typing on a fold's shown line keeps it, and an edit to a hidden line opens it.
+
+Built: **word wrap** (`⌥Z`, vim `Space z`, View: Toggle Word Wrap). Long lines continue
+on the next rows without a line number; Up and Down move by screen row keeping the column
+within the row, and clicks map through a per-row table (line, first column) that the
+view records as it draws, which folding uses too. No sideways scrolling while wrapped.
+
+Built: **config files**. YAML and TOML get tree-sitter highlighting (JSON had it), and
+the json, yaml and toml servers above give them diagnostics, completion and formatting
+when installed. Verified: a broken file of each kind shows its error in Problems.
+
+Built: **sessions and recent files**. On quit CodeOS writes each project's open tabs
+(cursor, scroll, which was active) and the last 50 opened files to
+`~/.config/codeos/state.json`; starting in the project opens those tabs again, and a file
+named on the command line opens in front of them. Go to File lists recently opened files
+first, marked "recently opened"; Open Recent (`⌃R`, vim `Space O`, since vim keeps `⌃R` for
+redo) lists them across projects.
+
+Built: **Terminal panel**. `⌃`` (also `⌘J`, vim `Space j`, View: Toggle Terminal) opens
+the login shell in the project folder below the editors and focuses it; pressed in the
+panel it hides it, and the shell keeps running for next time. The shell runs in a pseudo
+terminal (portable-pty) and its screen is kept by the vt100 crate: colors, cursor,
+full-screen programs such as vi, and 5000 lines of scrollback under the mouse wheel. The
+focused panel gets every key except ⌘ shortcuts and the toggle; pastes go to it
+(bracketed when the shell asks); a click on it focuses it, a click elsewhere leaves it.
+When the shell exits the panel closes. vt100 was chosen over libghostty-vt, whose Rust
+bindings are only raw third-party FFI to prebuilt binaries for now; the parser sits behind
+`Terminal`, so switching later touches that file and the drawing.
+
+Built: **inlay hints** (View: Toggle Inlay Hints, on by default). The language server's
+hints for the files on screen, such as rust-analyzer's types and parameter names, are
+drawn dim and italic in the text; they are asked for again when the file changes (at most
+every 400 ms), when the server sends `workspace/inlayHint/refresh`, and every 3 s up to 10
+times while the answer is empty (a server still indexing answers none). Hints move with
+edits around them, and the cursor and clicks count their columns. They are not drawn
+while wrapped or scrolled sideways. Verified with rust-analyzer; gopls and the TypeScript
+server send hints only when their own settings turn them on, which CodeOS does not set yet.
+
+Built: **format on save** (`format_on_save = true` in config.toml, off by default). Save
+sends the latest text to the language server, asks it to format, applies the edits and
+then writes the file. A file whose server can't format saves at once, and a server that
+errors or takes more than 2 s does not hold the save back: the file is written unformatted.
+Verified with rust-analyzer.
+
+Built: **themes**. Syntax colors use the terminal's own palette, so they follow its theme;
+the colors CodeOS draws itself (selection, current row, indent guides, accent, the
+debugger's line, strong text) come in a dark and a light set. `theme = "auto"` (default)
+asks the terminal for its background with OSC 11 before the screen starts, followed by a
+Device Attributes query that every terminal answers, so a terminal that ignores OSC 11
+costs no wait; a light background picks the light set. `theme = "dark"` or `"light"`
+chooses directly. Verified: Rex answers `rgb:0d0d/1111/1717` (dark).
+
+Built: **Source Control**. `⌃⇧G` / `⌘⇧G` (vim `Space G`, View: Source Control) swaps the
+sidebar to a list of Staged and Changes from `git status`, titled with the branch; pressed
+there it returns to the Explorer. Keys: ↑↓/jk move, ⏎ or a click opens the file's diff in
+a tab (`git diff`, `--cached` for staged; a new file shows as all added), `s`/Space stages
+or unstages, `a` stages everything, `c` asks for a message and commits the staged files,
+`r` reads the status again. Diff tabs are views, not files: named like `a.rs (changes)`,
+colored by line (added green, removed red, hunks cyan), reused for the same file, and
+never unsaved. Discarding changes is left out on purpose: it destroys work and needs a
+safer design first. Verified: diff, stage and commit in a scratch repository.
+
+Built: **stage by hunk and blame**. In a diff tab (⏎ from Source Control now moves focus
+into it), `s` stages the hunk under the cursor: CodeOS cuts the file header and that hunk
+out of the diff and runs `git apply --cached`, or `--reverse` to unstage from a staged
+diff; the tab then shows what is left. Git: Toggle Blame (`⌃⌥B`/`⌘⌥B`, vim `gb`) shows
+after the cursor's line who changed it last, how long ago, the commit's summary and hash,
+or "Not committed yet". It runs `git blame --porcelain --contents -` with the editor's text
+on stdin, so unsaved edits line up, and again at most every 500 ms after a change.
+Verified in a scratch repository: one of two hunks staged and unstaged, blame on committed
+and edited lines.
+
+Built: **push and pull**. In Source Control `p` pulls and `P` pushes (also Git: Pull and
+Git: Push in the Command Palette); the title shows commits ahead ↑ and behind ↓ the
+upstream and "push…"/"pull…" while one runs in the background. Pull is `--ff-only`: one
+that needs a merge or rebase stops and says to do it in the Terminal panel, so CodeOS
+never leaves a half-done merge. Push without an upstream publishes the branch (`push -u`)
+to the only remote, or origin. Git never prompts (`GIT_TERMINAL_PROMPT=0`, ssh in batch
+mode), since a prompt would draw over the editor: a remote needing a password fails with
+git's message instead. Files a pull changed reload. Verified against a local bare remote:
+publish, pull from another clone (the open file reloaded), push ↑1, and a diverged pull.
+
+Built: **discard changes**, with two guards. `d` on a Changes row, or on a hunk in a diff
+tab, first asks; `d` again confirms, and any other key in between cancels. Then the file
+as it is goes to the Trash as `name (discarded date time)` before git touches it, so the
+discarded work can be taken back. A tracked file is restored from the index
+(`git restore`), a hunk is reverse-applied to the working file only, and an untracked file
+goes to the Trash itself. Staged changes are never discarded (unstage first), and a file
+open with unsaved edits is refused. Verified: a hunk discarded (the other kept), an
+untracked file trashed, the cancel, and the backup copy found in the Trash.
+
+Later for the debugger: expanding nested variables, watch expressions, conditional
+breakpoints, breakpoints that follow inserted lines, attach to a running process.
+
 ### Later
-- Find in Project, Split Editor
+- Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
-- Git status in Explorer and gutter
+- Git: fetch on a timer, credentials prompts
 
 ## 6. Distribution
 

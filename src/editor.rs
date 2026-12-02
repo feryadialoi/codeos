@@ -50,6 +50,12 @@ pub struct Editor {
     /// Where to draw the cursor when it differs from `cursor` (vim visual mode, whose
     /// selection includes the character under the cursor).
     pub display_cursor: Option<usize>,
+    /// Folded line ranges: the first line stays shown, the rest up to the last are hidden.
+    pub folds: Vec<(usize, usize)>,
+    /// Inlay hints from the language server: text drawn before the character at `pos`.
+    pub inlay: Vec<(usize, String)>,
+    /// Word wrap's width in columns, set when the view draws; None without wrap.
+    pub wrap_width: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
     expansions: Vec<(usize, Option<usize>)>,
 }
@@ -61,6 +67,25 @@ pub fn char_width(c: char, col: usize) -> usize {
         '\n' | '\r' => 0,
         c => c.width().unwrap_or(0),
     }
+}
+
+/// The grapheme clusters of a line, as (char offset, char count, screen width) from
+/// screen column 0. An emoji with a skin tone, a ZWJ family or ❤️ (U+2764 U+FE0F) is one
+/// cluster, drawn in two cells.
+pub fn clusters(line: &str) -> Vec<(usize, usize, usize)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut out = Vec::new();
+    let (mut at, mut col) = (0, 0);
+    for g in line.graphemes(true) {
+        let n = g.chars().count();
+        let first = g.chars().next().unwrap_or(' ');
+        let w = if n == 1 || matches!(first, '\t' | '\n' | '\r') { char_width(first, col) } else { g.width() };
+        out.push((at, n, w));
+        at += n;
+        col += w;
+    }
+    out
 }
 
 fn is_word(c: char) -> bool {
@@ -81,6 +106,9 @@ impl Editor {
             in_batch: false,
             grouping: false,
             display_cursor: None,
+            folds: Vec::new(),
+            wrap_width: None,
+            inlay: Vec::new(),
             expansions: Vec::new(),
         }
     }
@@ -197,7 +225,7 @@ impl Editor {
     }
 
     /// The word around `pos`, or an empty range when there is none.
-    fn word_at(&self, pos: usize) -> (usize, usize) {
+    pub fn word_at(&self, pos: usize) -> (usize, usize) {
         let text = &self.file.text;
         let len = self.len();
         let mut start = pos;
@@ -321,20 +349,40 @@ impl Editor {
     /// Screen column of a position, counting tabs and wide characters.
     pub fn screen_col(&self, pos: usize) -> usize {
         let line = self.line_of(pos);
-        let mut col = 0;
-        for c in self.file.text.slice(self.line_start(line)..pos).chars() {
-            col += char_width(c, col);
+        let start = self.line_start(line);
+        let text = self.file.text.slice(start..self.line_end(line)).to_string();
+        clusters(&text).into_iter().take_while(|(at, _, _)| start + at < pos).map(|(_, _, w)| w).sum()
+    }
+
+    /// The cluster boundary before `pos` (one char across a line break).
+    pub fn prev_boundary(&self, pos: usize) -> usize {
+        let line = self.line_of(pos);
+        let start = self.line_start(line);
+        if pos <= start {
+            return pos.saturating_sub(1);
         }
-        col
+        let text = self.file.text.slice(start..pos).to_string();
+        clusters(&text).last().map_or(pos - 1, |(at, _, _)| start + at)
+    }
+
+    /// The cluster boundary after `pos`.
+    pub fn next_boundary(&self, pos: usize) -> usize {
+        let line = self.line_of(pos);
+        let end = self.line_end(line);
+        if pos >= end {
+            return (pos + 1).min(self.len());
+        }
+        let text = self.file.text.slice(pos..end).to_string();
+        clusters(&text).first().map_or(pos + 1, |(_, n, _)| pos + n)
     }
 
     /// The position on `line` closest to screen column `col`.
     pub fn pos_at_screen_col(&self, line: usize, col: usize) -> usize {
         let start = self.line_start(line);
         let end = self.line_end(line);
+        let text = self.file.text.slice(start..end).to_string();
         let mut x = 0;
-        for (i, c) in self.file.text.slice(start..end).chars().enumerate() {
-            let w = char_width(c, x);
+        for (i, _, w) in clusters(&text) {
             if x + w / 2 >= col && w > 0 || x >= col {
                 return start + i;
             }
@@ -386,7 +434,7 @@ impl Editor {
         self.want_col = None;
         match self.selection() {
             Some((a, _)) if !select => self.move_to(a, false),
-            _ => self.move_to(self.cursor.saturating_sub(1), select),
+            _ => self.move_to(self.prev_boundary(self.cursor), select),
         }
     }
 
@@ -394,7 +442,7 @@ impl Editor {
         self.want_col = None;
         match self.selection() {
             Some((_, b)) if !select => self.move_to(b, false),
-            _ => self.move_to(self.cursor + 1, select),
+            _ => self.move_to(self.next_boundary(self.cursor), select),
         }
     }
 
@@ -408,15 +456,252 @@ impl Editor {
     /// Where moving `lines` up (negative) or down would put the cursor, keeping its screen
     /// column. Remembers that column for the next vertical move.
     pub fn vertical_target(&mut self, lines: isize) -> usize {
-        let want = *self.want_col.get_or_insert(self.screen_col(self.cursor));
-        let line = self.line_of(self.cursor) as isize + lines;
-        if line < 0 {
-            0
-        } else if line as usize >= self.line_count() {
-            self.len()
-        } else {
-            self.pos_at_screen_col(line as usize, want)
+        if let Some(w) = self.wrap_width.filter(|w| *w > 0) {
+            return self.vertical_wrapped(lines, w);
         }
+        let want = *self.want_col.get_or_insert(self.screen_col(self.cursor));
+        let here = self.line_of(self.cursor);
+        // Folded lines are stepped over.
+        let line = if lines < 0 {
+            let n = lines.unsigned_abs();
+            if self.shown_above(here) < n {
+                return 0;
+            }
+            self.back(here, n)
+        } else {
+            let n = lines as usize;
+            if self.visible_between(here, self.line_count()) < n {
+                return self.len();
+            }
+            self.advance(here, n)
+        };
+        self.pos_at_screen_col(line, want)
+    }
+
+    /// Screen rows a line takes: one, or more when wrapped. A cursor after the last
+    /// character always has room, so a line of exactly the width takes one more row.
+    pub fn rows_of(&self, line: usize) -> usize {
+        match self.wrap_width.filter(|w| *w > 0) {
+            Some(w) => self.screen_col(self.line_end(line)) / w + 1,
+            None => 1,
+        }
+    }
+
+    /// Up and down by screen row when wrapped, keeping the column within the row.
+    fn vertical_wrapped(&mut self, lines: isize, w: usize) -> usize {
+        let col = self.screen_col(self.cursor);
+        let want = *self.want_col.get_or_insert(col % w);
+        let (mut line, mut row) = (self.line_of(self.cursor), col / w);
+        for _ in 0..lines.unsigned_abs() {
+            if lines > 0 {
+                if row + 1 < self.rows_of(line) {
+                    row += 1;
+                } else if self.visible_between(line, self.line_count()) == 0 {
+                    return self.len();
+                } else {
+                    line = self.advance(line, 1);
+                    row = 0;
+                }
+            } else if row > 0 {
+                row -= 1;
+            } else if self.shown_above(line) == 0 {
+                return 0;
+            } else {
+                line = self.back(line, 1);
+                row = self.rows_of(line) - 1;
+            }
+        }
+        self.pos_at_screen_col(line, row * w + want)
+    }
+
+    /// Inlay hints on `line`: offset in the line and text, in order.
+    pub fn line_hints(&self, line: usize) -> Vec<(usize, &str)> {
+        let (s, e) = (self.line_start(line), self.line_end(line));
+        let mut v: Vec<(usize, &str)> = self.inlay.iter().filter(|h| h.0 >= s && h.0 <= e).map(|h| (h.0 - s, h.1.as_str())).collect();
+        v.sort_by_key(|h| h.0);
+        v
+    }
+
+    /// Columns the hints before `pos` (and at it) add on its line.
+    pub fn hint_shift(&self, pos: usize) -> usize {
+        let line = self.line_of(pos);
+        let at = pos - self.line_start(line);
+        self.line_hints(line).iter().filter(|h| h.0 <= at).map(|h| crate::editor::text_width(h.1)).sum()
+    }
+
+    /// The text column under screen column `x` of `line`, with its hints drawn.
+    pub fn col_without_hints(&self, line: usize, x: usize) -> usize {
+        let start = self.line_start(line);
+        let mut shift = 0;
+        for (at, text) in self.line_hints(line) {
+            let col = self.screen_col(start + at);
+            if x < col + shift {
+                break;
+            }
+            let w = text_width(text);
+            if x < col + shift + w {
+                return col;
+            }
+            shift += w;
+        }
+        x - shift
+    }
+
+    // ---- folding -----------------------------------------------------------------------
+
+    /// Hidden inside a fold.
+    pub fn is_hidden(&self, line: usize) -> bool {
+        self.folds.iter().any(|&(s, e)| line > s && line <= e)
+    }
+
+    /// The fold starting on `line`, if it is folded.
+    pub fn fold_at(&self, line: usize) -> Option<(usize, usize)> {
+        self.folds.iter().copied().find(|f| f.0 == line)
+    }
+
+    /// How many shown lines are above `line`.
+    fn shown_above(&self, line: usize) -> usize {
+        if line == 0 { 0 } else { 1 + self.visible_between(0, line) - usize::from(self.is_hidden(0)) }
+    }
+
+    /// Lines shown from `from` (exclusive) up to `to` (exclusive).
+    fn visible_between(&self, from: usize, to: usize) -> usize {
+        (from + 1..to.min(self.line_count())).filter(|l| !self.is_hidden(*l)).count()
+    }
+
+    /// The shown line `n` shown lines below `line`, or the last shown line.
+    pub fn advance(&self, line: usize, n: usize) -> usize {
+        let mut l = line;
+        let mut left = n;
+        let mut next = line + 1;
+        while left > 0 && next < self.line_count() {
+            if !self.is_hidden(next) {
+                l = next;
+                left -= 1;
+            }
+            next += 1;
+        }
+        l
+    }
+
+    /// The shown line `n` shown lines above `line`, or the first.
+    pub fn back(&self, line: usize, n: usize) -> usize {
+        let mut l = line;
+        let mut left = n;
+        while left > 0 && l > 0 {
+            l -= 1;
+            if !self.is_hidden(l) {
+                left -= 1;
+            }
+        }
+        while l > 0 && self.is_hidden(l) {
+            l -= 1;
+        }
+        l
+    }
+
+    /// The lines on screen from the top of the view, `height` of them at most.
+    pub fn view_lines(&self, height: usize) -> Vec<usize> {
+        let mut first = self.scroll_line.min(self.line_count().saturating_sub(1));
+        while first > 0 && self.is_hidden(first) {
+            first -= 1;
+        }
+        let mut out = Vec::with_capacity(height);
+        let mut l = first;
+        while out.len() < height && l < self.line_count() {
+            if !self.is_hidden(l) {
+                out.push(l);
+            }
+            l += 1;
+        }
+        out
+    }
+
+    fn indent_of(&self, line: usize) -> Option<usize> {
+        let mut width = 0;
+        for c in self.file.text.line(line).chars() {
+            match c {
+                ' ' => width += 1,
+                '\t' => width += TAB_WIDTH,
+                '\n' | '\r' => return None,
+                _ => return Some(width),
+            }
+        }
+        None
+    }
+
+    /// The lines that fold under `line`: the more indented ones after it, by indentation.
+    pub fn foldable(&self, line: usize) -> Option<(usize, usize)> {
+        let indent = self.indent_of(line)?;
+        let mut end = line;
+        let mut l = line + 1;
+        while l < self.line_count() {
+            match self.indent_of(l) {
+                Some(i) if i <= indent => break,
+                Some(_) => end = l,
+                None => {}
+            }
+            l += 1;
+        }
+        (end > line).then_some((line, end))
+    }
+
+    /// The innermost foldable range holding `line`.
+    fn enclosing(&self, line: usize) -> Option<(usize, usize)> {
+        (0..=line).rev().find_map(|l| self.foldable(l).filter(|r| r.1 >= line))
+    }
+
+    /// Folds the region the cursor is in; the cursor moves to its first line.
+    pub fn fold(&mut self) {
+        let line = self.line_of(self.cursor);
+        // On a line that opens a region, fold that one; else the one around the cursor.
+        let range = self.foldable(line).filter(|_| self.fold_at(line).is_none()).or_else(|| {
+            let mut r = self.enclosing(line)?;
+            // Already folded here: fold the next one out.
+            while self.fold_at(r.0).is_some() && r.0 > 0 {
+                r = self.enclosing(r.0 - 1)?;
+            }
+            Some(r)
+        });
+        if let Some(r) = range {
+            if !self.folds.contains(&r) {
+                self.folds.push(r);
+            }
+            if self.line_of(self.cursor) != r.0 {
+                self.anchor = None;
+                self.cursor = self.line_start(r.0) + self.indent_of(r.0).unwrap_or(0).min(self.line_end(r.0) - self.line_start(r.0));
+            }
+        }
+    }
+
+    /// Opens the fold on the cursor's line, or the one around it.
+    pub fn unfold(&mut self) {
+        let line = self.line_of(self.cursor);
+        self.folds.retain(|&(s, e)| !(line >= s && line <= e));
+    }
+
+    pub fn toggle_fold(&mut self) {
+        let line = self.line_of(self.cursor);
+        if self.fold_at(line).is_some() {
+            self.unfold();
+        } else {
+            self.fold();
+        }
+    }
+
+    pub fn fold_all(&mut self) {
+        self.folds = (0..self.line_count()).filter_map(|l| self.foldable(l)).collect();
+        let line = self.line_of(self.cursor);
+        if self.is_hidden(line) {
+            let top = self.folds.iter().filter(|f| line > f.0 && line <= f.1).map(|f| f.0).min().unwrap_or(0);
+            self.cursor = self.line_start(top);
+            self.anchor = None;
+        }
+    }
+
+    /// Opens the folds that hide `line`.
+    pub fn reveal_line(&mut self, line: usize) {
+        self.folds.retain(|&(s, e)| !(line > s && line <= e));
     }
 
     /// Moves the cursor without touching the selection or the remembered column, for vim
@@ -471,6 +756,25 @@ impl Editor {
     }
 
     /// Replaces a range with text as one edit; the cursor ends at the range start.
+    /// Reads the file from disk again as one undoable change, keeping the cursor's line
+    /// and column where it can.
+    pub fn reload(&mut self) -> std::io::Result<()> {
+        let Some(path) = self.file.path.clone() else { return Ok(()) };
+        let text = std::fs::read_to_string(&path)?;
+        if self.file.text != text.as_str() {
+            let (line, col) = (self.line_of(self.cursor), self.cursor - self.line_start(self.line_of(self.cursor)));
+            let scroll = self.scroll_line;
+            self.replace_range(0, self.len(), &text);
+            let line = line.min(self.line_count().saturating_sub(1));
+            let pos = (self.line_start(line) + col).min(self.line_end(line));
+            self.set_cursor(pos);
+            self.scroll_line = scroll.min(self.line_count().saturating_sub(1));
+            self.last_change = Change::None;
+        }
+        self.file.mark_saved();
+        Ok(())
+    }
+
     pub fn replace_range(&mut self, start: usize, end: usize, text: &str) {
         self.begin(Change::Other);
         self.replace(start, end.min(self.len()), text);
@@ -487,12 +791,12 @@ impl Editor {
     }
 
     pub fn page_up(&mut self, height: usize, select: bool) {
-        self.scroll_line = self.scroll_line.saturating_sub(height);
+        self.scroll_line = self.back(self.scroll_line, height);
         self.vertical(-(height.max(1) as isize), select);
     }
 
     pub fn page_down(&mut self, height: usize, select: bool) {
-        self.scroll_line = (self.scroll_line + height).min(self.line_count().saturating_sub(1));
+        self.scroll_line = self.advance(self.scroll_line, height);
         self.vertical(height.max(1) as isize, select);
     }
 
@@ -596,6 +900,37 @@ impl Editor {
     }
 
     fn replace(&mut self, start: usize, end: usize, text: &str) {
+        // Inlay hints after the edit move with the text; ones inside it go.
+        if !self.inlay.is_empty() {
+            let added = text.chars().count() as isize - (end - start) as isize;
+            self.inlay.retain(|h| h.0 <= start || h.0 >= end);
+            for h in self.inlay.iter_mut().filter(|h| h.0 >= end) {
+                h.0 = (h.0 as isize + added) as usize;
+            }
+        }
+        // Folds below move with the lines; an edit inside a fold opens it.
+        if !self.folds.is_empty() {
+            let first = self.line_of(start);
+            let last = self.line_of(end.min(self.len()));
+            let removed = last - first;
+            let added = text.matches('\n').count();
+            let delta = added as isize - removed as isize;
+            // Whole lines put in before a fold's first line push it down.
+            let before = |f: (usize, usize)| start == self.line_start(f.0) && end == start && text.ends_with('\n');
+            let mut kept = Vec::new();
+            for f in self.folds.clone() {
+                if last < f.0 || before(f) {
+                    kept.push(((f.0 as isize + delta) as usize, (f.1 as isize + delta) as usize));
+                } else if first > f.1 {
+                    kept.push(f);
+                } else if first == f.0 && last == f.0 && delta == 0 {
+                    // Typing on the shown first line keeps the fold.
+                    kept.push(f);
+                }
+                // Anything touching the hidden lines opens the fold.
+            }
+            self.folds = kept;
+        }
         if end > start {
             self.file.text.remove(start..end);
         }
@@ -631,6 +966,49 @@ impl Editor {
             // Typing over a selection starts a run of typing: what follows undoes with it.
             self.last_change = Change::Typing;
         }
+    }
+
+    /// A typed character, with brackets and quotes closed: `(` adds `)`, a closer that is
+    /// already next is stepped over, and an opener typed over a selection wraps it.
+    pub fn type_char(&mut self, c: char) {
+        let close = match c {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '{' => Some('}'),
+            '"' | '`' => Some(c),
+            // Rust's ' starts lifetimes as often as chars.
+            '\'' if self.file.language != Some(crate::syntax::Language::Rust) => Some(c),
+            _ => None,
+        };
+        let quote = matches!(c, '"' | '`' | '\'');
+        if let (Some(close), Some((a, b))) = (close, self.selection()) {
+            self.begin(Change::Other);
+            let mut buf = [0; 4];
+            self.replace(b, b, close.encode_utf8(&mut buf));
+            self.replace(a, a, c.encode_utf8(&mut buf));
+            self.anchor = Some(a + 1);
+            self.cursor = b + 1;
+            return;
+        }
+        let next = (self.cursor < self.len()).then(|| self.file.text.char(self.cursor));
+        let prev = (self.cursor > 0).then(|| self.file.text.char(self.cursor - 1));
+        if self.selection().is_none() && next == Some(c) && (matches!(c, ')' | ']' | '}') || quote) {
+            self.begin(Change::Typing);
+            self.cursor += 1;
+            self.last_change = Change::Typing;
+            return;
+        }
+        if let Some(close) = close {
+            let room = next.is_none_or(|n| n.is_whitespace() || matches!(n, ')' | ']' | '}' | ',' | ';' | '.' | ':'));
+            let after_word = prev.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == c);
+            if room && !(quote && after_word) {
+                self.insert_char(c);
+                let mut buf = [0; 4];
+                self.replace(self.cursor, self.cursor, close.encode_utf8(&mut buf));
+                return;
+            }
+        }
+        self.insert_char(c);
     }
 
     pub fn insert_text(&mut self, text: &str) {
@@ -708,6 +1086,19 @@ impl Editor {
     }
 
     /// Rewrites each selected line with `f`, keeping the cursor and selection on their lines.
+    /// Applies a language server's edits as one undo step. The cursor stays on its text.
+    pub fn apply_lsp_edits(&mut self, edits: &[crate::lsp::TextEdit], utf8: bool) {
+        if edits.is_empty() {
+            return;
+        }
+        self.single_cursor();
+        self.begin(Change::Other);
+        let applied = crate::lsp::apply_edits(&mut self.file.text, edits, utf8);
+        self.file.changed();
+        self.cursor = crate::lsp::shift_position(self.cursor, &applied).min(self.len());
+        self.anchor = None;
+    }
+
     /// Indents (`right`) or outdents the lines `first..=last`, whatever is selected.
     pub fn shift_lines(&mut self, first: usize, last: usize, right: bool) {
         self.anchor = Some(self.line_start(first));
@@ -755,11 +1146,21 @@ impl Editor {
         if self.cursor == 0 {
             return;
         }
+        // Inside an empty pair, both go.
+        if self.cursor < self.len() {
+            let pair = (self.file.text.char(self.cursor - 1), self.file.text.char(self.cursor));
+            if matches!(pair, ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"') | ('`', '`') | ('\'', '\'')) {
+                self.begin(Change::Deleting);
+                self.replace(self.cursor - 1, self.cursor + 1, "");
+                self.cursor -= 1;
+                return;
+            }
+        }
         self.begin(Change::Deleting);
         let line = self.line_of(self.cursor);
         let start = self.line_start(line);
         let before = self.file.text.slice(start..self.cursor).to_string();
-        let mut from = self.cursor - 1;
+        let mut from = self.prev_boundary(self.cursor);
         if let Indent::Spaces(n) = self.file.indent
             && !before.is_empty()
             && before.chars().all(|c| c == ' ')
@@ -785,7 +1186,7 @@ impl Editor {
             return;
         }
         self.begin(Change::Deleting);
-        let mut to = self.cursor + 1;
+        let mut to = self.next_boundary(self.cursor);
         if self.file.text.char(self.cursor) == '\r' && to < self.len() && self.file.text.char(to) == '\n' {
             to += 1;
         }
@@ -949,6 +1350,7 @@ impl Editor {
 
     pub fn undo(&mut self) -> bool {
         self.single_cursor();
+        self.folds.clear();
         let Some(s) = self.file.undo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -958,6 +1360,7 @@ impl Editor {
 
     pub fn redo(&mut self) -> bool {
         self.single_cursor();
+        self.folds.clear();
         let Some(s) = self.file.redo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -1005,11 +1408,48 @@ impl Editor {
     /// Scrolls so the cursor is inside a view of `height` lines and `width` columns.
     pub fn reveal_cursor(&mut self, height: usize, width: usize) {
         let line = self.line_of(self.cursor);
+        // A cursor inside a fold (search, Go to) opens it.
+        self.reveal_line(line);
         let margin = if height > 10 { 3 } else { 0 };
-        if line < self.scroll_line + margin {
-            self.scroll_line = line.saturating_sub(margin);
-        } else if line + margin + 1 > self.scroll_line + height {
-            self.scroll_line = (line + margin + 1).saturating_sub(height);
+        if let Some(w) = self.wrap_width.filter(|w| *w > 0) {
+            // Wrapped: count screen rows; nothing scrolls sideways.
+            self.scroll_col = 0;
+            let top = self.view_lines(1).first().copied().unwrap_or(0);
+            if line < top {
+                self.scroll_line = self.back(line, margin);
+                return;
+            }
+            // Screen rows from the top line down to the cursor's row.
+            let rows_to = |e: &Editor, top: usize| {
+                let mut rows = 0;
+                let mut l = top;
+                while l < line {
+                    rows += e.rows_of(l);
+                    let next = e.advance(l, 1);
+                    if next == l {
+                        break;
+                    }
+                    l = next;
+                }
+                rows + e.screen_col(e.cursor) / w
+            };
+            let mut top = top;
+            if rows_to(self, top) < margin && top > 0 {
+                top = self.back(line, margin);
+            }
+            while top < line && rows_to(self, top) + margin + 1 > height {
+                top = self.advance(top, 1);
+            }
+            self.scroll_line = top;
+            return;
+        }
+        let top = self.view_lines(1).first().copied().unwrap_or(0);
+        // The cursor's row in the view, counting only shown lines.
+        let row = if line <= top { 0 } else { 1 + self.visible_between(top, line) };
+        if line < top || row < margin {
+            self.scroll_line = self.back(line, margin);
+        } else if row + margin + 1 > height {
+            self.scroll_line = self.back(line, height.saturating_sub(margin + 1));
         }
         let col = self.screen_col(self.cursor);
         if col < width {
@@ -1023,14 +1463,74 @@ impl Editor {
     }
 
     pub fn scroll_by(&mut self, lines: isize) {
-        let max = self.line_count().saturating_sub(1) as isize;
-        self.scroll_line = (self.scroll_line as isize + lines).clamp(0, max) as usize;
+        self.scroll_line = if lines < 0 {
+            self.back(self.scroll_line, lines.unsigned_abs())
+        } else {
+            self.advance(self.scroll_line, lines as usize)
+        };
     }
+}
+
+/// Screen columns `s` takes.
+pub fn text_width(s: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(s)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brackets_and_quotes_close() {
+        let typed = |text: &str, at: usize, keys: &str| {
+            let mut e = editor(text);
+            e.set_cursor(at);
+            for c in keys.chars() {
+                if c == '<' {
+                    e.backspace();
+                } else {
+                    e.type_char(c);
+                }
+            }
+            (e.file.text.to_string(), e.cursor)
+        };
+        // ( adds ), and typing ) steps over it.
+        assert_eq!(typed("f", 1, "(x)"), ("f(x)".into(), 4));
+        // Before a word, no closer.
+        assert_eq!(typed("abc", 0, "("), ("(abc".into(), 1));
+        // Backspace in an empty pair takes both.
+        assert_eq!(typed("", 0, "[<"), ("".into(), 0));
+        // Quotes pair, but not after a letter; Rust's ' never pairs.
+        assert_eq!(typed("", 0, "\"hi\""), ("\"hi\"".into(), 4));
+        assert_eq!(typed("don", 3, "\""), ("don\"".into(), 4));
+        assert_eq!(typed("&", 1, "'a"), ("&'a".into(), 3));
+        // An opener over a selection wraps it.
+        let mut e = editor("one two");
+        e.select(4, 7);
+        e.type_char('(');
+        assert_eq!(e.file.text.to_string(), "one (two)");
+        assert_eq!(e.selection(), Some((5, 8)));
+        // One undo step for the pair.
+        let mut e = editor("");
+        e.type_char('{');
+        e.undo();
+        assert_eq!(e.file.text.to_string(), "");
+    }
+
+    #[test]
+    fn emoji_are_one_unit() {
+        let line = "a❤️👍🏽👨‍👩‍👧🇮🇩b";
+        let widths: Vec<usize> = clusters(line).iter().map(|c| c.2).collect();
+        assert_eq!(widths, [1, 2, 2, 2, 2, 1]);
+        let mut e = editor(line);
+        e.set_cursor(line.chars().count());
+        e.left(false);
+        e.left(false);
+        assert_eq!(e.screen_col(e.cursor), 7);
+        e.backspace();
+        assert_eq!(e.file.text.to_string(), "a❤️👍🏽🇮🇩b");
+        assert_eq!(e.screen_col(e.cursor), 5);
+    }
     use crate::syntax::Language;
     use ropey::Rope;
 
