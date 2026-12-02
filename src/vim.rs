@@ -372,6 +372,7 @@ fn parse(text: &str) -> Parsed {
 pub const LEADER: &[(char, Action)] = &[
     ('p', Action::GoToFile),
     ('f', Action::GoToFile),
+    (',', Action::GoToOpenEditor),
     ('P', Action::CommandPalette),
     (' ', Action::CommandPalette),
     ('o', Action::GoToSymbol),
@@ -3033,5 +3034,132 @@ mod tests {
         assert_eq!(cmd(" p").kind, Kind::Leader('p'));
         assert_eq!(cmd("0").kind, Kind::Motion(Motion::LineStart));
         assert_eq!(cmd("10j").count, Some(10));
+    }
+
+    /// An app with a.rs open and b.rs, c.rs beside it, and Go to File listed.
+    fn picker_app() -> App {
+        let mut a = app("fn a() {}\n", 0);
+        for name in ["b.rs", "cc.rs"] {
+            std::fs::write(a.root.join(name), "fn x() {}\n").unwrap();
+        }
+        keys(&mut a, " p");
+        assert_eq!(a.palette.as_ref().unwrap().mode, crate::palette::Mode::Files);
+        a
+    }
+
+    fn selected(a: &App) -> usize {
+        a.palette.as_ref().unwrap().selected
+    }
+
+    #[test]
+    fn ctrl_j_k_n_p_move_in_a_picker() {
+        let mut a = picker_app();
+        assert_eq!(selected(&a), 0);
+        keys(&mut a, "<c-j>");
+        assert_eq!(selected(&a), 1);
+        keys(&mut a, "<c-n>");
+        assert_eq!(selected(&a), 2);
+        keys(&mut a, "<c-k>");
+        assert_eq!(selected(&a), 1);
+        keys(&mut a, "<c-p>");
+        assert_eq!(selected(&a), 0);
+        // Letters still filter the list.
+        keys(&mut a, "jk");
+        assert_eq!(a.palette.as_ref().unwrap().input, "jk");
+        assert!(!a.palette.as_ref().unwrap().normal);
+    }
+
+    #[test]
+    fn picker_normal_mode_moves_with_hjkl_keys() {
+        let mut a = picker_app();
+        keys(&mut a, "<esc>");
+        assert!(a.palette.as_ref().unwrap().normal);
+        // In Normal mode letters move instead of typing.
+        keys(&mut a, "j");
+        assert_eq!(selected(&a), 1);
+        keys(&mut a, "jk");
+        assert_eq!(selected(&a), 1);
+        assert_eq!(a.palette.as_ref().unwrap().input, "");
+        keys(&mut a, "G");
+        let last = a.palette.as_ref().unwrap().matches.len() - 1;
+        assert_eq!(selected(&a), last);
+        keys(&mut a, "g");
+        assert_eq!(selected(&a), last);
+        keys(&mut a, "g");
+        assert_eq!(selected(&a), 0);
+        // i goes back to typing.
+        keys(&mut a, "i");
+        assert!(!a.palette.as_ref().unwrap().normal);
+        keys(&mut a, "b");
+        assert_eq!(a.palette.as_ref().unwrap().input, "b");
+        // Esc, then Enter opens the selected file.
+        keys(&mut a, "<esc><cr>");
+        assert!(a.palette.is_none());
+        assert_eq!(a.current().unwrap().file.name(), "b.rs");
+    }
+
+    #[test]
+    fn picker_second_esc_or_q_closes() {
+        let mut a = picker_app();
+        keys(&mut a, "<esc>");
+        assert!(a.palette.is_some());
+        keys(&mut a, "<esc>");
+        assert!(a.palette.is_none());
+        let mut a = picker_app();
+        keys(&mut a, "<esc>q");
+        assert!(a.palette.is_none());
+    }
+
+    #[test]
+    fn picker_esc_closes_at_once_without_vim_mode() {
+        let mut a = picker_app();
+        a.vim = None;
+        keys(&mut a, "<esc>");
+        assert!(a.palette.is_none());
+    }
+
+    #[test]
+    fn buffers_picker_lists_open_tabs_and_marks_the_current() {
+        let mut a = app("fn a() {}\n", 0);
+        let b = a.root.join("b.rs");
+        std::fs::write(&b, "fn b() {}\n").unwrap();
+        a.open(&b);
+        keys(&mut a, " ,");
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.mode, crate::palette::Mode::Buffers);
+        let labels: Vec<&str> = p.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["a.rs", "b.rs"]);
+        assert!(p.items[1].detail.contains("current"));
+        assert!(!p.items[0].detail.contains("current"));
+        // Fuzzy filter, then Enter switches to the tab.
+        keys(&mut a, "a.<cr>");
+        assert!(a.palette.is_none());
+        assert_eq!(a.current().unwrap().file.name(), "a.rs");
+    }
+
+    #[test]
+    fn leader_comma_is_in_the_hint_window() {
+        assert_eq!(leader_action(','), Some(Action::GoToOpenEditor));
+        let (_, rows) = follow_ups(" ").unwrap();
+        assert!(rows.iter().any(|(k, w)| k == "," && w == "Go to Open Editor"));
+    }
+
+    #[test]
+    fn wide_picker_draws_a_preview_and_narrow_does_not() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut a = picker_app();
+        keys(&mut a, "b.rs");
+        let render = |a: &mut App, w: u16| {
+            let mut term = Terminal::new(TestBackend::new(w, 30)).unwrap();
+            term.draw(|f| crate::ui::draw(f, a)).unwrap();
+            let buf = term.backend().buffer().clone();
+            (0..30).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        let wide = render(&mut a, 130);
+        assert!(wide.contains("fn x() {}"), "{wide}");
+        let narrow = render(&mut a, 90);
+        assert!(!narrow.contains("fn x() {}"));
+        // The list rows stay clickable: the list rect is set.
+        assert!(a.layout.palette_list.height > 0);
     }
 }
