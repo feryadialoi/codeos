@@ -285,8 +285,10 @@ impl App {
     /// Opens a file at an LSP position.
     pub fn open_at(&mut self, path: &Path, position: &Value, utf8: bool) {
         self.open(path);
+        // open() keeps the canonical path (/var is /private/var on macOS).
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if let Some(e) = self.editor()
-            && e.file.path.as_deref() == Some(path)
+            && e.file.path.as_deref() == Some(path.as_path())
         {
             let pos = lsp::from_position(&e.file.text, position, utf8);
             e.place(pos, false);

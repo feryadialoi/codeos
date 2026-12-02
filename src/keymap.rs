@@ -53,6 +53,7 @@ actions! {
     Find = "find.inFile", "Find in File";
     FindNext = "find.next", "Find Next";
     Replace = "find.replace", "Replace in File";
+    FindInProject = "find.inProject", "Find in Project...";
     FindPrevious = "find.previous", "Find Previous";
     GoToFile = "go.toFile", "Go to File...";
     GoToLine = "go.toLine", "Go to Line...";
@@ -343,6 +344,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("f6", Action::FocusNextEditor),
     ("f7", Action::RunTest),
     ("cmd+alt+f", Action::Replace),
+    ("cmd+shift+f", Action::FindInProject),
+    ("ctrl+shift+f", Action::FindInProject),
     ("ctrl+alt+f", Action::Replace),
     ("f5", Action::StartDebugging),
     ("shift+f5", Action::StopDebugging),

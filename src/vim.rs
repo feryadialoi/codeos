@@ -297,6 +297,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('m', Action::ToggleReadDocs),
     ('B', Action::ToggleBreakpoint),
     ('R', Action::Replace),
+    ('F', Action::FindInProject),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
@@ -1838,6 +1839,22 @@ mod tests {
         // Replace all is one undo step.
         keys(&mut a, "u");
         assert_eq!(text(&a), "baz bar foo foo\n");
+    }
+
+    #[test]
+    fn find_in_project_opens_the_match() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "fn one() {}\nlet Needle = 2;\n").unwrap();
+        keys(&mut a, " Fneedle");
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.matches.len(), 1);
+        assert_eq!(p.items[0].detail, "b.rs:2");
+        keys(&mut a, "<cr>");
+        let e = a.current().unwrap();
+        assert_eq!(e.file.name(), "b.rs");
+        // Vim Normal mode keeps no selection: the cursor is on the match.
+        assert_eq!(e.file.text.slice(e.cursor..e.cursor + 6).to_string(), "Needle");
     }
 
     #[test]

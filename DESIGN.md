@@ -299,11 +299,17 @@ Built: **Replace in File**. `⌥⌘F` (`⌃⌥F`, vim `Space R`) opens Find as R
 step: the query highlights live, Enter moves to the replacement. There Enter replaces the
 selected match and selects the next; `⌥Enter` replaces every match as one undo step.
 
+Built: **Find in Project**. `⇧⌘F` (`⌃⇧F`, vim `Space F`) searches every file the Explorer
+shows (.gitignore respected, files over 2 MB and non-text skipped) as you type, from two
+characters, with Find's smart case. Each result is the line, marked where it matched, with
+`path:line`; Enter opens it with the match selected. At most 2000 results. The search runs
+on each keystroke in the main loop, fine for most projects; a background search is the
+next step if large ones feel slow.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
 ### Later
-- Find in Project
 - Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
 - Git status in Explorer and gutter

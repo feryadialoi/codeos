@@ -91,6 +91,8 @@ pub struct App {
     /// Find is Replace's first step; the last replacement typed.
     pub replacing: bool,
     pub replace_text: String,
+    /// The last Find in Project query.
+    pub search_query: String,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
     dragging: bool,
@@ -130,6 +132,7 @@ impl App {
             find_query: String::new(),
             replacing: false,
             replace_text: String::new(),
+            search_query: String::new(),
             find_origin: 0,
             palette_origin: None,
             dragging: false,
@@ -387,6 +390,11 @@ impl App {
                 input = self.replace_text.clone();
                 Vec::new()
             }
+            Mode::Search => {
+                // The selected text, else the last search.
+                input = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n')).unwrap_or_else(|| self.search_query.clone());
+                self.search_items(&input)
+            }
         };
         if !matches!(mode, Mode::Find | Mode::Replace) {
             self.replacing = false;
@@ -504,6 +512,15 @@ impl App {
         self.follow_cursor = true;
     }
 
+    /// Find in Project results for a query of two characters or more.
+    fn search_items(&mut self, query: &str) -> Vec<Item> {
+        self.search_query = query.to_string();
+        if query.chars().count() < 2 {
+            return Vec::new();
+        }
+        palette::search_project(&self.root, query, 2000)
+    }
+
     /// Replaces the selected match, then selects the next one.
     pub fn replace_one(&mut self) {
         let query = self.find_query.clone();
@@ -565,6 +582,7 @@ impl App {
 
     fn palette_accept(&mut self, shift: bool) {
         let Some(palette) = self.palette.as_ref() else { return };
+        let mode = palette.mode;
         match palette.mode {
             // Replace: the query is set, now the replacement.
             Mode::Find if self.replacing => {
@@ -596,7 +614,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions => {
+            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -614,7 +632,17 @@ impl App {
                         }
                         self.follow_cursor = true;
                     }
-                    Some(Target::Location(path, at, utf8)) => self.open_at(&path, &at, utf8),
+                    Some(Target::Location(path, at, utf8)) => {
+                        self.open_at(&path, &at, utf8);
+                        // Find in Project selects the text it found.
+                        if mode == Mode::Search {
+                            let n = self.search_query.chars().count();
+                            if let Some(e) = self.editor() {
+                                let at = e.cursor;
+                                e.select(at, (at + n).min(e.len()));
+                            }
+                        }
+                    }
                     Some(Target::CodeAction(i)) => self.run_code_action(i),
                     None => {}
                 }
@@ -694,6 +722,14 @@ impl App {
         let typed = matches!(chord.key, KeyCode::Char(_) | KeyCode::Backspace);
         if mode == Mode::Find && typed {
             self.find_live();
+        }
+        if mode == Mode::Search && typed {
+            let input = self.palette.as_ref().map(|p| p.input.clone()).unwrap_or_default();
+            let items = self.search_items(&input);
+            if let Some(p) = self.palette.as_mut() {
+                p.items = items;
+                p.filter();
+            }
         }
         if mode == Mode::Replace
             && let Some(p) = self.palette.as_ref()
@@ -781,6 +817,7 @@ impl App {
                     self.open_palette(Mode::Find);
                 }
             }
+            Action::FindInProject => self.open_palette(Mode::Search),
             Action::Replace => {
                 if !self.tabs.is_empty() {
                     self.focus = Focus::Editor;
