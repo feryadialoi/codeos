@@ -734,6 +734,28 @@ process (the adapter's output goes through DAP, never to stdout). Writing it fou
 F5 too: a Rust test was launched as `<name> --exact`, which matches nothing for a test in a
 module (its name is `tests::<name>`); it now filters by name as the test runner does.
 
+Built: **review comments** (`src/comments.rs`): the way back from Review Agent Work to the
+agent. `c` on a hunk saves a comment with the file, the hunk's new-side line, the hunk's
+lines and its `hunk_key`, in `<git common dir>/codeos/review/<branch>.json`: the one folder
+every worktree of the repository shares, so neither checkout gets a stray file and nothing
+shows in a diff. The review renders a comment under its hunk while the key matches, and in
+the heading once the agent's change made a new hunk (with the reply). Comment lines start
+with `#`, which no diff line can, so `split` skips them and accepting stays a clean patch.
+The agent's side is `codeos review comments|done` and the `review_comments`/`review_done`
+MCP tools, which find the branch from the working folder (or the worktree's folder name
+when detached, the label Review Agent Work uses). Writes go through a temp file and a
+rename, since the editor and the agent may write the same file.
+
+Built: **skills as plain files** (`skills/`, `.claude-plugin/`). The skills were first
+compiled into the binary (`include_str!`, `codeos skill install`) so they always matched it,
+but then a wording fix needed a rebuild and agents could not update a skill without a new
+binary. Now the repository is a Claude Code plugin marketplace whose one plugin is the
+repository root (skills in `skills/` load with no manifest entry), with no `version`, so
+the plugin's version is the git commit and every push to main is an update. For the other
+agents each release archive carries `skills/` next to the binary, and `install.sh` copies
+it into `~/.agents/skills`, so those skills match the binary they came with.
+`tests/skills.rs` checks each skill's front matter.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

@@ -15,9 +15,10 @@ use std::process::Command;
 use ropey::Rope;
 
 use crate::app::{App, Focus};
+use crate::comments::{self, Comment};
 use crate::editor::Editor;
 use crate::file::File;
-use crate::palette::{Item, Target};
+use crate::palette::{Item, Mode, Palette, Target};
 use crate::scm::git_stdin;
 
 /// Work to review: another worktree, or a branch with no worktree.
@@ -159,6 +160,10 @@ pub fn split(text: &str) -> Vec<FileDiff> {
             continue;
         }
         let Some(f) = files.last_mut() else { continue };
+        // A review comment shown under a hunk: no diff line starts with #.
+        if line.starts_with('#') {
+            continue;
+        }
         if line.starts_with("@@") {
             f.hunks.push((i, vec![line.to_string()]));
         } else if let Some((_, h)) = f.hunks.last_mut() {
@@ -195,11 +200,31 @@ fn patch_of(f: &FileDiff, hunks: &[&Vec<String>]) -> String {
     patch
 }
 
-/// The review's text: a heading, then every file with the hunks not decided yet.
-pub fn render(label: &str, what: &str, base: &str, diff: &str, decided: &HashSet<u64>) -> String {
+/// A comment as lines under its hunk (or in the heading), each starting with `#`.
+fn comment_lines(c: &Comment, place: bool) -> String {
+    let state = if c.done { "done" } else { "open" };
+    let at = if place { format!(" {}:{}", c.file, c.line) } else { String::new() };
+    let mut out = String::new();
+    for (i, l) in c.text.lines().enumerate() {
+        if i == 0 {
+            out.push_str(&format!("# ▸ #{}{at} {state}: {l}\n", c.id));
+        } else {
+            out.push_str(&format!("#   {l}\n"));
+        }
+    }
+    if let Some(r) = &c.reply {
+        out.push_str(&format!("#   agent: {r}\n"));
+    }
+    out
+}
+
+/// The review's text: a heading, then every file with the hunks not decided yet, each with
+/// the comments made on it.
+pub fn render(label: &str, what: &str, base: &str, diff: &str, decided: &HashSet<u64>, comments: &[Comment]) -> String {
     let mut body = String::new();
     let mut files = 0;
     let mut left = 0;
+    let mut shown: HashSet<u32> = HashSet::new();
     for f in split(diff) {
         let hunks: Vec<&Vec<String>> = f.hunks.iter().map(|(_, h)| h).filter(|h| !decided.contains(&hunk_key(&f.rel, h))).collect();
         let open = if f.hunks.is_empty() { !decided.contains(&header_key(&f)) } else { !hunks.is_empty() };
@@ -208,14 +233,33 @@ pub fn render(label: &str, what: &str, base: &str, diff: &str, decided: &HashSet
         }
         files += 1;
         left += hunks.len().max(1);
-        body.push_str(&patch_of(&f, &hunks));
+        body.push_str(&patch_of(&f, &[]));
+        for h in &hunks {
+            for l in h.iter() {
+                body.push_str(l);
+                body.push('\n');
+            }
+            let key = hunk_key(&f.rel, h);
+            for c in comments.iter().filter(|c| c.key == key) {
+                body.push_str(&comment_lines(c, false));
+                shown.insert(c.id);
+            }
+        }
     }
     let short = &base[..base.len().min(8)];
     let mut text = format!("# Review: {label} ({what}), since {short}\n");
     if left == 0 {
         text.push_str("# Nothing left to review. r reads it again.\n");
     } else {
-        text.push_str(&format!("# {left} hunks in {files} files. a accept · x reject · A X the whole file · ]c [c move · r refresh\n"));
+        text.push_str(&format!("# {left} hunks in {files} files. a accept · x reject · c comment · A X the whole file · ]c [c move · r refresh\n"));
+    }
+    // Comments whose hunk changed since (the agent's fix) or was decided: their place.
+    let elsewhere: Vec<&Comment> = comments.iter().filter(|c| !shown.contains(&c.id) && (!c.done || c.reply.is_some())).collect();
+    if !elsewhere.is_empty() {
+        text.push_str("#\n# Comments on hunks that changed since:\n");
+        for c in elsewhere {
+            text.push_str(&comment_lines(c, true));
+        }
     }
     text.push('\n');
     text.push_str(&body);
@@ -227,6 +271,8 @@ pub struct Pick {
     pub rel: String,
     pub patch: String,
     pub keys: Vec<u64>,
+    /// The one hunk picked (empty for a whole file).
+    pub hunk: Vec<String>,
 }
 
 pub fn pick(text: &str, line: usize, whole_file: bool) -> Option<Pick> {
@@ -235,10 +281,10 @@ pub fn pick(text: &str, line: usize, whole_file: bool) -> Option<Pick> {
     if whole_file || f.hunks.is_empty() {
         let hunks: Vec<&Vec<String>> = f.hunks.iter().map(|(_, h)| h).collect();
         let keys = if f.hunks.is_empty() { vec![header_key(f)] } else { hunks.iter().map(|h| hunk_key(&f.rel, h)).collect() };
-        return Some(Pick { rel: f.rel.clone(), patch: patch_of(f, &hunks), keys });
+        return Some(Pick { rel: f.rel.clone(), patch: patch_of(f, &hunks), keys, hunk: Vec::new() });
     }
     let (_, h) = f.hunks.iter().rev().find(|(start, _)| *start <= line)?;
-    Some(Pick { rel: f.rel.clone(), patch: patch_of(f, &[h]), keys: vec![hunk_key(&f.rel, h)] })
+    Some(Pick { rel: f.rel.clone(), patch: patch_of(f, &[h]), keys: vec![hunk_key(&f.rel, h)], hunk: h.clone() })
 }
 
 impl App {
@@ -266,6 +312,10 @@ impl App {
                 if !ahead.is_empty() && ahead != "0" {
                     detail.push_str(&format!(" · {ahead} commits"));
                 }
+                let open = comments::dir_of(&top).map(|d| comments::load(&d, &s.label).iter().filter(|c| !c.done).count()).unwrap_or(0);
+                if open > 0 {
+                    detail.push_str(&format!(" · {open} comments open"));
+                }
                 Item { label: s.label.clone(), detail, target: Target::Review(i) }
             })
             .collect()
@@ -291,7 +341,8 @@ impl App {
         };
         let what = if state.source.worktree.is_some() { "worktree" } else { "branch" };
         let diff = raw_diff(&top, &state.source, &base);
-        let text = render(key, what, &base, &diff, &state.decided);
+        let notes = comments::dir_of(&top).map(|d| comments::load(&d, key)).unwrap_or_default();
+        let text = render(key, what, &base, &diff, &state.decided, &notes);
         let title = format!("Review {key}");
         let mut file = File::view(title.clone(), Rope::from_str(&text), Some(crate::syntax::Language::Diff));
         file.review_of = Some(key.to_string());
@@ -326,6 +377,7 @@ impl App {
         match c {
             'a' | 'A' => self.review_accept(&key, c == 'A'),
             'x' | 'X' => self.review_reject(&key, c == 'X'),
+            'c' => self.review_comment_prompt(&key),
             'r' => {
                 self.show_review(&key);
                 self.message = Some("Read again".into());
@@ -333,6 +385,33 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// `c`: a prompt for a comment on the hunk under the cursor.
+    fn review_comment_prompt(&mut self, key: &str) {
+        let Some(p) = self.review_pick(false) else { return };
+        if p.hunk.is_empty() {
+            self.message = Some("Put the cursor in a hunk to comment on it".into());
+            return;
+        }
+        self.review_commenting = Some((key.to_string(), p));
+        self.palette = Some(Palette::new(Mode::ReviewComment, Vec::new(), String::new()));
+    }
+
+    /// Enter in the comment prompt: the comment is saved where the agent reads it.
+    pub fn review_comment(&mut self, text: &str) {
+        let Some((key, p)) = self.review_commenting.take() else { return };
+        let text = text.trim();
+        if text.is_empty() {
+            self.message = Some("Empty comment: nothing saved".into());
+            return;
+        }
+        let Some(dir) = self.git.top.clone().and_then(|t| comments::dir_of(&t)) else { return };
+        self.message = Some(match comments::add(&dir, &key, &p.rel, &p.hunk, p.keys[0], text) {
+            Ok(id) => format!("Comment #{id} saved: the agent reads it with codeos review comments"),
+            Err(e) => format!("Comment not saved: {e}"),
+        });
+        self.show_review(&key);
     }
 
     fn review_pick(&mut self, whole_file: bool) -> Option<Pick> {
@@ -438,7 +517,7 @@ mod tests {
         let mut decided = HashSet::new();
         decided.insert(hunk_key("a.rs", &files[0].hunks[0].1));
         decided.insert(hunk_key("b.rs", &files[1].hunks[0].1));
-        let text = render("agent-1", "worktree", "0123456789", DIFF, &decided);
+        let text = render("agent-1", "worktree", "0123456789", DIFF, &decided, &[]);
         assert!(text.starts_with("# Review: agent-1 (worktree), since 01234567\n# 1 hunks in 1 files."));
         assert!(!text.contains("+ONE"));
         assert!(text.contains("+FIVE"));
@@ -447,7 +526,7 @@ mod tests {
 
     #[test]
     fn pick_takes_one_hunk_or_the_whole_file() {
-        let text = render("w", "worktree", "base", DIFF, &HashSet::new());
+        let text = render("w", "worktree", "base", DIFF, &HashSet::new(), &[]);
         let line = text.lines().position(|l| l == "+FIVE").unwrap();
         let one = pick(&text, line, false).unwrap();
         assert_eq!(one.rel, "a.rs");
@@ -457,6 +536,35 @@ mod tests {
         assert!(all.patch.contains("+ONE") && all.patch.contains("+FIVE"));
         // The heading picks nothing.
         assert!(pick(&text, 0, false).is_none());
+    }
+
+    #[test]
+    fn comments_show_under_their_hunk_and_leave_patches_alone() {
+        let files = split(DIFF);
+        let five = &files[0].hunks[1].1;
+        let note = |id, key, done, reply: Option<&str>| Comment {
+            id,
+            file: "a.rs".into(),
+            line: 5,
+            hunk: five.clone(),
+            key,
+            text: "use a constant".into(),
+            done,
+            reply: reply.map(String::from),
+            at: 0,
+        };
+        let on_five = note(1, hunk_key("a.rs", five), false, None);
+        // The agent changed that hunk since: its comment moves to the heading, with the reply.
+        let moved = note(2, 99, true, Some("done, see FIVE_C"));
+        let text = render("w", "worktree", "base", DIFF, &HashSet::new(), &[on_five, moved]);
+        assert!(text.contains("+FIVE\n# ▸ #1 open: use a constant\n"), "{text}");
+        assert!(text.contains("# Comments on hunks that changed since:\n# ▸ #2 a.rs:5 done: use a constant\n#   agent: done, see FIVE_C\n"), "{text}");
+        let line = text.lines().position(|l| l == "+FIVE").unwrap();
+        let p = pick(&text, line, false).unwrap();
+        assert_eq!(p.patch, "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -5 +5 @@\n-five\n+FIVE\n");
+        assert_eq!(p.hunk, *five);
+        // On the comment line itself, the hunk is still the one above it.
+        assert_eq!(pick(&text, line + 1, false).unwrap().keys, p.keys);
     }
 
     #[test]

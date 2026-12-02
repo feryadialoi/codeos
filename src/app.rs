@@ -103,6 +103,8 @@ pub struct App {
     /// Review Agent Work: the sources last listed, and each opened review's state.
     pub review_sources: Vec<crate::review::Source>,
     pub reviews: std::collections::HashMap<String, crate::review::State>,
+    /// The review and hunk a comment is being typed for.
+    pub(crate) review_commenting: Option<(String, crate::review::Pick)>,
     /// The theme setting when Color Theme opened, put back by Esc.
     pub(crate) theme_before: Option<String>,
     /// The `:` prompt's history and the other state of the ex commands.
@@ -203,6 +205,7 @@ impl App {
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
+            review_commenting: None,
             theme_before: None,
             ex: Default::default(),
             scm: Default::default(),
@@ -663,6 +666,8 @@ impl App {
                 self.scm_commit_prompt();
                 return;
             }
+            // Opened by `c` in a review tab, which knows the hunk.
+            Mode::ReviewComment => return,
             Mode::ProjectReplace => {
                 self.replace_in_project();
                 return;
@@ -942,6 +947,11 @@ impl App {
                 let input = palette.input.clone();
                 self.palette = None;
                 self.scm_commit(&input);
+            }
+            Mode::ReviewComment => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.review_comment(&input);
             }
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
@@ -1640,7 +1650,7 @@ impl App {
             self.run(Action::Discard);
             return;
         }
-        // A review tab: a accepts, x rejects (A, X the whole file), r reads it again. Only
+        // A review tab: a accepts, x rejects (A, X the whole file), c comments, r reads it again. Only
         // with no vim keys pending, so `fa` or `"a` still mean what they say.
         if self.focus == Focus::Editor
             && chord.mods & (CMD | CTRL | ALT) == 0

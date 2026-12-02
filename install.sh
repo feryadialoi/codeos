@@ -14,6 +14,8 @@ DIR="${CODEOS_INSTALL_DIR:-$HOME/.local/bin}"
 BUILD=0
 SKILL=1
 MCP=1
+# The skills/ folder of what was installed (the release, or the source built).
+SKILLS_FROM=""
 
 usage() {
     cat <<'USAGE'
@@ -25,8 +27,9 @@ Install CodeOS, the code editor for the terminal.
   curl -fsSL .../install.sh | sh -s -- --no-skill     leave out the agent skills
   curl -fsSL .../install.sh | sh -s -- --no-mcp       don't register the MCP server
 
-The agent skills (codeos skill list) go into ~/.claude/skills and ~/.agents/skills, each
-where ~/.claude or ~/.agents exists. The MCP server (codeos mcp) is registered with each
+The agent skills: Claude Code gets them as the plugin codeos@codeos (from the marketplace
+feryadialoi/codeos), and Codex, agy, opencode and pi in ~/.agents/skills when ~/.agents
+exists. The MCP server (codeos mcp) is registered with each
 agent found: claude, codex, agy, opencode, pi.
 
 CODEOS_INSTALL_DIR sets the folder too.
@@ -88,6 +91,7 @@ download() {
     [ "$(sha256 "$TMP/release.tar.gz")" = "$(cut -d' ' -f1 < "$TMP/sum")" ] || { say "checksum mismatch, not installing it"; return 1; }
     tar -xzf "$TMP/release.tar.gz" -C "$TMP"
     place "$TMP/codeos"
+    SKILLS_FROM="$TMP/skills"
 }
 
 # Builds main from its source archive (a tarball, not a git clone).
@@ -101,6 +105,7 @@ build() {
     say "building"
     CARGO_INCREMENTAL=0 cargo build --locked --release --manifest-path "$TMP/src/Cargo.toml" --target-dir "$TMP/target"
     place "$TMP/target/release/codeos"
+    SKILLS_FROM="$TMP/src/skills"
 }
 
 if [ "$BUILD" = 1 ]; then
@@ -111,9 +116,34 @@ elif ! download; then
 fi
 
 say "installed $DIR/codeos ($("$DIR/codeos" --version))"
-# The agent skills, for the agents found; an older binary without them is fine.
+# The agent skills, for the agents found.
+install_skills() {
+    [ -d "$SKILLS_FROM" ] || return 0
+    if command -v claude >/dev/null 2>&1; then
+        claude plugin marketplace add feryadialoi/codeos >/dev/null 2>&1 || true
+        if claude plugin install codeos@codeos >/dev/null 2>&1 || claude plugin update codeos@codeos >/dev/null 2>&1; then
+            say "skills: Claude Code plugin codeos@codeos"
+            # Copies an older CodeOS wrote; the plugin has them now.
+            for s in "$SKILLS_FROM"/*/; do
+                n=$(basename "$s")
+                f="$HOME/.claude/skills/$n/SKILL.md"
+                if [ -f "$f" ] && grep -q "^name: $n\$" "$f"; then rm -rf "$HOME/.claude/skills/$n"; fi
+            done
+        else
+            say "skills: could not install the Claude Code plugin; in Claude Code run /plugin install codeos --marketplace feryadialoi/codeos"
+        fi
+    fi
+    if [ -d "$HOME/.agents" ]; then
+        mkdir -p "$HOME/.agents/skills"
+        for s in "$SKILLS_FROM"/*/; do
+            n=$(basename "$s")
+            rm -rf "$HOME/.agents/skills/$n" && cp -R "$s" "$HOME/.agents/skills/$n"
+        done
+        say "skills: $HOME/.agents/skills (Codex, agy, opencode, pi)"
+    fi
+}
 if [ "$SKILL" = 1 ]; then
-    "$DIR/codeos" skill install 2>/dev/null || true
+    install_skills
 fi
 # The MCP server, with each agent found; an older binary without it is fine.
 if [ "$MCP" = 1 ]; then

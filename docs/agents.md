@@ -275,11 +275,13 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
+| `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
+| `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename` changes and saves files; `debug_snapshot` runs the test or program; the others
-only read.
+as the commands. `rename` changes and saves files, `debug_snapshot` runs the test or program, and
+`review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:
 
@@ -316,6 +318,7 @@ untracked files together. The heading counts the hunks and files left.
 |---|---|
 | `a` | Accept the hunk under the cursor: apply it to this checkout's files |
 | `x` | Reject the hunk: hide it from the review |
+| `c` | Comment on the hunk for the agent (see [Review comments](#review-comments)) |
 | `A` / `X` | Accept or reject every hunk of the file under the cursor |
 | `]c` / `[c` | Next / previous hunk |
 | `r` | Read the agent's work again (it may still be working) |
@@ -330,27 +333,64 @@ untracked files together. The heading counts the hunks and files left.
   stays; binary files are copied by hand.
 - A file with unsaved edits open is not changed: save or close it first.
 
+### Review comments
+
+When a hunk is nearly right, `c` on it asks for a comment ("use a TAX constant instead of
+11") and saves it for the agent. The agent reads it, changes its work, and marks it done
+with a reply; `r` in the review shows the reply.
+
+```
+# ▸ #1 open: use a TAX constant instead of 11          under the hunk, while it is unchanged
+
+# Comments on hunks that changed since:                in the heading, once the agent changed it
+# ▸ #1 lib.rs:1 done: use a TAX constant instead of 11
+#   agent: added const TAX, total uses it
+```
+
+**The agent's side**, run from its worktree (or as MCP tools):
+
+| Command | MCP tool | Does |
+|---|---|---|
+| `codeos review comments [--all] [--json]` | `review_comments` | The open comments on the branch checked out here: number, file and line, the comment, and the hunk it is about (`--all`: done ones too) |
+| `codeos review done <id> [reply...]` | `review_done` | Mark one done, with a reply the person sees |
+
+`--branch <name>` reads another branch's comments and `-C <dir>` runs as if in `<dir>`.
+
+Comments are stored per branch (or detached worktree's folder name) in the repository's
+shared git folder, `<git common dir>/codeos/review/<branch>.json`, which every worktree of
+the repository reads. So the agent's worktree is still never written to, and comments never
+show up in a diff or a commit. The Review Agent Work list shows how many are open for each
+source.
+
 ## Skills
 
-CodeOS carries three agent skills in its binary:
+CodeOS has three agent skills, plain `SKILL.md` files in [skills/](../skills):
 
 | Skill | Teaches an agent to |
 |---|---|
 | `codeos-code-intel` | Use `codeos refs/def/hover/symbols/diagnostics/rename` (or the MCP tools) instead of grep for finding definitions, callers, types and errors, and how to read their output |
-| `codeos-review-handoff` | Leave its work so the person can review it in CodeOS: its own worktree and branch, never main, clear commits, and how to tell the person to review it |
+| `codeos-review-handoff` | Leave its work so the person can review it in CodeOS: its own worktree and branch, never main, clear commits, how to tell the person to review it, and how to act on review comments |
 | `codeos-theme-creator` | Make a CodeOS color theme file with `codeos theme new` and `codeos theme check`: what each key colors, contrast, matching a named color scheme |
 
+**Claude Code** installs them as a plugin; the repository is its marketplace:
+
 ```
-codeos skill install            # into ~/.claude/skills and ~/.agents/skills
-codeos skill install --dir DIR  # into DIR/<skill>/SKILL.md
-codeos skill show codeos-code-intel
-codeos skill list
+/plugin install codeos --marketplace feryadialoi/codeos
 ```
 
-`~/.claude/skills` is read by Claude Code; `~/.agents/skills` by Codex, agy, opencode and
-pi. `install.sh` runs `codeos skill install` for each of those folders whose parent
-(`~/.claude`, `~/.agents`) exists; `--no-skill` skips it. Run `codeos skill install` again
-after updating CodeOS to update the skills.
+or from a shell, `claude plugin marketplace add feryadialoi/codeos` and `claude plugin
+install codeos@codeos`. The plugin has no version number of its own, so its version is the
+git commit and `claude plugin update codeos@codeos` takes whatever is on main. In Claude
+Code the skills are named `codeos:codeos-code-intel` and so on.
+
+**Codex, agy, opencode and pi** read `~/.agents/skills`. Copy the folders there, or let
+`install.sh` do it.
+
+**`install.sh` does both:** every release archive carries the `skills/` folder of the same
+commit as the binary. It installs the plugin when the `claude` command is there (and removes
+copies an older CodeOS put in `~/.claude/skills`, so no skill loads twice), and copies the
+skills into `~/.agents/skills` when `~/.agents` exists. Running it again updates them;
+`--no-skill` skips them.
 
 ## Recipes
 
