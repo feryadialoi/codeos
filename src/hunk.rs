@@ -52,6 +52,11 @@ impl App {
 
     /// ]c and [c: the `n`th next or previous changed hunk, wrapping.
     pub fn jump_hunk(&mut self, forward: bool, n: usize) {
+        // A diff or review tab moves between its @@ lines.
+        if self.current().is_some_and(|e| e.file.diff_of.is_some() || e.file.review_of.is_some()) {
+            self.jump_diff_hunk(forward, n);
+            return;
+        }
         let Some(h) = self.hunk_here() else { return };
         let list = hunks(&h.base, &h.text);
         if list.is_empty() {

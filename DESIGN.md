@@ -657,6 +657,19 @@ The rest of this list was the last of what an nvim user reaches for daily.
   reloads, `:lua` runs a line, and `codeos config check` runs the loader without the
   editor, for CI. Not yet: a timeout for pending keys, counts before user mappings.
 
+Built: **Review Agent Work** (`src/review.rs`), the first thing past nvim parity: CodeOS as
+the place where agents' work comes home. Agents (Claude Code, Codex, ComOS workers) work in
+their own git worktrees; `Space A` lists the other worktrees and the local branches not
+merged into HEAD, with uncommitted and commit counts. Choosing one opens a review tab: one
+diff from `git merge-base HEAD <its HEAD>` to its files now, uncommitted changes and
+untracked files (as new-file patches) included. `a` applies the hunk under the cursor to
+this checkout with `git apply` (not staged, not committed), `x` rejects it, `A` and `X` do
+the whole file, and the cursor moves on to the next hunk. Decided hunks are remembered by
+their file and lines (not line numbers) for the session, so `r` can read the agent's
+newest work again without showing them twice. The agent's tree is never written to. Not
+yet: remembering decisions across restarts, conflicts when a hunk no longer applies (it
+reports the error), and binary files (copied by hand).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

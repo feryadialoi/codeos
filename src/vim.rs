@@ -90,6 +90,11 @@ impl Vim {
             jump_at: 0,
         }
     }
+
+    /// No command half typed and no register or mark letter awaited.
+    pub fn idle(&self) -> bool {
+        self.pending.is_empty() && self.wait.is_none()
+    }
 }
 
 // ---- parsing -------------------------------------------------------------------------
@@ -420,6 +425,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('p', Action::GoToFile),
     ('f', Action::GoToFile),
     (',', Action::GoToOpenEditor),
+    ('A', Action::ReviewAgentWork),
     ('P', Action::CommandPalette),
     (' ', Action::CommandPalette),
     ('o', Action::GoToSymbol),
@@ -3724,6 +3730,72 @@ mod tests {
     fn line(app: &App) -> usize {
         let e = app.current().unwrap();
         e.line_of(e.cursor)
+    }
+
+    /// A repo whose a.rs is BASE (committed, unchanged here), and a worktree `agent` on a
+    /// branch of the same name that changed lines 2 and 5 (one committed, one not) and added
+    /// new.txt (untracked).
+    const LONG: &str = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n";
+
+    fn review_app() -> (App, std::path::PathBuf) {
+        let (mut a, dir) = git_app(LONG, LONG);
+        let run = |d: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(d).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        let wt = dir.join("wt");
+        run(&dir, &["worktree", "add", "-q", "-b", "agent", wt.to_str().unwrap()]);
+        std::fs::write(wt.join("a.rs"), LONG.replace("b\n", "B\n")).unwrap();
+        run(&wt, &["commit", "-qam", "agent: B"]);
+        std::fs::write(wt.join("a.rs"), LONG.replace("b\n", "B\n").replace("j\n", "J\n")).unwrap();
+        std::fs::write(wt.join("new.txt"), "hello\n").unwrap();
+        // The worktree folder is not part of the main checkout's changes.
+        std::fs::write(dir.join(".git/info/exclude"), "wt/\n").unwrap();
+        a.git.top = Some(std::fs::canonicalize(&dir).unwrap());
+        (a, dir)
+    }
+
+    #[test]
+    fn review_lists_the_worktree_and_accepts_or_rejects_hunks() {
+        let (mut a, dir) = review_app();
+        keys(&mut a, " A");
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.mode, crate::palette::Mode::Review);
+        assert_eq!(p.items.len(), 1);
+        assert_eq!(p.items[0].label, "agent");
+        assert!(p.items[0].detail.contains("1 commits"), "{}", p.items[0].detail);
+        keys(&mut a, "<cr>");
+        assert_eq!(a.current().unwrap().file.review_of.as_deref(), Some("agent"));
+        let view = text(&a);
+        assert!(view.contains("# 3 hunks in 2 files."), "{view}");
+        // The cursor starts on the first hunk (+B); a takes it into this checkout.
+        keys(&mut a, "a");
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), LONG.replace("b\n", "B\n"));
+        assert!(text(&a).contains("# 2 hunks in 2 files."), "{}", text(&a));
+        assert!(!text(&a).contains("+B"));
+        // The cursor is on the next hunk now; x hides it (+J) without touching any file.
+        keys(&mut a, "x");
+        assert!(!text(&a).contains("+J"));
+        assert_eq!(std::fs::read_to_string(dir.join("wt/a.rs")).unwrap(), LONG.replace("b\n", "B\n").replace("j\n", "J\n"));
+        // A takes the untracked file whole.
+        keys(&mut a, "A");
+        assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\n");
+        assert!(text(&a).contains("Nothing left to review"), "{}", text(&a));
+        // r reads it again; decided hunks stay hidden.
+        keys(&mut a, "r");
+        assert!(text(&a).contains("Nothing left to review"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn review_keys_wait_for_pending_vim_keys() {
+        let (mut a, dir) = review_app();
+        keys(&mut a, " A<cr>");
+        // fa is a find, not an accept.
+        keys(&mut a, "gg");
+        keys(&mut a, "fa");
+        assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), LONG);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     const BASE: &str = "a\nb\nc\nd\ne\nf\n";

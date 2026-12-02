@@ -93,6 +93,7 @@ actions! {
     FindPrevious = "find.previous", "Find Previous";
     GoToFile = "go.toFile", "Go to File...";
     GoToOpenEditor = "go.toOpenEditor", "Go to Open Editor...";
+    ReviewAgentWork = "git.reviewAgentWork", "Git: Review Agent Work...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
     GoToDefinition = "go.toDefinition", "Go to Definition";

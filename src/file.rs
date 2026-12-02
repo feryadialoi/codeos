@@ -67,6 +67,8 @@ pub struct File {
     pub title: Option<String>,
     /// A diff view's file (relative to the repository) and whether it shows staged changes.
     pub diff_of: Option<(String, bool)>,
+    /// A review tab's source (Review Agent Work), by its label.
+    pub review_of: Option<String>,
 }
 
 /// A file's modification time and size on disk.
@@ -119,6 +121,7 @@ impl File {
             disk: None,
             title: None,
             diff_of: None,
+            review_of: None,
         }
     }
 

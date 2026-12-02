@@ -140,6 +140,7 @@ $ codeos lsp install python typescript html
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
+| vim `Space A`, Command Palette "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
 | `s` in a diff tab | Stage the hunk under the cursor (unstage it in a staged diff) |
 | `d` in a diff tab | Discard the hunk under the cursor (asks first, keeps a copy in the Trash) |
 | `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |

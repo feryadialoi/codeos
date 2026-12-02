@@ -100,6 +100,9 @@ pub struct App {
     pub inline_diagnostics: bool,
     /// The last :s, as `s/old/new/flags`, for vim's &.
     pub last_substitute: Option<String>,
+    /// Review Agent Work: the sources last listed, and each opened review's state.
+    pub review_sources: Vec<crate::review::Source>,
+    pub reviews: std::collections::HashMap<String, crate::review::State>,
     /// The `:` prompt's history and the other state of the ex commands.
     pub(crate) ex: crate::ex::ExState,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
@@ -196,6 +199,8 @@ impl App {
             relative_numbers: config.relative_numbers,
             inline_diagnostics: config.inline_diagnostics,
             last_substitute: None,
+            review_sources: Vec::new(),
+            reviews: std::collections::HashMap::new(),
             ex: Default::default(),
             scm: Default::default(),
             show_scm: false,
@@ -596,6 +601,7 @@ impl App {
                 .collect(),
             Mode::Files => self.files_recent_first(),
             Mode::Buffers => self.buffer_items(),
+            Mode::Review => self.review_items(),
             Mode::Settings => self.settings_items(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
@@ -926,7 +932,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -936,6 +942,7 @@ impl App {
                     Target::Setting(k) => Target::Setting(k),
                     Target::Group(p) => Target::Group(p.clone()),
                     Target::Tab(i, p) => Target::Tab(*i, p.clone()),
+                    Target::Review(i) => Target::Review(*i),
                 });
                 self.palette = None;
                 match target {
@@ -969,6 +976,7 @@ impl App {
                         self.follow_cursor = true;
                     }
                     Some(Target::Tab(..)) => {}
+                    Some(Target::Review(i)) => self.open_review(i),
                     None => {}
                 }
             }
@@ -1225,6 +1233,13 @@ impl App {
             Action::ShowLineDiagnostics => self.show_line_diagnostics(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
+            Action::ReviewAgentWork => {
+                if self.git.top.is_none() {
+                    self.message = Some("Not a Git repository".into());
+                } else {
+                    self.open_palette(Mode::Review);
+                }
+            }
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);
@@ -1582,6 +1597,17 @@ impl App {
                 || (self.focus == Focus::Editor && self.current().is_some_and(|e| e.file.diff_of.is_some())))
         {
             self.run(Action::Discard);
+            return;
+        }
+        // A review tab: a accepts, x rejects (A, X the whole file), r reads it again. Only
+        // with no vim keys pending, so `fa` or `"a` still mean what they say.
+        if self.focus == Focus::Editor
+            && chord.mods & (CMD | CTRL | ALT) == 0
+            && self.current().is_some_and(|e| e.file.review_of.is_some())
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+            && let KeyCode::Char(c) = ev.code
+            && self.review_key(c)
+        {
             return;
         }
         // A diff tab: s stages (or unstages) the hunk under the cursor.

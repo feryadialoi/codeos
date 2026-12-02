@@ -16,6 +16,7 @@ mod git;
 mod hunk;
 mod conflict;
 mod replace;
+mod review;
 mod scm;
 mod script;
 mod session;

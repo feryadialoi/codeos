@@ -31,6 +31,8 @@ pub enum Mode {
     Settings,
     /// The open editors, to switch between.
     Buffers,
+    /// Review Agent Work: other worktrees and unmerged branches.
+    Review,
 }
 
 impl Mode {
@@ -54,6 +56,7 @@ impl Mode {
             Mode::ProjectReplace => "Replace in Project",
             Mode::Settings => "Settings",
             Mode::Buffers => "Open Editors",
+            Mode::Review => "Review Agent Work",
         }
     }
 
@@ -77,6 +80,7 @@ impl Mode {
             Mode::ProjectReplace => "Replace with (Enter shows the count, Enter again replaces)",
             Mode::Settings => "Filter settings   (Enter changes one, saved to config.toml)",
             Mode::Buffers => "Switch to an open editor",
+            Mode::Review => "Review a worktree or branch",
         }
     }
 
@@ -103,6 +107,7 @@ impl Mode {
                 | Mode::ProjectReplace
                 | Mode::Settings
                 | Mode::Buffers
+                | Mode::Review
         )
     }
 
@@ -132,6 +137,8 @@ pub enum Target {
     Group(PathBuf),
     /// An open editor, by its tab index, with its file when it has one.
     Tab(usize, Option<PathBuf>),
+    /// A worktree or branch to review, by its index in `App.review_sources`.
+    Review(usize),
 }
 
 pub struct Item {
