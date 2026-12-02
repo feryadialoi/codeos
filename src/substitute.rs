@@ -1,38 +1,23 @@
-//! Vim's `:s` in the `:` prompt: `:s/old/new/`, `:%s/old/new/gi`, `:3,9s#a#b#g`. Vim's
-//! pattern syntax (`\(`, `\|`, `\<`, `\+`) is turned into the regex crate's; the
+//! Vim's `:s` in the `:` prompt: `:s/old/new/`, `:%s/old/new/gi`, `:3,9s#a#b#g`. The range
+//! is parsed by `ex`, like every other `:` command's. Vim's pattern syntax (`\(`, `\|`, `\<`, `\+`) is turned into the regex crate's; the
 //! replacement takes `&` and `\1` as vim does. One undo step.
 
 use regex::Regex;
 
 use crate::app::App;
 
-/// Which lines: the cursor's, all (`%`), or a range of 1-based lines (`.` and `$` too).
-#[derive(Debug, PartialEq)]
-enum Lines {
-    Current,
-    All,
-    Range(String, String),
-}
-
 #[derive(Debug, PartialEq)]
 struct Sub {
-    lines: Lines,
     pattern: String,
     replacement: String,
     global: bool,
     ignore_case: bool,
 }
 
-/// Splits `s/a/b/flags` (any delimiter after the s, escapable with \).
+/// Splits `s/a/b/flags` (the range already taken off; any delimiter after the s, escapable
+/// with \). An empty pattern means the last one used.
 fn parse(cmd: &str) -> Option<Sub> {
-    let (lines, rest) = if let Some(r) = cmd.strip_prefix('%') {
-        (Lines::All, r)
-    } else if let Some(i) = cmd.find('s').filter(|&i| i > 0 && cmd[..i].contains(',')) {
-        let (a, b) = cmd[..i].split_once(',')?;
-        (Lines::Range(a.trim().into(), b.trim().into()), &cmd[i..])
-    } else {
-        (Lines::Current, cmd)
-    };
+    let rest = cmd;
     let rest = rest.strip_prefix("substitute").or_else(|| rest.strip_prefix('s'))?;
     let delim = rest.chars().next().filter(|c| !c.is_alphanumeric() && *c != ' ' && *c != '\\')?;
     let mut parts = vec![String::new()];
@@ -54,17 +39,14 @@ fn parse(cmd: &str) -> Option<Sub> {
         }
     }
     let pattern = parts.first()?.clone();
-    if pattern.is_empty() {
-        return None;
-    }
     let replacement = parts.get(1).cloned().unwrap_or_default();
     let flags = parts.get(2).cloned().unwrap_or_default();
-    Some(Sub { lines, pattern, replacement, global: flags.contains('g'), ignore_case: flags.contains('i') })
+    Some(Sub { pattern, replacement, global: flags.contains('g'), ignore_case: flags.contains('i') })
 }
 
 /// Vim's default ("magic") pattern syntax in the regex crate's: `\( \) \| \+ \= \? \{`
 /// are the operators, `( ) | + ? {` are literal; `\<` and `\>` are word edges.
-fn pattern(vim: &str, ignore_case: bool) -> Result<Regex, regex::Error> {
+pub(crate) fn pattern(vim: &str, ignore_case: bool) -> Result<Regex, regex::Error> {
     let mut out = String::new();
     let mut chars = vim.chars();
     while let Some(c) = chars.next() {
@@ -109,19 +91,36 @@ fn replacement(vim: &str) -> String {
     out
 }
 
-/// A line address: a number, `.` (the cursor's line) or `$` (the last). 0-based.
-fn address(text: &str, current: usize, last: usize) -> Option<usize> {
-    match text {
-        "." | "" => Some(current),
-        "$" => Some(last),
-        n => n.parse::<usize>().ok().map(|n| n.saturating_sub(1).min(last)),
-    }
-}
-
 impl App {
-    /// `:s...`; false when `cmd` is not a substitute.
+    /// `:s...` with an optional range in front; false when `cmd` is not a substitute.
     pub fn substitute(&mut self, cmd: &str) -> bool {
-        let Some(sub) = parse(cmd) else { return false };
+        let visual = self.vim_visual_lines();
+        let Some(e) = self.current() else { return false };
+        let (range, rest) = match crate::ex::parse_range(e, visual, cmd) {
+            Ok(parsed) => parsed,
+            Err(m) => {
+                self.message = Some(m);
+                return true;
+            }
+        };
+        let lines = range.map(|r| (r.first.max(1) as usize - 1, (r.last.max(1) as usize - 1)));
+        self.substitute_in(lines, rest.trim_start())
+    }
+
+    /// `s/old/new/flags` on the 0-based lines `lines` (the cursor's when None); false when
+    /// `cmd` is not a substitute. `:g` calls it for one line at a time.
+    pub(crate) fn substitute_in(&mut self, lines: Option<(usize, usize)>, cmd: &str) -> bool {
+        let Some(mut sub) = parse(cmd) else { return false };
+        if sub.pattern.is_empty() {
+            match self.ex.pattern.clone() {
+                Some(p) => sub.pattern = p,
+                None => {
+                    self.message = Some("E35: No previous regular expression".into());
+                    return true;
+                }
+            }
+        }
+        self.ex.pattern = Some(sub.pattern.clone());
         // & repeats it on the cursor's line.
         self.last_substitute = Some(format!("s/{}/{}/{}", sub.pattern, sub.replacement, if sub.ignore_case { "i" } else { "" }));
         let re = match pattern(&sub.pattern, sub.ignore_case) {
@@ -135,16 +134,9 @@ impl App {
         let Some(e) = self.editor() else { return true };
         let current = e.line_of(e.cursor);
         let last = e.line_count().saturating_sub(1);
-        let (first, end) = match &sub.lines {
-            Lines::Current => (current, current),
-            Lines::All => (0, last),
-            Lines::Range(a, b) => match (address(a, current, last), address(b, current, last)) {
-                (Some(a), Some(b)) => (a.min(b), a.max(b)),
-                _ => {
-                    self.message = Some(format!("Bad range in :{cmd}"));
-                    return true;
-                }
-            },
+        let (first, end) = match lines {
+            None => (current, current),
+            Some((a, b)) => (a.min(b).min(last), a.max(b).min(last)),
         };
         let (from, to) = (e.line_start(first), e.line_end(end));
         let old = e.file.text.slice(from..to).to_string();
@@ -193,12 +185,14 @@ mod tests {
 
     #[test]
     fn parses_ranges_delimiters_and_flags() {
-        let s = parse("%s/a\\/b/c/gi").unwrap();
-        assert_eq!((s.lines, s.pattern.as_str(), s.replacement.as_str(), s.global, s.ignore_case), (Lines::All, "a/b", "c", true, true));
-        let s = parse("3,$s#x#y#").unwrap();
-        assert_eq!(s.lines, Lines::Range("3".into(), "$".into()));
+        let s = parse("s/a\\/b/c/gi").unwrap();
+        assert_eq!((s.pattern.as_str(), s.replacement.as_str(), s.global, s.ignore_case), ("a/b", "c", true, true));
+        let s = parse("s#x#y#").unwrap();
+        assert_eq!((s.pattern.as_str(), s.replacement.as_str()), ("x", "y"));
         assert_eq!(parse("s/old/new").unwrap().replacement, "new");
-        assert!(parse("set").is_none() && parse("q").is_none() && parse("s//x/").is_none());
+        assert!(parse("set").is_none() && parse("q").is_none());
+        // An empty pattern is the last one used.
+        assert_eq!(parse("s//x/").unwrap().pattern, "");
     }
 
     #[test]
