@@ -94,8 +94,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.completion.is_some() && app.palette.is_none() {
         draw_completion(frame, app, main);
     }
-    if let Some((key, keys)) = app.vim.as_ref().and_then(|v| crate::vim::follow_ups(&v.pending)) {
-        draw_follow_ups(frame, key, &keys, main);
+    if let Some((key, keys)) = crate::script::follow_ups(app) {
+        draw_follow_ups(frame, &key, &keys, main);
     }
     if app.help.is_some() {
         draw_help(frame, app, body);
