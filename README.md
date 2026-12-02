@@ -27,7 +27,9 @@ codeos src/main.rs  # open a file
 - Explorer, Tabs, Status Bar with git branch, line and column
 - Syntax highlighting with tree-sitter: Rust, Go, Python, JavaScript, TypeScript, TSX, JSON, Shell
 - File icons from Nerd Fonts, colored per language
-- Go to File (fuzzy, respects `.gitignore`), Command Palette, Go to Line, Find in File
+- Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Command Palette, Go to Line,
+  Find in File
+- Multi-cursor editing and syntax-aware Expand Selection
 - Copy, Cut and Paste on the system clipboard (OSC 52 over SSH); with nothing selected they
   take the whole line
 - Undo and Redo, Move Line, Duplicate Line, Delete Line, Toggle Comment, Indent and Outdent
@@ -43,12 +45,16 @@ codeos src/main.rs  # open a file
 | `⌘F`, `⌘G`, `⌘⇧G` | Find in File, Find Next, Find Previous |
 | `⌃G` | Go to Line |
 | `⌘S`, `⌘⇧S` | Save, Save As |
-| `⌘N`, `⌘W`, `⌘Q` | New File, Close Editor, Quit |
+| `⌘N`, `⌘W` (`⌃W` in Rex), `⌘Q` | New File, Close Editor, Quit. The `×` on a tab closes it too |
 | `⌘C`, `⌘X`, `⌘V` | Copy, Cut, Paste |
 | `⌘Z`, `⌘⇧Z` | Undo, Redo |
 | `⌥⇧↑`, `⌥⇧↓` | Move Line Up, Down |
 | `⌘⇧D`, `⌘⇧K` | Duplicate Line, Delete Line |
 | `⌘/` | Toggle Comment |
+| `⌘D` | Select the word, then add a cursor at the next match |
+| `⌘⌥↑`, `⌘⌥↓` (`⌃⌥↑`, `⌃⌥↓`) | Add Cursor Above, Below |
+| `⌥↑`, `⌥↓` | Expand, Shrink Selection by syntax |
+| `⌘⇧O`, or `@` in Go to File | Go to Symbol in File |
 | `⌘B`, `⌘⇧E` | Toggle Explorer, Focus Explorer |
 | `⌘1` to `⌘9`, `⌃PgDn`, `⌃PgUp` | Switch Tab |
 

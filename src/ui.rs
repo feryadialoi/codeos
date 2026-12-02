@@ -29,6 +29,7 @@ fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let [body, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
     app.layout.tabs.clear();
+    app.layout.tab_close.clear();
     app.layout.explorer = Rect::default();
     app.layout.text = Rect::default();
     app.layout.palette_list = Rect::default();
@@ -112,13 +113,20 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
             } else {
                 Style::default().fg(DIM)
             };
-            let mark = if e.file.is_dirty() { "●" } else { " " };
+            // The last cell is ● for unsaved changes, else × to close (dim unless active).
+            let (mark, mark_style) = if e.file.is_dirty() {
+                ("●", Style::default().fg(Color::Yellow))
+            } else {
+                (app.icons.close(), Style::default().fg(if active { Color::Gray } else { DIM }))
+            };
             let spans = vec![
                 Span::raw(" "),
                 Span::styled(icon.glyph, Style::default().fg(if active { icon.color } else { DIM })),
                 Span::raw(" "),
                 Span::styled(e.file.name(), name_style),
-                Span::styled(format!(" {mark} "), Style::default().fg(Color::Yellow)),
+                Span::raw(" "),
+                Span::styled(mark, mark_style),
+                Span::raw(" "),
             ];
             let width = spans.iter().map(|s| s.content.width() as u16).sum();
             (spans, width)
@@ -141,6 +149,11 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
             break;
         }
         app.layout.tabs.push((Rect::new(x, area.y, width.min(area.right() - x), 1), i));
+        // The mark sits two cells before the tab's end; clicking it (● or ×) closes the tab.
+        let mark_x = x + width.saturating_sub(2);
+        if mark_x < area.right() {
+            app.layout.tab_close.push((Rect::new(mark_x, area.y, 1, 1), i));
+        }
         spans.extend(label);
         spans.push(Span::styled("│", Style::default().fg(DIM)));
         x += width + 1;
@@ -228,7 +241,10 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
     let start = editor.line_start(line);
     let end = editor.line_end(line);
     let spans = editor.file.highlights();
-    let selection = editor.selection();
+    let selections = editor.selections();
+    let in_selection = |pos: usize| selections.iter().any(|(a, b)| pos >= *a && pos < *b);
+    // Extra cursors are drawn as a reversed cell; the terminal's own cursor shows the main one.
+    let extra: Vec<usize> = editor.extra.iter().map(|c| c.cursor).filter(|c| *c >= start && *c <= end).collect();
     let indent_width = editor.file.indent.width().max(1);
     let (left, right) = (editor.scroll_col, editor.scroll_col + width);
 
@@ -265,8 +281,11 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
                 style = syntax::style(sp[si].highlight);
             }
         }
-        if selection.is_some_and(|(a, b)| pos >= a && pos < b) {
+        if in_selection(pos) {
             style = style.bg(SELECTION);
+        }
+        if extra.contains(&pos) {
+            style = style.add_modifier(Modifier::REVERSED);
         }
         if matches!(c, ' ' | '\t') {
             for x in col..col + w {
@@ -295,8 +314,17 @@ fn render_line(editor: &Editor, line: usize, width: usize) -> Line<'static> {
         byte += c.len_utf8();
     }
     // A selected line break shows as one selected cell.
-    if selection.is_some_and(|(a, b)| end >= a && end < b) && col >= left && col < right {
-        push(" ", Style::default().bg(SELECTION), &mut out, &mut run);
+    if col >= left && col < right {
+        let mut style = Style::default();
+        if in_selection(end) {
+            style = style.bg(SELECTION);
+        }
+        if extra.contains(&end) {
+            style = style.add_modifier(Modifier::REVERSED);
+        }
+        if style != Style::default() {
+            push(" ", style, &mut out, &mut run);
+        }
     }
     if !run.is_empty() {
         out.push(Span::styled(run, run_style));
@@ -359,7 +387,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let mut right = Vec::new();
     if let Some(e) = app.current() {
         let (line, col) = e.line_col(e.cursor);
-        if let Some((a, b)) = e.selection() {
+        if !e.extra.is_empty() {
+            right.push(Span::styled(format!("{} cursors   ", e.extra.len() + 1), Style::default().fg(ACCENT)));
+        } else if let Some((a, b)) = e.selection() {
             right.push(Span::styled(format!("{} selected   ", b - a), dim));
         }
         right.push(Span::styled(format!("Ln {}, Col {}", line + 1, col + 1), Style::default().fg(Color::Gray)));

@@ -84,6 +84,29 @@ impl Icons {
         if self == Icons::Nerd { "\u{e725}" } else { "⎇" }
     }
 
+    /// The mark for a kind of symbol in Go to Symbol.
+    pub fn symbol(self, kind: &str) -> &'static str {
+        if self == Icons::None {
+            return match kind {
+                "function" | "method" => "ƒ",
+                "class" | "interface" | "type" => "◆",
+                _ => "•",
+            };
+        }
+        match kind {
+            "function" | "method" => "\u{ea8c}",
+            "class" | "type" => "\u{eb5b}",
+            "interface" => "\u{eb61}",
+            "module" => "\u{ea8b}",
+            "constant" => "\u{eb5d}",
+            _ => "\u{ea88}",
+        }
+    }
+
+    pub fn close(self) -> &'static str {
+        if self == Icons::Nerd { "\u{f00d}" } else { "×" }
+    }
+
     pub fn search(self) -> &'static str {
         if self == Icons::Nerd { "\u{f002}" } else { "⌕" }
     }

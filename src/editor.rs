@@ -16,17 +16,37 @@ enum Change {
     Other,
 }
 
+/// One more cursor, with its own selection, besides the main one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cursor {
+    pub cursor: usize,
+    pub anchor: Option<usize>,
+    want_col: Option<usize>,
+}
+
+impl Cursor {
+    fn start(&self) -> usize {
+        self.anchor.map_or(self.cursor, |a| a.min(self.cursor))
+    }
+}
+
 pub struct Editor {
     pub file: File,
-    /// Character index of the cursor.
+    /// Character index of the main cursor.
     pub cursor: usize,
-    /// The other end of the selection, when there is one.
+    /// The other end of the main selection, when there is one.
     pub anchor: Option<usize>,
     /// Screen column that up and down try to keep.
     want_col: Option<usize>,
+    /// The other cursors, when there are several (⌘D, add cursor above or below).
+    pub extra: Vec<Cursor>,
     pub scroll_line: usize,
     pub scroll_col: usize,
     last_change: Change,
+    /// Set while one step runs for each of several cursors: only the first one records undo.
+    in_batch: bool,
+    /// Selections before each Expand Selection, so Shrink Selection can step back.
+    expansions: Vec<(usize, Option<usize>)>,
 }
 
 /// The on-screen width of a character at screen column `col`.
@@ -49,10 +69,205 @@ impl Editor {
             cursor: 0,
             anchor: None,
             want_col: None,
+            extra: Vec::new(),
             scroll_line: 0,
             scroll_col: 0,
             last_change: Change::None,
+            in_batch: false,
+            expansions: Vec::new(),
         }
+    }
+
+    // ---- several cursors -------------------------------------------------------------
+
+    /// Runs `step` once for every cursor, from the last in the file to the first, so an edit
+    /// never moves a cursor that has not had its turn. Cursors already done move by however
+    /// much the text grew or shrank. The whole run undoes as one step.
+    pub fn each(&mut self, mut step: impl FnMut(&mut Editor)) {
+        if self.extra.is_empty() {
+            step(self);
+            return;
+        }
+        let main = Cursor { cursor: self.cursor, anchor: self.anchor, want_col: self.want_col };
+        let mut all: Vec<(Cursor, bool)> = self.extra.drain(..).map(|c| (c, false)).collect();
+        all.push((main, true));
+        all.sort_by_key(|(c, _)| std::cmp::Reverse(c.start()));
+        let mut done: Vec<(Cursor, bool)> = Vec::with_capacity(all.len());
+        for (i, (c, is_main)) in all.into_iter().enumerate() {
+            self.cursor = c.cursor;
+            self.anchor = c.anchor;
+            self.want_col = c.want_col;
+            self.in_batch = i > 0;
+            let before = self.len() as isize;
+            step(self);
+            let delta = self.len() as isize - before;
+            if delta != 0 {
+                let shift = |x: usize| (x as isize + delta).max(0) as usize;
+                for (d, _) in done.iter_mut() {
+                    d.cursor = shift(d.cursor);
+                    d.anchor = d.anchor.map(shift);
+                }
+            }
+            done.push((Cursor { cursor: self.cursor, anchor: self.anchor, want_col: self.want_col }, is_main));
+        }
+        self.in_batch = false;
+        // Cursors that landed on the same spot become one.
+        done.sort_by_key(|(c, is_main)| (c.cursor, !*is_main));
+        let mut seen = std::collections::HashSet::new();
+        for (c, is_main) in done {
+            if !seen.insert(c.cursor) && !is_main {
+                continue;
+            }
+            if is_main {
+                self.cursor = c.cursor;
+                self.anchor = c.anchor;
+                self.want_col = c.want_col;
+            } else {
+                self.extra.push(c);
+            }
+        }
+        self.extra.retain(|c| c.cursor != self.cursor);
+    }
+
+    /// Back to one cursor.
+    pub fn single_cursor(&mut self) {
+        self.extra.clear();
+    }
+
+    /// Every selection, the main one included, as ordered ranges.
+    pub fn selections(&self) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = self
+            .extra
+            .iter()
+            .filter_map(|c| c.anchor.filter(|a| *a != c.cursor).map(|a| (a.min(c.cursor), a.max(c.cursor))))
+            .collect();
+        out.extend(self.selection());
+        out.sort();
+        out
+    }
+
+    /// ⌘D: selects the word at the cursor, then adds a cursor at each next match of the
+    /// selection. Returns false when there is nothing more to add.
+    pub fn add_next_match(&mut self) -> bool {
+        let Some((a, b)) = self.selection() else {
+            let (start, end) = self.word_at(self.cursor);
+            if start == end {
+                return false;
+            }
+            self.anchor = Some(start);
+            self.cursor = end;
+            self.last_change = Change::None;
+            return true;
+        };
+        let needle = self.file.text.slice(a..b).to_string();
+        let taken: Vec<usize> = self.selections().iter().map(|s| s.0).collect();
+        let matches = self.find_all_with(&needle, false);
+        let next = matches
+            .iter()
+            .find(|m| m.0 >= b && !taken.contains(&m.0))
+            .or_else(|| matches.iter().find(|m| !taken.contains(&m.0)));
+        let Some(&(start, end)) = next else { return false };
+        self.extra.push(Cursor { cursor: self.cursor, anchor: self.anchor, want_col: None });
+        self.anchor = Some(start);
+        self.cursor = end;
+        self.want_col = None;
+        self.last_change = Change::None;
+        true
+    }
+
+    /// Adds a cursor on the line above or below the main one.
+    pub fn add_cursor_vertical(&mut self, up: bool) {
+        let old = Cursor { cursor: self.cursor, anchor: None, want_col: self.want_col };
+        let line = self.line_of(self.cursor);
+        if (up && line == 0) || (!up && line + 1 >= self.line_count()) {
+            return;
+        }
+        self.vertical(if up { -1 } else { 1 }, false);
+        if !self.extra.iter().any(|c| c.cursor == old.cursor) {
+            self.extra.push(old);
+        }
+        self.extra.retain(|c| c.cursor != self.cursor);
+    }
+
+    /// The word around `pos`, or an empty range when there is none.
+    fn word_at(&self, pos: usize) -> (usize, usize) {
+        let text = &self.file.text;
+        let len = self.len();
+        let mut start = pos;
+        while start > 0 && is_word(text.char(start - 1)) {
+            start -= 1;
+        }
+        let mut end = pos;
+        while end < len && is_word(text.char(end)) {
+            end += 1;
+        }
+        (start, end)
+    }
+
+    // ---- syntax selection ------------------------------------------------------------
+
+    /// ⌥↑: grows the selection to the next larger piece of syntax (word, expression, block,
+    /// function). Without a grammar: word, line, then the whole file.
+    pub fn expand_selection(&mut self) {
+        self.single_cursor();
+        let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let Some((na, nb)) = self.syntax_parent(a, b).or_else(|| self.plain_parent(a, b)) else { return };
+        if (na, nb) == (a, b) {
+            return;
+        }
+        self.expansions.push((self.cursor, self.anchor));
+        self.anchor = Some(na);
+        self.cursor = nb;
+        self.want_col = None;
+        self.last_change = Change::None;
+    }
+
+    /// ⌥↓: steps back to the selection before the last Expand Selection.
+    pub fn shrink_selection(&mut self) {
+        if let Some((cursor, anchor)) = self.expansions.pop() {
+            self.cursor = cursor;
+            self.anchor = anchor;
+            self.want_col = None;
+        }
+    }
+
+    /// The smallest named syntax node that holds more than `a..b`, as characters.
+    fn syntax_parent(&mut self, a: usize, b: usize) -> Option<(usize, usize)> {
+        let (ba, bb) = (self.file.text.char_to_byte(a), self.file.text.char_to_byte(b));
+        let range = {
+            let tree = self.file.tree()?;
+            let mut node = tree.root_node().named_descendant_for_byte_range(ba, bb)?;
+            loop {
+                let r = node.byte_range();
+                if r.start <= ba && r.end >= bb && (r.start < ba || r.end > bb) {
+                    break r;
+                }
+                node = node.parent()?;
+            }
+        };
+        let text = &self.file.text;
+        let (mut start, mut end) = (text.byte_to_char(range.start), text.byte_to_char(range.end));
+        // A node ending with its line break (Python, Shell) selects without the break.
+        while end > start && matches!(text.char(end - 1), '\n' | '\r') && end > b {
+            end -= 1;
+        }
+        if start > a {
+            start = a;
+        }
+        Some((start, end))
+    }
+
+    fn plain_parent(&self, a: usize, b: usize) -> Option<(usize, usize)> {
+        let word = self.word_at(a);
+        if a == b && word.0 != word.1 {
+            return Some(word);
+        }
+        let (first, last) = (self.line_of(a), self.line_of(b));
+        let line = (self.line_start(first), self.line_end(last));
+        if line != (a, b) && line.0 <= a && line.1 >= b {
+            return Some(line);
+        }
+        Some((0, self.len()))
     }
 
     // ---- positions -------------------------------------------------------------------
@@ -157,6 +372,7 @@ impl Editor {
         }
         self.cursor = pos.min(self.len());
         self.last_change = Change::None;
+        self.expansions.clear();
     }
 
     pub fn left(&mut self, select: bool) {
@@ -266,12 +482,14 @@ impl Editor {
     }
 
     pub fn select_all(&mut self) {
+        self.single_cursor();
         self.anchor = Some(0);
         self.cursor = self.len();
         self.last_change = Change::None;
     }
 
     pub fn select(&mut self, start: usize, end: usize) {
+        self.single_cursor();
         self.anchor = Some(start);
         self.cursor = end;
         self.want_col = None;
@@ -280,6 +498,7 @@ impl Editor {
 
     /// Puts the cursor somewhere, as a mouse click does.
     pub fn place(&mut self, pos: usize, select: bool) {
+        self.single_cursor();
         self.want_col = None;
         self.move_to(pos, select);
     }
@@ -293,11 +512,13 @@ impl Editor {
     // ---- editing ---------------------------------------------------------------------
 
     fn begin(&mut self, change: Change) {
-        if change == Change::Other || change != self.last_change {
+        // In a run over several cursors, the first cursor already recorded the undo step.
+        if !self.in_batch && (change == Change::Other || change != self.last_change) {
             self.file.checkpoint(self.cursor, self.anchor);
         }
         self.last_change = change;
         self.want_col = None;
+        self.expansions.clear();
     }
 
     fn replace(&mut self, start: usize, end: usize, text: &str) {
@@ -332,6 +553,10 @@ impl Editor {
         let mut buf = [0; 4];
         self.replace(self.cursor, self.cursor, c.encode_utf8(&mut buf));
         self.cursor += 1;
+        if c != '\n' {
+            // Typing over a selection starts a run of typing: what follows undoes with it.
+            self.last_change = Change::Typing;
+        }
     }
 
     pub fn insert_text(&mut self, text: &str) {
@@ -587,6 +812,14 @@ impl Editor {
     /// The text for Copy: the selection, or the whole line (with `true`) when nothing is
     /// selected.
     pub fn copy_text(&self) -> (String, bool) {
+        if !self.extra.is_empty() {
+            // Several cursors: every selection, in file order, one per line.
+            let parts: Vec<String> =
+                self.selections().iter().map(|(a, b)| self.file.text.slice(*a..*b).to_string()).collect();
+            if !parts.is_empty() {
+                return (parts.join("\n"), false);
+            }
+        }
         match self.selected_text() {
             Some(text) => (text, false),
             None => {
@@ -598,7 +831,14 @@ impl Editor {
 
     pub fn cut(&mut self) -> (String, bool) {
         let copied = self.copy_text();
-        if copied.1 {
+        if !self.extra.is_empty() {
+            self.each(|e| {
+                if e.selection().is_some() {
+                    e.begin(Change::Other);
+                    e.delete_selection();
+                }
+            });
+        } else if copied.1 {
             self.delete_lines();
         } else {
             self.begin(Change::Other);
@@ -621,6 +861,7 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> bool {
+        self.single_cursor();
         let Some(s) = self.file.undo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -629,6 +870,7 @@ impl Editor {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.single_cursor();
         let Some(s) = self.file.redo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -640,10 +882,14 @@ impl Editor {
 
     /// Every match of `query` as character ranges. Lowercase queries ignore case.
     pub fn find_all(&self, query: &str) -> Vec<(usize, usize)> {
+        self.find_all_with(query, !query.chars().any(char::is_uppercase))
+    }
+
+    /// Every match of `query` as character ranges.
+    pub fn find_all_with(&self, query: &str, ignore_case: bool) -> Vec<(usize, usize)> {
         if query.is_empty() {
             return Vec::new();
         }
-        let ignore_case = !query.chars().any(char::is_uppercase);
         let text = self.file.text.to_string();
         let (hay, needle) = if ignore_case {
             (text.to_lowercase(), query.to_lowercase())
@@ -810,6 +1056,84 @@ mod tests {
         assert_eq!(e.cursor, 11);
         e.word_left(false);
         assert_eq!(e.cursor, 4);
+    }
+
+    #[test]
+    fn add_next_match_then_type_everywhere_and_undo_once() {
+        let mut e = editor("let foo = foo + foo;");
+        e.cursor = 5; // inside the first foo
+        assert!(e.add_next_match()); // selects the word
+        assert!(e.add_next_match());
+        assert!(e.add_next_match());
+        assert!(!e.add_next_match()); // all three taken
+        assert_eq!(e.selections().len(), 3);
+        for c in "bar".chars() {
+            e.each(|e| e.insert_char(c));
+        }
+        assert_eq!(text(&e), "let bar = bar + bar;");
+        e.undo();
+        assert_eq!(text(&e), "let foo = foo + foo;");
+    }
+
+    #[test]
+    fn cursors_above_and_below_backspace_together() {
+        let mut e = editor("ab\ncd\nef");
+        e.cursor = 2; // end of "ab"
+        e.add_cursor_vertical(false);
+        e.add_cursor_vertical(false);
+        assert_eq!(e.extra.len(), 2);
+        e.each(|e| e.backspace());
+        assert_eq!(text(&e), "a\nc\ne");
+        e.single_cursor();
+        assert!(e.extra.is_empty());
+    }
+
+    #[test]
+    fn cursors_that_meet_become_one() {
+        let mut e = editor("ab");
+        e.cursor = 1;
+        e.extra.push(Cursor { cursor: 2, anchor: None, want_col: None });
+        e.each(|e| e.line_end_move(false));
+        assert!(e.extra.is_empty());
+        assert_eq!(e.cursor, 2);
+    }
+
+    #[test]
+    fn copy_with_several_cursors_joins_selections() {
+        let mut e = editor("a1 a2");
+        e.select(0, 2);
+        e.extra.push(Cursor { cursor: 5, anchor: Some(3), want_col: None });
+        assert_eq!(e.copy_text(), ("a1\na2".to_string(), false));
+    }
+
+    #[test]
+    fn expand_selection_grows_by_syntax_and_shrinks_back() {
+        let mut e = editor("fn main() {\n    let x = foo(1, 2);\n}\n");
+        e.cursor = 25; // inside "foo"
+        e.expand_selection();
+        assert_eq!(e.selected_text().unwrap(), "foo");
+        e.expand_selection();
+        assert_eq!(e.selected_text().unwrap(), "foo(1, 2)");
+        e.expand_selection();
+        assert_eq!(e.selected_text().unwrap(), "let x = foo(1, 2);");
+        e.shrink_selection();
+        assert_eq!(e.selected_text().unwrap(), "foo(1, 2)");
+        e.shrink_selection();
+        e.shrink_selection();
+        assert_eq!(e.selection(), None);
+    }
+
+    #[test]
+    fn expand_selection_without_grammar() {
+        let mut e = editor("hello world\nnext");
+        e.file.language = None;
+        e.cursor = 2;
+        e.expand_selection();
+        assert_eq!(e.selected_text().unwrap(), "hello");
+        e.expand_selection();
+        assert_eq!(e.selected_text().unwrap(), "hello world");
+        e.expand_selection();
+        assert_eq!(e.selected_text().unwrap(), "hello world\nnext");
     }
 
     #[test]

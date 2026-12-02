@@ -3,7 +3,8 @@
 CodeOS is a code editor written fully in Rust that runs in the terminal. It grew out of
 building terminal-files (tfx) and reuses what that project learned.
 
-Status: v0.1 scaffold built (see section 5).
+Status: v0.1 released, v0.2 (modern editing) built; next is v0.3, LSP and refactoring
+(see section 5).
 
 ### Vision
 
@@ -141,10 +142,46 @@ colors from theme keys rather than raw hex, no solid colored bars at the left ed
 Known limits of v0.1: highlighting reparses the whole file after each change (fine up to
 the 2 MiB cap, incremental parsing comes later); Find and Go to File rescan on every open.
 
-### v0.2: code intelligence
-- LSP: Problems, Go to Definition, Find References, completion, hover
-- Go to Symbol
-- Multi-cursor (`⌘D`), syntax-aware expand selection
+### v0.2: modern editing (built)
+- Multi-cursor: `⌘D` selects the word, then adds the next match; `⌘⌥↑`/`⌘⌥↓` add a cursor
+  above or below. Typing, deleting, moving and paste happen at every cursor; Copy joins all
+  selections; one undo reverts the whole step; Esc goes back to one cursor.
+- Expand / Shrink Selection (`⌥↑`/`⌥↓`) by tree-sitter syntax nodes; word, line, file
+  without a grammar.
+- Go to Symbol in File (`⌘⇧O`), from each grammar's tags query, with live preview and Esc
+  going back. In Go to File, `@` switches to symbols and `:` to Go to Line, as in VS Code.
+- Tabs close with the `×` on the tab or a middle click.
+- Indent detection takes the most common indent step, not the smallest indent.
+
+### v0.3: code intelligence and refactoring (LSP)
+- LSP client: Problems, Go to Definition, Find References, completion, hover
+- **Rename Symbol** (`F2`): every reference in the project, through the language server
+- **Refactor / Quick Fix** (`⌘.`): the server's code actions (extract function or variable,
+  inline, add import, ...)
+- Rename File, with import updates where the server supports it
+
+### Refactoring from the command line, for AI agents
+
+The same refactors run headless, so an AI agent can rename a symbol through the language
+server and leave nothing behind, instead of a text search and replace:
+
+```
+$ codeos rename src/editor.rs:120:12 to_line_col
+Renamed line_col → to_line_col with rust-analyzer: 14 edits in 5 files
+  src/editor.rs   9
+  src/app.rs      3
+  src/ui.rs       2
+Not renamed: 2 mentions the language server does not track
+  README.md:40     `line_col`
+  src/ui.rs:88     // line_col in a comment
+```
+
+- Uses the editor's own LSP client, started without a UI.
+- `--dry-run` prints the diff and writes nothing; `--json` gives an agent edits it can parse.
+- After the rename it searches the project for the old name and lists what is left (docs,
+  comments, strings) for a decision, rather than rewriting it silently.
+- Fails with a non-zero exit when the server returns no edits, or when a file it would
+  change has unsaved edits open in CodeOS.
 
 ### Later
 - Find in Project, Split Editor

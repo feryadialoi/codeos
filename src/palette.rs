@@ -9,6 +9,7 @@ use crate::keymap::Action;
 pub enum Mode {
     Commands,
     Files,
+    Symbols,
     Line,
     Find,
     SaveAs,
@@ -19,6 +20,7 @@ impl Mode {
         match self {
             Mode::Commands => "Command Palette",
             Mode::Files => "Go to File",
+            Mode::Symbols => "Go to Symbol",
             Mode::Line => "Go to Line",
             Mode::Find => "Find",
             Mode::SaveAs => "Save As",
@@ -28,22 +30,34 @@ impl Mode {
     pub fn placeholder(self) -> &'static str {
         match self {
             Mode::Commands => "Type a command",
-            Mode::Files => "Search files by name",
+            Mode::Files => "Search files by name   (@ symbols, : line)",
+            Mode::Symbols => "Search symbols in this file",
             Mode::Line => "Line number, or line:column",
             Mode::Find => "Find in file",
             Mode::SaveAs => "Path of the new file",
         }
     }
 
+    /// What the input starts with in this mode, as in VS Code's ⌘P (@ and :).
+    pub fn prefix(self) -> Option<char> {
+        match self {
+            Mode::Symbols => Some('@'),
+            Mode::Line => Some(':'),
+            _ => None,
+        }
+    }
+
     /// Whether the mode lists items to pick from.
     pub fn has_list(self) -> bool {
-        matches!(self, Mode::Commands | Mode::Files)
+        matches!(self, Mode::Commands | Mode::Files | Mode::Symbols)
     }
 }
 
 pub enum Target {
     Action(Action),
     File(PathBuf),
+    /// A place in the current file, as a character index.
+    Position(usize),
 }
 
 pub struct Item {
@@ -84,12 +98,16 @@ impl Palette {
             self.matches.clear();
             return;
         }
+        let query = match self.mode.prefix() {
+            Some(p) => self.input.strip_prefix(p).unwrap_or(&self.input),
+            None => &self.input,
+        };
         let mut scored: Vec<(i32, Match)> = self
             .items
             .iter()
             .enumerate()
             .filter_map(|(i, item)| {
-                let (score, hits) = fuzzy(&self.input, &item.label)?;
+                let (score, hits) = fuzzy(query, &item.label)?;
                 Some((score, Match { item: i, hits }))
             })
             .collect();
