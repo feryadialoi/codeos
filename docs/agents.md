@@ -205,6 +205,36 @@ daemon that keeps the servers loaded:
 
 The daemon runs on macOS and Linux.
 
+## Running tests
+
+`codeos test` runs the test at a line, or every test in a file, with the project's own tool,
+and answers with what matters: passed or failed, each failure as `path:line` with its
+message, and the output's last 40 lines when something failed. There is no filter syntax to
+know, and no hundreds of lines to search for the one assertion.
+
+```
+$ codeos test src/lib.rs:14
+FAILED fails in 0.1 s  (cargo test 'fails')
+  src/lib.rs:14:9  assertion `left == right` failed
+        left: 6000
+       right: 6001
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out
+```
+
+| Language | Runs | A failure's place comes from |
+|---|---|---|
+| Rust | `cargo test <name>` (`--test <file>` under `tests/`) | `panicked at path:line:col` |
+| Go | `go test ./<dir> -v -run '^Name$'` | `file.go:line:` lines, and the first project frame of a panic |
+| Python | `python3 -m pytest -q file::Class::test` | `file.py:line: Error`, with the `E` lines |
+| JS/TS | `bun test`, `npx vitest run` or `npx jest`, `-t <name>` | the first stack frame outside `node_modules` |
+
+The line can be anywhere inside the test; with no line, every test in the file runs.
+The test picked is the one the editor's Run Test picks at that line. `--json` gives
+`passed`, `failures` (`place`, `message`), `summary`, `note`, `exit_code`, `seconds` and
+`output`. The exit code is 0 when the tests passed and 1 when not; a filter that matched no
+test is a failure too, with the note "no test ran". `--timeout <seconds>` (default 600, the
+build counted) stops the run and every process it started.
+
 ## Debug snapshots
 
 `codeos debug` runs a test or the program under a debugger and, at each breakpoint hit,
@@ -275,12 +305,13 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
+| `test` | `file`, `line` (optional), `timeout` | `codeos test` |
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename` changes and saves files, `debug_snapshot` runs the test or program, and
+as the commands. `rename` changes and saves files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:

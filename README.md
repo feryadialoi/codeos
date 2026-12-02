@@ -92,6 +92,7 @@ the final say over what lands in your checkout.
 |---|---|---|
 | Agent | Definitions, references, hover, symbols, diagnostics | `codeos def`, `refs`, `hover`, `symbols`, `diagnostics` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
+| Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |
 | Agent | All of the above as tools | `codeos mcp` (registered by `codeos mcp install`) |
 | You | Accept or reject an agent's changes hunk by hunk | `Space A`: Review Agent Work |

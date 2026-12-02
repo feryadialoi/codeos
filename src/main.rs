@@ -38,6 +38,7 @@ mod lsp;
 mod palette;
 mod query;
 mod syntax;
+mod testcli;
 mod testrun;
 mod ui;
 mod vim;
@@ -76,6 +77,7 @@ Usage: codeos [PATH]
        codeos mcp [install [--agents LIST] | tools]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
        codeos review comments [--all] | done <id> [reply]
+       codeos test <file>[:<line>] [--json]
 
 For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
@@ -100,6 +102,7 @@ fn main() -> io::Result<()> {
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
         Some("debug") => std::process::exit(snapshot::cli(&args[1..])),
         Some("review") => std::process::exit(comments::cli(&args[1..])),
+        Some("test") => std::process::exit(testcli::cli(&args[1..])),
         _ => {}
     }
     let mut path = None;

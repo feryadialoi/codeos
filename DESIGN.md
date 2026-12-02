@@ -756,6 +756,14 @@ agents each release archive carries `skills/` next to the binary, and `install.s
 it into `~/.agents/skills`, so those skills match the binary they came with.
 `tests/skills.rs` checks each skill's front matter.
 
+Built: **`codeos test`** (`src/testcli.rs`) and the `test` MCP tool. It reuses
+`testrun::command`, so "the test at this line" means what Run Test means in the editor, and
+reads each tool's failure format (Rust `panicked at`, Go `file.go:line:`, pytest
+`file.py:line: Error` with its `E` lines, the first JS stack frame outside `node_modules`)
+into `path:line` plus message. A filter that matched nothing counts as a failure, since
+`cargo test nosuchname` exits 0. The run is its own process group, so `--timeout` kills
+cargo's test binary or node's workers too, not only the shell.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
