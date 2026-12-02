@@ -5,10 +5,12 @@
 //! syntax colors of their own.
 
 use std::io::{Read, Write};
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use ratatui::style::Color;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub accent: Color,
     pub selection: Color,
@@ -26,6 +28,7 @@ pub struct Theme {
 }
 
 /// A terminal-style palette: background, text, and the 16 ANSI colors.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub bg: Color,
     pub fg: Color,
@@ -33,6 +36,7 @@ pub struct Palette {
 }
 
 /// Syntax colors by kind; `comment` is drawn italic.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Syntax {
     pub keyword: Color,
     pub function: Color,
@@ -211,16 +215,72 @@ static AUTO: AtomicU8 = AtomicU8::new(0);
 /// `transparent = true`: a bundled theme leaves the background to the terminal.
 static TRANSPARENT: AtomicBool = AtomicBool::new(false);
 
+/// Themes from files in the config folder's `themes/` (see `themefile`), by name.
+static USER: RwLock<Vec<(&'static str, &'static Theme)>> = RwLock::new(Vec::new());
+/// Whether USER was read; and the user theme in use, when CURRENT is USER_CURRENT.
+static USER_READ: AtomicBool = AtomicBool::new(false);
+static USER_THEME: RwLock<Option<&'static Theme>> = RwLock::new(None);
+const USER_CURRENT: u8 = u8::MAX;
+
+/// Reads the theme files again (Color Theme does, so a new file shows at once); the files
+/// that failed, with why.
+pub fn reload_user() -> Vec<String> {
+    let (themes, errors) = if cfg!(test) { (Vec::new(), Vec::new()) } else { crate::themefile::load_dir(&crate::config::dir().join("themes")) };
+    let leaked = themes.into_iter().map(|(n, t)| (&*Box::leak(n.into_boxed_str()), &*Box::leak(Box::new(t)))).collect();
+    if let Ok(mut u) = USER.write() {
+        *u = leaked;
+    }
+    USER_READ.store(true, Ordering::Relaxed);
+    errors
+}
+
+fn user() -> Vec<(&'static str, &'static Theme)> {
+    if !USER_READ.load(Ordering::Relaxed) {
+        reload_user();
+    }
+    USER.read().map(|u| u.clone()).unwrap_or_default()
+}
+
+/// Every theme name: the bundled ones, then the files'.
+pub fn names() -> Vec<&'static str> {
+    THEMES.iter().map(|t| t.0).chain(user().into_iter().map(|t| t.0)).collect()
+}
+
+/// A theme by name, bundled or from a file.
+pub fn named(name: &str) -> Option<&'static Theme> {
+    THEMES.iter().find(|t| t.0 == name).map(|t| t.1).or_else(|| user().into_iter().find(|t| t.0 == name).map(|t| t.1))
+}
+
 /// The theme in use (dark until one is chosen).
 pub fn theme() -> &'static Theme {
-    THEMES.get(CURRENT.load(Ordering::Relaxed) as usize).map_or(&DARK, |t| t.1)
+    let i = CURRENT.load(Ordering::Relaxed);
+    if i == USER_CURRENT
+        && let Ok(Some(t)) = USER_THEME.read().map(|t| *t)
+    {
+        return t;
+    }
+    THEMES.get(i as usize).map_or(&DARK, |t| t.1)
+}
+
+/// The name of the theme in use.
+#[cfg(test)]
+pub fn current_name() -> &'static str {
+    THEMES.get(CURRENT.load(Ordering::Relaxed) as usize).map_or("user", |t| t.0)
 }
 
 /// Changes the theme while running: a name from THEMES, or "auto" (what startup found).
 pub fn set(setting: &str) {
     let name = if setting == "auto" { if AUTO.load(Ordering::Relaxed) == 2 { "light" } else { "dark" } } else { setting };
-    let i = THEMES.iter().position(|t| t.0 == name).unwrap_or(0);
-    CURRENT.store(i as u8, Ordering::Relaxed);
+    if let Some(i) = THEMES.iter().position(|t| t.0 == name) {
+        CURRENT.store(i as u8, Ordering::Relaxed);
+    } else if let Some(t) = user().into_iter().find(|t| t.0 == name) {
+        if let Ok(mut u) = USER_THEME.write() {
+            *u = Some(t.1);
+        }
+        CURRENT.store(USER_CURRENT, Ordering::Relaxed);
+    } else {
+        CURRENT.store(0, Ordering::Relaxed);
+    }
 }
 
 /// Whether startup asked the terminal, so "auto" is known now.

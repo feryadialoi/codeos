@@ -1,0 +1,517 @@
+//! `codeos mcp`: the language server answers as MCP tools, over stdio, for agents that call
+//! tools rather than run commands (Claude Code, Codex, agy, opencode, pi). The tools answer
+//! like the `codeos refs/def/hover/symbols/diagnostics/rename` commands and go through the
+//! same per-project daemon, so warm servers answer at once.
+//!
+//! `codeos mcp install` registers the server with each of those agents that is installed.
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::{Value, json};
+
+use crate::cli::Sessions;
+use crate::query;
+
+const PROTOCOL: &str = "2025-06-18";
+
+const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
+every use of it (refs), its type and docs (hover), a file's outline or a project-wide symbol search (symbols), \
+compile errors and warnings after an edit (diagnostics), and a safe rename across files (rename). Prefer them to grep \
+for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift and HTML. Lines and columns count from 1, \
+columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
+start; later calls answer at once.";
+
+fn position_schema(extra: Value) -> Value {
+    let mut props = json!({
+        "file": { "type": "string", "description": "The file, absolute or relative to the working directory" },
+        "line": { "type": "integer", "minimum": 1, "description": "Line, from 1" },
+        "column": { "type": "integer", "minimum": 1, "description": "Column, from 1, in characters, on the symbol's name" },
+    });
+    let mut required = vec![json!("file"), json!("line"), json!("column")];
+    if let Some(e) = extra.as_object() {
+        for (k, v) in e {
+            props[k] = v["schema"].clone();
+            if v["required"] == true {
+                required.push(json!(k));
+            }
+        }
+    }
+    json!({ "type": "object", "properties": props, "required": required })
+}
+
+fn tools() -> Value {
+    let read_only = json!({ "readOnlyHint": true, "openWorldHint": false });
+    json!([
+        {
+            "name": "definition",
+            "description": "Where the symbol at a position is defined: path:line:column and the line's text.",
+            "inputSchema": position_schema(json!({})),
+            "annotations": read_only,
+        },
+        {
+            "name": "refs",
+            "description": "Every reference to the symbol at a position, across the project, one path:line:column per line. Unlike grep it skips other symbols with the same name.",
+            "inputSchema": position_schema(json!({})),
+            "annotations": read_only,
+        },
+        {
+            "name": "hover",
+            "description": "The type, signature and docs of the symbol at a position.",
+            "inputSchema": position_schema(json!({})),
+            "annotations": read_only,
+        },
+        {
+            "name": "symbols",
+            "description": "A file's symbols (functions, types, fields), nested, with their lines. With query, symbols matching it in the whole project instead.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "A file; with query, any file of the project (it picks the language server)" },
+                    "query": { "type": "string", "description": "Search the whole project for symbols matching this text" },
+                },
+                "required": ["file"],
+            },
+            "annotations": read_only,
+        },
+        {
+            "name": "diagnostics",
+            "description": "Errors and warnings in files, after the language server has checked them (it waits for a check to finish). Use after editing to see whether the code compiles.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "files": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The files to check" } },
+                "required": ["files"],
+            },
+            "annotations": read_only,
+        },
+        {
+            "name": "debug_snapshot",
+            "description": "Runs a test or the program under the debugger and, at each breakpoint hit, returns the call stack and the local variables (one level into structures), then continues, up to `hits` hits. In Rust a panic stops it too, so a failing test shows where it panicked and with what values. Use instead of adding prints and rerunning. Rust, C, C++, Swift (lldb-dap), Go (dlv), Python (debugpy).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "breakpoints": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Places to stop, each \"<file>:<line>\" with lines from 1" },
+                    "when": { "type": "string", "description": "Stop only when this expression is true, in the debugger's language" },
+                    "run": { "type": "string", "description": "\"<file>:<line>\" of the test to run, or of the program's code when the line is in no test. Default: the first breakpoint" },
+                    "hits": { "type": "integer", "minimum": 1, "description": "Hits to record before stopping (default 3)" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds to give the run, the build not counted (default 120)" },
+                },
+                "required": ["breakpoints"],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "rename",
+            "description": "Renames the symbol at a position everywhere the language server knows it is used, and saves the files. Reports the files changed and mentions it could not rename (comments, strings). Set dry_run to only see what would change.",
+            "inputSchema": position_schema(json!({
+                "new_name": { "schema": { "type": "string", "description": "The new name" }, "required": true },
+                "dry_run": { "schema": { "type": "boolean", "description": "Only report what would change" } },
+            })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        },
+    ])
+}
+
+fn text_result(text: String, error: bool) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }], "isError": error })
+}
+
+fn string_arg(args: &Value, key: &str) -> Result<String, String> {
+    args[key].as_str().filter(|s| !s.is_empty()).map(String::from).ok_or_else(|| format!("{key} is required"))
+}
+
+fn position_arg(args: &Value) -> Result<String, String> {
+    let file = string_arg(args, "file")?;
+    let n = |k: &str| args[k].as_u64().filter(|n| *n >= 1).ok_or_else(|| format!("{k} is required, from 1"));
+    Ok(format!("{file}:{}:{}", n("line")?, n("column")?))
+}
+
+/// The command-line arguments a tool call stands for: the command and its list.
+fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), String> {
+    Ok(match name {
+        "definition" => ("def", vec![position_arg(args)?]),
+        "refs" => ("refs", vec![position_arg(args)?]),
+        "hover" => ("hover", vec![position_arg(args)?]),
+        "symbols" => {
+            let mut list = vec![string_arg(args, "file")?];
+            if let Some(q) = args["query"].as_str().filter(|q| !q.is_empty()) {
+                list.extend(["--query".to_string(), q.to_string()]);
+            }
+            ("symbols", list)
+        }
+        "diagnostics" => {
+            let files: Vec<String> = args["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(String::from)).collect();
+            if files.is_empty() {
+                return Err("files is required: a list of at least one file".into());
+            }
+            ("diagnostics", files)
+        }
+        "debug_snapshot" => {
+            let breaks: Vec<String> = args["breakpoints"].as_array().into_iter().flatten().filter_map(|b| b.as_str().map(String::from)).collect();
+            if breaks.is_empty() {
+                return Err("breakpoints is required: a list of \"<file>:<line>\"".into());
+            }
+            let mut list: Vec<String> = breaks.into_iter().flat_map(|b| ["--break".to_string(), b]).collect();
+            for (key, flag) in [("when", "--when"), ("run", "--run")] {
+                if let Some(v) = args[key].as_str().filter(|v| !v.is_empty()) {
+                    list.extend([flag.to_string(), v.to_string()]);
+                }
+            }
+            for (key, flag) in [("hits", "--hits"), ("timeout", "--timeout")] {
+                if let Some(n) = args[key].as_u64() {
+                    list.extend([flag.to_string(), n.to_string()]);
+                }
+            }
+            ("debug", list)
+        }
+        "rename" => {
+            let mut list = vec![position_arg(args)?, string_arg(args, "new_name")?, "--json".into()];
+            if args["dry_run"] == true {
+                list.push("--dry-run".into());
+            }
+            ("rename", list)
+        }
+        other => return Err(format!("unknown tool {other}")),
+    })
+}
+
+/// Runs one tool. Queries go through the project's daemon, else this process's own
+/// servers (kept between calls); rename runs `codeos rename` as a child, since it prints.
+fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
+    let (command, list) = match command_for(name, args) {
+        Ok(c) => c,
+        Err(e) => return text_result(e, true),
+    };
+    if command == "rename" {
+        return rename(&list);
+    }
+    if command == "debug" {
+        return match crate::snapshot::options(&list).and_then(|o| crate::snapshot::run(&o)) {
+            Ok(r) => text_result(crate::snapshot::text(&r), false),
+            Err(e) => text_result(e, true),
+        };
+    }
+    let result = match crate::daemon::ask(command, &list) {
+        Some(answer) => answer,
+        None => query::args(&list).and_then(|a| query::answer(command, &a, sessions)),
+    };
+    match result {
+        Ok(out) if out.text.is_empty() => text_result("nothing found".into(), false),
+        Ok(out) => text_result(out.text, false),
+        Err(e) => text_result(e, true),
+    }
+}
+
+fn rename(list: &[String]) -> Value {
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => return text_result(format!("can't find the codeos binary: {e}"), true),
+    };
+    match Command::new(exe).arg("rename").args(list).output() {
+        Ok(out) => {
+            let reply: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+            if reply["ok"] == true {
+                text_result(rename_text(&reply), false)
+            } else {
+                let error = reply["error"].as_str().map(String::from).unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string());
+                text_result(error, true)
+            }
+        }
+        Err(e) => text_result(format!("codeos rename: {e}"), true),
+    }
+}
+
+fn rename_text(r: &Value) -> String {
+    let verb = if r["dry_run"] == true { "Would rename" } else { "Renamed" };
+    let files = r["files"].as_array().cloned().unwrap_or_default();
+    let mut out = format!("{verb} {} to {}: {} edits in {} files\n", r["old_name"].as_str().unwrap_or(""), r["new_name"].as_str().unwrap_or(""), r["edits"], files.len());
+    for f in &files {
+        out.push_str(&format!("  {}  {}\n", f["path"].as_str().unwrap_or(""), f["edits"]));
+    }
+    let left = r["leftovers"].as_array().cloned().unwrap_or_default();
+    if !left.is_empty() {
+        out.push_str(&format!("Not renamed: {} mentions the language server does not track (comments, strings); change them by hand if they mean this symbol\n", left.len()));
+        for l in &left {
+            out.push_str(&format!("  {}:{}  {}\n", l["path"].as_str().unwrap_or(""), l["line"], l["text"].as_str().unwrap_or("")));
+        }
+    }
+    out
+}
+
+/// The reply to one JSON-RPC message, None for a notification.
+fn handle(msg: &Value, sessions: &mut Sessions) -> Option<Value> {
+    let id = msg.get("id")?.clone();
+    let method = msg["method"].as_str().unwrap_or("");
+    let result = match method {
+        "initialize" => {
+            let asked = msg["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL);
+            Ok(json!({
+                "protocolVersion": asked,
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "codeos", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": INSTRUCTIONS,
+            }))
+        }
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/call" => {
+            let name = msg["params"]["name"].as_str().unwrap_or("");
+            let args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
+            Ok(call(name, &args, sessions))
+        }
+        _ => Err(json!({ "code": -32601, "message": format!("method not found: {method}") })),
+    };
+    Some(match result {
+        Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
+        Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": e }),
+    })
+}
+
+/// Serves MCP on stdin and stdout until stdin closes.
+pub fn serve() -> i32 {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout().lock();
+    let mut sessions = Sessions::default();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => handle(&msg, &mut sessions),
+            Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": format!("parse error: {e}") } })),
+        };
+        if let Some(reply) = reply
+            && writeln!(stdout, "{reply}").and_then(|_| stdout.flush()).is_err()
+        {
+            break;
+        }
+    }
+    0
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+}
+
+/// Sets `.<path...>.codeos = entry` in a JSON config file, keeping the rest; whether it was
+/// already there.
+fn json_entry(file: &Path, path: &[&str], entry: Value, empty: Value) -> Result<bool, String> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut root: Value = if text.trim().is_empty() { empty } else { serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))? };
+    let mut slot = &mut root;
+    for key in path {
+        if !slot.get(*key).is_some_and(Value::is_object) {
+            slot[*key] = json!({});
+        }
+        slot = &mut slot[*key];
+    }
+    if slot.get("codeos") == Some(&entry) {
+        return Ok(true);
+    }
+    slot["codeos"] = entry;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let pretty = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(file, pretty + "\n").map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(false)
+}
+
+fn run_cli(program: &str, args: &[&str]) -> Result<(), String> {
+    let out = Command::new(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
+    if out.status.success() { Ok(()) } else { Err(format!("{program} {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim())) }
+}
+
+fn registered_with(program: &str, args: &[&str]) -> bool {
+    Command::new(program).args(args).output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("codeos"))
+}
+
+/// Registers `codeos mcp` with one agent; what was done.
+fn install_for(agent: &str, bin: &str, home: &Path) -> Result<String, String> {
+    match agent {
+        "claude" => {
+            if registered_with("claude", &["mcp", "get", "codeos"]) {
+                return Ok("already registered".into());
+            }
+            run_cli("claude", &["mcp", "add", "--scope", "user", "codeos", "--", bin, "mcp"]).map(|_| "registered (user scope)".into())
+        }
+        "codex" => {
+            if registered_with("codex", &["mcp", "get", "codeos"]) {
+                return Ok("already registered".into());
+            }
+            run_cli("codex", &["mcp", "add", "codeos", "--", bin, "mcp"]).map(|_| "registered".into())
+        }
+        "agy" => {
+            if registered_with("agy", &["mcp", "list"]) {
+                return Ok("already registered".into());
+            }
+            run_cli("agy", &["mcp", "add", "codeos", bin, "mcp"]).map(|_| "registered".into())
+        }
+        "opencode" => {
+            let dir = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".config")).join("opencode");
+            let file = dir.join("opencode.json");
+            let entry = json!({ "type": "local", "command": [bin, "mcp"], "enabled": true });
+            json_entry(&file, &["mcp"], entry, json!({ "$schema": "https://opencode.ai/config.json" }))
+                .map(|had| if had { format!("already in {}", file.display()) } else { format!("added to {}", file.display()) })
+        }
+        "pi" => {
+            let dir = std::env::var_os("PI_CODING_AGENT_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".pi/agent"));
+            let file = dir.join("mcp.json");
+            let entry = json!({ "command": bin, "args": ["mcp"], "exposure": "direct" });
+            json_entry(&file, &["mcpServers"], entry, json!({}))
+                .map(|had| if had { format!("already in {}", file.display()) } else { format!("added to {}", file.display()) })
+        }
+        other => Err(format!("unknown agent {other} (claude, codex, agy, opencode, pi)")),
+    }
+}
+
+const AGENTS: &[&str] = &["claude", "codex", "agy", "opencode", "pi"];
+
+fn found(agent: &str, home: &Path) -> bool {
+    match agent {
+        "opencode" => on_path("opencode") || home.join(".opencode/bin/opencode").is_file(),
+        "pi" => on_path("pi"),
+        a => on_path(a),
+    }
+}
+
+const USAGE: &str = "\
+Usage:
+  codeos mcp                                 Serve the MCP tools on stdin and stdout (agents start this)
+  codeos mcp install [--agents \"claude pi\"]  Register it with each installed agent: claude, codex,
+                                             agy, opencode, pi
+  codeos mcp tools                           The tools it offers
+
+Tools: definition, refs, hover, symbols, diagnostics, debug_snapshot, rename. They answer like the codeos
+commands of the same names and share their per-project daemon.";
+
+/// `codeos mcp ...`; the exit code.
+pub fn cli(args: &[String]) -> i32 {
+    match args.first().map(String::as_str) {
+        None => serve(),
+        Some("install") => {
+            let only: Option<Vec<String>> = match args.get(1).map(String::as_str) {
+                Some("--agents") => match args.get(2) {
+                    Some(list) => Some(list.split([' ', ',']).filter(|s| !s.is_empty()).map(String::from).collect()),
+                    None => {
+                        eprintln!("{USAGE}");
+                        return 2;
+                    }
+                },
+                Some(other) => {
+                    eprintln!("codeos mcp install: unknown option {other}\n\n{USAGE}");
+                    return 2;
+                }
+                None => None,
+            };
+            if let Some(l) = &only
+                && let Some(bad) = l.iter().find(|a| !AGENTS.contains(&a.as_str()))
+            {
+                eprintln!("unknown agent {bad} (claude, codex, agy, opencode, pi)");
+                return 2;
+            }
+            let Ok(exe) = std::env::current_exe() else {
+                eprintln!("codeos mcp install: can't find the codeos binary");
+                return 1;
+            };
+            let bin = exe.to_string_lossy().into_owned();
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+            let mut failed = false;
+            let mut any = false;
+            for agent in AGENTS {
+                let wanted = only.as_ref().is_none_or(|l| l.iter().any(|a| a == agent));
+                if !wanted {
+                    continue;
+                }
+                if only.is_none() && !found(agent, &home) {
+                    continue;
+                }
+                any = true;
+                match install_for(agent, &bin, &home) {
+                    Ok(done) => println!("{agent}: {done}"),
+                    Err(e) => {
+                        failed = true;
+                        eprintln!("{agent}: {e}");
+                    }
+                }
+            }
+            if !any {
+                println!("No agent found (claude, codex, agy, opencode, pi).");
+            }
+            if failed { 1 } else { 0 }
+        }
+        Some("tools") => {
+            for t in tools().as_array().into_iter().flatten() {
+                println!("{:<12} {}", t["name"].as_str().unwrap_or(""), t["description"].as_str().unwrap_or(""));
+            }
+            0
+        }
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            0
+        }
+        Some(other) => {
+            eprintln!("codeos mcp: unknown command {other:?}\n\n{USAGE}");
+            2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initialize_lists_tools_and_ignores_notifications() {
+        let mut s = Sessions::default();
+        let init = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }), &mut s).unwrap();
+        assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(init["result"]["serverInfo"]["name"], "codeos");
+        assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
+        let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
+        let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "debug_snapshot", "rename"]);
+        let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
+        assert_eq!(missing["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn tool_arguments_become_the_command_line() {
+        let a = json!({ "file": "src/a.rs", "line": 3, "column": 7 });
+        assert_eq!(command_for("definition", &a).unwrap(), ("def", vec!["src/a.rs:3:7".to_string()]));
+        assert_eq!(command_for("symbols", &json!({ "file": "a.rs", "query": "Foo" })).unwrap().1, ["a.rs", "--query", "Foo"]);
+        assert_eq!(command_for("diagnostics", &json!({ "files": ["a.rs", "b.rs"] })).unwrap(), ("diagnostics", vec!["a.rs".into(), "b.rs".into()]));
+        let r = json!({ "file": "a.rs", "line": 1, "column": 4, "new_name": "next", "dry_run": true });
+        assert_eq!(command_for("rename", &r).unwrap().1, ["a.rs:1:4", "next", "--json", "--dry-run"]);
+        assert!(command_for("refs", &json!({ "file": "a.rs", "line": 0, "column": 1 })).unwrap_err().contains("line"));
+        assert!(command_for("diagnostics", &json!({})).is_err());
+        let d = json!({ "breakpoints": ["a.rs:4", "b.rs:9"], "when": "n > 1", "hits": 2 });
+        assert_eq!(command_for("debug_snapshot", &d).unwrap().1, ["--break", "a.rs:4", "--break", "b.rs:9", "--when", "n > 1", "--hits", "2"]);
+    }
+
+    #[test]
+    fn a_bad_call_is_a_tool_error_not_a_protocol_error() {
+        let mut s = Sessions::default();
+        let reply = handle(&json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "hover", "arguments": {} } }), &mut s).unwrap();
+        assert_eq!(reply["result"]["isError"], true);
+        assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("file is required"));
+    }
+
+    #[test]
+    fn json_configs_keep_their_other_entries() {
+        let dir = std::env::temp_dir().join(format!("codeos-mcp-{}", std::process::id()));
+        let file = dir.join("opencode.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, r#"{"theme":"x","mcp":{"other":{"type":"local"}}}"#).unwrap();
+        let entry = json!({ "type": "local", "command": ["/bin/codeos", "mcp"], "enabled": true });
+        assert!(!json_entry(&file, &["mcp"], entry.clone(), json!({})).unwrap());
+        assert!(json_entry(&file, &["mcp"], entry.clone(), json!({})).unwrap());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["theme"], "x");
+        assert_eq!(v["mcp"]["other"]["type"], "local");
+        assert_eq!(v["mcp"]["codeos"], entry);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

@@ -33,6 +33,8 @@ pub enum Mode {
     Buffers,
     /// Review Agent Work: other worktrees and unmerged branches.
     Review,
+    /// Preferences: Color Theme; moving previews a theme, Enter keeps it.
+    Themes,
 }
 
 impl Mode {
@@ -57,6 +59,7 @@ impl Mode {
             Mode::Settings => "Settings",
             Mode::Buffers => "Open Editors",
             Mode::Review => "Review Agent Work",
+            Mode::Themes => "Color Theme",
         }
     }
 
@@ -81,6 +84,7 @@ impl Mode {
             Mode::Settings => "Filter settings   (Enter changes one, saved to config.toml)",
             Mode::Buffers => "Switch to an open editor",
             Mode::Review => "Review a worktree or branch",
+            Mode::Themes => "Pick a theme: moving shows it, Enter keeps it, Esc goes back",
         }
     }
 
@@ -108,6 +112,7 @@ impl Mode {
                 | Mode::Settings
                 | Mode::Buffers
                 | Mode::Review
+                | Mode::Themes
         )
     }
 
@@ -139,6 +144,8 @@ pub enum Target {
     Tab(usize, Option<PathBuf>),
     /// A worktree or branch to review, by its index in `App.review_sources`.
     Review(usize),
+    /// A color theme by its config.toml name (or "auto").
+    Theme(&'static str),
 }
 
 pub struct Item {

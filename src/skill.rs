@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub const SKILLS: &[(&str, &str)] = &[
     ("codeos-code-intel", include_str!("../skills/codeos-code-intel/SKILL.md")),
     ("codeos-review-handoff", include_str!("../skills/codeos-review-handoff/SKILL.md")),
+    ("codeos-theme-creator", include_str!("../skills/codeos-theme-creator/SKILL.md")),
 ];
 
 const USAGE: &str = "\

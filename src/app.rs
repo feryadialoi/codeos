@@ -103,6 +103,8 @@ pub struct App {
     /// Review Agent Work: the sources last listed, and each opened review's state.
     pub review_sources: Vec<crate::review::Source>,
     pub reviews: std::collections::HashMap<String, crate::review::State>,
+    /// The theme setting when Color Theme opened, put back by Esc.
+    pub(crate) theme_before: Option<String>,
     /// The `:` prompt's history and the other state of the ex commands.
     pub(crate) ex: crate::ex::ExState,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
@@ -201,6 +203,7 @@ impl App {
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
+            theme_before: None,
             ex: Default::default(),
             scm: Default::default(),
             show_scm: false,
@@ -602,6 +605,21 @@ impl App {
             Mode::Files => self.files_recent_first(),
             Mode::Buffers => self.buffer_items(),
             Mode::Review => self.review_items(),
+            Mode::Themes => {
+                self.theme_before = Some(self.theme_setting.clone());
+                // Files added since startup show too; a broken one says why.
+                if let Some(e) = crate::theme::reload_user().first() {
+                    self.message = Some(format!("theme {e}"));
+                }
+                std::iter::once("auto")
+                    .chain(crate::theme::names())
+                    .map(|name| Item {
+                        label: name.to_string(),
+                        detail: if name == self.theme_setting { "current".into() } else { String::new() },
+                        target: Target::Theme(name),
+                    })
+                    .collect()
+            }
             Mode::Settings => self.settings_items(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
@@ -660,6 +678,13 @@ impl App {
         }
         self.palette_origin = self.current().map(|e| (e.cursor, e.anchor, e.scroll_line));
         self.palette = Some(Palette::new(mode, items, input));
+        // Color Theme starts on the theme in use.
+        if mode == Mode::Themes
+            && let Some(p) = self.palette.as_mut()
+            && let Some(i) = p.matches.iter().position(|m| p.items[m.item].label == self.theme_setting)
+        {
+            p.selected = i;
+        }
         if mode == Mode::Find {
             self.find_live();
         }
@@ -736,6 +761,13 @@ impl App {
     /// Go to Symbol shows the selected symbol in the Editor while choosing.
     fn palette_preview(&mut self) {
         let Some(p) = self.palette.as_ref() else { return };
+        // Color Theme shows the selected theme while it is chosen.
+        if p.mode == Mode::Themes {
+            if let Some(Target::Theme(name)) = p.selected_item().map(|i| &i.target) {
+                crate::theme::set(name);
+            }
+            return;
+        }
         if p.mode != Mode::Symbols {
             return;
         }
@@ -750,6 +782,12 @@ impl App {
     /// Esc in Go to Symbol puts the cursor back where it was.
     fn palette_cancel(&mut self) {
         let mode = self.palette.as_ref().map(|p| p.mode);
+        // Esc in Color Theme puts the theme back.
+        if mode == Some(Mode::Themes)
+            && let Some(before) = self.theme_before.take()
+        {
+            crate::theme::set(&before);
+        }
         self.palette = None;
         self.replacing_project = false;
         self.project_replace_armed = None;
@@ -932,7 +970,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -943,6 +981,7 @@ impl App {
                     Target::Group(p) => Target::Group(p.clone()),
                     Target::Tab(i, p) => Target::Tab(*i, p.clone()),
                     Target::Review(i) => Target::Review(*i),
+                    Target::Theme(t) => Target::Theme(t),
                 });
                 self.palette = None;
                 match target {
@@ -977,6 +1016,7 @@ impl App {
                     }
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
+                    Some(Target::Theme(name)) => self.choose_theme(name),
                     None => {}
                 }
             }
@@ -1233,6 +1273,7 @@ impl App {
             Action::ShowLineDiagnostics => self.show_line_diagnostics(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
+            Action::PickTheme => self.open_palette(Mode::Themes),
             Action::ReviewAgentWork => {
                 if self.git.top.is_none() {
                     self.message = Some("Not a Git repository".into());

@@ -48,14 +48,14 @@ pub struct Debug {
 }
 
 /// How to debug: an optional cargo build that finds the program, and the launch request.
-struct Plan {
-    label: String,
+pub(crate) struct Plan {
+    pub(crate) label: String,
     /// The build command, whether it builds tests, and the tests/ target.
-    build: Option<(String, bool, Option<String>)>,
-    launch: Value,
+    pub(crate) build: Option<(String, bool, Option<String>)>,
+    pub(crate) launch: Value,
 }
 
-fn plan(language: Language, root: &Path, path: &Path, text: &str, line: usize) -> Result<Plan, String> {
+pub(crate) fn plan(language: Language, root: &Path, path: &Path, text: &str, line: usize) -> Result<Plan, String> {
     let lines: Vec<&str> = text.lines().collect();
     let rel = path.strip_prefix(root).unwrap_or(path);
     let cwd = root.to_string_lossy().to_string();
@@ -68,7 +68,9 @@ fn plan(language: Language, root: &Path, path: &Path, text: &str, line: usize) -
                     Ok(Plan {
                         label: format!("test {name}"),
                         build: Some((format!("cargo test --no-run --message-format=json{flag}"), true, target)),
-                        launch: json!({ "args": [name, "--exact", "--nocapture", "--test-threads=1"], "cwd": cwd }),
+                        // By name, like the test runner: a test's path has its module
+                        // (tests::adds), so --exact with the bare name would match nothing.
+                        launch: json!({ "args": [name, "--nocapture", "--test-threads=1"], "cwd": cwd }),
                     })
                 }
                 None => Ok(Plan {
@@ -107,7 +109,7 @@ fn plan(language: Language, root: &Path, path: &Path, text: &str, line: usize) -
 
 /// Runs a cargo build in the background; its output and the program it made come back
 /// as events.
-fn build(command: String, root: PathBuf, test: bool, target: Option<String>, tx: Sender<Event>) {
+pub(crate) fn build(command: String, root: PathBuf, test: bool, target: Option<String>, tx: Sender<Event>) {
     std::thread::spawn(move || {
         let _ = tx.send(Event::Output(format!("$ {}", command.replace(" --message-format=json", ""))));
         let child = Command::new("sh")

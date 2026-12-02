@@ -42,6 +42,18 @@ impl App {
             .collect()
     }
 
+    /// Enter in Color Theme: the theme is applied and saved to config.toml.
+    pub fn choose_theme(&mut self, name: &str) {
+        self.theme_before = None;
+        self.theme_setting = name.to_string();
+        crate::theme::set(name);
+        let saved = if cfg!(test) { Ok(()) } else { crate::config::save_setting("theme", &format!("\"{name}\"")) };
+        self.message = Some(match saved {
+            Ok(()) => format!("Color theme: {name} (saved)"),
+            Err(e) => format!("Color theme: {name}, but config.toml could not be saved: {e}"),
+        });
+    }
+
     pub fn open_settings(&mut self) {
         self.palette = Some(Palette::new(Mode::Settings, self.settings_items(), String::new()));
     }
@@ -53,10 +65,10 @@ impl App {
         let next = match key {
             // auto, then each theme in turn, then auto again.
             "theme" => {
-                let themes = crate::theme::THEMES;
-                match themes.iter().position(|t| t.0 == now) {
-                    None => themes[0].0,
-                    Some(i) if i + 1 < themes.len() => themes[i + 1].0,
+                let themes = crate::theme::names();
+                match themes.iter().position(|t| *t == now) {
+                    None => themes[0],
+                    Some(i) if i + 1 < themes.len() => themes[i + 1],
                     Some(_) => "auto",
                 }
             }

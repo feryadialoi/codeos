@@ -697,6 +697,43 @@ daemon exits after 15 idle minutes, or when the codeos binary's mtime changes, s
 install is never answered by old code. `codeos lsp warm` starts it and the servers for each
 language found; `codeos lsp stop` stops them all. Unix only.
 
+Built: **the MCP server** (`src/mcp.rs`). `codeos mcp` speaks MCP (JSON-RPC, one message per
+line on stdio) and offers definition, refs, hover, symbols, diagnostics and rename. A tool
+call becomes the same argument list as the command and goes through `daemon::ask`, falling
+back to the process's own `Sessions`; rename runs `codeos rename --json` as a child, since
+stdout is the protocol channel and rename prints. Bad arguments and server failures are tool
+results with `isError`, not protocol errors, so the agent reads the reason. `codeos mcp
+install` registers it the way ComOS does: each agent's own `mcp add` for claude, codex and
+agy, and a JSON entry (the rest of the file kept) for opencode and pi.
+
+Built: **color themes** (`src/themefile.rs`). Color Theme (`Space C`, Preferences: Color
+Theme) lists auto, the bundled themes and the files in `<config>/themes`; moving through
+the list sets the theme (it is a global the renderer reads every frame), Enter saves
+`theme = "<name>"`, Esc restores the theme it opened with. A theme file names a bundled
+`base` and sets only the keys it changes; unknown keys and bad colors are errors naming the
+key. File themes are leaked into `&'static Theme` once per read (a handful, read when Color
+Theme opens), so `theme()` stays a cheap lookup. `codeos theme new` writes every key with a
+comment on what it colors, `check` adds WCAG contrast warnings (text 4.5:1, syntax 3:1,
+comments 2:1; the bundled themes pass), and the `codeos-theme-creator` skill teaches an
+agent the format.
+
+Built: **debug snapshots** (`src/snapshot.rs`): the debugger for agents. An agent cannot
+hold an interactive session (one call, one answer), so `codeos debug` runs a test or the
+program to its breakpoints and returns what a person would look at: the stack (frames inside
+the project, the rest counted) and the top project frame's locals, one level into each
+structure. It reuses `debug::plan` (which test, which build, which launch) and `dap::Client`,
+driven synchronously: `Session::call` sends a request and waits for its answer, keeping
+events that arrive meanwhile for the main loop. Breakpoints take `--when` as a DAP
+condition. Crashes are hits: in Rust a function breakpoint on `rust_panic` and
+`__rustc::rust_panic` (v0 mangling, which Apple's lldb only resolves by its demangled name),
+named by matching the stop's `hitBreakpointIds`; in Python debugpy's `userUnhandled`
+exception filter (a failing assert inside pytest); Go's dlv stops on panics itself. After
+`--hits` hits the client is dropped, which disconnects and ends the program. Verified live
+with lldb-dap, dlv 1.x and debugpy 1.8. The `debug_snapshot` MCP tool runs it in the MCP
+process (the adapter's output goes through DAP, never to stdout). Writing it found a bug in
+F5 too: a Rust test was launched as `<name> --exact`, which matches nothing for a test in a
+module (its name is `tests::<name>`); it now filters by name as the test runner does.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

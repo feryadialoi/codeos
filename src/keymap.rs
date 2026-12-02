@@ -94,6 +94,7 @@ actions! {
     GoToFile = "go.toFile", "Go to File...";
     GoToOpenEditor = "go.toOpenEditor", "Go to Open Editor...";
     ReviewAgentWork = "git.reviewAgentWork", "Git: Review Agent Work...";
+    PickTheme = "preferences.colorTheme", "Preferences: Color Theme...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
     GoToDefinition = "go.toDefinition", "Go to Definition";
