@@ -611,6 +611,52 @@ makes bun take the file as a path instead of a filter. TypeScript in a Bun proje
 nothing new: with `@types/bun` installed the server already completes `Bun.` (113
 entries), shows errors and hovers `bun` (checked on a `bun init` project).
 
+Built: **nvim parity, round three** (2026-12-02, six parts built in parallel and merged).
+The rest of this list was the last of what an nvim user reaches for daily.
+
+- **Ex commands** (`src/ex.rs`). One range parser (`N . $ % 'a '< '> /pat/ +N -N A,B
+  A;B`) feeds every command, `:s` included: `:d :m :t :co :y :j :> :< :norm :g :g! :v
+  :sort :noh :e`. A command's edits collapse into one undo step, so a whole `:g` or
+  `:normal` over a range undoes with one `u`. `:g` first records the matching lines in
+  `Editor.tracked`, which edits move like marks and which drops a line whose text was
+  deleted, then runs the command on each. `:normal` replays keys through the path macros
+  use. Visual `:` opens the prompt with `:'<,'>`. Up and Down walk a history of 100
+  commands, filtered by what was typed.
+- **Pickers like Telescope.** Every list picker moves with `⌃j`/`⌃n` and `⌃k`/`⌃p`. With
+  vim mode on, the first `Esc` puts the picker in its own Normal mode (`j`/`k`, `gg`/`G`,
+  `Enter`, `i`/`a` back to typing, `Esc` or `q` closes). Go to Open Editor (`Space ,`)
+  lists the tabs. On a terminal at least 110 columns wide the file pickers draw at 90% by
+  70% with a highlighted preview of the selected file on the right, the target line
+  centered and marked, read through a one-file cache keyed by path and mtime (no preview
+  over 1 MB or for binary files).
+- **Diagnostics like nvim's.** `]d`/`[d` and `]e`/`[e` (errors only) jump, wrap and take a
+  count, and show the message. With `inline_diagnostics` on (the default) each line's most
+  severe message is drawn after its text, dim and colored by severity, cut to the room
+  left so it never covers code. `gl` lists the line's diagnostics with source and code;
+  `K` puts them above the hover text.
+- **Git hunks like gitsigns** (`src/hunk.rs`). The base is the file in the index, which
+  the gutter marks now use too, so a staged hunk's mark goes away. `]c`/`[c` jump between
+  hunks, `Space i` previews one in red and green, `Space S` stages it with `git apply
+  --cached --unidiff-zero`, and `Space U` puts the index's lines back in the buffer as one
+  undo step without writing the file. A change of `.git/index` drops the cached base, so
+  staging in a shell updates the gutter. Side-by-side diff is not built yet.
+- **Surround and repeat.** `ys{motion}{c}`, `yss`, `cs`, `ds` and Visual `S` follow
+  vim-surround (an opening bracket adds inner spaces, a closing one does not); `ys` reuses
+  the operator range code, so any motion or text object works. `it`/`at` and `dst`/`cst`
+  find tag pairs with a name stack. `.` after a Visual change selects a same-size region at
+  the cursor and applies it again. `gp`/`gP` paste and leave the cursor after the text.
+  `Space /` toggles comments like `gcc`, on the line or the selection.
+- **Lua config** (`src/script.rs`, 兴来大人 chose Lua as nvim does). `init.lua` in the
+  config folder runs at startup in one embedded Lua 5.4 (mlua, vendored, so there is no
+  system dependency). Lua runs on the main thread between keys and never borrows the
+  editor: a callback reads a snapshot taken when it starts (the buffer as a cheap Rope
+  clone, plus the settings) and its requests (insert, notify, action, run, opt) are queued
+  and applied when it returns. Errors show with their line in init.lua and never stop the
+  editor. User mappings are checked before vim's own keys; a prefix waits and shows in the
+  hint window, and keys that match nothing go back to the built-in handling. `:source`
+  reloads, `:lua` runs a line, and `codeos config check` runs the loader without the
+  editor, for CI. Not yet: a timeout for pending keys, counts before user mappings.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
