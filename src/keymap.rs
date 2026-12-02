@@ -88,6 +88,7 @@ actions! {
     DeletePath = "file.delete", "File: Move to Trash";
     FindPrevious = "find.previous", "Find Previous";
     GoToFile = "go.toFile", "Go to File...";
+    GoToOpenEditor = "go.toOpenEditor", "Go to Open Editor...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
     GoToDefinition = "go.toDefinition", "Go to Definition";

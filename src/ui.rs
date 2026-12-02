@@ -957,31 +957,49 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
                 Paragraph::new(Line::from(vec![Span::styled(" Find  ", Style::default().fg(DIM)), Span::raw(find_query)])),
                 query,
             );
-            draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), input);
+            draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), input, false);
             frame.render_widget(Paragraph::new(Line::styled(" Enter replace · ⌥Enter replace all · Esc close", Style::default().fg(DIM))), hint);
         } else {
             let placeholder = if replacing { "Find, then Enter for the replacement" } else { p.mode.placeholder() };
-            draw_input(frame, &p.input, p.cursor, placeholder, inner);
+            draw_input(frame, &p.input, p.cursor, placeholder, inner, false);
         }
         return;
     }
 
-    let width = 72.min(main.width.saturating_sub(4)).max(20);
+    // Wide terminals draw a preview of the selected item's file beside the list.
+    let wide = p.mode.has_preview() && frame.area().width >= PREVIEW_MIN_WIDTH;
+    let width = if wide { (main.width * 9 / 10).max(20) } else { 72.min(main.width.saturating_sub(4)).max(20) };
     let rows = if p.mode.has_list() { p.matches.len().clamp(1, 14) as u16 } else { 0 };
-    let height = (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height);
+    let height = if wide { (main.height * 7 / 10).max(8).min(main.height) } else { (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height) };
     let rect = Rect::new(main.x + main.width.saturating_sub(width) / 2, main.y + 1, width, height);
     frame.render_widget(Clear, rect);
     let block = card(Line::from(format!(" {} ", p.mode.title())).bold(), true);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), Rect { height: 1, ..inner });
+    draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), Rect { height: 1, ..inner }, p.normal);
     if rows == 0 {
         return;
     }
     let rule = Rect { y: inner.y + 1, height: 1, ..inner };
     frame.render_widget(Paragraph::new("─".repeat(rule.width as usize)).style(Style::default().fg(DIM)), rule);
-    let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+    let body = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+    let (list, preview) = if wide {
+        let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
+        (l, Some(r))
+    } else {
+        (body, None)
+    };
     app.layout.palette_list = list;
+    if let Some(area) = preview {
+        // The selected item's file, read through the cache; the editor is borrowed by field.
+        let current = app.tabs.get(app.active);
+        let shown = p
+            .selected_item()
+            .and_then(|item| {
+                crate::palette::preview_target(item, current.and_then(|e| e.file.path.as_deref()), |pos| current.map_or(0, |e| e.line_of(pos)))
+            });
+        draw_preview(frame, &mut app.preview, shown, &app.root, icons, area);
+    }
     let p = app.palette.as_mut().unwrap();
     p.reveal_selected(list.height as usize);
     if p.matches.is_empty() {
@@ -1036,7 +1054,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
             continue;
         }
         let mut spans = vec![Span::raw(" ")];
-        if let crate::palette::Target::File(path) = &item.target {
+        if let crate::palette::Target::File(path) | crate::palette::Target::Tab(_, Some(path)) = &item.target {
             let icon = icons.file(path);
             spans.push(Span::styled(icon.glyph, Style::default().fg(icon.color)));
             spans.push(Span::raw(" "));
@@ -1086,7 +1104,64 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     frame.render_widget(Paragraph::new(lines), list);
 }
 
-fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect) {
+/// The width from which the pickers draw a preview pane.
+const PREVIEW_MIN_WIDTH: u16 = 110;
+
+/// The picker's preview: the file with line numbers, the target line centered and marked.
+fn draw_preview(
+    frame: &mut Frame,
+    cache: &mut crate::palette::PreviewCache,
+    shown: Option<(std::path::PathBuf, Option<usize>)>,
+    root: &std::path::Path,
+    icons: crate::icons::Icons,
+    area: Rect,
+) {
+    let title = match &shown {
+        Some((path, _)) => {
+            let icon = icons.file(path);
+            let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+            Line::from(vec![Span::raw(" "), Span::styled(icon.glyph, Style::default().fg(icon.color)), Span::raw(format!(" {rel} "))])
+        }
+        None => Line::from(" Preview "),
+    };
+    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::default().fg(DIM)).title(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let preview = shown.as_ref().and_then(|(path, _)| {
+        cache.get(path, |lines| code_lines(lines, crate::syntax::Language::detect(path)))
+    });
+    let Some(preview) = preview else {
+        frame.render_widget(Paragraph::new(Span::styled(" No preview", Style::default().fg(DIM))), inner);
+        return;
+    };
+    let target = shown.as_ref().and_then(|(_, t)| *t);
+    let (first, marked) = crate::palette::preview_window(preview.lines.len(), target, inner.height as usize);
+    let digits = preview.lines.len().to_string().len();
+    let lines: Vec<Line> = preview
+        .styled
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(inner.height as usize)
+        .map(|(i, styled)| {
+            let mut spans = vec![Span::styled(format!(" {:>digits$} ", i + 1), Style::default().fg(DIM))];
+            spans.extend(styled.spans.iter().cloned());
+            let line = Line::from(spans);
+            if marked == Some(i - first) { line.style(Style::default().bg(theme().row)) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect, normal: bool) {
+    // The picker's Normal mode: the input stops taking letters, and says so.
+    if normal {
+        let prompt = Span::styled(" NORMAL ", Style::default().fg(Color::Black).bg(theme().accent).add_modifier(Modifier::BOLD));
+        let rest = if input.is_empty() { placeholder.to_string() } else { input.to_string() };
+        let hint = Span::styled(format!("  {rest}   j/k move · Enter open · i type · Esc close"), Style::default().fg(DIM));
+        frame.render_widget(Paragraph::new(Line::from(vec![prompt, hint])), area);
+        return;
+    }
     let prompt = Span::styled(" › ", Style::default().fg(theme().accent));
     let line = if input.is_empty() {
         Line::from(vec![prompt, Span::styled(placeholder.to_string(), Style::default().fg(DIM))])
@@ -1112,7 +1187,7 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
         .title(Line::from(" type to filter · Esc to close ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    draw_input(frame, &query, query.chars().count(), "Filter: save, cursor, vim, delete ...", Rect { height: 1, ..inner });
+    draw_input(frame, &query, query.chars().count(), "Filter: save, cursor, vim, delete ...", Rect { height: 1, ..inner }, false);
     let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
 
     let visible = list.height as usize;

@@ -143,6 +143,8 @@ pub struct App {
     pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
+    /// The file the picker's preview pane shows, read once.
+    pub preview: palette::PreviewCache,
     dragging: bool,
 }
 
@@ -209,6 +211,7 @@ impl App {
             disk_checked: std::time::Instant::now(),
             find_origin: 0,
             palette_origin: None,
+            preview: palette::PreviewCache::default(),
             dragging: false,
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
@@ -575,6 +578,7 @@ impl App {
                 })
                 .collect(),
             Mode::Files => self.files_recent_first(),
+            Mode::Buffers => self.buffer_items(),
             Mode::Settings => self.settings_items(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
@@ -636,6 +640,32 @@ impl App {
         if mode == Mode::Find {
             self.find_live();
         }
+    }
+
+    /// The open editors for Go to Open Editor: name, folder, the current one marked.
+    fn buffer_items(&self) -> Vec<Item> {
+        let current = self.active;
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let path = e.file.path.clone();
+                let folder = path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(|d| self.relative(d))
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or_default();
+                let mut detail = folder;
+                if e.file.is_dirty() {
+                    detail = if detail.is_empty() { "modified".into() } else { format!("{detail} · modified") };
+                }
+                if i == current {
+                    detail = if detail.is_empty() { "current".into() } else { format!("{detail} · current") };
+                }
+                Item { label: e.file.name(), detail, target: Target::Tab(i, path) }
+            })
+            .collect()
     }
 
     /// The current file's definitions for Go to Symbol.
@@ -877,7 +907,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -886,6 +916,7 @@ impl App {
                     Target::CodeAction(i) => Target::CodeAction(*i),
                     Target::Setting(k) => Target::Setting(k),
                     Target::Group(p) => Target::Group(p.clone()),
+                    Target::Tab(i, p) => Target::Tab(*i, p.clone()),
                 });
                 self.palette = None;
                 match target {
@@ -912,17 +943,91 @@ impl App {
                     Some(Target::Setting(_)) => {}
                     // A file heading opens the file.
                     Some(Target::Group(p)) => self.open(&p),
+                    Some(Target::Tab(i, _)) if i < self.tabs.len() => {
+                        self.vim_reset();
+                        self.active = i;
+                        self.focus = Focus::Editor;
+                        self.follow_cursor = true;
+                    }
+                    Some(Target::Tab(..)) => {}
                     None => {}
                 }
             }
         }
     }
 
+    /// Telescope's Normal mode inside a picker: j/k move, gg/G jump, Enter opens, i/a go back
+    /// to typing, Esc or q closes.
+    fn palette_normal_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        let Some(p) = self.palette.as_mut() else { return };
+        let g = std::mem::take(&mut p.pending_g);
+        match (chord.mods, chord.key) {
+            (_, KeyCode::Esc) => {
+                self.palette_cancel();
+                return;
+            }
+            (m, KeyCode::Enter) => {
+                self.palette_accept(m & SHIFT != 0);
+                return;
+            }
+            (0, KeyCode::Up) => p.up(),
+            (0, KeyCode::Down) => p.down(),
+            (m, KeyCode::Char(c)) if m & (CMD | CTRL | ALT) == 0 => {
+                let c = match ev.code {
+                    KeyCode::Char(original) => original,
+                    _ => c,
+                };
+                match c {
+                    'j' => p.down(),
+                    'k' => p.up(),
+                    'G' => p.bottom(),
+                    'g' if g => p.top(),
+                    'g' => p.pending_g = true,
+                    'i' | 'a' => p.normal = false,
+                    'q' => {
+                        self.palette_cancel();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        self.palette_preview();
+    }
+
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        let vim = self.vim.is_some();
         let Some(p) = self.palette.as_mut() else { return };
         let action = self.keymap.get(&chord);
         let mode = p.mode;
+        // Telescope's moves, in every list: ⌃j and ⌃n down, ⌃k and ⌃p up.
+        if mode.has_list() && chord.mods == CTRL {
+            match chord.key {
+                KeyCode::Char('j' | 'n') => {
+                    p.down();
+                    self.palette_preview();
+                    return;
+                }
+                KeyCode::Char('k' | 'p') => {
+                    p.up();
+                    self.palette_preview();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if p.normal {
+            self.palette_normal_key(chord, ev);
+            return;
+        }
         match (chord.mods, chord.key) {
+            // With vim mode on, the first Esc leaves the input for the picker's Normal mode.
+            (_, KeyCode::Esc) if vim && mode.has_normal() => {
+                p.normal = true;
+                p.pending_g = false;
+                return;
+            }
             (_, KeyCode::Esc) => {
                 self.palette_cancel();
                 return;
@@ -1073,6 +1178,7 @@ impl App {
             Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
             Action::GoToFile => self.open_palette(Mode::Files),
+            Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);
