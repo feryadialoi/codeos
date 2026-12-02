@@ -288,6 +288,10 @@ pub const LEADER: &[(char, Action)] = &[
     ('v', Action::ToggleVimMode),
     ('r', Action::RenameSymbol),
     ('a', Action::CodeActions),
+    ('\\', Action::SplitEditor),
+    ('l', Action::FocusNextEditor),
+    ('h', Action::FocusPreviousEditor),
+    ('c', Action::CloseSplit),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
     ('d', Action::GoToDefinition),
@@ -1735,6 +1739,30 @@ mod tests {
         assert_eq!(text(&a), "// a\nb\n");
         keys(&mut a, "gccJ");
         assert_eq!(text(&a), "a b\n");
+    }
+
+    #[test]
+    fn splits_follow_tabs() {
+        use crate::keymap::Action;
+        let mut a = app("x\n", 0);
+        assert!(a.keymap.all_shortcuts(Action::SplitEditor).iter().any(|k| k.key == ratatui::crossterm::event::KeyCode::Char('\\')));
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "b\n").unwrap();
+        a.open(&root.join("b.rs"));
+        a.run(Action::SplitEditor);
+        a.sync_panes();
+        assert_eq!(a.panes.len(), 2);
+        assert_eq!(a.pane, 1);
+        // The first split shows b.rs, the new one the other tab.
+        assert_ne!(a.panes[0], a.panes[1]);
+        a.run(Action::FocusNextEditor);
+        assert_eq!(a.pane, 0);
+        assert_eq!(a.active, a.panes[0]);
+        a.run(Action::CloseEditor);
+        a.sync_panes();
+        assert!(a.panes.iter().all(|&t| t < a.tabs.len()));
+        a.run(Action::CloseSplit);
+        assert_eq!(a.panes.len(), 1);
     }
 
     #[test]

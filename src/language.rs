@@ -538,7 +538,12 @@ impl App {
 
     /// Diagnostics of the current file as char ranges with severity, for drawing.
     pub fn file_diagnostics(&self) -> Vec<(usize, usize, u8, String)> {
-        let Some(e) = self.current() else { return Vec::new() };
+        self.tab_diagnostics(self.active)
+    }
+
+    /// Diagnostics of one tab's file, as char ranges with severity, for drawing.
+    pub fn tab_diagnostics(&self, tab: usize) -> Vec<(usize, usize, u8, String)> {
+        let Some(e) = self.tabs.get(tab) else { return Vec::new() };
         let Some(path) = e.file.path.as_ref() else { return Vec::new() };
         let Some(list) = self.lsp.diagnostics.get(path) else { return Vec::new() };
         let utf8 = self.lsp.servers.values().find(|s| s.versions.contains_key(path)).is_some_and(|s| s.utf8);

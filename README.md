@@ -103,6 +103,7 @@ $ codeos lsp install python typescript html
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
 | `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
+| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` (vim `Space l` / `Space h`) move between splits |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
 
 Use another server for a language in `config.toml`:

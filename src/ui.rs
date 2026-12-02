@@ -48,7 +48,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         let [tabs, editor] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
         draw_tabs(frame, app, tabs);
-        draw_editor(frame, app, editor);
+        draw_editors(frame, app, editor);
     }
     draw_status(frame, app, status);
     if app.palette.is_some() {
@@ -223,11 +223,25 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
 
 // ---- Editor ------------------------------------------------------------------------------
 
-fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focused = app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
-    let diags = app.file_diagnostics();
-    let follow = app.follow_cursor;
-    let crumbs = match app.current().and_then(|e| e.file.path.clone()) {
+/// The Editors side by side, one per split.
+fn draw_editors(frame: &mut Frame, app: &mut App, area: Rect) {
+    app.sync_panes();
+    let panes = app.panes.clone();
+    let constraints = vec![Constraint::Ratio(1, panes.len() as u32); panes.len()];
+    let areas = Layout::horizontal(constraints).split(area);
+    app.layout.panes.clear();
+    for (k, (&tab, &rect)) in panes.iter().zip(areas.iter()).enumerate() {
+        app.layout.panes.push((rect, k));
+        draw_editor(frame, app, rect, tab, k);
+    }
+}
+
+fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: usize) {
+    let is_focused_pane = pane == app.pane;
+    let focused = is_focused_pane && app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
+    let diags = app.tab_diagnostics(tab);
+    let follow = app.follow_cursor && is_focused_pane;
+    let crumbs = match app.tabs.get(tab).and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
         None => "Untitled".to_string(),
     };
@@ -248,7 +262,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let Some(editor) = app.tabs.get_mut(app.active) else { return };
+    let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
     let digits = editor.line_count().to_string().len().max(3) as u16;
     let gutter = digits + 2;
@@ -292,7 +306,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_stateful_widget(bar, area.inner(Margin::new(0, 1)), &mut state);
     }
 
-    app.layout.text = text;
+    if is_focused_pane {
+        app.layout.text = text;
+    }
     if focused {
         let (line, col) = (cursor_line, editor.screen_col(shown_cursor));
         if line >= editor.scroll_line && col >= editor.scroll_col {

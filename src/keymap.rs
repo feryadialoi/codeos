@@ -73,6 +73,10 @@ actions! {
     ToggleVimMode = "vim.toggle", "Vim Mode: Toggle";
     ToggleExplorer = "explorer.toggle", "View: Toggle Explorer";
     FocusExplorer = "explorer.focus", "View: Focus Explorer";
+    SplitEditor = "view.splitEditor", "View: Split Editor";
+    FocusNextEditor = "view.focusNextEditor", "View: Focus Next Split";
+    FocusPreviousEditor = "view.focusPreviousEditor", "View: Focus Previous Split";
+    CloseSplit = "view.closeSplit", "View: Close Split";
     NextTab = "tab.next", "View: Next Tab";
     PreviousTab = "tab.previous", "View: Previous Tab";
     Tab1 = "tab.1", "View: Open Tab 1";
@@ -322,6 +326,10 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+shift+p", Action::CommandPalette),
     ("f1", Action::CommandPalette),
     ("f10", Action::ShowShortcuts),
+    ("cmd+\\", Action::SplitEditor),
+    ("ctrl+\\", Action::SplitEditor),
+    ("f6", Action::FocusNextEditor),
+    ("shift+f6", Action::FocusPreviousEditor),
     ("f12", Action::GoToDefinition),
     ("shift+f12", Action::FindReferences),
     ("f9", Action::Hover),

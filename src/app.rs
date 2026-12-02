@@ -34,12 +34,18 @@ pub struct Layout {
     pub palette_list: Rect,
     /// Where the Editor's cursor was drawn, for popups.
     pub cursor: Option<Position>,
+    /// Each split's area, for clicks.
+    pub panes: Vec<(Rect, usize)>,
 }
 
 pub struct App {
     pub root: PathBuf,
     pub tabs: Vec<Editor>,
     pub active: usize,
+    /// The tab each split shows, left to right; `panes[pane]` is always `active`.
+    pub panes: Vec<usize>,
+    /// The split with focus.
+    pub pane: usize,
     pub explorer: Explorer,
     pub show_explorer: bool,
     pub focus: Focus,
@@ -81,6 +87,8 @@ impl App {
             root,
             tabs: Vec::new(),
             active: 0,
+            panes: vec![0],
+            pane: 0,
             show_explorer: true,
             focus: Focus::Editor,
             palette: None,
@@ -201,11 +209,21 @@ impl App {
             self.confirm = Some(Action::CloseEditor);
             return;
         }
-        let closed = self.tabs.remove(self.active);
+        let removed = self.active;
+        let closed = self.tabs.remove(removed);
         if let Some(path) = closed.file.path {
             self.lsp_closed(&path);
         }
-        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        // Splits showing later tabs move down one; a split that showed this tab shows a neighbor.
+        let last = self.tabs.len().saturating_sub(1);
+        for p in self.panes.iter_mut() {
+            if *p > removed {
+                *p -= 1;
+            } else if *p == removed {
+                *p = removed.min(last);
+            }
+        }
+        self.active = self.active.min(last);
         if self.tabs.is_empty() {
             self.focus = Focus::Explorer;
         }
@@ -223,6 +241,65 @@ impl App {
             return;
         }
         self.quit = true;
+    }
+
+    // ---- splits ----------------------------------------------------------------------
+
+    /// Keeps the splits pointing at tabs that exist, the focused one at the active tab.
+    pub fn sync_panes(&mut self) {
+        if self.tabs.is_empty() {
+            self.panes = vec![0];
+            self.pane = 0;
+            return;
+        }
+        let last = self.tabs.len() - 1;
+        self.pane = self.pane.min(self.panes.len().saturating_sub(1));
+        for p in self.panes.iter_mut() {
+            *p = (*p).min(last);
+        }
+        self.panes[self.pane] = self.active;
+    }
+
+    /// Opens a split to the right showing another open tab (the same one when it is the
+    /// only tab), and focuses it.
+    pub fn split_editor(&mut self) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        self.sync_panes();
+        if self.panes.len() >= 4 {
+            self.message = Some("Four splits at most".into());
+            return;
+        }
+        let shown: Vec<usize> = self.panes.clone();
+        let other = (0..self.tabs.len()).rev().find(|t| !shown.contains(t)).unwrap_or(self.active);
+        self.panes.insert(self.pane + 1, other);
+        self.pane += 1;
+        self.active = other;
+        self.focus = Focus::Editor;
+        self.follow_cursor = true;
+        let open = self.keymap.shortcut_label(Action::GoToFile);
+        self.message = Some(format!("Split: open a file here with {open} (vim: Space p)"));
+    }
+
+    pub fn focus_pane(&mut self, k: usize) {
+        self.sync_panes();
+        if let Some(&tab) = self.panes.get(k) {
+            self.pane = k;
+            self.active = tab;
+            self.focus = Focus::Editor;
+            self.completion = None;
+        }
+    }
+
+    pub fn close_split(&mut self) {
+        self.sync_panes();
+        if self.panes.len() <= 1 {
+            return;
+        }
+        self.panes.remove(self.pane);
+        self.pane = self.pane.min(self.panes.len() - 1);
+        self.active = self.panes[self.pane];
     }
 
     // ---- palette ---------------------------------------------------------------------
@@ -555,6 +632,13 @@ impl App {
                 self.help = Some(Help::new(context));
             }
             Action::ToggleVimMode => self.toggle_vim(),
+            Action::SplitEditor => self.split_editor(),
+            Action::FocusNextEditor => self.focus_pane((self.pane + 1) % self.panes.len().max(1)),
+            Action::FocusPreviousEditor => {
+                let n = self.panes.len().max(1);
+                self.focus_pane((self.pane + n - 1) % n);
+            }
+            Action::CloseSplit => self.close_split(),
             Action::GoToDefinition => self.go_to_definition(),
             Action::FindReferences => self.find_references(),
             Action::Hover => self.hover(),
@@ -905,6 +989,11 @@ impl App {
                         self.explorer.selected = row;
                         self.explorer_open(row);
                     }
+                } else if let Some(&(_, k)) = self.layout.panes.iter().find(|(r, _)| r.contains(at))
+                    && k != self.pane
+                {
+                    // A click in another split focuses it; the next click places the cursor.
+                    self.focus_pane(k);
                 } else if self.layout.text.contains(at) {
                     self.focus = Focus::Editor;
                     self.click_text(at, shift);

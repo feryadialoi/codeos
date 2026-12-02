@@ -249,14 +249,21 @@ Not renamed: 2 mentions the language server does not track
 - Fails with a non-zero exit when the server returns no edits, or when a file it would
   change has unsaved edits open in CodeOS.
 
-### v0.4: next (asked for, not started)
-- **Split Editor**: two or more Editors side by side, each showing a tab
-- Completion and Refactor / Quick Fix (code actions)
+### v0.4: in progress
+Built: **Split Editor**. `⌃\` (`⌘\`, vim `Space \`) opens a split to the right showing
+another open tab, up to four. Each split shows one tab; the focused split always shows the
+active tab, so Go to File, the tab bar and `⌃Tab` change what the focused split shows. `F6`
+and `⇧F6` (vim `Space l`, `Space h`) move between splits, a click focuses one, and `Space c`
+(View: Close Split) closes it. Closing a tab moves any split showing it to a neighbor. Two
+splits on the same tab share its cursor and scroll for now.
+
+Next:
 - **Run Test**: run the test under the cursor or the file's tests, results in a panel
 - **Debugger** that is easy to use (DAP): breakpoints in the gutter, step, variables
 
 ### Later
-- Find in Project, Split Editor
+- Find in Project
+- Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
 - Git status in Explorer and gutter
 
