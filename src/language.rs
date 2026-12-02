@@ -313,6 +313,7 @@ impl App {
                             }
                         }
                         Pending::SignatureHelp => self.on_signature(result),
+                        Pending::CallHierarchy(ask) => self.on_call_hierarchy(server, ask, result, utf8),
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
                         Pending::Diagnostic { path } => {
                             // "unchanged" keeps the last list.

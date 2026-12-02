@@ -4,7 +4,7 @@ CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, o
 ComOS workers):
 
 1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
-   `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
+   `calls`, `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
    agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
@@ -15,7 +15,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
-  - [refs](#codeos-refs) · [def](#codeos-def) · [hover](#codeos-hover) ·
+  - [refs](#codeos-refs) · [calls](#codeos-calls) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
   - [The background daemon](#the-background-daemon)
 - [Debug snapshots](#debug-snapshots)
@@ -76,6 +76,43 @@ src/review.rs:204:101  let hunks: Vec<&Vec<String>> = ...
 ```
 
 `text` is the whole line, trimmed.
+
+### codeos calls
+
+The call hierarchy of the function at a position: who calls it, or with `--outgoing` what
+it calls. The first row is the function itself; under it each caller (or callee) with the
+place of the call, the name indented two spaces per level. `--depth N` follows the calls N
+levels deep (default 1, at most 3). Unlike `refs` it lists only calls, each under the
+function the call is in, and skips imports, type positions and the declaration.
+
+```
+$ codeos calls src/testrun.rs:55:4
+src/testrun.rs:55:4  declared
+src/testrun.rs:70:26    rust_test
+src/testrun.rs:85:26    go_test
+src/testrun.rs:177:74    command
+
+$ codeos calls src/testrun.rs:68:8 --depth 2
+src/testrun.rs:68:8  rust_test
+src/debug.rs:65:28    plan
+src/debug.rs:213:26      start_debugging
+src/debug.rs:509:17      plans_a_test_or_the_program  (4 calls)
+src/testrun.rs:158:32    command
+src/testcli.rs:272:37      run
+```
+
+A row that calls more than once says `(N calls)` and points at the first; a function
+already on the way up to the root says `(recursive)` and is not followed again. With
+`--outgoing` the place is the call inside the parent function.
+
+```json
+{"ok": true, "server": "rust-analyzer", "direction": "incoming", "depth": 1,
+ "roots": [{"name": "declared", "path": "src/testrun.rs", "line": 55, "column": 4, "sites": [...],
+   "calls": [{"name": "rust_test", "path": "src/testrun.rs", "line": 70, "column": 26,
+     "sites": [{"line": 70, "column": 26}], "calls": []}]}]}
+```
+
+`sites` lists every call of that row; `calls` nests the next level.
 
 ### codeos def
 
@@ -302,6 +339,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `definition` | `file`, `line`, `column` | `codeos def` |
 | `refs` | `file`, `line`, `column` | `codeos refs` |
 | `hover` | `file`, `line`, `column` | `codeos hover` |
+| `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |

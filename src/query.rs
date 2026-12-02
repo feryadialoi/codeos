@@ -21,6 +21,9 @@ Usage:
   codeos refs <file>:<line>:<column> [--json]      Every reference to the symbol there
   codeos def <file>:<line>:<column> [--json]       Where the symbol there is defined
   codeos hover <file>:<line>:<column> [--json]     Its type and docs
+  codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
+                                                   Who calls the function there (--outgoing:
+                                                   what it calls), N levels deep (1 to 3)
   codeos symbols <file> [--json]                   The file's symbols, nested
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
@@ -61,17 +64,17 @@ pub struct Place {
 }
 
 /// Files read for their text, to turn LSP positions into lines, columns and line text.
-struct Texts {
+pub(crate) struct Texts {
     files: HashMap<PathBuf, Option<Rope>>,
     utf8: bool,
 }
 
 impl Texts {
-    fn new(session: &Session) -> Texts {
+    pub(crate) fn new(session: &Session) -> Texts {
         Texts { files: session.texts().into_iter().map(|(p, t)| (p, Some(t))).collect(), utf8: session.utf8() }
     }
 
-    fn place(&mut self, session: &Session, path: &Path, position: &Value) -> Place {
+    pub(crate) fn place(&mut self, session: &Session, path: &Path, position: &Value) -> Place {
         let text = self.files.entry(path.to_path_buf()).or_insert_with(|| std::fs::read_to_string(path).ok().map(|t| Rope::from_str(&t)));
         let shown = session.shows(path);
         let line0 = position["line"].as_u64().unwrap_or(0) as usize;
@@ -93,17 +96,27 @@ pub struct Args {
     /// --no-daemon: answer in this process.
     pub local: bool,
     pub query: Option<String>,
+    /// calls: --outgoing (what it calls) instead of who calls it.
+    pub outgoing: bool,
+    /// calls: --depth, levels of calls to follow.
+    pub depth: Option<usize>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => out.json = true,
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
+            "--outgoing" => out.outgoing = true,
+            "--incoming" => out.outgoing = false,
+            "--depth" => {
+                let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=crate::calls::MAX_DEPTH).contains(n));
+                out.depth = Some(n.ok_or(format!("--depth needs a number from 1 to {}", crate::calls::MAX_DEPTH))?);
+            }
             "-h" | "--help" => return Err(String::new()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             _ => out.positional.push(a.clone()),
@@ -164,6 +177,10 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
     match command {
         "refs" | "def" | "hover" => match a.positional.as_slice() {
             [target] => at_position(sessions, command, target),
+            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
+        },
+        "calls" => match a.positional.as_slice() {
+            [target] => crate::calls::query(sessions, target, a.outgoing, a.depth.unwrap_or(1)),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "symbols" => match a.positional.as_slice() {
@@ -403,6 +420,12 @@ mod tests {
         assert_eq!(a.positional, vec!["f.rs".to_string()]);
         assert!(args(&["--bad".into()]).is_err());
         assert!(args(&["--query".into()]).is_err());
+        let c = args(&["a.rs:1:2".into(), "--outgoing".into(), "--depth".into(), "3".into()]).unwrap();
+        assert!(c.outgoing);
+        assert_eq!(c.depth, Some(3));
+        assert!(args(&["--depth".into(), "4".into()]).is_err());
+        assert!(args(&["--depth".into(), "0".into()]).is_err());
+        assert!(args(&["--depth".into()]).is_err());
     }
 
     #[test]

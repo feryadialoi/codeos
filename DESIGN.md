@@ -764,6 +764,18 @@ into `path:line` plus message. A filter that matched nothing counts as a failure
 `cargo test nosuchname` exits 0. The run is its own process group, so `--timeout` kills
 cargo's test binary or node's workers too, not only the shell.
 
+Built: **call hierarchy** (`src/calls.rs`). Show Call Hierarchy (`⇧⌥H`, vim `Space I`)
+asks `textDocument/prepareCallHierarchy` at the cursor and shows the answer as a tree in the
+picker (`Mode::CallHierarchy`), so it gets the preview pane, the picker's Normal mode and
+its filter for free; the filter only hides rows and keeps the tree's order. Each row is the
+caller (or callee) with the place of the call, so Enter lands on the call, not on the
+function. A row's calls are asked for (`callHierarchy/incomingCalls` or `outgoingCalls`)
+the first time it is expanded and kept after; Tab switches direction, keeps the roots and
+drops the rest, and a generation number drops answers that arrive for the old tree. For
+agents `codeos calls` walks the same answers to `--depth` (at most 3, each level one request
+per row), through the per-project daemon like `refs`, and stops at a function already on
+the path to the root, marked `(recursive)`; the `calls` MCP tool maps to it.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

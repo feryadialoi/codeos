@@ -466,6 +466,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
     ('d', Action::GoToDefinition),
+    ('I', Action::ShowCallHierarchy),
     ('i', Action::PreviewHunk),
     ('S', Action::StageHunk),
     ('U', Action::ResetHunk),

@@ -69,8 +69,8 @@ pickers with a preview and their own Normal mode.
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
 TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
 JavaScript/TypeScript, HTML, Java, Swift and Bend: completion, diagnostics inline and in
-Problems, Go to Definition, Implementation and Type Definition, Find References, Hover,
-parameter hints, inlay hints, Rename Symbol, Quick Fix, Format Document.
+Problems, Go to Definition, Implementation and Type Definition, Find References, Call
+Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints, Rename Symbol, Quick Fix, Format Document.
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
@@ -91,6 +91,7 @@ the final say over what lands in your checkout.
 | For | What | How |
 |---|---|---|
 | Agent | Definitions, references, hover, symbols, diagnostics | `codeos def`, `refs`, `hover`, `symbols`, `diagnostics` |
+| Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |
@@ -198,6 +199,7 @@ there).
 | `F12`, vim `gd` | Go to Definition |
 | `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
 | `⇧F12`, vim `gr` | Find All References |
+| `⇧⌥H`, vim `Space I` | Call Hierarchy: `l`/`→` expand, `h`/`←` collapse, `Tab` incoming or outgoing, `Enter`/`o` jump |
 | `F9`, vim `K` | Hover |
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |

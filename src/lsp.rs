@@ -401,6 +401,8 @@ pub enum Pending {
     Format { path: std::path::PathBuf, revision: u64, save: bool },
     /// textDocument/diagnostic for a file.
     Diagnostic { path: std::path::PathBuf },
+    /// prepareCallHierarchy, incomingCalls or outgoingCalls (src/calls.rs).
+    CallHierarchy(crate::calls::Ask),
 }
 
 pub struct Server {
@@ -475,6 +477,7 @@ impl Server {
                     "inlayHint": {},
                     "implementation": { "linkSupport": false },
                     "typeDefinition": { "linkSupport": false },
+                    "callHierarchy": { "dynamicRegistration": false },
                     "completion": crate::completion::completion_capability(),
                     "codeAction": {
                         "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
