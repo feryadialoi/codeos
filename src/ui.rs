@@ -57,6 +57,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.popup.is_some() {
         draw_popup(frame, app, main);
     }
+    if app.completion.is_some() && app.palette.is_none() {
+        draw_completion(frame, app, main);
+    }
     if let Some((key, keys)) = app.vim.as_ref().and_then(|v| crate::vim::follow_ups(&v.pending)) {
         draw_follow_ups(frame, key, &keys, main);
     }
@@ -748,5 +751,60 @@ fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area
         }
         lines.push(Line::from(spans));
     }
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The completion list under the cursor (above it near the bottom).
+fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
+    use crate::completion::Completion;
+    let Some(list) = &app.completion else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let visible = list.shown.len().min(10);
+    if visible == 0 {
+        return;
+    }
+    // Keep the selected row in view.
+    let first = list.selected.saturating_sub(visible - 1);
+    let rows: Vec<(String, &str, String)> = list.shown[first..first + visible]
+        .iter()
+        .map(|&i| {
+            let item = &list.items[i];
+            (Completion::label(item), Completion::kind(item), item["detail"].as_str().unwrap_or("").lines().next().unwrap_or("").to_string())
+        })
+        .collect();
+    let label_width = rows.iter().map(|r| r.0.width()).max().unwrap_or(0).min(40);
+    let detail_width = rows.iter().map(|r| r.2.width()).max().unwrap_or(0).min(30);
+    let width = ((label_width + 12 + detail_width + 4) as u16).min(area.width.saturating_sub(2)).max(20);
+    let height = visible as u16 + 2;
+    let below = area.bottom().saturating_sub(at.y + 1);
+    let y = if below >= height { at.y + 1 } else { at.y.saturating_sub(height) };
+    let typed = app.current().map_or(0, |e| e.cursor.saturating_sub(list.start)) as u16;
+    let x = at.x.saturating_sub(typed + 2).min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let title = format!(" {} of {} ", list.selected + 1, list.shown.len());
+    let block = card(Line::from(""), true).title(Line::from(title).right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let room = inner.width as usize;
+    let lines: Vec<Line> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(n, (label, kind, detail))| {
+            let label: String = label.chars().take(label_width).collect();
+            let mut spans = vec![
+                Span::raw(" "),
+                Span::styled(format!("{label:<label_width$}"), Style::default().fg(Color::White)),
+                Span::styled(format!("  {kind:<10}"), Style::default().fg(ACCENT)),
+            ];
+            let used: usize = spans.iter().map(|s| s.content.width()).sum();
+            if room > used + 2 {
+                let detail: String = detail.chars().take(room - used - 1).collect();
+                spans.push(Span::styled(detail, Style::default().fg(DIM)));
+            }
+            let line = Line::from(spans);
+            if first + n == list.selected { line.style(Style::default().bg(ROW)) } else { line }
+        })
+        .collect();
     frame.render_widget(Paragraph::new(lines), inner);
 }

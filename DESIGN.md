@@ -4,7 +4,8 @@ CodeOS is a code editor written fully in Rust that runs in the terminal. It grew
 building terminal-files (tfx) and reuses what that project learned.
 
 Status: v0.1.2 released (modern editing, vim mode, Keyboard Shortcuts overlay, Bend). v0.3
-(language servers and refactoring) is in progress on `feat/lsp` (see section 5).
+(language servers and refactoring) is built on the local `feat/lsp` branch, not pushed
+yet (see section 5).
 
 ### Vision
 
@@ -216,8 +217,13 @@ or selection, with the problems there sent along. Preferred fixes first. Actions
 edit are resolved (`codeAction/resolve`), commands run with `workspace/executeCommand`, and
 edits the server pushes back (`workspace/applyEdit`) are applied. Verified with rust-analyzer.
 
+Completion: asked for on a word's first letter and on the server's trigger characters
+(`.`, `::`, ...), or with `⌃Space`; filtered locally by fuzzy match while typing. `↑ ↓`
+(`⌃N ⌃P`) choose, `Enter`/`Tab` accept, `Esc` closes. The server's edit is stretched to the
+cursor, and its extra edits (imports) are applied in the same undo step. Snippets are
+asked off; any that arrive lose their placeholders. Verified with gopls (auto-import).
+
 Still to do in v0.3:
-- Completion
 - Rename File, with import updates where the server supports it
 
 ### Refactoring from the command line, for AI agents

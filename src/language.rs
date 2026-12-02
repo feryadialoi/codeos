@@ -204,6 +204,7 @@ impl App {
                         Pending::CodeActions => self.on_code_actions(server, result),
                         Pending::Resolve => self.apply_code_action(server, result, utf8),
                         Pending::Execute => {}
+                        Pending::Completion { start } => self.on_completion(result, utf8, start),
                     }
                 }
                 _ => {}
@@ -213,7 +214,7 @@ impl App {
     }
 
     /// The server for the current file and the cursor's position for it.
-    fn lsp_here(&mut self) -> Option<(&mut Server, Value)> {
+    pub fn lsp_here(&mut self) -> Option<(&mut Server, Value)> {
         let e = self.tabs.get(self.active)?;
         let path = e.file.path.clone();
         let language = e.file.language;

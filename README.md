@@ -36,7 +36,8 @@ codeos src/main.rs  # open a file
 - Auto-indent on Enter, indent guides, mouse clicks, drag to select and wheel scrolling
 - Every key can be remapped
 - Language servers for Rust, Go, Python, JavaScript/TypeScript, HTML, Java, Swift and Bend:
-  Problems, Go to Definition, Find References, Hover and Rename Symbol across files
+  Completion, Problems, Go to Definition, Find References, Hover, Rename Symbol and
+  Refactor / Quick Fix
 - `codeos rename` renames a symbol from the command line, for scripts and AI agents
 
 ## Keys
@@ -102,6 +103,7 @@ $ codeos lsp install python typescript html
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
 | `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
+| typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
 
 Use another server for a language in `config.toml`:
 

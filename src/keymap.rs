@@ -59,6 +59,7 @@ actions! {
     GoToDefinition = "go.toDefinition", "Go to Definition";
     FindReferences = "go.toReferences", "Find All References";
     Hover = "editor.hover", "Show Hover";
+    TriggerCompletion = "editor.complete", "Trigger Suggest";
     RenameSymbol = "refactor.rename", "Rename Symbol";
     CodeActions = "refactor.actions", "Refactor / Quick Fix...";
     ShowProblems = "view.problems", "View: Problems";
@@ -324,6 +325,7 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("f12", Action::GoToDefinition),
     ("shift+f12", Action::FindReferences),
     ("f9", Action::Hover),
+    ("ctrl+space", Action::TriggerCompletion),
     ("f2", Action::RenameSymbol),
     ("cmd+.", Action::CodeActions),
     ("ctrl+.", Action::CodeActions),

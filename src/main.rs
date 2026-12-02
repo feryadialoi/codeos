@@ -3,6 +3,7 @@
 mod app;
 mod cli;
 mod clipboard;
+mod completion;
 mod config;
 mod editor;
 mod explorer;

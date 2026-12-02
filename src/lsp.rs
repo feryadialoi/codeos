@@ -301,6 +301,8 @@ pub enum Pending {
     Resolve,
     /// workspace/executeCommand: its edits arrive as workspace/applyEdit.
     Execute,
+    /// Completion for the word starting at this char index.
+    Completion { start: usize },
 }
 
 pub struct Server {
@@ -367,6 +369,7 @@ impl Server {
                     "definition": { "linkSupport": false },
                     "references": {},
                     "rename": { "prepareSupport": false },
+                    "completion": crate::completion::completion_capability(),
                     "codeAction": {
                         "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
                             "", "quickfix", "refactor", "refactor.extract", "refactor.inline",

@@ -52,6 +52,8 @@ pub struct App {
     pub lsp: Lsp,
     /// Hover text next to the cursor; any key closes it.
     pub popup: Option<Popup>,
+    /// Completion suggestions under the cursor while typing.
+    pub completion: Option<crate::completion::Completion>,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -86,6 +88,7 @@ impl App {
             vim: config.vim.then(Vim::new),
             lsp: Lsp::new(config.lsp.clone()),
             popup: None,
+            completion: None,
             keymap,
             icons: config.icons,
             clipboard: Clipboard::new(),
@@ -555,6 +558,7 @@ impl App {
             Action::GoToDefinition => self.go_to_definition(),
             Action::FindReferences => self.find_references(),
             Action::Hover => self.hover(),
+            Action::TriggerCompletion => self.trigger_completion(),
             Action::RenameSymbol => self.start_rename(),
             Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
@@ -715,6 +719,9 @@ impl App {
             self.help_key(chord, &ev);
             return;
         }
+        if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
         if self.palette.is_some() {
             self.confirm = None;
             self.palette_key(chord, &ev);
@@ -746,6 +753,12 @@ impl App {
         }
         if let Some(action) = self.keymap.get(&chord) {
             self.run(action);
+            // Deleting filters the suggestions again; anything else but typing closes them.
+            match action {
+                Action::DeleteLeft => self.after_deleted(),
+                Action::TriggerCompletion => {}
+                _ => self.completion = None,
+            }
             return;
         }
         self.confirm = None;
@@ -756,6 +769,7 @@ impl App {
                 {
                     e.each(|e| e.insert_char(c));
                     self.follow_cursor = true;
+                    self.after_typed(c);
                 }
             }
             KeyCode::Esc => {
