@@ -266,7 +266,7 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
     // The keys, on the last row.
     if inner.height > 2 {
         let hint = Rect { y: inner.y + inner.height - 1, height: 1, ..inner };
-        frame.render_widget(Paragraph::new(Line::styled(" ⏎ diff  s stage  c commit  p pull  P push", Style::default().fg(DIM))), hint);
+        frame.render_widget(Paragraph::new(Line::styled(" ⏎ diff  s stage  d discard  c commit  p/P pull/push", Style::default().fg(DIM))), hint);
     }
 }
 

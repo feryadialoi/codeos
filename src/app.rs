@@ -109,7 +109,7 @@ pub struct App {
     pub follow_cursor: bool,
     pub quit: bool,
     /// A second Quit or Close press confirms dropping unsaved changes.
-    confirm: Option<Action>,
+    pub(crate) confirm: Option<Action>,
     /// Find: the last query, and where the cursor was when Find opened.
     pub find_query: String,
     find_origin: usize,
@@ -1003,6 +1003,7 @@ impl App {
             Action::ToggleBlame => self.toggle_blame(),
             Action::GitPull => self.git_sync(false),
             Action::GitPush => self.git_sync(true),
+            Action::Discard => self.discard(confirmed),
             Action::StageHunk => self.stage_hunk(),
             Action::ToggleInlayHints => {
                 self.lsp.inlay_on = !self.lsp.inlay_on;
@@ -1257,6 +1258,15 @@ impl App {
                 'r' => Action::RenamePath,
                 _ => Action::DeletePath,
             });
+            return;
+        }
+        // Source Control or a diff tab: d discards (asking first, so it keeps the confirm).
+        if chord.mods == 0
+            && chord.key == KeyCode::Char('d')
+            && (self.focus == Focus::SourceControl
+                || (self.focus == Focus::Editor && self.current().is_some_and(|e| e.file.diff_of.is_some())))
+        {
+            self.run(Action::Discard);
             return;
         }
         // A diff tab: s stages (or unstages) the hunk under the cursor.

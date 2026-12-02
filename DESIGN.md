@@ -438,13 +438,22 @@ mode), since a prompt would draw over the editor: a remote needing a password fa
 git's message instead. Files a pull changed reload. Verified against a local bare remote:
 publish, pull from another clone (the open file reloaded), push ↑1, and a diverged pull.
 
+Built: **discard changes**, with two guards. `d` on a Changes row, or on a hunk in a diff
+tab, first asks; `d` again confirms, and any other key in between cancels. Then the file
+as it is goes to the Trash as `name (discarded date time)` before git touches it, so the
+discarded work can be taken back. A tracked file is restored from the index
+(`git restore`), a hunk is reverse-applied to the working file only, and an untracked file
+goes to the Trash itself. Staged changes are never discarded (unstage first), and a file
+open with unsaved edits is refused. Verified: a hunk discarded (the other kept), an
+untracked file trashed, the cancel, and the backup copy found in the Trash.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
 ### Later
 - Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
-- Git: discard changes, fetch on a timer, credentials prompts
+- Git: fetch on a timer, credentials prompts
 
 ## 6. Distribution
 

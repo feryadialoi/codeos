@@ -63,6 +63,7 @@ actions! {
     ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
     GitPull = "git.pull", "Git: Pull";
     GitPush = "git.push", "Git: Push";
+    Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
     StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";

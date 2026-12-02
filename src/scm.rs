@@ -333,6 +333,71 @@ impl App {
         true
     }
 
+    /// Discard Changes, on the Source Control row or the diff tab's hunk under the cursor.
+    /// Asks first; then the file as it was goes to the Trash as a backup.
+    pub fn discard(&mut self, confirmed: bool) {
+        let Some(top) = self.git_top() else { return };
+        let in_diff = self.focus == Focus::Editor && self.current().is_some_and(|e| e.file.diff_of.is_some());
+        let (rel, staged, status, hunk) = if in_diff {
+            let Some(e) = self.current() else { return };
+            let Some((rel, staged)) = e.file.diff_of.clone() else { return };
+            let text = e.file.text.to_string();
+            let line = e.line_of(e.cursor);
+            if text.starts_with("new file ") {
+                (rel, staged, 'U', None)
+            } else {
+                let Some(patch) = hunk_patch(&text, line) else {
+                    self.message = Some("Put the cursor in a hunk (from its @@ line down)".into());
+                    return;
+                };
+                (rel, staged, 'M', Some(patch))
+            }
+        } else {
+            let Some((rel, staged, status)) = self.scm.selected_file().map(|(r, s, c)| (r.to_string(), s, c)) else { return };
+            (rel, staged, status, None)
+        };
+        if staged {
+            self.message = Some("Staged changes are kept: unstage them first (s), then discard".into());
+            return;
+        }
+        let path = top.join(&rel);
+        let canon = std::fs::canonicalize(&path).unwrap_or(path.clone());
+        if self.tabs.iter().any(|e| e.file.is_dirty() && e.file.path.as_deref() == Some(canon.as_path())) {
+            self.message = Some(format!("{rel} has unsaved edits open: save or close it first"));
+            return;
+        }
+        let what = if hunk.is_some() { format!("this hunk of {rel}") } else if status == 'U' { format!("new file {rel}") } else { format!("all changes to {rel}") };
+        if !confirmed {
+            self.message = Some(format!("Discard {what}? Press d again (a copy goes to the Trash)."));
+            self.confirm = Some(crate::keymap::Action::Discard);
+            return;
+        }
+        // The untracked file itself goes to the Trash; anything else, a copy of it first.
+        let result = if status == 'U' {
+            trash::delete(&path).map_err(|e| e.to_string())
+        } else {
+            backup_to_trash(&path)
+                .and_then(|_| match &hunk {
+                    Some(patch) => git_stdin(&top, &["apply", "--reverse", "--whitespace=nowarn", "-"], patch.as_bytes()).map(|_| ()),
+                    None => git(&top, &["restore", "--", &rel]).map(|_| ()),
+                })
+        };
+        match result {
+            Ok(()) => self.message = Some(format!("Discarded {what}; the old copy is in the Trash")),
+            Err(e) => {
+                self.message = Some(format!("Can't discard {what}: {e}"));
+                return;
+            }
+        }
+        // Open tabs of it reload; a diff tab shows what is left.
+        self.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        if in_diff {
+            self.show_diff(&top, &rel, false, status);
+        }
+        self.explorer.refresh();
+        self.scm_refresh();
+    }
+
     /// Stages a file from Changes, or unstages one from Staged.
     pub fn scm_toggle_stage(&mut self) {
         let Some(top) = self.git_top() else { return };
@@ -383,6 +448,17 @@ impl App {
     }
 }
 
+
+/// Copies the file into the Trash as "name (discarded date time)" before it is changed.
+fn backup_to_trash(path: &Path) -> Result<(), String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let stamp = Command::new("date").arg("+%Y-%m-%d %H.%M.%S").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("codeos-discard-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let copy = dir.join(format!("{name} (discarded {stamp})"));
+    std::fs::copy(path, &copy).map_err(|e| format!("backup copy: {e}"))?;
+    trash::delete(&copy).map_err(|e| format!("backup to Trash: {e}"))
+}
 
 /// Runs git with `input` on stdin.
 fn git_stdin(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {

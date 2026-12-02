@@ -115,8 +115,9 @@ $ codeos lsp install python typescript html
 | `⌥Z`, vim `Space z` | Toggle word wrap |
 | `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
-| `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `p` pull, `P` push |
+| `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
 | `s` in a diff tab | Stage the hunk under the cursor (unstage it in a staged diff) |
+| `d` in a diff tab | Discard the hunk under the cursor (asks first, keeps a copy in the Trash) |
 | `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
 | `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
