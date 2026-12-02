@@ -1,0 +1,14 @@
+{
+  "name": "codeos",
+  "owner": {
+    "name": "feryadialoi"
+  },
+  "description": "CodeOS, the terminal code editor: agent skills for its language server answers, debug snapshots, review handoff and color themes.",
+  "plugins": [
+    {
+      "name": "codeos",
+      "source": "./",
+      "description": "Skills for working with the CodeOS editor: language server answers and debug snapshots instead of grep, handing work over for review hunk by hunk, and color themes."
+    }
+  ]
+}

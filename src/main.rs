@@ -24,7 +24,6 @@ mod script;
 mod session;
 mod substitute;
 mod settings;
-mod skill;
 mod snapshot;
 mod terminal;
 mod mcp;
@@ -73,7 +72,6 @@ Usage: codeos [PATH]
        codeos lsp status | install <name>...
        codeos config check [FILE]
        codeos lsp warm [PATH] | stop
-       codeos skill install | list | show <name>
        codeos theme list | new <name> [--from <base>] | check <name> | path
        codeos mcp [install [--agents LIST] | tools]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
@@ -98,7 +96,6 @@ fn main() -> io::Result<()> {
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
         Some(c @ ("refs" | "def" | "hover" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
-        Some("skill") => std::process::exit(skill::run(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
         Some("debug") => std::process::exit(snapshot::cli(&args[1..])),

@@ -1,0 +1,9 @@
+{
+  "name": "codeos",
+  "description": "Skills for working with the CodeOS editor: language server answers and debug snapshots instead of grep (codeos-code-intel), handing work over for review hunk by hunk and acting on review comments (codeos-review-handoff), and color themes (codeos-theme-creator). The version is the git commit, so every change on main is an update.",
+  "author": {
+    "name": "feryadialoi"
+  },
+  "homepage": "https://github.com/feryadialoi/codeos",
+  "license": "MIT"
+}

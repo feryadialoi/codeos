@@ -18,8 +18,15 @@ curl -fsSL https://raw.githubusercontent.com/feryadialoi/codeos/main/install.sh 
 ```
 
 This installs a prebuilt binary to `~/.local/bin/codeos` (macOS and Linux, checked against
-its SHA-256 sum). For the agents it finds, it also installs CodeOS's agent skills and
-registers its MCP server.
+its SHA-256 sum). For the agents it finds, it also installs CodeOS's agent skills (as a
+plugin in Claude Code, in `~/.agents/skills` for Codex, agy, opencode and pi) and registers
+its MCP server.
+
+The skills alone, in Claude Code:
+
+```
+/plugin install codeos --marketplace feryadialoi/codeos
+```
 
 | Option (`sh -s -- ...`) | Does |
 |---|---|
@@ -89,7 +96,7 @@ the final say over what lands in your checkout.
 | Agent | All of the above as tools | `codeos mcp` (registered by `codeos mcp install`) |
 | You | Accept or reject an agent's changes hunk by hunk | `Space A`: Review Agent Work |
 | Both | You comment on a hunk (`c`); the agent reads it, fixes it, and replies | `codeos review comments`, `codeos review done <id> "reply"` |
-| Both | Skills that teach agents these, and theme making | `codeos skill install` |
+| Both | Skills that teach agents these, and theme making | The `codeos` Claude Code plugin, or [skills/](skills) |
 
 ```
 $ codeos refs src/review.rs:175:8

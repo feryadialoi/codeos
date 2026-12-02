@@ -746,6 +746,16 @@ MCP tools, which find the branch from the working folder (or the worktree's fold
 when detached, the label Review Agent Work uses). Writes go through a temp file and a
 rename, since the editor and the agent may write the same file.
 
+Built: **skills as plain files** (`skills/`, `.claude-plugin/`). The skills were first
+compiled into the binary (`include_str!`, `codeos skill install`) so they always matched it,
+but then a wording fix needed a rebuild and agents could not update a skill without a new
+binary. Now the repository is a Claude Code plugin marketplace whose one plugin is the
+repository root (skills in `skills/` load with no manifest entry), with no `version`, so
+the plugin's version is the git commit and every push to main is an update. For the other
+agents each release archive carries `skills/` next to the binary, and `install.sh` copies
+it into `~/.agents/skills`, so those skills match the binary they came with.
+`tests/skills.rs` checks each skill's front matter.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

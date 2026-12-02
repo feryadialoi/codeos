@@ -364,25 +364,33 @@ source.
 
 ## Skills
 
-CodeOS carries three agent skills in its binary:
+CodeOS has three agent skills, plain `SKILL.md` files in [skills/](../skills):
 
 | Skill | Teaches an agent to |
 |---|---|
 | `codeos-code-intel` | Use `codeos refs/def/hover/symbols/diagnostics/rename` (or the MCP tools) instead of grep for finding definitions, callers, types and errors, and how to read their output |
-| `codeos-review-handoff` | Leave its work so the person can review it in CodeOS: its own worktree and branch, never main, clear commits, and how to tell the person to review it |
+| `codeos-review-handoff` | Leave its work so the person can review it in CodeOS: its own worktree and branch, never main, clear commits, how to tell the person to review it, and how to act on review comments |
 | `codeos-theme-creator` | Make a CodeOS color theme file with `codeos theme new` and `codeos theme check`: what each key colors, contrast, matching a named color scheme |
 
+**Claude Code** installs them as a plugin; the repository is its marketplace:
+
 ```
-codeos skill install            # into ~/.claude/skills and ~/.agents/skills
-codeos skill install --dir DIR  # into DIR/<skill>/SKILL.md
-codeos skill show codeos-code-intel
-codeos skill list
+/plugin install codeos --marketplace feryadialoi/codeos
 ```
 
-`~/.claude/skills` is read by Claude Code; `~/.agents/skills` by Codex, agy, opencode and
-pi. `install.sh` runs `codeos skill install` for each of those folders whose parent
-(`~/.claude`, `~/.agents`) exists; `--no-skill` skips it. Run `codeos skill install` again
-after updating CodeOS to update the skills.
+or from a shell, `claude plugin marketplace add feryadialoi/codeos` and `claude plugin
+install codeos@codeos`. The plugin has no version number of its own, so its version is the
+git commit and `claude plugin update codeos@codeos` takes whatever is on main. In Claude
+Code the skills are named `codeos:codeos-code-intel` and so on.
+
+**Codex, agy, opencode and pi** read `~/.agents/skills`. Copy the folders there, or let
+`install.sh` do it.
+
+**`install.sh` does both:** every release archive carries the `skills/` folder of the same
+commit as the binary. It installs the plugin when the `claude` command is there (and removes
+copies an older CodeOS put in `~/.claude/skills`, so no skill loads twice), and copies the
+skills into `~/.agents/skills` when `~/.agents` exists. Running it again updates them;
+`--no-skill` skips them.
 
 ## Recipes
 
