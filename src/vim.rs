@@ -957,6 +957,39 @@ impl App {
         e.set_cursor(start + from + new.chars().count() - 1);
     }
 
+    /// The first and last line (0-based) of the last Visual selection, for `'<` and `'>`.
+    pub(crate) fn vim_visual_lines(&self) -> Option<(usize, usize)> {
+        let (_, anchor, cursor) = self.vim.as_ref()?.last_visual?;
+        let e = self.current()?;
+        let (a, b) = (e.line_of(anchor.min(e.len())), e.line_of(cursor.min(e.len())));
+        Some((a.min(b), a.max(b)))
+    }
+
+    /// Runs `keys` as Normal mode keys, the way a macro replays them (`:normal`). A command
+    /// left unfinished, an Insert, is ended with Esc. Not recorded into a macro being recorded.
+    pub(crate) fn vim_feed(&mut self, keys: &str) {
+        use ratatui::crossterm::event::{Event, KeyEventKind};
+        let recording = self.vim.as_mut().and_then(|v| v.macro_rec.take());
+        let press = |code, mods| Event::Key(KeyEvent::new_with_kind(code, mods, KeyEventKind::Press));
+        for c in keys.chars() {
+            let ev = match c {
+                '\x1b' => press(KeyCode::Esc, KeyModifiers::NONE),
+                '\r' | '\n' => press(KeyCode::Enter, KeyModifiers::NONE),
+                '\t' => press(KeyCode::Tab, KeyModifiers::NONE),
+                c if (c as u32) < 0x20 => press(KeyCode::Char((c as u8 + 96) as char), KeyModifiers::CONTROL),
+                c if c.is_uppercase() => press(KeyCode::Char(c), KeyModifiers::SHIFT),
+                c => press(KeyCode::Char(c), KeyModifiers::NONE),
+            };
+            self.handle(ev);
+        }
+        if self.vim.as_ref().is_some_and(|v| v.mode != Mode::Normal || !v.pending.is_empty()) {
+            self.handle(press(KeyCode::Esc, KeyModifiers::NONE));
+        }
+        if let Some(v) = self.vim.as_mut() {
+            v.macro_rec = recording;
+        }
+    }
+
     /// The letter after q, @, m, ' or `.
     fn vim_register(&mut self, w: char, c: char, count: usize) {
         let Some(vim) = self.vim.as_mut() else { return };
@@ -2132,9 +2165,11 @@ impl App {
                     }
                     self.vim_escape();
                 }
+                // As in vim, the prompt starts with the selection's range.
                 ':' => {
+                    self.vim_sync();
                     self.vim_escape();
-                    self.run(Action::GoToLine);
+                    self.open_ex_prompt(":'<,'>");
                 }
                 'I' | 'A' if mode == Mode::VisualBlock => self.vim_block_insert(c == 'A'),
                 _ => {}
@@ -2332,13 +2367,15 @@ mod tests {
         while let Some(c) = chars.next() {
             // <esc> and <cr> spell the keys without a character.
             let rest: String = chars.clone().collect();
-            let named = ["esc>", "cr>", "bs>", "c-"].iter().any(|n| rest.starts_with(n));
+            let named = ["esc>", "cr>", "bs>", "up>", "down>", "c-"].iter().any(|n| rest.starts_with(n));
             let code = if c == '<' && named {
                 let name: String = chars.by_ref().take_while(|c| *c != '>').collect();
                 match name.as_str() {
                     "esc" => KeyCode::Esc,
                     "cr" => KeyCode::Enter,
                     "bs" => KeyCode::Backspace,
+                    "up" => KeyCode::Up,
+                    "down" => KeyCode::Down,
                     ctrl if ctrl.starts_with("c-") => {
                         let k = ctrl.chars().nth(2).unwrap();
                         app.handle(Event::Key(KeyEvent::new_with_kind(KeyCode::Char(k), KeyModifiers::CONTROL, KeyEventKind::Press)));
@@ -3033,5 +3070,369 @@ mod tests {
         assert_eq!(cmd(" p").kind, Kind::Leader('p'));
         assert_eq!(cmd("0").kind, Kind::Motion(Motion::LineStart));
         assert_eq!(cmd("10j").count, Some(10));
+    }
+
+    // ---- ex commands ----------------------------------------------------------------
+
+    const FIVE: &str = "one\ntwo\nthree\nfour\nfive\n";
+
+    #[test]
+    fn ex_ranges_number_dot_dollar_percent_and_offsets() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":2,3d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        keys(&mut a, ":$d<cr>");
+        assert_eq!(text(&a), "one\nfour\n");
+        keys(&mut a, ":%d<cr>");
+        assert_eq!(text(&a), "");
+        let mut a = app(FIVE, 4);
+        keys(&mut a, ":.,+1d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        // Offsets count from the cursor, which sits on line 2 now.
+        keys(&mut a, ":+d<cr>");
+        assert_eq!(text(&a), "one\nfour\n");
+        keys(&mut a, ":-1d<cr>");
+        assert_eq!(text(&a), "four\n");
+        // Out of range, and a backwards range.
+        keys(&mut a, ":9d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E16: Invalid range"));
+        assert_eq!(text(&a), "four\n");
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":3,2d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+    }
+
+    #[test]
+    fn ex_ranges_with_marks_search_and_semicolon() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, "jmajjmbgg:'a,'bd<cr>");
+        assert_eq!(text(&a), "one\nfive\n");
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":/thr/d<cr>");
+        assert_eq!(text(&a), "one\ntwo\nfour\nfive\n");
+        keys(&mut a, ":/zzz/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E486: Pattern not found: zzz"));
+        keys(&mut a, ":'z,$d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E20: Mark not set"));
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":2;+1d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        keys(&mut a, ":2,/five/d<cr>");
+        assert_eq!(text(&a), "one\n");
+    }
+
+    #[test]
+    fn ex_visual_colon_opens_the_prompt_with_the_selection_range() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, "jVj:");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":'<,'>");
+        keys(&mut a, "d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+        // '< and '> stay set for later commands, line-wise even after a characterwise select.
+        let mut a = app(FIVE, 0);
+        keys(&mut a, "jlvjl<esc>:'<,'>s/o/0/<cr>");
+        assert_eq!(text(&a), "one\ntw0\nthree\nfour\nfive\n");
+        keys(&mut a, ":'<,'>d<cr>");
+        assert_eq!(text(&a), "one\nfour\nfive\n");
+    }
+
+    #[test]
+    fn ex_delete_is_one_undo_step_and_fills_the_register() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":2,4d<cr>");
+        assert_eq!(text(&a), "one\nfive\n");
+        assert_eq!(a.clipboard.paste().0, "two\nthree\nfour\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), FIVE);
+        keys(&mut a, ":delete<cr>");
+        assert_eq!(text(&a), "two\nthree\nfour\nfive\n");
+        keys(&mut a, ":d 2<cr>");
+        assert_eq!(text(&a), "four\nfive\n");
+        assert_eq!(a.message, None);
+        // A file with no final line break.
+        let mut a = app("a\nb", 0);
+        keys(&mut a, ":$d<cr>");
+        assert_eq!(text(&a), "a");
+        keys(&mut a, ":d<cr>");
+        assert_eq!(text(&a), "");
+    }
+
+    #[test]
+    fn ex_move_puts_lines_after_the_address() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":m$<cr>");
+        assert_eq!(text(&a), "two\nthree\nfour\nfive\none\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 4);
+        keys(&mut a, "u");
+        assert_eq!(text(&a), FIVE);
+        keys(&mut a, ":$m0<cr>");
+        assert_eq!(text(&a), "five\none\ntwo\nthree\nfour\n");
+        keys(&mut a, ":m+1<cr>");
+        assert_eq!(text(&a), "one\nfive\ntwo\nthree\nfour\n");
+        keys(&mut a, ":2,3m4<cr>");
+        assert_eq!(text(&a), "one\nthree\nfive\ntwo\nfour\n");
+        keys(&mut a, ":2,3m2<cr>");
+        assert_eq!(a.message.as_deref(), Some("E134: Cannot move a range of lines into itself"));
+        keys(&mut a, ":m<cr>");
+        assert_eq!(a.message.as_deref(), Some("E471: Argument required"));
+        keys(&mut a, ":m99<cr>");
+        assert_eq!(a.message.as_deref(), Some("E16: Invalid range"));
+        // No final line break at the end: still lines.
+        let mut b = app("a\nb\nc", 0);
+        keys(&mut b, ":1m$<cr>");
+        assert_eq!(text(&b), "b\nc\na");
+        keys(&mut b, ":$m0<cr>");
+        assert_eq!(text(&b), "a\nb\nc");
+    }
+
+    #[test]
+    fn ex_copy_and_yank() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":t.<cr>");
+        assert_eq!(text(&a), "one\none\ntwo\nthree\nfour\nfive\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+        keys(&mut a, "u:2,3co0<cr>");
+        assert_eq!(text(&a), "two\nthree\none\ntwo\nthree\nfour\nfive\n");
+        keys(&mut a, "u:1t$<cr>");
+        assert_eq!(text(&a), "one\ntwo\nthree\nfour\nfive\none\n");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 5);
+        keys(&mut a, ":2,3y<cr>");
+        assert_eq!(a.clipboard.paste().0, "two\nthree\n");
+        assert_eq!(text(&a), "one\ntwo\nthree\nfour\nfive\none\n");
+        keys(&mut a, ":3yank<cr>:3<cr>p");
+        assert_eq!(text(&a), "one\ntwo\nthree\nthree\nfour\nfive\none\n");
+    }
+
+    #[test]
+    fn ex_join_and_shift() {
+        let mut a = app("a\n  b\nc\nd\n", 0);
+        keys(&mut a, ":j<cr>");
+        assert_eq!(text(&a), "a b\nc\nd\n");
+        keys(&mut a, ":1,3j<cr>");
+        assert_eq!(text(&a), "a b c d\n");
+        keys(&mut a, "u:j!<cr>");
+        assert_eq!(text(&a), "a bc\nd\n");
+        let mut a = app("a\n  b\nc\n", 0);
+        keys(&mut a, ":j!<cr>");
+        assert_eq!(text(&a), "a  b\nc\n");
+        let mut a = app("a\nb\nc\n", 0);
+        keys(&mut a, ":2,3><cr>");
+        assert_eq!(text(&a), "a\n    b\n    c\n");
+        keys(&mut a, ":%>><cr>");
+        assert_eq!(text(&a), "        a\n            b\n            c\n");
+        keys(&mut a, ":%<<cr>");
+        assert_eq!(text(&a), "    a\n        b\n        c\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "        a\n            b\n            c\n");
+    }
+
+    #[test]
+    fn ex_normal_runs_keys_on_each_line() {
+        let mut a = app("a\nb\nc\n", 0);
+        keys(&mut a, ":%norm Ax<cr>");
+        assert_eq!(text(&a), "ax\nbx\ncx\n");
+        // One undo step for all three lines.
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "a\nb\nc\n");
+        keys(&mut a, ":2,3normal! 0ihi <cr>");
+        assert_eq!(text(&a), "a\nhi b\nhi c\n");
+        keys(&mut a, ":norm dd<cr>");
+        assert_eq!(text(&a), "a\nhi b\n");
+        keys(&mut a, ":%norm >><cr>");
+        assert_eq!(text(&a), "    a\n    hi b\n");
+        keys(&mut a, ":norm<cr>");
+        assert_eq!(a.message.as_deref(), Some("E471: Argument required"));
+        // The vim state is back to Normal afterwards.
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+    }
+
+    #[test]
+    fn ex_global_deletes_and_keeps_matching_lines() {
+        let mut a = app("a1\nb\na2\nc\na3\n", 0);
+        keys(&mut a, ":g/a/d<cr>");
+        assert_eq!(text(&a), "b\nc\n");
+        // The whole :g is one undo step.
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "a1\nb\na2\nc\na3\n");
+        keys(&mut a, ":g!/a/d<cr>");
+        assert_eq!(text(&a), "a1\na2\na3\n");
+        keys(&mut a, "u:v/a2/d<cr>");
+        assert_eq!(text(&a), "a2\n");
+        keys(&mut a, ":g/zzz/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E486: Pattern not found: zzz"));
+        keys(&mut a, ":v/a/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E538: Pattern found in every line: a"));
+        // A range limits it, and \/ escapes the delimiter.
+        let mut a = app("x/y\nx/y\nx/y\n", 0);
+        keys(&mut a, ":2,3g/x\\/y/d<cr>");
+        assert_eq!(text(&a), "x/y\n");
+        // Adjacent matches are not skipped.
+        let mut a = app("a\na\na\na\nb\n", 0);
+        keys(&mut a, ":g/a/d<cr>");
+        assert_eq!(text(&a), "b\n");
+        assert_eq!(a.message.as_deref(), Some("4 fewer lines"));
+    }
+
+    #[test]
+    fn ex_global_substitutes_moves_copies_and_runs_normal() {
+        let mut a = app("foo 1\nbar\nfoo 2\n", 0);
+        keys(&mut a, ":g/foo/s/o/0/g<cr>");
+        assert_eq!(text(&a), "f00 1\nbar\nf00 2\n");
+        keys(&mut a, "u");
+        // An empty pattern in :s is the :g pattern.
+        keys(&mut a, ":g/foo/s//X/<cr>");
+        assert_eq!(text(&a), "X 1\nbar\nX 2\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "foo 1\nbar\nfoo 2\n");
+        // :g/^/m0 reverses the file.
+        let mut a = app("1\n2\n3\n4\n", 0);
+        keys(&mut a, ":g/^/m0<cr>");
+        assert_eq!(text(&a), "4\n3\n2\n1\n");
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "1\n2\n3\n4\n");
+        keys(&mut a, ":g/[24]/t.<cr>");
+        assert_eq!(text(&a), "1\n2\n2\n3\n4\n4\n");
+        keys(&mut a, "u:g/[24]/m$<cr>");
+        assert_eq!(text(&a), "1\n3\n2\n4\n");
+        keys(&mut a, "u:g/[13]/norm Ahi<cr>");
+        assert_eq!(text(&a), "1hi\n2\n3hi\n4\n");
+        keys(&mut a, "u:g/[13]/d<cr>");
+        assert_eq!(text(&a), "2\n4\n");
+        // A command that deletes a later marked line takes it out of the work.
+        let mut a = app("a\nb\na\nb\n", 0);
+        keys(&mut a, ":g/a/.,+1d<cr>");
+        assert_eq!(text(&a), "");
+        let mut a = app("a\nx\na\ny\n", 0);
+        keys(&mut a, ":g/a/+1d<cr>");
+        assert_eq!(text(&a), "a\na\n");
+        // Not inside another :g, and a bad pattern or delimiter is an error.
+        keys(&mut a, ":g/a/g/a/d<cr>");
+        assert_eq!(a.message.as_deref(), Some("E147: Cannot do :global recursive"));
+        keys(&mut a, ":g!ax<cr>");
+        assert_eq!(a.message.as_deref(), Some("E146: Regular expressions can't be delimited by letters"));
+    }
+
+    #[test]
+    fn ex_sort_with_flags() {
+        let mut a = app("b\nA\nc\na\nB\n", 0);
+        keys(&mut a, ":sort<cr>");
+        assert_eq!(text(&a), "A\nB\na\nb\nc\n");
+        keys(&mut a, "u:sort!<cr>");
+        assert_eq!(text(&a), "c\nb\na\nB\nA\n");
+        keys(&mut a, "u:sort i<cr>");
+        assert_eq!(text(&a), "A\na\nb\nB\nc\n");
+        keys(&mut a, "u:sort iu<cr>");
+        assert_eq!(text(&a), "A\nb\nc\n");
+        keys(&mut a, "u:2,4sort<cr>");
+        assert_eq!(text(&a), "b\nA\na\nc\nB\n");
+        let mut a = app("x10\nx9\nnone\nx-3\nx100\nx9\n", 0);
+        keys(&mut a, ":sort n<cr>");
+        assert_eq!(text(&a), "none\nx-3\nx9\nx9\nx10\nx100\n");
+        keys(&mut a, ":sort nu<cr>");
+        assert_eq!(text(&a), "none\nx-3\nx9\nx10\nx100\n");
+        keys(&mut a, ":sort q<cr>");
+        assert_eq!(a.message.as_deref(), Some("E474: Invalid argument: q"));
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "none\nx-3\nx9\nx9\nx10\nx100\n");
+    }
+
+    #[test]
+    fn ex_goto_noh_edit_and_unknown() {
+        let mut a = app("a\n  b\nc\n", 0);
+        keys(&mut a, ":2<cr>");
+        assert_eq!(cursor(&a), 4);
+        keys(&mut a, ":$<cr>");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 2);
+        keys(&mut a, ":1,2<cr>");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+        keys(&mut a, ":99<cr>");
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 2);
+        keys(&mut a, ":1:1<cr>");
+        assert_eq!(cursor(&a), 0);
+        keys(&mut a, ":noh<cr>");
+        assert_eq!(a.message, None);
+        keys(&mut a, ":nohlsearch<cr>");
+        keys(&mut a, ":frobnicate<cr>");
+        assert_eq!(a.message.as_deref(), Some("E492: Not an editor command: frobnicate"));
+        let dir = a.root.clone();
+        std::fs::write(dir.join("b.txt"), "other\n").unwrap();
+        keys(&mut a, ":e b.txt<cr>");
+        assert_eq!(a.current().unwrap().file.path.as_deref(), Some(dir.join("b.txt").canonicalize().unwrap().as_path()));
+        assert_eq!(text(&a), "other\n");
+        keys(&mut a, ":edit a.rs<cr>");
+        assert_eq!(text(&a), "a\n  b\nc\n");
+    }
+
+    #[test]
+    fn ex_substitute_takes_the_shared_ranges() {
+        let mut a = app("a\na\na\na\n", 0);
+        keys(&mut a, ":2,3s/a/b/<cr>");
+        assert_eq!(text(&a), "a\nb\nb\na\n");
+        keys(&mut a, ":$s/a/z/<cr>");
+        assert_eq!(text(&a), "a\nb\nb\nz\n");
+        keys(&mut a, ":/b/s/b/y/<cr>");
+        assert_eq!(text(&a), "a\ny\nb\nz\n");
+        keys(&mut a, ":.,+1s/[yb]/Q/<cr>");
+        assert_eq!(text(&a), "a\nQ\nQ\nz\n");
+        keys(&mut a, ":9s/a/b/<cr>");
+        assert_eq!(a.message.as_deref(), Some("E16: Invalid range"));
+        keys(&mut a, ":s//x/<cr>");
+        assert_eq!(a.message.as_deref(), Some("Pattern not found: [yb]"));
+    }
+
+    #[test]
+    fn ex_prompt_history_walks_with_up_and_down() {
+        let mut a = app(FIVE, 0);
+        keys(&mut a, ":s/one/1/<cr>:d<cr>:d<cr>:2<cr>");
+        assert_eq!(text(&a), "three\nfour\nfive\n");
+        // Up recalls the newest first.
+        keys(&mut a, ":<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":2");
+        keys(&mut a, "<up>");
+        // :d twice in a row was kept once.
+        assert_eq!(a.palette.as_ref().unwrap().input, ":d");
+        keys(&mut a, "<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":s/one/1/");
+        keys(&mut a, "<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":s/one/1/");
+        keys(&mut a, "<down>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":d");
+        keys(&mut a, "<down><down>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":");
+        keys(&mut a, "<cr>");
+        // What was typed is a prefix.
+        keys(&mut a, ":s<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":s/one/1/");
+        keys(&mut a, "<esc>:x<up>");
+        assert_eq!(a.palette.as_ref().unwrap().input, ":x");
+        keys(&mut a, "<esc>:<up><cr>");
+        assert_eq!(a.message, None);
+        assert_eq!(a.current().unwrap().line_of(cursor(&a)), 1);
+    }
+
+    #[test]
+    fn ex_history_keeps_100_without_repeats() {
+        let mut s = crate::ex::ExState::default();
+        for i in 0..120 {
+            s.remember(&format!("{i}"));
+            s.remember(&format!("{i}"));
+        }
+        assert_eq!(s.walk("", true).as_deref(), Some("119"));
+        let mut shown = "119".to_string();
+        while let Some(older) = s.walk(&shown, true) {
+            shown = older;
+        }
+        assert_eq!(shown, "20");
+    }
+
+    #[test]
+    fn ex_commands_inside_normal_do_not_record_into_a_macro() {
+        let mut a = app("a\nb\n", 0);
+        keys(&mut a, "qq:%norm Ax<cr>q");
+        assert_eq!(text(&a), "ax\nbx\n");
+        // Replaying runs the :norm line once more, not its keys twice.
+        keys(&mut a, "@q");
+        assert_eq!(text(&a), "axx\nbxx\n");
     }
 }

@@ -193,6 +193,18 @@ impl File {
         self.redo.clear();
     }
 
+    /// How many undo steps there are.
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Folds every step recorded after `depth` into one (the state before the first).
+    pub fn collapse_undo(&mut self, depth: usize) {
+        if self.undo.len() > depth + 1 {
+            self.undo.truncate(depth + 1);
+        }
+    }
+
     /// Marks the text as changed.
     pub fn changed(&mut self) {
         self.revision = self.next_revision;

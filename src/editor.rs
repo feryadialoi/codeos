@@ -61,6 +61,9 @@ pub struct Editor {
     pub inlay: Vec<(usize, String)>,
     /// Vim marks (m a): character positions, moved by edits before them.
     pub marks: std::collections::HashMap<char, usize>,
+    /// Line starts :g marked before acting, moved by edits like marks; usize::MAX once the
+    /// line is gone.
+    pub tracked: Vec<usize>,
     /// Word wrap's width in columns, set when the view draws; None without wrap.
     pub wrap_width: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
@@ -117,6 +120,7 @@ impl Editor {
             wrap_width: None,
             inlay: Vec::new(),
             marks: std::collections::HashMap::new(),
+            tracked: Vec::new(),
             expansions: Vec::new(),
         }
     }
@@ -918,6 +922,23 @@ impl Editor {
                     *m = start;
                 }
             }
+        }
+        // :g's marked lines move too; one whose line is deleted is dropped.
+        if !self.tracked.is_empty() {
+            let added = text.chars().count() as isize - (end - start) as isize;
+            let mut tracked = std::mem::take(&mut self.tracked);
+            for m in tracked.iter_mut().filter(|m| **m != usize::MAX) {
+                if *m >= end {
+                    *m = (*m as isize + added) as usize;
+                } else if *m >= start && end > start {
+                    if text.is_empty() && (*m > start || end > self.line_end(self.line_of(*m))) {
+                        *m = usize::MAX;
+                    } else {
+                        *m = start;
+                    }
+                }
+            }
+            self.tracked = tracked;
         }
         // Inlay hints after the edit move with the text; ones inside it go.
         if !self.inlay.is_empty() {

@@ -9,6 +9,7 @@ mod dap;
 mod debug;
 mod docs;
 mod editor;
+mod ex;
 mod explorer;
 mod files;
 mod git;

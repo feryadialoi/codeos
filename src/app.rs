@@ -98,6 +98,8 @@ pub struct App {
     pub relative_numbers: bool,
     /// The last :s, as `s/old/new/flags`, for vim's &.
     pub last_substitute: Option<String>,
+    /// The `:` prompt's history and the other state of the ex commands.
+    pub(crate) ex: crate::ex::ExState,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
@@ -187,6 +189,7 @@ impl App {
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
             last_substitute: None,
+            ex: Default::default(),
             scm: Default::default(),
             show_scm: false,
             blame_on: false,
@@ -448,7 +451,8 @@ impl App {
 
     /// Vim's commands in the `:` prompt: q, q!, w, wq, x, wa, qa, qa!, wqa. False for
     /// anything else (a line number).
-    pub(crate) fn ex_command(&mut self, cmd: &str) -> bool {
+    pub(crate) fn ex_command(&mut self, full: &str) -> bool {
+        let cmd = full.trim();
         // :q on the last tab quits, as in vim.
         let close = |a: &mut App, force: bool| {
             if a.tabs.len() <= 1 { a.quit(force) } else { a.close_editor(force) }
@@ -482,7 +486,7 @@ impl App {
             }
             "qa" | "qall" => self.quit(false),
             "qa!" | "qall!" => self.quit(true),
-            _ => return self.substitute(cmd),
+            _ => return self.ex_range_command(full),
         }
         true
     }
@@ -855,7 +859,9 @@ impl App {
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
-                if self.ex_command(input.trim()) {
+                self.ex.remember(input.trim_start());
+                // The end of the line counts: `:norm Ahi ` types the space.
+                if self.ex_command(input.trim_start()) {
                     return;
                 }
                 let mut parts = input.split(':').map(|p| p.trim().parse::<usize>().ok());
@@ -918,7 +924,31 @@ impl App {
         }
     }
 
+    /// Opens the `:` prompt with `text` typed in (vim's Visual `:` starts with `:'<,'>`).
+    pub fn open_ex_prompt(&mut self, text: &str) {
+        self.open_palette(Mode::Line);
+        if let Some(p) = self.palette.as_mut() {
+            p.input = text.to_string();
+            p.cursor = text.chars().count();
+        }
+    }
+
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        // Up and Down in the `:` prompt walk the command history.
+        if chord.mods == 0
+            && matches!(chord.key, KeyCode::Up | KeyCode::Down)
+            && let Some(p) = self.palette.as_mut()
+            && p.mode == Mode::Line
+        {
+            let shown = p.input.trim_start_matches(':').to_string();
+            if let Some(next) = self.ex.walk(&shown, chord.key == KeyCode::Up)
+                && let Some(p) = self.palette.as_mut()
+            {
+                p.input = format!(":{next}");
+                p.cursor = p.input.chars().count();
+            }
+            return;
+        }
         let Some(p) = self.palette.as_mut() else { return };
         let action = self.keymap.get(&chord);
         let mode = p.mode;
