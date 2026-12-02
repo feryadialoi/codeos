@@ -455,6 +455,16 @@ change there as one undo step and stay unsaved for review; every other file is w
 to disk, and its Git colors follow. Verified: 3 matches in 2 files, the open file changed
 unsaved, the closed one written, a file without the text untouched.
 
+Built: **inlay hints for Go and TypeScript**. gopls and typescript-language-server keep
+hints off until the client asks, so each server now gets its own settings, sent three
+ways because servers read different ones: as initializationOptions, as
+workspace/didChangeConfiguration right after initialized, and in answers to
+workspace/configuration (by section, such as `gopls` or `typescript.inlayHints`). Go turns
+on variable, range, composite-literal, constant, type-parameter and parameter-name hints;
+TypeScript and JavaScript turn on parameter names, parameter, variable, property and
+return types, and enum values. Verified with gopls: `total int := add(left: 1, right: 2)`.
+Not yet verified live with typescript-language-server.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

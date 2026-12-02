@@ -94,6 +94,55 @@ pub const SPECS: &[Spec] = &[
     },
 ];
 
+/// The settings a server gets, by configuration section: in initialize, as
+/// didChangeConfiguration once it is up, and in answers to workspace/configuration.
+/// They turn on the inlay hints that gopls and the TypeScript server keep off by default.
+pub fn settings(name: &str) -> Value {
+    match name {
+        "go" => json!({ "gopls": { "hints": {
+            "assignVariableTypes": true,
+            "compositeLiteralFields": true,
+            "constantValues": true,
+            "functionTypeParameters": true,
+            "parameterNames": true,
+            "rangeVariableTypes": true
+        } } }),
+        "typescript" => {
+            let hints = ts_hints();
+            json!({ "typescript": { "inlayHints": hints }, "javascript": { "inlayHints": hints } })
+        }
+        _ => Value::Null,
+    }
+}
+
+/// tsserver's own names for the same hints, which typescript-language-server takes as
+/// initialize preferences.
+fn ts_hints() -> Value {
+    json!({
+        "includeInlayParameterNameHints": "all",
+        "includeInlayParameterNameHintsWhenArgumentMatchesName": false,
+        "includeInlayFunctionParameterTypeHints": true,
+        "includeInlayVariableTypeHints": true,
+        "includeInlayVariableTypeHintsWhenTypeMatchesName": false,
+        "includeInlayPropertyDeclarationTypeHints": true,
+        "includeInlayFunctionLikeReturnTypeHints": true,
+        "includeInlayEnumMemberValueHints": true
+    })
+}
+
+fn initialization_options(name: &str) -> Value {
+    match name {
+        "go" => settings(name)["gopls"].clone(),
+        "typescript" => json!({ "preferences": ts_hints() }),
+        _ => Value::Null,
+    }
+}
+
+/// The value at a dotted `section` ("gopls", "typescript.inlayHints"), or null.
+pub fn section(settings: &Value, section: &str) -> Value {
+    section.split('.').filter(|s| !s.is_empty()).try_fold(settings, |v, key| v.get(key)).cloned().unwrap_or(Value::Null)
+}
+
 pub fn spec_for(language: Language) -> Option<&'static Spec> {
     SPECS.iter().find(|s| s.languages.contains(&language))
 }
@@ -344,6 +393,8 @@ pub struct Server {
     pub capabilities: Value,
     /// The version last sent for each open file.
     pub versions: HashMap<PathBuf, (i32, u64)>,
+    /// This server's settings, by section (see `settings`).
+    settings: Value,
 }
 
 impl Server {
@@ -378,8 +429,9 @@ impl Server {
             utf8: false,
             capabilities: Value::Null,
             versions: HashMap::new(),
+            settings: settings(spec.name),
         };
-        let params = json!({
+        let mut params = json!({
             "processId": std::process::id(),
             "rootUri": path_to_uri(root),
             "workspaceFolders": [{ "uri": path_to_uri(root), "name": root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }],
@@ -412,6 +464,10 @@ impl Server {
                 }
             }
         });
+        let options = initialization_options(spec.name);
+        if !options.is_null() {
+            params["initializationOptions"] = options;
+        }
         let id = server.next_id;
         server.next_id += 1;
         server.pending.insert(id, Pending::Initialize);
@@ -452,6 +508,10 @@ impl Server {
         self.utf8 = self.capabilities["positionEncoding"].as_str() == Some("utf-8");
         self.ready = true;
         let _ = self.write(&json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+        if !self.settings.is_null() {
+            let settings = self.settings.clone();
+            let _ = self.write(&json!({ "jsonrpc": "2.0", "method": "workspace/didChangeConfiguration", "params": { "settings": settings } }));
+        }
         for message in std::mem::take(&mut self.queued) {
             let _ = self.write(&message);
         }
@@ -461,8 +521,8 @@ impl Server {
     pub fn reply(&mut self, id: &Value, method: &str, params: &Value) {
         let result = match method {
             "workspace/configuration" => {
-                let n = params["items"].as_array().map_or(0, |a| a.len());
-                Value::Array(vec![Value::Null; n])
+                let items = params["items"].as_array().cloned().unwrap_or_default();
+                Value::Array(items.iter().map(|i| section(&self.settings, i["section"].as_str().unwrap_or(""))).collect())
             }
             _ => Value::Null,
         };
@@ -579,6 +639,21 @@ pub fn channel_pair() -> (Sender<Incoming>, Receiver<Incoming>) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn settings_turn_on_go_and_typescript_hints() {
+        let go = settings("go");
+        assert_eq!(section(&go, "gopls")["hints"]["parameterNames"], true);
+        assert_eq!(initialization_options("go")["hints"]["assignVariableTypes"], true);
+        let ts = settings("typescript");
+        assert_eq!(section(&ts, "typescript.inlayHints")["includeInlayVariableTypeHints"], true);
+        assert_eq!(section(&ts, "javascript")["inlayHints"]["includeInlayParameterNameHints"], "all");
+        assert_eq!(initialization_options("typescript")["preferences"]["includeInlayFunctionLikeReturnTypeHints"], true);
+        // Unknown sections and servers without settings answer null.
+        assert!(section(&ts, "html").is_null());
+        assert!(section(&settings("rust"), "rust-analyzer").is_null());
+    }
+
     use super::*;
 
     #[test]
