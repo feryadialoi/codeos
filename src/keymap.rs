@@ -172,7 +172,8 @@ impl Action {
             || id.starts_with("select.")
             || id.starts_with("selection.")
             || id.starts_with("find."))
-            && self != Action::Find
+            // Find and the project-wide searches work without a file open.
+            && !matches!(self, Action::Find | Action::FindInProject | Action::ReplaceInProject)
     }
 
     /// Whether the Command Palette lists it. Plain cursor moves are left out.

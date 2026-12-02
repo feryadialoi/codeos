@@ -992,6 +992,49 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     for (i, m) in p.matches.iter().enumerate().skip(p.scroll).take(list.height as usize) {
         let item = &p.items[m.item];
         let selected = i == p.selected;
+        // Find in Project: a heading per file, its matches under it with line numbers.
+        if let crate::palette::Target::Group(path) = &item.target {
+            let icon = icons.file(path);
+            let (dir, count) = item.detail.split_once('\u{0}').unwrap_or((&item.detail, ""));
+            let mut spans = vec![
+                Span::raw(" "),
+                Span::styled(icon.glyph, Style::default().fg(icon.color)),
+                Span::raw(" "),
+                Span::styled(item.label.clone(), Style::default().fg(theme().strong).add_modifier(Modifier::BOLD)),
+            ];
+            if !dir.is_empty() {
+                spans.push(Span::styled(format!("  {dir}"), Style::default().fg(DIM)));
+            }
+            let used: usize = spans.iter().map(|s| s.content.width()).sum();
+            let room = (list.width as usize).saturating_sub(used + count.width() + 1);
+            spans.push(Span::raw(" ".repeat(room)));
+            spans.push(Span::styled(count.to_string(), Style::default().fg(theme().accent)));
+            lines.push(Line::from(spans));
+            continue;
+        }
+        if let crate::palette::Target::Location(..) = &item.target
+            && matches!(p.mode, Mode::Search | Mode::ProjectReplace)
+        {
+            let mut spans = vec![Span::styled(format!("  {:>5}  ", item.detail), Style::default().fg(DIM))];
+            let room = (list.width as usize).saturating_sub(9);
+            for (ci, c) in item.label.chars().enumerate() {
+                if spans.iter().map(|s| s.content.width()).sum::<usize>() >= room + 9 {
+                    break;
+                }
+                let style = if m.hits.contains(&ci) {
+                    Style::default().fg(theme().accent).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::Gray)
+                };
+                spans.push(Span::styled(c.to_string(), style));
+            }
+            let mut line = Line::from(spans);
+            if selected {
+                line = line.style(Style::default().bg(theme().row));
+            }
+            lines.push(line);
+            continue;
+        }
         let mut spans = vec![Span::raw(" ")];
         if let crate::palette::Target::File(path) = &item.target {
             let icon = icons.file(path);

@@ -2532,8 +2532,11 @@ mod tests {
         std::fs::write(root.join("b.rs"), "fn one() {}\nlet Needle = 2;\n").unwrap();
         keys(&mut a, " Fneedle");
         let p = a.palette.as_ref().unwrap();
-        assert_eq!(p.matches.len(), 1);
-        assert_eq!(p.items[0].detail, "b.rs:2");
+        // The file's heading, then its match with the line number; the match is selected.
+        assert_eq!(p.matches.len(), 2);
+        assert_eq!((p.items[0].label.as_str(), p.items[0].detail.as_str()), ("b.rs", "\u{0}1"));
+        assert_eq!(p.items[1].detail, "2");
+        assert_eq!(p.selected, 1);
         keys(&mut a, "<cr>");
         let e = a.current().unwrap();
         assert_eq!(e.file.name(), "b.rs");
@@ -2753,6 +2756,11 @@ mod tests {
         keys(&mut a, "b");
         assert_eq!(a.show_explorer, !shown);
         assert!(a.vim.as_ref().unwrap().pending.is_empty());
+        // From the Explorer too.
+        keys(&mut a, " b");
+        a.focus = crate::app::Focus::Explorer;
+        keys(&mut a, " F");
+        assert_eq!(a.palette.as_ref().map(|p| p.mode), Some(crate::palette::Mode::Search));
     }
 
     #[test]

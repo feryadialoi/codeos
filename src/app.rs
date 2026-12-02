@@ -885,6 +885,7 @@ impl App {
                     Target::Location(p, at, utf8) => Target::Location(p.clone(), at.clone(), *utf8),
                     Target::CodeAction(i) => Target::CodeAction(*i),
                     Target::Setting(k) => Target::Setting(k),
+                    Target::Group(p) => Target::Group(p.clone()),
                 });
                 self.palette = None;
                 match target {
@@ -909,6 +910,8 @@ impl App {
                     }
                     Some(Target::CodeAction(i)) => self.run_code_action(i),
                     Some(Target::Setting(_)) => {}
+                    // A file heading opens the file.
+                    Some(Target::Group(p)) => self.open(&p),
                     None => {}
                 }
             }

@@ -598,6 +598,13 @@ Kept CodeOS's own meaning where vim's would take a key users already have: `⌃b
 Show/Hide Explorer (not page up) and `gi` is Go to Implementation (not insert where
 Insert mode was left).
 
+Built: **Find in Project grouped by file**. Results come as a heading per file (icon, name,
+folder, number of matches) with that file's matching lines under it, each with its line
+number; the selection steps over headings, and Enter or a click on a heading opens the
+file. Replace in Project's list shows the same groups. Find in Project and Replace in
+Project now also work with no file open (they were refused as editing actions, because
+their ids start with `find.`).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
