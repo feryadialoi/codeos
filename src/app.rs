@@ -64,6 +64,8 @@ pub struct App {
     pub test: Option<crate::testrun::TestRun>,
     /// Doc comments drawn rendered, except the one at the cursor.
     pub read_docs: bool,
+    /// What was just clicked, lit up for a moment as feedback.
+    pub flash: Option<(Rect, std::time::Instant)>,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -103,6 +105,7 @@ impl App {
             completion: None,
             test: None,
             read_docs: false,
+            flash: None,
             keymap,
             icons: config.icons,
             clipboard: Clipboard::new(),
@@ -995,6 +998,22 @@ impl App {
         }
     }
 
+    /// Lights up a clicked area for a moment.
+    fn flash_at(&mut self, rect: Rect) {
+        self.flash = Some((rect, std::time::Instant::now()));
+    }
+
+    /// Whether a click flash just ended, so the screen needs drawing again.
+    pub fn flash_ended(&mut self) -> bool {
+        match self.flash {
+            Some((_, at)) if at.elapsed() >= crate::ui::FLASH => {
+                self.flash = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn mouse(&mut self, ev: MouseEvent) {
         let at = Position::new(ev.column, ev.row);
         let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
@@ -1005,6 +1024,7 @@ impl App {
                     let list = self.layout.palette_list;
                     if list.contains(at) && p.mode.has_list() {
                         let i = p.scroll + (ev.row - list.y) as usize;
+                        self.flash = Some((Rect::new(list.x, ev.row, list.width, 1), std::time::Instant::now()));
                         if let Some(p) = self.palette.as_mut()
                             && i < p.matches.len()
                         {
@@ -1016,23 +1036,28 @@ impl App {
                     }
                     return;
                 }
-                if let Some(&(_, i)) = self.layout.tab_close.iter().find(|(r, _)| r.contains(at)) {
+                if let Some(&(r, i)) = self.layout.tab_close.iter().find(|(r, _)| r.contains(at)) {
+                    self.flash_at(r);
                     self.active = i;
                     self.close_editor(false);
-                } else if let Some((_, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
-                    self.active = *i;
+                } else if let Some(&(r, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
+                    self.flash_at(r);
+                    self.active = i;
                     self.focus = Focus::Editor;
                     self.follow_cursor = true;
                 } else if self.layout.explorer.contains(at) {
                     self.focus = Focus::Explorer;
                     let row = self.explorer.scroll + (ev.row - self.layout.explorer.y) as usize;
                     if row < self.explorer.rows.len() {
+                        let e = self.layout.explorer;
+                        self.flash_at(Rect::new(e.x, ev.row, e.width, 1));
                         self.explorer.selected = row;
                         self.explorer_open(row);
                     }
-                } else if let Some(&(_, k)) = self.layout.panes.iter().find(|(r, _)| r.contains(at))
+                } else if let Some(&(r, k)) = self.layout.panes.iter().find(|(r, _)| r.contains(at))
                     && k != self.pane
                 {
+                    self.flash_at(Rect::new(r.x, r.y, r.width, 1));
                     // A click in another split focuses it; the next click places the cursor.
                     self.focus_pane(k);
                 } else if self.layout.text.contains(at) {

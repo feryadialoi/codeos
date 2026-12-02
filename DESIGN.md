@@ -277,6 +277,10 @@ Built: **emoji**. Text is measured, drawn and moved through by grapheme cluster
 (unicode-segmentation), so ❤️ (U+2764 U+FE0F), 👍🏽 (skin tone), 👨‍👩‍👧 (ZWJ family) and 🇮🇩
 (flag) are each one two-cell unit for the cursor, arrows, Backspace, Delete and clicks.
 
+Built: **click feedback**. A click on a tab, a tab's close button, an Explorer row, a list
+row or another split's title lights it in the accent color for 160 ms, so a click is
+seen to land. A click in text needs none: the cursor moves there.
+
 Next:
 - **Debugger** that is easy to use (DAP): breakpoints in the gutter, step, variables
 

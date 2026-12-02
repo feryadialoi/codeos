@@ -1769,6 +1769,24 @@ mod tests {
     }
 
     #[test]
+    fn a_click_lights_up_what_was_clicked() {
+        use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut a = app("x\n", 0);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        let row = a.layout.explorer.y;
+        a.handle(Event::Mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 3, row, modifiers: KeyModifiers::NONE }));
+        assert!(a.flash.is_some());
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        let cell = term.backend().buffer()[(3, row)].clone();
+        assert_eq!(cell.bg, crate::ui::ACCENT);
+        std::thread::sleep(crate::ui::FLASH);
+        assert!(a.flash_ended());
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        assert_ne!(term.backend().buffer()[(3, row)].bg, crate::ui::ACCENT);
+    }
+
+    #[test]
     fn explorer_moves_with_hjkl() {
         let mut a = app("x\n", 0);
         let root = a.root.clone();

@@ -13,7 +13,7 @@ use crate::keymap::Action;
 use crate::palette::Mode;
 use crate::syntax;
 
-const ACCENT: Color = Color::Cyan;
+pub const ACCENT: Color = Color::Cyan;
 const DIM: Color = Color::DarkGray;
 const SELECTION: Color = Color::Rgb(38, 79, 120);
 const ROW: Color = Color::Rgb(44, 49, 58);
@@ -59,6 +59,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_editors(frame, app, editor);
     }
     draw_status(frame, app, status);
+    // Click feedback: what was clicked lights up briefly.
+    if let Some((rect, at)) = app.flash
+        && at.elapsed() < FLASH
+    {
+        let rect = rect.intersection(frame.area());
+        frame.buffer_mut().set_style(rect, Style::default().bg(ACCENT).fg(Color::Black));
+    }
     if app.palette.is_some() {
         draw_palette(frame, app, main);
     }
@@ -228,6 +235,9 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
+
+/// How long a clicked area stays lit.
+pub const FLASH: std::time::Duration = std::time::Duration::from_millis(160);
 
 // ---- Editor ------------------------------------------------------------------------------
 
