@@ -122,6 +122,8 @@ impl App {
     /// `:s...`; false when `cmd` is not a substitute.
     pub fn substitute(&mut self, cmd: &str) -> bool {
         let Some(sub) = parse(cmd) else { return false };
+        // & repeats it on the cursor's line.
+        self.last_substitute = Some(format!("s/{}/{}/{}", sub.pattern, sub.replacement, if sub.ignore_case { "i" } else { "" }));
         let re = match pattern(&sub.pattern, sub.ignore_case) {
             Ok(re) => re,
             Err(e) => {

@@ -96,6 +96,8 @@ pub struct App {
     pub transparent: bool,
     /// Line numbers count from the cursor's line.
     pub relative_numbers: bool,
+    /// The last :s, as `s/old/new/flags`, for vim's &.
+    pub last_substitute: Option<String>,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
     pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
@@ -184,6 +186,7 @@ impl App {
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
+            last_substitute: None,
             scm: Default::default(),
             show_scm: false,
             blame_on: false,
@@ -445,7 +448,7 @@ impl App {
 
     /// Vim's commands in the `:` prompt: q, q!, w, wq, x, wa, qa, qa!, wqa. False for
     /// anything else (a line number).
-    fn ex_command(&mut self, cmd: &str) -> bool {
+    pub(crate) fn ex_command(&mut self, cmd: &str) -> bool {
         // :q on the last tab quits, as in vim.
         let close = |a: &mut App, force: bool| {
             if a.tabs.len() <= 1 { a.quit(force) } else { a.close_editor(force) }

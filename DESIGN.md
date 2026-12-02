@@ -585,6 +585,19 @@ leader there too, with the same hint window; before, the welcome screen only had
 letter commands and Space did nothing (in the Explorer it opened the file, which `Enter`
 still does).
 
+Built: **vim parity, round two** (2026-12-02, after 兴来大人 named CodeOS a serious nvim
+replacement). Moves `H M L` (the lines on screen, folds skipped), `ge gE g_ _ - |`;
+scrolling `⌃f ⌃e ⌃y`; a jump list (`G gg % { } n N * # H M L` and marks push the place
+jumped from; `⌃o`/`⌃i`, or Tab, step through it, across files, at most 100 places; `` ` ` ``
+and `''` go back to the last one); `⌃a`/`⌃x` with counts and negative numbers; Replace mode
+(`R`, one undo step); `gJ`; the case operators `g~ gu gU` with moves, text objects and
+`g~~ guu gUU`; named registers (`"a` to `"z`, `"A` appends, `"_` drops, `"+` is the
+clipboard; registers never touch the system clipboard); marks as moves for operators
+(`d'a`, ``y`a``); `gv`; `ZZ`, `ZQ`; `&` repeats the last `:s` on the cursor's line.
+Kept CodeOS's own meaning where vim's would take a key users already have: `⌃b` is
+Show/Hide Explorer (not page up) and `gi` is Go to Implementation (not insert where
+Insert mode was left).
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
