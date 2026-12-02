@@ -299,6 +299,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('R', Action::Replace),
     ('F', Action::FindInProject),
     ('=', Action::FormatDocument),
+    ('z', Action::ToggleWrap),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
@@ -1960,6 +1961,22 @@ mod tests {
         // Null: out of the call.
         a.on_signature(&serde_json::Value::Null);
         assert!(a.signature.is_none());
+    }
+
+    #[test]
+    fn wrapped_lines_move_by_row() {
+        let mut a = app("abcdefghij\nxy\n", 0);
+        let e = a.editor().unwrap();
+        e.wrap_width = Some(4);
+        assert_eq!(e.rows_of(0), 3);
+        assert_eq!(e.rows_of(1), 1);
+        // j moves one screen row down within the long line, keeping the column.
+        keys(&mut a, "lj");
+        assert_eq!(a.current().unwrap().cursor, 5);
+        keys(&mut a, "jj");
+        assert_eq!(a.current().unwrap().line_of(a.current().unwrap().cursor), 1);
+        keys(&mut a, "k");
+        assert_eq!(a.current().unwrap().cursor, 9);
     }
 
     #[test]

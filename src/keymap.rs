@@ -55,6 +55,7 @@ actions! {
     Replace = "find.replace", "Replace in File";
     FindInProject = "find.inProject", "Find in Project...";
     FormatDocument = "editor.format", "Format Document";
+    ToggleWrap = "view.toggleWordWrap", "View: Toggle Word Wrap";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";
@@ -358,6 +359,7 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+alt+f", Action::Replace),
     ("cmd+shift+f", Action::FindInProject),
     ("shift+alt+f", Action::FormatDocument),
+    ("alt+z", Action::ToggleWrap),
     ("cmd+alt+[", Action::Fold),
     ("cmd+alt+]", Action::Unfold),
     ("ctrl+shift+[", Action::Fold),

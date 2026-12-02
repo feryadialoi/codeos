@@ -288,6 +288,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let diags = app.tab_diagnostics(tab);
     let follow = app.follow_cursor && is_focused_pane;
     let read_docs = app.read_docs;
+    let wrap = app.wrap;
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
@@ -323,6 +324,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let digits = editor.line_count().to_string().len().max(3) as u16;
     let gutter = digits + 2;
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
+    editor.wrap_width = wrap.then_some(text.width as usize);
     if follow {
         editor.reveal_cursor(text.height as usize, text.width as usize);
     }
@@ -348,7 +350,13 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
 
     let mut numbers = Vec::with_capacity(height);
     let mut lines = Vec::with_capacity(height);
+    // Each screen row: its line and the first column it shows.
+    let mut rows: Vec<(usize, usize)> = Vec::with_capacity(height);
+    let w = text.width as usize;
     for line in editor.view_lines(height) {
+        if rows.len() >= height {
+            break;
+        }
         let (ls, le) = (editor.line_start(line), editor.line_end(line));
         let worst = diags.iter().filter(|d| d.0 >= ls && d.0 <= le).map(|d| d.2).min();
         let style = match worst {
@@ -376,16 +384,28 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 None => Span::raw(" "),
             },
         ]));
-        let mut shown = match rendered.remove(&line) {
-            Some(doc) => doc,
-            None => render_line(editor, line, text.width as usize, &diags),
-        };
-        // A folded line says how much it hides.
-        if let Some((s, e)) = folded {
-            shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(ROW)));
+        let segments = if wrap && w > 0 { editor.rows_of(line) } else { 1 };
+        for k in 0..segments {
+            if rows.len() >= height {
+                break;
+            }
+            let left = if wrap { k * w } else { editor.scroll_col };
+            if k > 0 {
+                // A wrapped line's next rows have no number.
+                numbers.push(Line::styled(format!("{:>w$}  ", "", w = digits as usize), Style::default().fg(DIM)));
+            }
+            let mut shown = match rendered.remove(&line) {
+                Some(doc) if k == 0 => doc,
+                _ => render_line(editor, line, left, w, &diags),
+            };
+            // A folded line says how much it hides.
+            if let Some((s, e)) = folded.filter(|_| k == segments - 1) {
+                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(ROW)));
+            }
+            // The line the debugger stopped on.
+            lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(Color::Rgb(62, 54, 20))) } else { shown });
+            rows.push((line, left));
         }
-        // The line the debugger stopped on.
-        lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(Color::Rgb(62, 54, 20))) } else { shown });
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
@@ -407,11 +427,14 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     if is_focused_pane {
         app.layout.text = text;
         app.layout.gutter = Rect { width: gutter, ..inner };
+        app.layout.rows = rows.clone();
     }
     if focused {
-        let (line, col) = (cursor_line, editor.screen_col(shown_cursor));
-        if line >= editor.scroll_line && col >= editor.scroll_col {
-            let (y, x) = ((line - editor.scroll_line) as u16, (col - editor.scroll_col) as u16);
+        let col = editor.screen_col(shown_cursor);
+        // The cursor's row: its line, and the part of it holding the column.
+        let at = rows.iter().rposition(|&(l, left)| l == cursor_line && left <= col).filter(|&r| rows[r].1 <= col);
+        if let Some(r) = at {
+            let (y, x) = (r as u16, (col - rows[r].1) as u16);
             if y < text.height && x < text.width {
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
                 app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
@@ -430,7 +453,7 @@ fn severity_color(severity: u8) -> Color {
     }
 }
 
-fn render_line(editor: &Editor, line: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
+fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
     let text = &editor.file.text;
     let start = editor.line_start(line);
     let end = editor.line_end(line);
@@ -440,7 +463,7 @@ fn render_line(editor: &Editor, line: usize, width: usize, diags: &[(usize, usiz
     // Extra cursors are drawn as a reversed cell; the terminal's own cursor shows the main one.
     let extra: Vec<usize> = editor.extra.iter().map(|c| c.cursor).filter(|c| *c >= start && *c <= end).collect();
     let indent_width = editor.file.indent.width().max(1);
-    let (left, right) = (editor.scroll_col, editor.scroll_col + width);
+    let right = left + width;
 
     let mut out: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();

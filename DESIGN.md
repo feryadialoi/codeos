@@ -355,6 +355,11 @@ it. Up, Down, page keys, scrolling and clicks step over hidden lines, and a curs
 into a fold (search, Go to, undo) opens it. Folds move with lines added or removed above;
 typing on a fold's shown line keeps it, and an edit to a hidden line opens it.
 
+Built: **word wrap** (`⌥Z`, vim `Space z`, View: Toggle Word Wrap). Long lines continue
+on the next rows without a line number; Up and Down move by screen row keeping the column
+within the row, and clicks map through a per-row table (line, first column) that the
+view records as it draws, which folding uses too. No sideways scrolling while wrapped.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

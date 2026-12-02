@@ -52,6 +52,8 @@ pub struct Editor {
     pub display_cursor: Option<usize>,
     /// Folded line ranges: the first line stays shown, the rest up to the last are hidden.
     pub folds: Vec<(usize, usize)>,
+    /// Word wrap's width in columns, set when the view draws; None without wrap.
+    pub wrap_width: Option<usize>,
     /// Selections before each Expand Selection, so Shrink Selection can step back.
     expansions: Vec<(usize, Option<usize>)>,
 }
@@ -103,6 +105,7 @@ impl Editor {
             grouping: false,
             display_cursor: None,
             folds: Vec::new(),
+            wrap_width: None,
             expansions: Vec::new(),
         }
     }
@@ -450,6 +453,9 @@ impl Editor {
     /// Where moving `lines` up (negative) or down would put the cursor, keeping its screen
     /// column. Remembers that column for the next vertical move.
     pub fn vertical_target(&mut self, lines: isize) -> usize {
+        if let Some(w) = self.wrap_width.filter(|w| *w > 0) {
+            return self.vertical_wrapped(lines, w);
+        }
         let want = *self.want_col.get_or_insert(self.screen_col(self.cursor));
         let here = self.line_of(self.cursor);
         // Folded lines are stepped over.
@@ -467,6 +473,42 @@ impl Editor {
             self.advance(here, n)
         };
         self.pos_at_screen_col(line, want)
+    }
+
+    /// Screen rows a line takes: one, or more when wrapped. A cursor after the last
+    /// character always has room, so a line of exactly the width takes one more row.
+    pub fn rows_of(&self, line: usize) -> usize {
+        match self.wrap_width.filter(|w| *w > 0) {
+            Some(w) => self.screen_col(self.line_end(line)) / w + 1,
+            None => 1,
+        }
+    }
+
+    /// Up and down by screen row when wrapped, keeping the column within the row.
+    fn vertical_wrapped(&mut self, lines: isize, w: usize) -> usize {
+        let col = self.screen_col(self.cursor);
+        let want = *self.want_col.get_or_insert(col % w);
+        let (mut line, mut row) = (self.line_of(self.cursor), col / w);
+        for _ in 0..lines.unsigned_abs() {
+            if lines > 0 {
+                if row + 1 < self.rows_of(line) {
+                    row += 1;
+                } else if self.visible_between(line, self.line_count()) == 0 {
+                    return self.len();
+                } else {
+                    line = self.advance(line, 1);
+                    row = 0;
+                }
+            } else if row > 0 {
+                row -= 1;
+            } else if self.shown_above(line) == 0 {
+                return 0;
+            } else {
+                line = self.back(line, 1);
+                row = self.rows_of(line) - 1;
+            }
+        }
+        self.pos_at_screen_col(line, row * w + want)
     }
 
     // ---- folding -----------------------------------------------------------------------
@@ -1325,6 +1367,38 @@ impl Editor {
         // A cursor inside a fold (search, Go to) opens it.
         self.reveal_line(line);
         let margin = if height > 10 { 3 } else { 0 };
+        if let Some(w) = self.wrap_width.filter(|w| *w > 0) {
+            // Wrapped: count screen rows; nothing scrolls sideways.
+            self.scroll_col = 0;
+            let top = self.view_lines(1).first().copied().unwrap_or(0);
+            if line < top {
+                self.scroll_line = self.back(line, margin);
+                return;
+            }
+            // Screen rows from the top line down to the cursor's row.
+            let rows_to = |e: &Editor, top: usize| {
+                let mut rows = 0;
+                let mut l = top;
+                while l < line {
+                    rows += e.rows_of(l);
+                    let next = e.advance(l, 1);
+                    if next == l {
+                        break;
+                    }
+                    l = next;
+                }
+                rows + e.screen_col(e.cursor) / w
+            };
+            let mut top = top;
+            if rows_to(self, top) < margin && top > 0 {
+                top = self.back(line, margin);
+            }
+            while top < line && rows_to(self, top) + margin + 1 > height {
+                top = self.advance(top, 1);
+            }
+            self.scroll_line = top;
+            return;
+        }
         let top = self.view_lines(1).first().copied().unwrap_or(0);
         // The cursor's row in the view, counting only shown lines.
         let row = if line <= top { 0 } else { 1 + self.visible_between(top, line) };

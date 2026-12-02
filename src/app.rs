@@ -38,6 +38,8 @@ pub struct Layout {
     pub panes: Vec<(Rect, usize)>,
     /// The focused split's line numbers, where a click sets a breakpoint.
     pub gutter: Rect,
+    /// The focused Editor's screen rows: line and first column shown, for clicks.
+    pub rows: Vec<(usize, usize)>,
     /// The Debug panel's call stack rows.
     pub frames: Vec<(Rect, usize)>,
 }
@@ -70,6 +72,8 @@ pub struct App {
     pub test: Option<crate::testrun::TestRun>,
     /// Doc comments drawn rendered, except the one at the cursor.
     pub read_docs: bool,
+    /// Long lines wrap at the Editor's width.
+    pub wrap: bool,
     /// What was just clicked, lit up for a moment as feedback.
     pub flash: Option<(Rect, std::time::Instant)>,
     /// The debug session and its Debug panel.
@@ -128,6 +132,7 @@ impl App {
             signature: None,
             test: None,
             read_docs: false,
+            wrap: false,
             flash: None,
             debug: None,
             breakpoints: Default::default(),
@@ -904,6 +909,15 @@ impl App {
             Action::ToggleFold => self.with_editor(Editor::toggle_fold),
             Action::FoldAll => self.with_editor(Editor::fold_all),
             Action::UnfoldAll => self.with_editor(|e| e.folds.clear()),
+            Action::ToggleWrap => {
+                self.wrap = !self.wrap;
+                for e in self.tabs.iter_mut() {
+                    e.scroll_col = 0;
+                    e.forget_column();
+                }
+                self.follow_cursor = true;
+                self.message = Some(if self.wrap { "Word wrap on" } else { "Word wrap off" }.into());
+            }
             Action::GoToImplementation => self.go_to("textDocument/implementation", "implementation"),
             Action::GoToTypeDefinition => self.go_to("textDocument/typeDefinition", "type definition"),
             Action::SignatureHelp => self.request_signature(),
@@ -1324,7 +1338,7 @@ impl App {
                     self.flash_at(Rect::new(self.layout.gutter.x, ev.row, self.layout.gutter.width, 1));
                     if let Some(e) = self.current() {
                         let row = (ev.row - self.layout.gutter.y) as usize;
-                        if let Some(&line) = e.view_lines(row + 1).get(row) {
+                        if let Some(&(line, _)) = self.layout.rows.get(row) {
                             // A click on a fold's ▸ opens it; elsewhere it sets a breakpoint.
                             if e.fold_at(line).is_some() {
                                 if let Some(e) = self.editor() {
@@ -1388,12 +1402,13 @@ impl App {
 
     fn click_text(&mut self, at: Position, select: bool) {
         let text = self.layout.text;
+        // The row's line and first column, as drawn (folds and wrapping).
+        let row = self.layout.rows.get((at.y - text.y) as usize).copied();
         let Some(e) = self.editor() else { return };
-        // Folded lines are not on screen: the row's line comes from the view.
-        let rows = e.view_lines((at.y - text.y) as usize + 1);
-        let line = rows.get((at.y - text.y) as usize).copied().unwrap_or(e.line_count());
-        let col = e.scroll_col + (at.x - text.x) as usize;
-        let pos = if line >= e.line_count() { e.len() } else { e.pos_at_screen_col(line, col) };
+        let pos = match row {
+            Some((line, left)) => e.pos_at_screen_col(line, left + (at.x - text.x) as usize),
+            None => e.len(),
+        };
         e.place(pos, select);
         self.follow_cursor = true;
     }
