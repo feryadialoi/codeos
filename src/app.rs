@@ -79,6 +79,10 @@ pub struct App {
     pub wrap: bool,
     /// Recently opened files, newest first, across projects.
     pub recent: Vec<PathBuf>,
+    /// Format on save is on (config.toml).
+    pub format_on_save: bool,
+    /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
+    pub saving: Option<(PathBuf, std::time::Instant)>,
     /// The Terminal panel's shell, kept while the panel is hidden.
     pub terminal: Option<crate::terminal::Terminal>,
     pub terminal_open: bool,
@@ -149,6 +153,8 @@ impl App {
             breakpoints: Default::default(),
             keymap,
             icons: config.icons,
+            format_on_save: config.format_on_save,
+            saving: None,
             clipboard: Clipboard::new(),
             message: None,
             layout: Layout::default(),
@@ -225,6 +231,15 @@ impl App {
             self.open_palette(Mode::SaveAs);
             return;
         }
+        if self.format_on_save && self.saving.is_none() && self.format_then_save() {
+            return;
+        }
+        self.save_now();
+    }
+
+    /// Writes the current file.
+    pub fn save_now(&mut self) {
+        let Some(editor) = self.tabs.get_mut(self.active) else { return };
         let name = editor.file.name();
         let path = editor.file.path.clone();
         match editor.file.save() {

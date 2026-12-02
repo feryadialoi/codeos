@@ -394,6 +394,12 @@ edits around them, and the cursor and clicks count their columns. They are not d
 while wrapped or scrolled sideways. Verified with rust-analyzer; gopls and the TypeScript
 server send hints only when their own settings turn them on, which CodeOS does not set yet.
 
+Built: **format on save** (`format_on_save = true` in config.toml, off by default). Save
+sends the latest text to the language server, asks it to format, applies the edits and
+then writes the file. A file whose server can't format saves at once, and a server that
+errors or takes more than 2 s does not hold the save back: the file is written unformatted.
+Verified with rust-analyzer.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

@@ -327,7 +327,8 @@ pub enum Pending {
     SignatureHelp,
     InlayHint { path: PathBuf, revision: u64 },
     /// Format Document for this file at this revision.
-    Format { path: std::path::PathBuf, revision: u64 },
+    /// `save`: Save is waiting for this (format on save).
+    Format { path: std::path::PathBuf, revision: u64, save: bool },
 }
 
 pub struct Server {

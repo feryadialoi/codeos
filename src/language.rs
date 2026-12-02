@@ -209,6 +209,11 @@ impl App {
                     let Some(s) = self.lsp.servers.get_mut(server) else { continue };
                     let Some(pending) = s.pending.remove(&id) else { continue };
                     if let Some(error) = message.get("error") {
+                        // A failed format still saves.
+                        if let Pending::Format { path, save: true, .. } = &pending {
+                            let path = path.clone();
+                            self.finish_save(&path);
+                        }
                         if !matches!(pending, Pending::Initialize) {
                             self.message = Some(format!(
                                 "{}: {}",
@@ -230,7 +235,12 @@ impl App {
                         Pending::Resolve => self.apply_code_action(server, result, utf8),
                         Pending::Execute => {}
                         Pending::Completion { start } => self.on_completion(result, utf8, start),
-                        Pending::Format { path, revision } => self.on_format(result, utf8, &path, revision),
+                        Pending::Format { path, revision, save } => {
+                            self.on_format(result, utf8, &path, revision);
+                            if save {
+                                self.finish_save(&path);
+                            }
+                        }
                         Pending::SignatureHelp => self.on_signature(result),
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
                     }
@@ -410,16 +420,38 @@ impl App {
 
     /// Asks the language server to format the whole file.
     pub fn format_document(&mut self) {
-        let Some(e) = self.current() else { return };
-        let (Some(path), revision) = (e.file.path.clone(), e.file.revision()) else { return };
+        self.request_format(false);
+    }
+
+    /// Format on save: asks the server and saves when the edits come back. False when the
+    /// file's server can't format, so Save goes ahead at once.
+    pub fn format_then_save(&mut self) -> bool {
+        let can = self
+            .current()
+            .and_then(|e| e.file.language)
+            .and_then(lsp::spec_for)
+            .and_then(|s| self.lsp.servers.get(s.name))
+            .is_some_and(|s| s.ready && !s.capabilities["documentFormattingProvider"].is_null() && s.capabilities["documentFormattingProvider"] != false);
+        if !can {
+            return false;
+        }
+        // The server formats what it has: send the latest text first.
+        self.lsp_sync();
+        self.request_format(true)
+    }
+
+    /// Sends textDocument/formatting for the current file. Returns whether it was sent.
+    fn request_format(&mut self, save: bool) -> bool {
+        let Some(e) = self.current() else { return false };
+        let (Some(path), revision) = (e.file.path.clone(), e.file.revision()) else { return false };
         let (tab_size, spaces) = match e.file.indent {
             crate::file::Indent::Spaces(n) => (n, true),
             crate::file::Indent::Tabs => (4, false),
         };
-        let Some((server, params)) = self.lsp_here() else { return };
+        let Some((server, params)) = self.lsp_here() else { return false };
         if server.capabilities["documentFormattingProvider"].is_null() || server.capabilities["documentFormattingProvider"] == false {
             self.message = Some("This language server does not format".into());
-            return;
+            return false;
         }
         server.request(
             "textDocument/formatting",
@@ -427,9 +459,37 @@ impl App {
                 "textDocument": params["textDocument"],
                 "options": { "tabSize": tab_size, "insertSpaces": spaces, "trimTrailingWhitespace": true, "insertFinalNewline": true }
             }),
-            Pending::Format { path, revision },
+            Pending::Format { path: path.clone(), revision, save },
         );
         self.message = Some("Formatting...".into());
+        if save {
+            self.saving = Some((path, std::time::Instant::now()));
+        }
+        true
+    }
+
+    /// The waiting save goes ahead: formatted, failed, or the server took too long.
+    pub fn finish_save(&mut self, path: &Path) {
+        if self.saving.as_ref().is_none_or(|s| s.0 != path) {
+            return;
+        }
+        self.saving = None;
+        let Some(i) = self.tabs.iter().position(|e| e.file.path.as_deref() == Some(path)) else { return };
+        let active = std::mem::replace(&mut self.active, i);
+        self.save_now();
+        self.active = active;
+    }
+
+    /// Saves without formatting once the formatter has had 2 s.
+    pub fn save_timeout(&mut self) -> bool {
+        match &self.saving {
+            Some((path, at)) if at.elapsed() > std::time::Duration::from_secs(2) => {
+                let path = path.clone();
+                self.finish_save(&path);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn on_format(&mut self, result: &Value, utf8: bool, path: &Path, revision: u64) {
