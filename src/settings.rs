@@ -19,7 +19,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
 
 impl App {
     /// A setting's value now, as config.toml writes it.
-    fn setting_value(&self, key: &str) -> String {
+    pub(crate) fn setting_value(&self, key: &str) -> String {
         let on = |b: bool| if b { "true" } else { "false" }.to_string();
         match key {
             "theme" => self.theme_setting.clone(),

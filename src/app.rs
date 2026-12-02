@@ -150,6 +150,8 @@ pub struct App {
     /// The file the picker's preview pane shows, read once.
     pub preview: palette::PreviewCache,
     dragging: bool,
+    /// init.lua: its Lua state, mappings, commands and event handlers.
+    pub script: crate::script::Script,
 }
 
 impl App {
@@ -219,6 +221,7 @@ impl App {
             palette_origin: None,
             preview: palette::PreviewCache::default(),
             dragging: false,
+            script: crate::script::Script::new(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -272,6 +275,7 @@ impl App {
         self.follow_cursor = true;
         self.explorer.reveal(&path);
         crate::session::State::touch(&mut self.recent, &path);
+        self.script_event("open", Some(&path));
     }
 
     fn save(&mut self) {
@@ -297,6 +301,7 @@ impl App {
                 self.message = Some(format!("Saved {name}"));
                 if let Some(path) = path {
                     self.lsp_saved(&path);
+                    self.script_event("save", Some(&path));
                 }
             }
             Err(e) => self.message = Some(format!("Can't save {name}: {e}")),
@@ -316,6 +321,7 @@ impl App {
         }
         for path in saved {
             self.lsp_saved(&path);
+            self.script_event("save", Some(&path));
         }
     }
 
@@ -459,6 +465,10 @@ impl App {
     /// anything else (a line number).
     pub(crate) fn ex_command(&mut self, full: &str) -> bool {
         let cmd = full.trim();
+        // init.lua's commands, :source and :lua.
+        if let Some(done) = self.script_ex(cmd) {
+            return done;
+        }
         // :q on the last tab quits, as in vim.
         let close = |a: &mut App, force: bool| {
             if a.tabs.len() <= 1 { a.quit(force) } else { a.close_editor(force) }
@@ -1452,7 +1462,7 @@ impl App {
         }
     }
 
-    fn key(&mut self, ev: KeyEvent) {
+    pub(crate) fn key(&mut self, ev: KeyEvent) {
         let chord = Chord::from_event(&ev);
         self.message = None;
         // A popup closes on any key; Esc does nothing else.
@@ -1588,6 +1598,11 @@ impl App {
             return;
         }
         if self.focus == Focus::Explorer && self.explorer_key(chord) {
+            self.confirm = None;
+            return;
+        }
+        // init.lua's mappings for the default (non-vim) keys; vim_key has its own.
+        if self.vim.is_none() && self.script_key(ev, 'd') {
             self.confirm = None;
             return;
         }

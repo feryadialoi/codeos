@@ -1281,6 +1281,18 @@ impl App {
     /// Handles a key in vim mode. Returns false to let the ordinary editor have it (Insert
     /// mode, ⌘ keys, and Ctrl keys vim does not use).
     pub fn vim_key(&mut self, ev: KeyEvent) -> bool {
+        // init.lua's mappings come before the built-in keys.
+        let user_mode = self.vim.as_ref().filter(|v| v.wait.is_none() && !v.replaying).map(|v| match v.mode {
+            Mode::Normal => 'n',
+            Mode::Insert => 'i',
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock => 'v',
+            Mode::Replace => 'R',
+        });
+        if let Some(mode) = user_mode
+            && self.script_key(ev, mode)
+        {
+            return true;
+        }
         let Some(vim) = self.vim.as_mut() else { return false };
         let mods = ev.modifiers;
         let cmd = mods.intersects(KeyModifiers::SUPER | KeyModifiers::META);

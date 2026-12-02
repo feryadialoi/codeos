@@ -17,6 +17,7 @@ mod hunk;
 mod conflict;
 mod replace;
 mod scm;
+mod script;
 mod session;
 mod substitute;
 mod settings;
@@ -59,11 +60,12 @@ CodeOS, a code editor for the terminal
 Usage: codeos [PATH]
        codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
        codeos lsp status | install <name>...
+       codeos config check [FILE]
 
 PATH is a folder to open as the project, or a file to open in it.
 Without PATH, the current folder is the project.
 
-Settings live in ~/.config/codeos: config.toml and keybindings.toml.
+Settings live in ~/.config/codeos: config.toml, keybindings.toml and init.lua.
 Press ? (or F10) in CodeOS for every key.
 
 Options:
@@ -75,6 +77,7 @@ fn main() -> io::Result<()> {
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
+        Some("config") => std::process::exit(script::config_cli(&args[1..])),
         _ => {}
     }
     let mut path = None;
@@ -129,12 +132,14 @@ fn main() -> io::Result<()> {
 
     let arg = open.clone();
     let mut app = App::new(root, open, keymap, problems, config);
+    app.script_init(&config::dir().join("init.lua"));
     // Last time's tabs, then the file asked for in front.
     app.restore_session();
     if let Some(f) = arg {
         app.open(&f);
     }
     app.keymap.cmd_works = enhanced;
+    app.script_event("start", None);
 
     let result = (|| -> io::Result<()> {
         let mut block = false;
