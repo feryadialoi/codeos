@@ -95,6 +95,8 @@ pub struct App {
     pub search_query: String,
     /// The file or folder Rename / Move is moving.
     pub moving: Option<PathBuf>,
+    /// When open files were last compared with the disk.
+    pub disk_checked: std::time::Instant,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
     dragging: bool,
@@ -136,6 +138,7 @@ impl App {
             replace_text: String::new(),
             search_query: String::new(),
             moving: None,
+            disk_checked: std::time::Instant::now(),
             find_origin: 0,
             palette_origin: None,
             dragging: false,
@@ -242,6 +245,42 @@ impl App {
             self.save();
             self.explorer.reveal(&path);
         }
+    }
+
+    /// Reloads files that changed on disk; files with unsaved edits get a warning instead.
+    /// Checked about once a second. Returns whether anything changed.
+    pub fn check_disk(&mut self) -> bool {
+        if self.disk_checked.elapsed() < std::time::Duration::from_secs(1) {
+            return false;
+        }
+        self.disk_checked = std::time::Instant::now();
+        let mut notes = Vec::new();
+        for e in self.tabs.iter_mut() {
+            if !e.file.changed_on_disk() {
+                continue;
+            }
+            let name = e.file.name();
+            let gone = e.file.path.as_deref().is_some_and(|p| !p.exists());
+            if gone {
+                e.file.disk = None;
+                notes.push(format!("{name} was deleted on disk; Save writes it again"));
+            } else if e.file.is_dirty() {
+                // Warned once: the stamp moves on, the edits stay.
+                e.file.disk = e.file.path.as_deref().and_then(crate::file::stamp);
+                notes.push(format!("{name} changed on disk; your unsaved edits are kept, and Save overwrites it"));
+            } else {
+                match e.reload() {
+                    Ok(()) => notes.push(format!("Reloaded {name}: it changed on disk")),
+                    Err(err) => notes.push(format!("Can't reload {name}: {err}")),
+                }
+            }
+        }
+        if notes.is_empty() {
+            return false;
+        }
+        self.message = Some(notes.join(" · "));
+        self.explorer.refresh();
+        true
     }
 
     /// The next Move to Trash goes ahead.

@@ -510,6 +510,25 @@ impl Editor {
     }
 
     /// Replaces a range with text as one edit; the cursor ends at the range start.
+    /// Reads the file from disk again as one undoable change, keeping the cursor's line
+    /// and column where it can.
+    pub fn reload(&mut self) -> std::io::Result<()> {
+        let Some(path) = self.file.path.clone() else { return Ok(()) };
+        let text = std::fs::read_to_string(&path)?;
+        if self.file.text != text.as_str() {
+            let (line, col) = (self.line_of(self.cursor), self.cursor - self.line_start(self.line_of(self.cursor)));
+            let scroll = self.scroll_line;
+            self.replace_range(0, self.len(), &text);
+            let line = line.min(self.line_count().saturating_sub(1));
+            let pos = (self.line_start(line) + col).min(self.line_end(line));
+            self.set_cursor(pos);
+            self.scroll_line = scroll.min(self.line_count().saturating_sub(1));
+            self.last_change = Change::None;
+        }
+        self.file.mark_saved();
+        Ok(())
+    }
+
     pub fn replace_range(&mut self, start: usize, end: usize, text: &str) {
         self.begin(Change::Other);
         self.replace(start, end.min(self.len()), text);

@@ -61,6 +61,14 @@ pub struct File {
     redo: Vec<Snapshot>,
     highlights: Option<(u64, Option<Vec<Span>>)>,
     tree: Option<(u64, Option<Tree>)>,
+    /// Modification time and size of the copy on disk when last read or written.
+    pub disk: Option<(std::time::SystemTime, u64)>,
+}
+
+/// A file's modification time and size on disk.
+pub fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 impl File {
@@ -72,7 +80,21 @@ impl File {
         let bytes = std::fs::read(path)?;
         let text = String::from_utf8(bytes)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a UTF-8 text file"))?;
-        Ok(File::with_text(Some(path.to_path_buf()), Rope::from_str(&text)))
+        let mut file = File::with_text(Some(path.to_path_buf()), Rope::from_str(&text));
+        file.disk = stamp(path);
+        Ok(file)
+    }
+
+    /// Whether the copy on disk changed since it was read or written here.
+    pub fn changed_on_disk(&self) -> bool {
+        let Some(path) = &self.path else { return false };
+        self.disk.is_some() && stamp(path) != self.disk
+    }
+
+    /// The text as it is now marked saved: after a reload from disk.
+    pub fn mark_saved(&mut self) {
+        self.saved_revision = self.revision;
+        self.disk = self.path.as_deref().and_then(stamp);
     }
 
     fn with_text(path: Option<PathBuf>, text: Rope) -> File {
@@ -90,6 +112,7 @@ impl File {
             redo: Vec::new(),
             highlights: None,
             tree: None,
+            disk: None,
         }
     }
 
@@ -115,6 +138,7 @@ impl File {
         }
         result?;
         self.saved_revision = self.revision;
+        self.disk = stamp(&path);
         Ok(())
     }
 

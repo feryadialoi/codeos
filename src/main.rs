@@ -124,7 +124,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() {
                 dirty = true;
             }
             if !dirty {

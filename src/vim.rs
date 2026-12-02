@@ -1889,6 +1889,32 @@ mod tests {
     }
 
     #[test]
+    fn reloads_files_changed_on_disk() {
+        let mut a = app("one\ntwo\n", 4);
+        let path = a.current().unwrap().file.path.clone().unwrap();
+        let check = |a: &mut App| {
+            a.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(2);
+            a.check_disk()
+        };
+        assert!(!check(&mut a));
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        assert!(check(&mut a));
+        let e = a.current().unwrap();
+        assert_eq!(e.file.text.to_string(), "one\ntwo\nthree\n");
+        assert!(!e.file.is_dirty());
+        assert_eq!(e.cursor, 4);
+        // Undo brings back the text before the reload.
+        keys(&mut a, "u");
+        assert_eq!(a.current().unwrap().file.text.to_string(), "one\ntwo\n");
+        // Unsaved edits are kept, with a warning.
+        std::fs::write(&path, "disk\n").unwrap();
+        assert!(check(&mut a));
+        assert!(a.message.as_deref().unwrap().contains("unsaved edits are kept"));
+        assert_eq!(a.current().unwrap().file.text.to_string(), "one\ntwo\n");
+        assert!(!check(&mut a));
+    }
+
+    #[test]
     fn explorer_moves_with_hjkl() {
         let mut a = app("x\n", 0);
         let root = a.root.clone();

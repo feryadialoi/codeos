@@ -313,6 +313,13 @@ to Trash (macOS Trash through the `trash` crate, so it can be put back; a second
 confirms, and it refuses while a file inside has unsaved changes). The same three are in
 the Command Palette, working on the current file when the Editor has focus.
 
+Built: **reload on change**. About once a second the open files' modification time and
+size are compared with what was read or saved. A clean file reloads as one undoable change
+(Undo brings back the text before), keeping the cursor's line and column. A file with
+unsaved edits is not touched: one warning says Save will overwrite the disk copy. A file
+deleted on disk stays open with a note that Save writes it again. Covers `git checkout`,
+formatters and other tools writing files.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
