@@ -86,6 +86,8 @@ fn vim_rows(rows: &mut Vec<Row>) {
         row(rows, &format!("Space {key}"), action.title());
     }
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
+    row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
+    row(rows, "gl", "Show this line's diagnostics");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");

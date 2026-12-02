@@ -444,6 +444,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let blame = if is_focused_pane { app.blame_here() } else { None };
     let read_docs = app.read_docs;
     let wrap = app.wrap;
+    let inline_on = app.inline_diagnostics;
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
@@ -510,6 +511,16 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let w = text.width as usize;
     let conflicts = crate::conflict::find(&editor.file.text);
     let cursor_conflict = conflicts.iter().find(|c| c.contains(cursor_line)).copied();
+    // The most severe diagnostic of each line, for its end.
+    let mut inline: std::collections::HashMap<usize, (u8, &str)> = std::collections::HashMap::new();
+    if inline_on {
+        for d in &diags {
+            let line = editor.line_of(d.0);
+            if inline.get(&line).is_none_or(|(sev, _)| d.2 < *sev) {
+                inline.insert(line, (d.2, d.3.as_str()));
+            }
+        }
+    }
     for line in editor.view_lines(height) {
         if rows.len() >= height {
             break;
@@ -573,6 +584,14 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 Some(doc) if k == 0 => doc,
                 _ => render_line(editor, line, left, w, &diags),
             };
+            // The line's worst diagnostic, in the room the text leaves.
+            if k == segments - 1
+                && let Some((sev, message)) = inline.get(&line)
+                && let Some(text) = inline_diagnostic(message, w.saturating_sub(shown.width()))
+            {
+                let color = if *sev == 4 { Color::Gray } else { severity_color(*sev) };
+                shown.spans.push(Span::styled(text, Style::default().fg(color).add_modifier(Modifier::DIM)));
+            }
             // Blame: the cursor line's last commit, after its text.
             if line == cursor_line && k == segments - 1 && is_focused_pane && let Some(b) = &blame {
                 shown.spans.push(Span::styled(format!("      {b}"), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)));
@@ -645,6 +664,33 @@ fn severity_color(severity: u8) -> Color {
         2 => Color::Yellow,
         _ => Color::Blue,
     }
+}
+
+/// A diagnostic's message for the end of a line: two spaces, a marker and the first line of
+/// the message, cut with an ellipsis to fit `free` columns. None when it would not fit.
+fn inline_diagnostic(message: &str, free: usize) -> Option<String> {
+    const LEAD: &str = "  ● ";
+    let room = free.checked_sub(crate::editor::text_width(LEAD))?;
+    let first = message.lines().next().unwrap_or("").trim();
+    // At least a character and the ellipsis, or the marker would stand alone.
+    if first.is_empty() || room < 2 {
+        return None;
+    }
+    if crate::editor::text_width(first) <= room {
+        return Some(format!("{LEAD}{first}"));
+    }
+    let mut out = String::from(LEAD);
+    let mut used = 0;
+    for c in first.chars() {
+        let w = crate::editor::text_width(c.encode_utf8(&mut [0; 4]));
+        if used + w + 1 > room {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push('…');
+    Some(out)
 }
 
 fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
@@ -1483,5 +1529,21 @@ mod tests {
         let code = lines.iter().find(|l| l.spans.iter().any(|s| s.content == "pub")).expect("pub span");
         let pub_span = code.spans.iter().find(|s| s.content == "pub").unwrap();
         assert_ne!(pub_span.style, Style::default());
+    }
+
+    #[test]
+    fn inline_diagnostic_fits_or_truncates() {
+        assert_eq!(inline_diagnostic("oops", 20).as_deref(), Some("  ● oops"));
+        // Only the first line of the message.
+        assert_eq!(inline_diagnostic("oops\nmore", 20).as_deref(), Some("  ● oops"));
+        // Exactly fitting stays whole; one column less gets the ellipsis.
+        assert_eq!(inline_diagnostic("abcdef", 10).as_deref(), Some("  ● abcdef"));
+        assert_eq!(inline_diagnostic("abcdef", 9).as_deref(), Some("  ● abcd…"));
+        // Wide characters count two columns.
+        assert_eq!(inline_diagnostic("漢字漢字", 9).as_deref(), Some("  ● 漢字…"));
+        // No room for the marker and one character plus the ellipsis: nothing.
+        assert_eq!(inline_diagnostic("abcdef", 5), None);
+        assert_eq!(inline_diagnostic("abcdef", 0), None);
+        assert_eq!(inline_diagnostic("", 30), None);
     }
 }

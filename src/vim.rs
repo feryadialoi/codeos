@@ -1519,6 +1519,10 @@ impl App {
                 if k == 'x' && !self.jump_conflict(dir == ']') {
                     self.message = Some("No merge conflicts in this file".into());
                 }
+                // ]d [d: any diagnostic; ]e [e: errors only. A count steps that many.
+                if matches!(k, 'd' | 'e') {
+                    self.jump_diagnostic(dir == ']', n, k == 'e');
+                }
                 false
             }
             Kind::G(k) => {
@@ -1558,6 +1562,7 @@ impl App {
                     'i' => self.run(Action::GoToImplementation),
                     'y' => self.run(Action::GoToTypeDefinition),
                     'b' => self.run(Action::ToggleBlame),
+                    'l' => self.run(Action::ShowLineDiagnostics),
                     _ => {}
                 }
                 false
@@ -2313,7 +2318,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -3033,5 +3038,106 @@ mod tests {
         assert_eq!(cmd(" p").kind, Kind::Leader('p'));
         assert_eq!(cmd("0").kind, Kind::Motion(Motion::LineStart));
         assert_eq!(cmd("10j").count, Some(10));
+    }
+
+    /// Gives the file a diagnostic (no server needed): line/col to line/col.
+    fn diag(app: &mut App, from: (u64, u64), to: (u64, u64), severity: u8, message: &str) {
+        let path = app.current().unwrap().file.path.clone().unwrap();
+        let raw = serde_json::json!({ "severity": severity, "message": message, "source": "rustc", "code": "E0308" });
+        app.lsp.diagnostics.entry(path).or_default().push(crate::lsp::Diagnostic {
+            start: serde_json::json!({ "line": from.0, "character": from.1 }),
+            end: serde_json::json!({ "line": to.0, "character": to.1 }),
+            severity,
+            message: message.into(),
+            raw,
+        });
+    }
+
+    /// Five lines "aaaa", "bbbb", ... with a warning on line 1, an error on line 2 and an
+    /// error on line 4; the diagnostics start at chars 6, 10 and 22.
+    fn diagnosed() -> App {
+        let mut a = app("aaaa\nbbbb\ncccc\ndddd\neeee\n", 0);
+        diag(&mut a, (1, 1), (1, 3), 2, "warn b");
+        diag(&mut a, (2, 0), (2, 2), 1, "err c");
+        diag(&mut a, (4, 2), (4, 4), 1, "err e\nmore");
+        a
+    }
+
+    #[test]
+    fn bracket_d_jumps_wraps_and_counts() {
+        let mut a = diagnosed();
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 6);
+        assert_eq!(a.message.as_deref(), Some("warning: warn b"));
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 22);
+        assert_eq!(a.message.as_deref(), Some("error: err e"));
+        // Past the last one it wraps to the first.
+        keys(&mut a, "]d");
+        assert_eq!(cursor(&a), 6);
+        keys(&mut a, "[d");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "[d");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "2[d");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "2]d");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "3]d");
+        assert_eq!(cursor(&a), 10);
+    }
+
+    #[test]
+    fn bracket_e_skips_warnings() {
+        let mut a = diagnosed();
+        keys(&mut a, "]e");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "]e");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "]e");
+        assert_eq!(cursor(&a), 10);
+        keys(&mut a, "[e");
+        assert_eq!(cursor(&a), 22);
+        keys(&mut a, "2[e");
+        assert_eq!(cursor(&a), 22);
+        let mut none = app("x\n", 0);
+        keys(&mut none, "]d");
+        assert_eq!(none.message.as_deref(), Some("No diagnostics in this file"));
+    }
+
+    #[test]
+    fn diagnostic_popup_lists_the_cursor_line() {
+        let mut a = diagnosed();
+        keys(&mut a, "jjgl");
+        let popup = a.popup.as_ref().expect("popup");
+        assert_eq!(popup.title, "Diagnostics");
+        assert_eq!(popup.text, "**Error** rustc E0308\nerr c");
+        // A clean line says so.
+        a.popup = None;
+        keys(&mut a, "jgl");
+        assert!(a.popup.is_none());
+        assert_eq!(a.message.as_deref(), Some("No diagnostics on this line"));
+    }
+
+    #[test]
+    fn hover_puts_line_diagnostics_above_its_text() {
+        let mut a = diagnosed();
+        keys(&mut a, "j");
+        let text = a.with_line_diagnostics("fn b()".into());
+        assert_eq!(text, "**Warning** rustc E0308\nwarn b\n\n---\n\nfn b()");
+        keys(&mut a, "jj");
+        assert_eq!(a.with_line_diagnostics("fn d()".into()), "fn d()");
+    }
+
+    #[test]
+    fn diagnostics_text_leaves_out_missing_source_and_code() {
+        use crate::language::{LineDiagnostic, diagnostics_text};
+        let list = [
+            LineDiagnostic { severity: 1, source: None, code: None, message: "bad\nsecond line".into() },
+            LineDiagnostic { severity: 3, source: Some("gopls".into()), code: None, message: "note".into() },
+        ];
+        assert_eq!(diagnostics_text(&list), "**Error**\nbad\nsecond line\n\n**Info** gopls\nnote");
     }
 }
