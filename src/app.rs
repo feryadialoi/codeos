@@ -62,6 +62,8 @@ pub struct App {
     pub completion: Option<crate::completion::Completion>,
     /// The Test Results panel under the Editors.
     pub test: Option<crate::testrun::TestRun>,
+    /// Doc comments drawn rendered, except the one at the cursor.
+    pub read_docs: bool,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -100,6 +102,7 @@ impl App {
             popup: None,
             completion: None,
             test: None,
+            read_docs: false,
             keymap,
             icons: config.icons,
             clipboard: Clipboard::new(),
@@ -661,6 +664,13 @@ impl App {
             Action::RunFileTests => self.run_test(crate::testrun::Scope::File),
             Action::RerunTest => self.rerun_test(),
             Action::CloseTestResults => self.test = None,
+            Action::ToggleReadDocs => {
+                self.read_docs = !self.read_docs;
+                self.message = Some(
+                    if self.read_docs { "Doc comments: reading mode (the one at the cursor stays editable)" } else { "Doc comments: editing mode" }
+                        .into(),
+                );
+            }
             Action::GoToDefinition => self.go_to_definition(),
             Action::FindReferences => self.find_references(),
             Action::Hover => self.hover(),

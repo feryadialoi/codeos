@@ -5,6 +5,7 @@ mod cli;
 mod clipboard;
 mod completion;
 mod config;
+mod docs;
 mod editor;
 mod explorer;
 mod file;

@@ -265,6 +265,14 @@ project's own tool from the project folder: `cargo test <name>` (`--test x` unde
 passed or failed badge; Esc closes it when the Editor has nothing else to clear. Verified
 with cargo.
 
+Built: **reading mode for doc comments**. `⌃⌥Q` (`⌘⌥Q`, vim `Space m`, View: Toggle Reading
+Mode for Doc Comments) draws rustdoc (`///`, `//!`), godoc (a `//` run above a
+declaration), javadoc, JSDoc and Swift (`/** */`) and Python docstrings without their
+markers. Markdown is styled (`code`, **bold**, *italic*, links, headings, lists, fenced
+code) and so are javadoc's `{@code}`, `{@link}`, `@param`, `@return`, `@throws` and its HTML.
+Each comment line still takes one screen line, so line numbers, scrolling and search stay
+exact. The block holding the cursor is drawn raw, which is how a comment is edited.
+
 Next:
 - **Debugger** that is easy to use (DAP): breakpoints in the gutter, step, variables
 

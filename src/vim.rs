@@ -294,6 +294,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('c', Action::CloseSplit),
     ('t', Action::RunTest),
     ('T', Action::RunFileTests),
+    ('m', Action::ToggleReadDocs),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
     ('d', Action::GoToDefinition),

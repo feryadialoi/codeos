@@ -249,6 +249,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let focused = is_focused_pane && app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
     let diags = app.tab_diagnostics(tab);
     let follow = app.follow_cursor && is_focused_pane;
+    let read_docs = app.read_docs;
     let crumbs = match app.tabs.get(tab).and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
         None => "Untitled".to_string(),
@@ -283,6 +284,20 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let shown_cursor = editor.display_cursor.unwrap_or(editor.cursor);
     let cursor_line = editor.line_of(shown_cursor);
     let height = inner.height as usize;
+    // Reading mode: rendered doc comments for the visible lines, except the cursor's block.
+    let mut rendered: std::collections::HashMap<usize, Line<'static>> = std::collections::HashMap::new();
+    if read_docs && let Some(language) = editor.file.language {
+        let all: Vec<String> = editor.file.text.lines().map(|l| l.to_string().trim_end_matches(['\n', '\r']).to_string()).collect();
+        let view = editor.scroll_line..editor.scroll_line + height;
+        for block in crate::docs::blocks(language, &all) {
+            if block.contains(cursor_line) || block.last < view.start || block.first >= view.end {
+                continue;
+            }
+            for (k, line) in crate::docs::render(&block, &all).into_iter().enumerate() {
+                rendered.insert(block.first + k, line);
+            }
+        }
+    }
 
     let mut numbers = Vec::with_capacity(height);
     let mut lines = Vec::with_capacity(height);
@@ -295,7 +310,10 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             None => Style::default().fg(DIM),
         };
         numbers.push(Line::styled(format!("{:>w$}  ", line + 1, w = digits as usize), style));
-        lines.push(render_line(editor, line, text.width as usize, &diags));
+        match rendered.remove(&line) {
+            Some(doc) => lines.push(doc),
+            None => lines.push(render_line(editor, line, text.width as usize, &diags)),
+        }
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
