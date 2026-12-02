@@ -15,7 +15,9 @@ use crate::lsp::{self, Incoming, Pending, Server};
 pub const LSP_USAGE: &str = "\
 Usage:
   codeos lsp status                 Show which language servers are ready
-  codeos lsp install <name>...      Install servers: rust go python typescript html java swift bend";
+  codeos lsp install <name>...      Install servers: rust go python typescript html java swift bend
+  codeos lsp warm [path]            Start the project's servers in the background for queries
+  codeos lsp stop                   Stop every background server";
 
 pub const RENAME_USAGE: &str = "\
 Usage: codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
@@ -66,6 +68,25 @@ pub fn lsp(args: &[String]) -> i32 {
             }
             if failed > 0 { 1 } else { 0 }
         }
+        Some("warm") => match crate::daemon::warm(args.get(1).map(String::as_str).unwrap_or(".")) {
+            Ok(text) => {
+                println!("{text}");
+                0
+            }
+            Err(e) => {
+                eprintln!("codeos lsp warm: {e}");
+                1
+            }
+        },
+        Some("stop") => {
+            println!("Stopped {} background servers", crate::daemon::stop_all());
+            0
+        }
+        // Started by queries; not for people.
+        Some("daemon") => match args.get(1) {
+            Some(root) => crate::daemon::serve(Path::new(root)),
+            None => 2,
+        },
         Some(other) => {
             eprintln!("codeos lsp: unknown command {other:?}\n\n{LSP_USAGE}");
             2
@@ -169,8 +190,10 @@ pub fn parse_target(target: &str) -> Result<(String, usize, usize), String> {
     }
 }
 
-/// A language server started for one command without the editor: it opens the files, waits
-/// for the server to finish loading, and asks.
+/// A language server started without the editor, for `codeos refs` and the like: it opens
+/// files, waits for the server to finish loading, and asks. One command makes one; the
+/// background daemon (`src/daemon.rs`) keeps them for later commands, so a session also
+/// notices files that changed on disk since it last looked.
 pub struct Session {
     server: Server,
     rx: std::sync::mpsc::Receiver<Incoming>,
@@ -178,65 +201,142 @@ pub struct Session {
     pub root: PathBuf,
     /// The server's name, such as rust or go: files for one server share a session.
     pub spec: &'static str,
-    pub path: PathBuf,
-    pub text: ropey::Rope,
-    /// Every file opened in the server, with its text.
-    pub texts: HashMap<PathBuf, ropey::Rope>,
-    pub uri: String,
+    /// Every file opened in the server: its text, version and modification stamp.
+    docs: HashMap<PathBuf, Doc>,
     started: Instant,
     /// Servers report loading as $/progress; asking before it ends gets "nothing here".
     progress: std::collections::HashSet<String>,
     last_activity: Instant,
     /// Pushed diagnostics, by file, as the server sent them.
     pub pushed: HashMap<PathBuf, Vec<Value>>,
+    /// The project's files and their modification times, to tell the server what changed.
+    seen: Option<HashMap<PathBuf, std::time::SystemTime>>,
+    /// Changes were sent that the server has not been seen to check yet.
+    unchecked: bool,
+}
+
+/// An opened file: its text, the version the server has, and its stamp on disk.
+type Doc = (ropey::Rope, i32, Option<(std::time::SystemTime, u64)>);
+
+/// The language and server spec of a file.
+fn spec_of(path: &Path) -> Result<(crate::syntax::Language, &'static lsp::Spec), String> {
+    let language = crate::syntax::Language::detect(path).ok_or_else(|| format!("{}: unknown language", path.display()))?;
+    let spec = lsp::spec_for(language).ok_or_else(|| format!("no language server for {}", language.name()))?;
+    Ok((language, spec))
+}
+
+/// A 1-based line and column of `text` as a char index, checked.
+pub fn char_at(text: &ropey::Rope, line: usize, col: usize) -> Result<usize, String> {
+    if line == 0 || line > text.len_lines() {
+        return Err(format!("line {line} is outside the file"));
+    }
+    Ok(text.line_to_char(line - 1) + col.saturating_sub(1).min(text.line(line - 1).len_chars()))
 }
 
 impl Session {
-    /// Starts the server for `file` and opens it.
-    pub fn open(file: &str) -> Result<Session, String> {
-        let path = std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
-        let opened = File::open(&path).map_err(|e| format!("{file}: {e}"))?;
-        let language = opened.language.ok_or_else(|| format!("{file}: unknown language"))?;
-        let spec = lsp::spec_for(language).ok_or_else(|| format!("no language server for {}", language.name()))?;
+    /// Starts the server for the language and project of `path` (a full path).
+    pub fn start(path: &Path) -> Result<Session, String> {
+        let (_, spec) = spec_of(path)?;
         let config = Config::load();
         let command = lsp::command_for(spec, &config.lsp)
             .ok_or_else(|| format!("the {0} language server is not installed: codeos lsp install {0}", spec.name))?;
-        let root = project_root(&path);
+        let root = project_root(path);
         let (tx, rx) = lsp::channel_pair();
         let server = Server::start(spec, &command, &root, tx).map_err(|e| format!("can't start {}: {e}", command[0]))?;
-        let uri = lsp::path_to_uri(&path);
-        let mut s = Session {
+        Ok(Session {
             server,
             rx,
             program: command[0].clone(),
             root,
             spec: spec.name,
-            path: path.clone(),
-            texts: HashMap::from([(path.clone(), opened.text.clone())]),
-            text: opened.text,
-            uri,
+            docs: HashMap::new(),
             started: Instant::now(),
             progress: Default::default(),
             last_activity: Instant::now(),
             pushed: HashMap::new(),
-        };
-        s.add(&path, language, &s.text.to_string());
-        Ok(s)
+            seen: None,
+            unchecked: true,
+        })
     }
 
-    /// Opens another file in this session's server; false when it needs another server.
-    pub fn add_file(&mut self, file: &str) -> Result<bool, String> {
-        let path = std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
-        let opened = File::open(&path).map_err(|e| format!("{file}: {e}"))?;
-        let Some(language) = opened.language else { return Err(format!("{file}: unknown language")) };
-        if lsp::spec_for(language).map(|s| s.name) != Some(self.spec) || project_root(&path) != self.root {
-            return Ok(false);
+    /// Whether `path` belongs to this session's server and project.
+    pub fn serves(&self, path: &Path) -> bool {
+        spec_of(path).is_ok_and(|(_, s)| s.name == self.spec) && project_root(path) == self.root
+    }
+
+    /// The text of `path` as the server has it: opened on first use, and sent again when the
+    /// file changed on disk since.
+    pub fn doc(&mut self, path: &Path) -> Result<ropey::Rope, String> {
+        let stamp = crate::file::stamp(path);
+        if let Some((text, _, seen)) = self.docs.get(path)
+            && *seen == stamp
+        {
+            return Ok(text.clone());
         }
-        if !self.texts.contains_key(&path) {
-            self.add(&path, language, &opened.text.to_string());
-            self.texts.insert(path, opened.text);
+        let opened = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (language, _) = spec_of(path)?;
+        let uri = lsp::path_to_uri(path);
+        let full = opened.text.to_string();
+        match self.docs.get(path) {
+            None => {
+                self.server.notify(
+                    "textDocument/didOpen",
+                    json!({ "textDocument": { "uri": uri, "languageId": lsp::language_id(language), "version": 1, "text": full } }),
+                );
+                self.docs.insert(path.to_path_buf(), (opened.text.clone(), 1, stamp));
+            }
+            Some((_, version, _)) => {
+                let version = version + 1;
+                self.server.notify(
+                    "textDocument/didChange",
+                    json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": full }] }),
+                );
+                // A change on disk is a save: servers run their full check (cargo check) on it.
+                self.server.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri }, "text": full }));
+                self.docs.insert(path.to_path_buf(), (opened.text.clone(), version, stamp));
+                // The server re-checks: wait for it as for loading.
+                self.last_activity = Instant::now();
+                self.unchecked = true;
+            }
         }
-        Ok(true)
+        Ok(opened.text)
+    }
+
+    /// Tells the server which of the project's files were created, changed or deleted since
+    /// it last looked (workspace/didChangeWatchedFiles), as an editor's file watcher would.
+    /// The first call only takes stock. Open files are kept fresh by `doc` instead.
+    pub fn sync_files(&mut self) {
+        let mut now = HashMap::new();
+        let walk = ignore::WalkBuilder::new(&self.root).hidden(false).require_git(false).build();
+        for entry in walk.flatten() {
+            if entry.file_type().is_some_and(|t| t.is_file())
+                // Build output (cargo check writes target/ after every check) is no change.
+                && !entry.path().strip_prefix(&self.root).unwrap_or(entry.path()).components().any(|c| matches!(c.as_os_str().to_str(), Some(".git" | "target" | "node_modules")))
+                && let Some(m) = entry.metadata().ok().and_then(|m| m.modified().ok())
+            {
+                now.insert(entry.path().to_path_buf(), m);
+            }
+        }
+        if let Some(before) = &self.seen {
+            let mut changes = Vec::new();
+            for (p, m) in &now {
+                match before.get(p) {
+                    None => changes.push((p, 1)),
+                    Some(old) if old != m => changes.push((p, 2)),
+                    _ => {}
+                }
+            }
+            for p in before.keys().filter(|p| !now.contains_key(*p)) {
+                changes.push((p, 3));
+            }
+            if !changes.is_empty() {
+                let list: Vec<Value> = changes.iter().map(|(p, t)| json!({ "uri": lsp::path_to_uri(p), "type": t })).collect();
+                self.server.notify("workspace/didChangeWatchedFiles", json!({ "changes": list }));
+                self.last_activity = Instant::now();
+                self.unchecked = true;
+            }
+        }
+        self.seen = Some(now);
     }
 
     /// Whether the server answers textDocument/diagnostic (pull) as well as pushing.
@@ -244,23 +344,21 @@ impl Session {
         !self.server.capabilities["diagnosticProvider"].is_null()
     }
 
-    /// Opens another file in the same server.
-    fn add(&mut self, path: &Path, language: crate::syntax::Language, text: &str) {
-        self.server.notify(
-            "textDocument/didOpen",
-            json!({ "textDocument": { "uri": lsp::path_to_uri(path), "languageId": lsp::language_id(language), "version": 1, "text": text } }),
-        );
-    }
-
     /// Whether the server has loaded and been quiet for `quiet`.
     fn settled(&self, quiet: Duration) -> bool {
         self.server.ready && self.progress.is_empty() && self.last_activity.elapsed() > quiet
     }
 
-    /// Reads one message for up to 200 ms and handles what is not an answer (progress,
-    /// the server's own requests, diagnostics). Answers come back with what they were for.
-    fn pump(&mut self) -> Option<(Pending, Value)> {
-        let Ok(Incoming { message, .. }) = self.rx.recv_timeout(Duration::from_millis(200)) else { return None };
+    /// Handles what the server sent while nobody asked (between daemon requests).
+    pub fn drain(&mut self) {
+        while self.pump(Duration::ZERO).is_some() {}
+    }
+
+    /// Reads one message, waiting up to `wait`, and handles what is not an answer (progress,
+    /// the server's own requests, diagnostics). Answers come back with what they were for;
+    /// `Some(None)` means a message that was handled.
+    fn pump(&mut self, wait: Duration) -> Option<Option<(Pending, Value)>> {
+        let Ok(Incoming { message, .. }) = self.rx.recv_timeout(wait) else { return None };
         let method = message["method"].as_str().map(String::from);
         match (message.get("id"), method) {
             (Some(id), Some(method)) => self.server.reply(id, &method, &message["params"]),
@@ -288,48 +386,60 @@ impl Session {
                 _ => {}
             },
             (Some(id), None) => {
-                let pending = id.as_i64().and_then(|id| self.server.pending.remove(&id))?;
+                let Some(pending) = id.as_i64().and_then(|id| self.server.pending.remove(&id)) else { return Some(None) };
                 if let Pending::Initialize = pending {
                     self.server.initialized(&message["result"]);
                     self.last_activity = Instant::now();
-                    return None;
+                    return Some(None);
                 }
-                return Some((pending, message));
+                return Some(Some((pending, message)));
             }
             _ => {}
         }
-        None
+        Some(None)
     }
 
-    fn deadline_passed(&self) -> Result<(), String> {
-        if self.started.elapsed() > Duration::from_secs(180) {
+    fn deadline_passed(&self, since: Instant) -> Result<(), String> {
+        if since.elapsed() > Duration::from_secs(180) {
             return Err(format!("{} did not answer within 180 s", self.program));
         }
         Ok(())
     }
 
-    /// Waits until the server has loaded and been quiet for `quiet`.
+    /// Waits until the server has loaded and been quiet for `quiet`, when it is starting or
+    /// has changes to check; a warm server with nothing new answers from what it has.
     pub fn settle(&mut self, quiet: Duration) -> Result<(), String> {
-        while !self.settled(quiet) {
-            self.deadline_passed()?;
-            self.pump();
+        if !self.unchecked && self.server.ready && self.progress.is_empty() {
+            return Ok(());
         }
+        let since = Instant::now();
+        while !self.settled(quiet) {
+            self.deadline_passed(since)?;
+            self.pump(Duration::from_millis(200));
+        }
+        self.unchecked = false;
         Ok(())
     }
 
-    /// Asks once the server has loaded. Answers in the first 20 s (or while it loads) that
-    /// find nothing or fail are asked again once it settles. `params` gets whether
+    /// Asks once the server has loaded. Answers in the server's first 20 s (or while it loads)
+    /// that find nothing or fail are asked again once it settles. `params` gets whether
     /// positions count UTF-8 bytes.
     pub fn ask(&mut self, method: &str, params: impl Fn(bool) -> Value, pending: impl Fn() -> Pending) -> Result<Value, String> {
+        let since = Instant::now();
         let mut asked = false;
         loop {
-            self.deadline_passed()?;
-            if !asked && self.settled(Duration::from_millis(1500)) {
+            self.deadline_passed(since)?;
+            // While a server starts it answers "nothing here" until it has loaded, so wait for
+            // it to go quiet; a warm one (in the daemon) is asked at once, and a change it has
+            // not taken in yet comes back as "content modified" and is asked again.
+            let warm = self.started.elapsed() > Duration::from_secs(20);
+            let ready = if warm { self.server.ready && self.progress.is_empty() } else { self.settled(Duration::from_millis(1500)) };
+            if !asked && ready {
                 let p = params(self.server.utf8);
                 self.server.request(method, p, pending());
                 asked = true;
             }
-            let Some((_, message)) = self.pump() else { continue };
+            let Some(Some((_, message))) = self.pump(Duration::from_millis(200)) else { continue };
             asked = false;
             let early = self.started.elapsed() < Duration::from_secs(20) || !self.progress.is_empty();
             if let Some(error) = message.get("error") {
@@ -346,12 +456,9 @@ impl Session {
         }
     }
 
-    /// The char index of a 1-based line and column, checked.
-    pub fn pos(&self, line: usize, col: usize) -> Result<usize, String> {
-        if line == 0 || line > self.text.len_lines() {
-            return Err(format!("line {line} is outside the file"));
-        }
-        Ok(self.text.line_to_char(line - 1) + col.saturating_sub(1).min(self.text.line(line - 1).len_chars()))
+    /// Every opened file's text, to turn positions into lines.
+    pub fn texts(&self) -> HashMap<PathBuf, ropey::Rope> {
+        self.docs.iter().map(|(p, (t, _, _))| (p.clone(), t.clone())).collect()
     }
 
     pub fn utf8(&self) -> bool {
@@ -363,13 +470,41 @@ impl Session {
     }
 }
 
+/// The sessions of one process: one per language server and project, made on first use.
+#[derive(Default)]
+pub struct Sessions {
+    pub list: Vec<Session>,
+}
+
+impl Sessions {
+    /// The session for `path` (a full path), started if there is none yet.
+    pub fn for_path(&mut self, path: &Path) -> Result<&mut Session, String> {
+        let i = match self.list.iter().position(|s| s.serves(path)) {
+            Some(i) => i,
+            None => {
+                self.list.push(Session::start(path)?);
+                self.list.len() - 1
+            }
+        };
+        let s = &mut self.list[i];
+        s.sync_files();
+        Ok(s)
+    }
+}
+
+/// A file argument as a full path.
+pub fn full_path(file: &str) -> Result<PathBuf, String> {
+    std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))
+}
+
 fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Result<i32, String> {
     let (file, line, col) = parse_target(target)?;
-    let mut session = Session::open(&file)?;
-    let pos = session.pos(line, col)?;
+    let path = full_path(&file)?;
+    let mut session = Session::start(&path)?;
+    let text = session.doc(&path)?;
+    let pos = char_at(&text, line, col)?;
 
     // The old name under the position.
-    let text = &session.text;
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let (mut a, mut b) = (pos, pos);
     while a > 0 && is_word(text.char(a - 1)) {
@@ -382,11 +517,10 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
         return Err(format!("no name at {line}:{col}"));
     }
     let old_name = text.slice(a..b).to_string();
-    let uri = session.uri.clone();
-    let text_copy = session.text.clone();
+    let uri = lsp::path_to_uri(&path);
     let result = session.ask(
         "textDocument/rename",
-        |utf8| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(&text_copy, pos, utf8), "newName": new_name }),
+        |utf8| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(&text, pos, utf8), "newName": new_name }),
         || Pending::Rename { new_name: new_name.to_string() },
     )?;
     let root = session.root.clone();

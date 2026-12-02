@@ -13,7 +13,7 @@ use std::time::Duration;
 use ropey::Rope;
 use serde_json::{Value, json};
 
-use crate::cli::{Session, parse_target};
+use crate::cli::{Session, Sessions, char_at, full_path, parse_target};
 use crate::lsp::{self, Pending};
 
 pub const USAGE: &str = "\
@@ -26,7 +26,11 @@ Usage:
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
 
 Lines and columns count from 1. Output is path:line:column per result (like grep), paths
-relative to the project; --json prints one object with \"ok\" and the results.";
+relative to the project; --json prints one object with \"ok\" and the results.
+
+A background daemon per project keeps the servers loaded, so only the first query waits
+for one to start; `codeos lsp warm` starts it ahead of time and `codeos lsp stop` ends it.
+--no-daemon (or CODEOS_NO_DAEMON=1) answers in this process instead.";
 
 const KINDS: [&str; 26] = [
     "file", "module", "namespace", "package", "class", "method", "property", "field", "constructor", "enum", "interface",
@@ -64,7 +68,7 @@ struct Texts {
 
 impl Texts {
     fn new(session: &Session) -> Texts {
-        Texts { files: session.texts.iter().map(|(p, t)| (p.clone(), Some(t.clone()))).collect(), utf8: session.utf8() }
+        Texts { files: session.texts().into_iter().map(|(p, t)| (p, Some(t))).collect(), utf8: session.utf8() }
     }
 
     fn place(&mut self, session: &Session, path: &Path, position: &Value) -> Place {
@@ -84,18 +88,21 @@ impl Texts {
     }
 }
 
-struct Args {
-    json: bool,
-    query: Option<String>,
-    positional: Vec<String>,
+pub struct Args {
+    pub json: bool,
+    /// --no-daemon: answer in this process.
+    pub local: bool,
+    pub query: Option<String>,
+    pub positional: Vec<String>,
 }
 
-fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, query: None, positional: Vec::new() };
+pub fn args(list: &[String]) -> Result<Args, String> {
+    let mut out = Args { json: false, local: false, query: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => out.json = true,
+            "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "-h" | "--help" => return Err(String::new()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
@@ -105,7 +112,8 @@ fn args(list: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
-/// Runs `codeos <command> ...`; the exit code.
+/// Runs `codeos <command> ...` and prints the result; the exit code. Through the project's
+/// background daemon when it can (warm servers answer at once), else in this process.
 pub fn run(command: &str, list: &[String]) -> i32 {
     let a = match args(list) {
         Ok(a) => a,
@@ -118,21 +126,18 @@ pub fn run(command: &str, list: &[String]) -> i32 {
             return 2;
         }
     };
-    let result = match command {
-        "refs" | "def" | "hover" => match a.positional.as_slice() {
-            [target] => at_position(command, target),
-            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
-        },
-        "symbols" => match a.positional.as_slice() {
-            [file] => symbols(file, a.query.as_deref()),
-            _ => Err(format!("give one file\n\n{USAGE}")),
-        },
-        "diagnostics" if !a.positional.is_empty() => diagnostics(&a.positional),
-        _ => Err(format!("give at least one file\n\n{USAGE}")),
+    let result = match crate::daemon::ask(command, list) {
+        Some(answer) => answer,
+        None => answer(command, &a, &mut Sessions::default()),
     };
+    print(command, a.json, result)
+}
+
+/// Prints an answer the way the command line shows it; the exit code.
+pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i32 {
     match result {
         Ok(out) => {
-            if a.json {
+            if as_json {
                 let mut v = out.json;
                 v["ok"] = json!(true);
                 println!("{v}");
@@ -144,7 +149,7 @@ pub fn run(command: &str, list: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            if a.json {
+            if as_json {
                 println!("{}", json!({ "ok": false, "error": e }));
             } else {
                 eprintln!("codeos {command}: {e}");
@@ -154,9 +159,25 @@ pub fn run(command: &str, list: &[String]) -> i32 {
     }
 }
 
-struct Output {
-    text: String,
-    json: Value,
+/// The answer to one command, from `sessions`.
+pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output, String> {
+    match command {
+        "refs" | "def" | "hover" => match a.positional.as_slice() {
+            [target] => at_position(sessions, command, target),
+            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
+        },
+        "symbols" => match a.positional.as_slice() {
+            [file] => symbols(sessions, file, a.query.as_deref()),
+            _ => Err(format!("give one file\n\n{USAGE}")),
+        },
+        "diagnostics" if !a.positional.is_empty() => diagnostics(sessions, &a.positional),
+        _ => Err(format!("give at least one file\n\n{USAGE}")),
+    }
+}
+
+pub struct Output {
+    pub text: String,
+    pub json: Value,
 }
 
 fn places_text(places: &[Place]) -> String {
@@ -167,12 +188,13 @@ fn places_json(places: &[Place]) -> Value {
     json!(places.iter().map(|p| json!({ "path": p.path, "line": p.line, "column": p.column, "text": p.text })).collect::<Vec<_>>())
 }
 
-fn at_position(command: &str, target: &str) -> Result<Output, String> {
+fn at_position(sessions: &mut Sessions, command: &str, target: &str) -> Result<Output, String> {
     let (file, line, col) = parse_target(target)?;
-    let mut session = Session::open(&file)?;
-    let pos = session.pos(line, col)?;
-    let uri = session.uri.clone();
-    let text = session.text.clone();
+    let path = full_path(&file)?;
+    let session = sessions.for_path(&path)?;
+    let text = session.doc(&path)?;
+    let pos = char_at(&text, line, col)?;
+    let uri = lsp::path_to_uri(&path);
     let doc = move |utf8: bool| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(&text, pos, utf8) });
     match command {
         "refs" => {
@@ -185,14 +207,14 @@ fn at_position(command: &str, target: &str) -> Result<Output, String> {
                 },
                 || Pending::References,
             )?;
-            let mut places = located(&session, &result);
+            let mut places = located(session, &result);
             places.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
             places.dedup();
             Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "references": places_json(&places) }) })
         }
         "def" => {
             let result = session.ask("textDocument/definition", doc, || Pending::Definition)?;
-            let places = located(&session, &result);
+            let places = located(session, &result);
             Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "definitions": places_json(&places) }) })
         }
         _ => {
@@ -219,35 +241,37 @@ struct Symbol {
 }
 
 /// DocumentSymbol trees (selectionRange, children) and flat SymbolInformation lists.
-fn collect_symbols(session: &Session, texts: &mut Texts, list: &Value, depth: usize, container: &str, out: &mut Vec<Symbol>) {
+fn collect_symbols(session: &Session, file: &Path, texts: &mut Texts, list: &Value, depth: usize, container: &str, out: &mut Vec<Symbol>) {
     for s in list.as_array().into_iter().flatten() {
         let name = s["name"].as_str().unwrap_or("").to_string();
         let (path, start) = if s["location"].is_object() {
             let uri = s["location"]["uri"].as_str().unwrap_or("");
-            (lsp::uri_to_path(uri).unwrap_or_else(|| session.path.clone()), s["location"]["range"]["start"].clone())
+            (lsp::uri_to_path(uri).unwrap_or_else(|| file.to_path_buf()), s["location"]["range"]["start"].clone())
         } else {
             let range = if s["selectionRange"].is_object() { &s["selectionRange"] } else { &s["range"] };
-            (session.path.clone(), range["start"].clone())
+            (file.to_path_buf(), range["start"].clone())
         };
         let held = s["containerName"].as_str().map(str::to_string).unwrap_or_else(|| container.to_string());
         let place = texts.place(session, &path, &if start.is_null() { json!({ "line": 0, "character": 0 }) } else { start });
         out.push(Symbol { place, kind: kind_name(&s["kind"]), name: name.clone(), container: held, depth });
         if s["children"].is_array() {
-            collect_symbols(session, texts, &s["children"], depth + 1, &name, out);
+            collect_symbols(session, file, texts, &s["children"], depth + 1, &name, out);
         }
     }
 }
 
-fn symbols(file: &str, query: Option<&str>) -> Result<Output, String> {
-    let mut session = Session::open(file)?;
-    let uri = session.uri.clone();
+fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<Output, String> {
+    let path = full_path(file)?;
+    let session = sessions.for_path(&path)?;
+    session.doc(&path)?;
+    let uri = lsp::path_to_uri(&path);
     let result = match query {
         Some(q) => session.ask("workspace/symbol", |_| json!({ "query": q }), || Pending::References)?,
         None => session.ask("textDocument/documentSymbol", |_| json!({ "textDocument": { "uri": uri } }), || Pending::References)?,
     };
-    let mut texts = Texts::new(&session);
+    let mut texts = Texts::new(session);
     let mut list = Vec::new();
-    collect_symbols(&session, &mut texts, &result, 0, "", &mut list);
+    collect_symbols(session, &path, &mut texts, &result, 0, "", &mut list);
     let text = list
         .iter()
         .map(|s| {
@@ -283,30 +307,21 @@ struct Found {
     message: String,
 }
 
-fn diagnostics(files: &[String]) -> Result<Output, String> {
+fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
     // Files for one server share it.
-    let mut sessions: Vec<Session> = Vec::new();
     let mut asked: Vec<(usize, PathBuf)> = Vec::new();
     for f in files {
-        let mut placed = None;
-        for (i, s) in sessions.iter_mut().enumerate() {
-            if s.add_file(f)? {
-                placed = Some(i);
-                break;
-            }
-        }
-        let i = match placed {
-            Some(i) => i,
-            None => {
-                sessions.push(Session::open(f)?);
-                sessions.len() - 1
-            }
-        };
-        asked.push((i, std::fs::canonicalize(f).map_err(|e| format!("{f}: {e}"))?));
+        let path = full_path(f)?;
+        sessions.for_path(&path)?.doc(&path)?;
+        let i = sessions.list.iter().position(|s| s.serves(&path)).unwrap_or(0);
+        asked.push((i, path));
     }
     let mut found = Vec::new();
     let mut servers = Vec::new();
-    for (i, session) in sessions.iter_mut().enumerate() {
+    for (i, session) in sessions.list.iter_mut().enumerate() {
+        if !asked.iter().any(|(s, _)| *s == i) {
+            continue;
+        }
         // Checks (cargo check, tsc) report after loading ends; wait for them to go quiet.
         session.settle(Duration::from_secs(3))?;
         servers.push(session.program.clone());

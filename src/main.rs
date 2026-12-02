@@ -5,6 +5,7 @@ mod cli;
 mod clipboard;
 mod completion;
 mod config;
+mod daemon;
 mod dap;
 mod debug;
 mod docs;

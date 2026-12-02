@@ -680,8 +680,22 @@ answer was empty or "content modified". `diagnostics` waits for 3 quiet seconds 
 that start after loading (cargo check, tsc) report, takes pushed diagnostics and pulls
 them where the server offers it, and shares one server between files of the same
 language and project. Output is `path:line:column` per result, relative to the project and
-counted from 1, or `--json`. Checked against rust-analyzer (refs in about 7 s with a cold
-start) and the TypeScript server.
+counted from 1, or `--json`. Checked against rust-analyzer and the TypeScript server.
+
+Built: **the query daemon** (`src/daemon.rs`). A cold rust-analyzer takes 5 to 7 s before it
+answers, which an agent pays on every call. The first query in a project starts `codeos lsp
+daemon <root>` detached; it listens on a Unix socket named by the project's hash under
+`~/.cache/codeos/daemons`, and keeps one `cli::Session` per language server. Each request
+first syncs: open files whose stamp changed are sent again (didChange, then didSave so
+cargo check runs), and a walk of the project (gitignore respected; `target`,
+`node_modules` and `.git` skipped, since checks write there) reports created, changed and
+deleted files as workspace/didChangeWatchedFiles. A warm server is asked at once (a change
+it has not taken in yet answers "content modified" and is asked again); `diagnostics` waits
+for 3 quiet seconds only when changes were sent since the last check. Measured on a small
+crate: 6.4 s cold, 0.05 s warm, 3.1 s right after an edit (rustc's check included). The
+daemon exits after 15 idle minutes, or when the codeos binary's mtime changes, so a new
+install is never answered by old code. `codeos lsp warm` starts it and the servers for each
+language found; `codeos lsp stop` stops them all. Unix only.
 
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.

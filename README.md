@@ -192,6 +192,13 @@ src/main.rs:3:18  error E0308  mismatched types [rustc]
 
 A result-less query prints `nothing found` on stderr and exits 0; a failure exits 1.
 
+The first query in a project starts a background daemon that keeps its language servers
+loaded, so later queries answer in about 0.05 s (a cold rust-analyzer start is 5 to 7 s).
+It sends files that changed on disk to the server, waits for the server's check when
+something changed, and exits after 15 idle minutes or when codeos is reinstalled.
+`codeos lsp warm [path]` starts it ahead of time, `codeos lsp stop` stops every daemon, and
+`--no-daemon` (or `CODEOS_NO_DAEMON=1`) answers in the command's own process.
+
 ## Settings
 
 Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
