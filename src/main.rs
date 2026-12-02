@@ -1,0 +1,114 @@
+//! CodeOS: a code editor for the terminal.
+
+mod app;
+mod clipboard;
+mod config;
+mod editor;
+mod explorer;
+mod file;
+mod icons;
+mod keymap;
+mod palette;
+mod syntax;
+mod ui;
+
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use ratatui::crossterm::cursor::SetCursorStyle;
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use ratatui::crossterm::{execute, terminal};
+
+use crate::app::App;
+use crate::config::Config;
+use crate::keymap::Keymap;
+
+const VERSION: &str = match option_env!("CODEOS_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+const USAGE: &str = "\
+CodeOS, a code editor for the terminal
+
+Usage: codeos [PATH]
+
+PATH is a folder to open as the project, or a file to open in it.
+Without PATH, the current folder is the project.
+
+Settings live in ~/.config/codeos: config.toml and keybindings.toml.
+
+Options:
+  -h, --help       Show this help
+  -V, --version    Show the version";
+
+fn main() -> io::Result<()> {
+    let mut path = None;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            "-V" | "--version" => {
+                println!("codeos {VERSION}");
+                return Ok(());
+            }
+            a if a.starts_with('-') => {
+                eprintln!("codeos: unknown option {a}\n\n{USAGE}");
+                std::process::exit(2);
+            }
+            a => path = Some(PathBuf::from(a)),
+        }
+    }
+
+    let cwd = std::env::current_dir()?;
+    let (root, open) = match path {
+        None => (cwd, None),
+        Some(p) => {
+            let p = if p.is_absolute() { p } else { cwd.join(p) };
+            if p.is_dir() {
+                (std::fs::canonicalize(&p)?, None)
+            } else {
+                // A file opens in its project: the current folder when the file is inside it.
+                let file = std::fs::canonicalize(&p).unwrap_or(p.clone());
+                let root = if file.starts_with(&cwd) { cwd } else { file.parent().unwrap_or(&cwd).to_path_buf() };
+                (root, Some(file))
+            }
+        }
+    };
+
+    let (keymap, problems) = Keymap::load(&config::dir().join("keybindings.toml"));
+    let config = Config::load();
+
+    let mut term = ratatui::init();
+    let mut out = io::stdout();
+    // ⌘ keys reach a terminal app only through the kitty keyboard protocol.
+    let enhanced = terminal::supports_keyboard_enhancement().unwrap_or(false);
+    if enhanced {
+        execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
+    }
+    execute!(out, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::SteadyBar)?;
+
+    let mut app = App::new(root, open, keymap, problems, config);
+    app.keymap.cmd_works = enhanced;
+
+    let result = (|| -> io::Result<()> {
+        while !app.quit {
+            term.draw(|frame| ui::draw(frame, &mut app))?;
+            app.handle(event::read()?);
+        }
+        Ok(())
+    })();
+
+    if enhanced {
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+    let _ = execute!(out, DisableMouseCapture, DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
+    let _ = out.flush();
+    ratatui::restore();
+    result
+}

@@ -1,0 +1,162 @@
+# CodeOS design notes
+
+CodeOS is a code editor written fully in Rust that runs in the terminal. It grew out of
+building terminal-files (tfx) and reuses what that project learned.
+
+Status: v0.1 scaffold built (see section 5).
+
+### Vision
+
+CodeOS starts as a code editor, and code editor features come first. Later it grows toward
+a comprehensive workflow tool around the code, beyond editing alone.
+
+## 1. Principles
+
+- **TUI first.** The main mode is a plain terminal UI drawn in text cells with ratatui. It
+  works on any terminal and over SSH.
+- **Kitty graphics only where text cells fall short.** Examples: image and SVG previews from
+  the Explorer, a rendered markdown preview (the MarkdownOS one-row strip approach), and
+  later charts or diagrams. When the terminal lacks the kitty graphics protocol, those panes
+  fall back to text. Editing never depends on kitty.
+- **Speak the user's language.** Names come from what VS Code and IntelliJ show their users,
+  never from vim, emacs or editor internals (see section 2).
+- **Non-modal.** Typing types. No normal/insert modes. Familiar shortcuts first, with modern
+  keyboard-driven features on top (see section 3).
+- **Everything is remappable.**
+
+## 2. Naming
+
+The same names are used in the UI and in the code.
+
+| Not this | CodeOS name | Meaning |
+|---|---|---|
+| buffer, document | **File** (`struct File`) | An open file and its unsaved edits |
+| window, split | **Editor**, **Split Editor** | The area where a file is edited |
+| buffer list | **Tabs** | Open files across the top |
+| file tree, dired | **Explorer** | Project files on the left |
+| minibuffer, ex command | **Command Palette** | Every action, searchable by name |
+| fuzzy finder | **Go to File** | Open a file by typing part of its path |
+| quickfix, diagnostics | **Problems** | Errors and warnings from the language server |
+| yank, kill, put | **Copy**, **Cut**, **Paste** | System clipboard |
+| mode line | **Status Bar** | Bottom line: path, Ln/Col, state |
+
+Why "File" and not "Document": VS Code and IntelliJ both say File in their UI. "Document"
+only exists in their developer APIs (`vscode.TextDocument`, IntelliJ's `Document`).
+
+Why not "yank": in vim it means copy, in emacs it means paste. A VS Code user knows neither.
+
+`struct File` does not clash with `std::fs::File`, because CodeOS calls `std::fs::read`
+and `std::fs::write` and never imports `std::fs::File` by name.
+
+## 3. Keyboard
+
+### The usual keys
+
+| Key | Action |
+|---|---|
+| `⌘C` `⌘X` `⌘V` | Copy, Cut, Paste. Copy or Cut with no selection takes the whole line |
+| `⌘Z` `⌘⇧Z` | Undo, Redo |
+| `⌘S` | Save |
+| `⌘F` `⌘⇧F` | Find in File, Find in Project |
+| `⌘W` | Close Editor |
+| `⌘Q` | Quit (asks again when files have unsaved changes) |
+
+### Modern keyboard workflow
+
+| Key | Action |
+|---|---|
+| `⌘P` | Go to File (fuzzy) |
+| `⌘⇧P` | Command Palette |
+| `⌘T` / `⌘⇧O` | Go to Symbol in Project / in File |
+| `⌘D` | Select next match, adding a cursor (multi-cursor) |
+| `⌥↑` `⌥↓` | Expand / shrink selection by syntax (word, expression, block, function) |
+| `⌥⇧↑` `⌥⇧↓` | Move line up / down |
+| `⌘/` | Toggle comment |
+| `F12` `⇧F12` | Go to Definition, Find References |
+| `⌘B` | Toggle Explorer |
+| `⌘1`..`⌘9` | Jump to Tab N |
+| `⌃-` | Go back to the previous cursor location |
+
+### Terminals and the ⌘ key
+
+A terminal app only receives `⌘` when the terminal forwards it through the kitty keyboard
+protocol (kitty, Ghostty and WezTerm can). Many terminals also keep `⌘C` and `⌘V` for their
+own copy and paste. So:
+
+- CodeOS enables the kitty keyboard protocol when the terminal supports it, and binds `⌘`.
+- Every `⌘` binding has the same key on `Ctrl` as a fallback (`Ctrl+C`, `Ctrl+P`, ...).
+- Bracketed paste is enabled, so the terminal's own `⌘V` paste still inserts text correctly.
+- `F1` opens the Command Palette too, because many terminals cannot tell `Ctrl+Shift+P`
+  from `Ctrl+P` without the kitty protocol.
+
+Unverified: whether Rex forwards `⌘` keys. Test this with the first build.
+
+### Remapping
+
+All bindings live in `~/.config/codeos/keybindings.toml` (or `$XDG_CONFIG_HOME/codeos`).
+Actions have stable ids, listed in the Command Palette next to their current keys.
+
+```toml
+[bindings]
+"cmd+k" = "file.save"
+"ctrl+shift+e" = "explorer.focus"
+"cmd+d" = "none"        # unbind
+```
+
+## 4. Architecture
+
+| Layer | Choice | Why |
+|---|---|---|
+| UI | ratatui + crossterm | Same stack as tfx, so its code can be reused |
+| Text storage | `ropey`, wrapped inside `struct File` | Edits are O(log n), large files stay fast, line and UTF-8 indexing built in |
+| Syntax | `tree-sitter` + grammar crates | Incremental parsing for highlighting and syntax-aware selection |
+| Language features | LSP client (`lsp-types`, tokio over stdio) | Definition, references, Problems, completion via gopls, rust-analyzer, etc. |
+| Project files | `ignore` crate | Walks the project and respects `.gitignore` |
+| Clipboard | `arboard`, OSC 52 as fallback | System clipboard locally, OSC 52 over SSH |
+| Config | `toml` | Same as tfx |
+
+Planned modules: `file`, `editor`, `tabs`, `explorer`, `command_palette`, `go_to_file`,
+`find`, `keymap`, `status_bar`, `clipboard`, `syntax`, `lsp`, `ui`.
+
+Undo keeps snapshots of the rope (cloning a rope is cheap because its nodes are shared).
+Consecutive typed characters merge into one undo step.
+
+UI style follows the other tools: bordered cards with the title set into the top border,
+colors from theme keys rather than raw hex, no solid colored bars at the left edge of rows.
+
+## 5. Scope
+
+### v0.1: a usable editor (built)
+- Open a folder or file, edit, save (atomic write, keeps permissions), Save As, New File
+- Explorer, Tabs, Status Bar with git branch
+- Nerd Font icons colored per language (`icons = "none"` turns them off)
+- Go to File (respects `.gitignore`), Command Palette, Go to Line, Find in File
+- Copy, Cut, Paste (system clipboard, OSC 52 fallback), Undo, Redo (typing groups into one step)
+- Move, Duplicate, Delete Line, Toggle Comment, Indent, Outdent, auto-indent on Enter
+- Syntax highlighting (tree-sitter: Rust, Go, Python, JavaScript, TypeScript, TSX, JSON, Shell)
+- Indent guides, scrollbar, bar cursor
+- `keybindings.toml` remapping
+- Mouse: click to place the cursor, drag to select, wheel to scroll
+
+Known limits of v0.1: highlighting reparses the whole file after each change (fine up to
+the 2 MiB cap, incremental parsing comes later); Find and Go to File rescan on every open.
+
+### v0.2: code intelligence
+- LSP: Problems, Go to Definition, Find References, completion, hover
+- Go to Symbol
+- Multi-cursor (`⌘D`), syntax-aware expand selection
+
+### Later
+- Find in Project, Split Editor
+- Kitty panes: image and SVG preview, markdown preview
+- Git status in Explorer and gutter
+
+## 6. Distribution
+
+Same shape as terminal-files: a single binary installed by `install.sh` (prebuilt download
+with SHA-256 check, or `--build` from source).
+
+## 7. Decided
+
+- Binary name: `codeos`
+- Repo: public `feryadialoi/codeos` under MIT

@@ -1,0 +1,37 @@
+[package]
+name = "codeos"
+version = "0.1.0"
+edition = "2024"
+description = "A code editor for the terminal"
+license = "MIT"
+repository = "https://github.com/feryadialoi/codeos"
+
+[[bin]]
+name = "codeos"
+path = "src/main.rs"
+
+[dependencies]
+arboard = "3.7.0"
+ignore = "0.4.35"
+ratatui = "0.30"
+ropey = "1.6.1"
+toml = "1.2.3"
+tree-sitter = "0.27.2"
+tree-sitter-bash = "0.25.1"
+tree-sitter-go = "0.25.0"
+tree-sitter-highlight = "0.27.2"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-json = "0.24.8"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+unicode-width = "0.2.3"
+
+[profile.release]
+lto = "thin"
+strip = true
+debug = false
+codegen-units = 4
+
+[profile.dev]
+debug = false

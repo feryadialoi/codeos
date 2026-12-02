@@ -1,0 +1,715 @@
+//! The whole editor's state, and what each key, click and paste does to it.
+
+use std::path::{Path, PathBuf};
+
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+
+use crate::clipboard::Clipboard;
+use crate::config::Config;
+use crate::editor::Editor;
+use crate::explorer::Explorer;
+use crate::file::File;
+use crate::icons::Icons;
+use crate::keymap::{ALT, Action, CMD, CTRL, Chord, Keymap, SHIFT};
+use crate::palette::{self, Item, Mode, Palette, Target};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Editor,
+    Explorer,
+}
+
+/// Where things were drawn last, for the mouse and for paging.
+#[derive(Default)]
+pub struct Layout {
+    pub text: Rect,
+    pub tabs: Vec<(Rect, usize)>,
+    pub explorer: Rect,
+    pub palette_list: Rect,
+}
+
+pub struct App {
+    pub root: PathBuf,
+    pub tabs: Vec<Editor>,
+    pub active: usize,
+    pub explorer: Explorer,
+    pub show_explorer: bool,
+    pub focus: Focus,
+    pub palette: Option<Palette>,
+    pub keymap: Keymap,
+    pub icons: Icons,
+    pub clipboard: Clipboard,
+    pub message: Option<String>,
+    pub branch: Option<String>,
+    pub layout: Layout,
+    /// Scroll the Editor to the cursor at the next draw (not after a wheel scroll).
+    pub follow_cursor: bool,
+    pub quit: bool,
+    /// A second Quit or Close press confirms dropping unsaved changes.
+    confirm: Option<Action>,
+    /// Find: the last query, and where the cursor was when Find opened.
+    pub find_query: String,
+    find_origin: usize,
+    dragging: bool,
+}
+
+impl App {
+    pub fn new(root: PathBuf, open: Option<PathBuf>, keymap: Keymap, problems: Vec<String>, config: Config) -> App {
+        let mut app = App {
+            explorer: Explorer::new(root.clone()),
+            branch: git_branch(&root),
+            root,
+            tabs: Vec::new(),
+            active: 0,
+            show_explorer: true,
+            focus: Focus::Editor,
+            palette: None,
+            keymap,
+            icons: config.icons,
+            clipboard: Clipboard::new(),
+            message: None,
+            layout: Layout::default(),
+            follow_cursor: true,
+            quit: false,
+            confirm: None,
+            find_query: String::new(),
+            find_origin: 0,
+            dragging: false,
+        };
+        let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
+        if !problems.is_empty() {
+            app.message = Some(format!("Settings: {}", problems.join("; ")));
+        }
+        match open {
+            Some(path) => app.open(&path),
+            None => app.focus = Focus::Explorer,
+        }
+        app
+    }
+
+    pub fn editor(&mut self) -> Option<&mut Editor> {
+        self.tabs.get_mut(self.active)
+    }
+
+    pub fn current(&self) -> Option<&Editor> {
+        self.tabs.get(self.active)
+    }
+
+    pub fn relative(&self, path: &Path) -> String {
+        path.strip_prefix(&self.root).unwrap_or(path).to_string_lossy().into_owned()
+    }
+
+    // ---- files -----------------------------------------------------------------------
+
+    pub fn open(&mut self, path: &Path) {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Some(i) = self.tabs.iter().position(|e| e.file.path.as_deref() == Some(&path)) {
+            self.active = i;
+        } else if !path.exists() {
+            // A new file: it is written on the first Save.
+            let mut file = File::untitled();
+            file.set_path(path.clone());
+            self.tabs.push(Editor::new(file));
+            self.active = self.tabs.len() - 1;
+        } else {
+            match File::open(&path) {
+                Ok(file) => {
+                    self.tabs.push(Editor::new(file));
+                    self.active = self.tabs.len() - 1;
+                }
+                Err(e) => {
+                    self.message = Some(format!("Can't open {}: {e}", self.relative(&path)));
+                    return;
+                }
+            }
+        }
+        self.focus = Focus::Editor;
+        self.follow_cursor = true;
+        self.explorer.reveal(&path);
+    }
+
+    fn save(&mut self) {
+        let Some(editor) = self.tabs.get_mut(self.active) else { return };
+        if editor.file.path.is_none() {
+            self.open_palette(Mode::SaveAs);
+            return;
+        }
+        let name = editor.file.name();
+        match editor.file.save() {
+            Ok(()) => self.message = Some(format!("Saved {name}")),
+            Err(e) => self.message = Some(format!("Can't save {name}: {e}")),
+        }
+        self.explorer.refresh();
+    }
+
+    fn save_as(&mut self, input: &str) {
+        let input = input.trim();
+        if input.is_empty() {
+            return;
+        }
+        let path = if Path::new(input).is_absolute() { PathBuf::from(input) } else { self.root.join(input) };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Some(editor) = self.tabs.get_mut(self.active) {
+            editor.file.set_path(path.clone());
+            self.save();
+            self.explorer.reveal(&path);
+        }
+    }
+
+    fn close_editor(&mut self, confirmed: bool) {
+        let Some(editor) = self.tabs.get(self.active) else { return };
+        if editor.file.is_dirty() && !confirmed {
+            self.message = Some(format!(
+                "{} has unsaved changes. Press {} again to close it without saving.",
+                editor.file.name(),
+                self.keymap.shortcut_label(Action::CloseEditor)
+            ));
+            self.confirm = Some(Action::CloseEditor);
+            return;
+        }
+        self.tabs.remove(self.active);
+        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        if self.tabs.is_empty() {
+            self.focus = Focus::Explorer;
+        }
+    }
+
+    fn quit(&mut self, confirmed: bool) {
+        let dirty = self.tabs.iter().filter(|e| e.file.is_dirty()).count();
+        if dirty > 0 && !confirmed {
+            let files = if dirty == 1 { "1 file has".to_string() } else { format!("{dirty} files have") };
+            self.message = Some(format!(
+                "{files} unsaved changes. Press {} again to quit without saving.",
+                self.keymap.shortcut_label(Action::Quit)
+            ));
+            self.confirm = Some(Action::Quit);
+            return;
+        }
+        self.quit = true;
+    }
+
+    // ---- palette ---------------------------------------------------------------------
+
+    pub fn open_palette(&mut self, mode: Mode) {
+        let mut input = String::new();
+        let items = match mode {
+            Mode::Commands => Action::ALL
+                .iter()
+                .filter(|a| a.in_palette())
+                .map(|a| Item {
+                    label: a.title().to_string(),
+                    detail: self.keymap.shortcut_label(*a),
+                    target: Target::Action(*a),
+                })
+                .collect(),
+            Mode::Files => palette::project_files(&self.root),
+            Mode::Find => {
+                let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
+                input = selected.unwrap_or_else(|| self.find_query.clone());
+                self.find_origin = self.current().map(|e| e.selection().map_or(e.cursor, |s| s.0)).unwrap_or(0);
+                Vec::new()
+            }
+            Mode::SaveAs => {
+                input = match self.current().and_then(|e| e.file.path.clone()) {
+                    Some(p) => self.relative(&p),
+                    None => String::new(),
+                };
+                Vec::new()
+            }
+            Mode::Line => Vec::new(),
+        };
+        self.palette = Some(Palette::new(mode, items, input));
+        if mode == Mode::Find {
+            self.find_live();
+        }
+    }
+
+    /// Find selects the first match from where Find was opened, as the query changes.
+    fn find_live(&mut self) {
+        let Some(query) = self.palette.as_ref().map(|p| p.input.clone()) else { return };
+        self.find_query = query.clone();
+        let origin = self.find_origin;
+        let Some(editor) = self.editor() else { return };
+        let matches = editor.find_all(&query);
+        let hit = matches.iter().find(|m| m.0 >= origin).or(matches.first()).copied();
+        if let Some((a, b)) = hit {
+            editor.select(a, b);
+        }
+        self.follow_cursor = true;
+    }
+
+    /// Find Next and Find Previous, from the cursor, wrapping around.
+    fn find_step(&mut self, forward: bool) {
+        let query = self.find_query.clone();
+        let Some(editor) = self.editor() else { return };
+        let matches = editor.find_all(&query);
+        if matches.is_empty() {
+            self.message = Some(if query.is_empty() { "Nothing to find yet".into() } else { "No results".into() });
+            return;
+        }
+        let (start, end) = editor.selection().unwrap_or((editor.cursor, editor.cursor));
+        let hit = if forward {
+            matches.iter().find(|m| m.0 >= end && m.0 != start).or(matches.first())
+        } else {
+            matches.iter().rev().find(|m| m.0 < start).or(matches.last())
+        };
+        if let Some(&(a, b)) = hit {
+            editor.select(a, b);
+        }
+        self.follow_cursor = true;
+    }
+
+    /// "3 of 12" for the Find box.
+    pub fn find_status(&self) -> String {
+        let Some(editor) = self.current() else { return String::new() };
+        if self.find_query.is_empty() {
+            return String::new();
+        }
+        let matches = editor.find_all(&self.find_query);
+        if matches.is_empty() {
+            return "No results".into();
+        }
+        let at = editor.selection().and_then(|s| matches.iter().position(|m| *m == s));
+        match at {
+            Some(i) => format!("{} of {}", i + 1, matches.len()),
+            None => format!("{} results", matches.len()),
+        }
+    }
+
+    fn palette_accept(&mut self, shift: bool) {
+        let Some(palette) = self.palette.as_ref() else { return };
+        match palette.mode {
+            Mode::Find => self.find_step(!shift),
+            Mode::Line => {
+                let input = palette.input.clone();
+                self.palette = None;
+                let mut parts = input.split(':').map(|p| p.trim().parse::<usize>().ok());
+                if let Some(Some(line)) = parts.next() {
+                    let col = parts.next().flatten().unwrap_or(1);
+                    if let Some(editor) = self.editor() {
+                        editor.go_to_line(line.saturating_sub(1), col.saturating_sub(1));
+                    }
+                    self.follow_cursor = true;
+                }
+            }
+            Mode::SaveAs => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.save_as(&input);
+            }
+            Mode::Commands | Mode::Files => {
+                let target = palette.selected_item().map(|i| match &i.target {
+                    Target::Action(a) => Target::Action(*a),
+                    Target::File(p) => Target::File(p.clone()),
+                });
+                self.palette = None;
+                match target {
+                    Some(Target::Action(a)) => self.run(a),
+                    Some(Target::File(p)) => self.open(&p),
+                    None => {}
+                }
+            }
+        }
+    }
+
+    fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        let Some(p) = self.palette.as_mut() else { return };
+        let action = self.keymap.get(&chord);
+        let mode = p.mode;
+        match (chord.mods, chord.key) {
+            (_, KeyCode::Esc) => {
+                self.palette = None;
+                return;
+            }
+            (m, KeyCode::Enter) => {
+                self.palette_accept(m & SHIFT != 0);
+                return;
+            }
+            (0, KeyCode::Up) => p.up(),
+            (0, KeyCode::Down) => p.down(),
+            (0, KeyCode::Left) => p.left(),
+            (0, KeyCode::Right) => p.right(),
+            (0, KeyCode::Home) => p.home(),
+            (0, KeyCode::End) => p.end(),
+            (0, KeyCode::Backspace) | (SHIFT, KeyCode::Backspace) => p.backspace(),
+            (ALT, KeyCode::Backspace) | (CTRL, KeyCode::Backspace) | (CMD, KeyCode::Backspace) => p.delete_word(),
+            (m, KeyCode::Char(c)) if m & (CMD | CTRL | ALT) == 0 => {
+                let typed = match ev.code {
+                    KeyCode::Char(original) => original,
+                    _ => c,
+                };
+                p.insert(&typed.to_string());
+            }
+            _ => match action {
+                Some(Action::Paste) => {
+                    let (text, _) = self.clipboard.paste();
+                    if let Some(p) = self.palette.as_mut() {
+                        p.insert(&text);
+                    }
+                }
+                Some(a @ (Action::CommandPalette | Action::GoToFile | Action::GoToLine | Action::Find)) => {
+                    let wanted = match a {
+                        Action::CommandPalette => Mode::Commands,
+                        Action::GoToFile => Mode::Files,
+                        Action::GoToLine => Mode::Line,
+                        _ => Mode::Find,
+                    };
+                    if wanted == mode && mode == Mode::Find {
+                        self.palette = None;
+                    } else {
+                        self.open_palette(wanted);
+                    }
+                    return;
+                }
+                Some(Action::FindNext) if mode == Mode::Find => self.find_step(true),
+                Some(Action::FindPrevious) if mode == Mode::Find => self.find_step(false),
+                _ => {}
+            },
+        }
+        if mode == Mode::Find && matches!(chord.key, KeyCode::Char(_) | KeyCode::Backspace) {
+            self.find_live();
+        }
+    }
+
+    // ---- actions ---------------------------------------------------------------------
+
+    pub fn run(&mut self, action: Action) {
+        let confirmed = self.confirm.take() == Some(action);
+        if action.is_editing() && (self.focus != Focus::Editor || self.tabs.is_empty()) {
+            return;
+        }
+        self.follow_cursor = true;
+        let page = self.layout.text.height.max(1) as usize;
+        match action {
+            Action::NewFile => {
+                self.tabs.push(Editor::new(File::untitled()));
+                self.active = self.tabs.len() - 1;
+                self.focus = Focus::Editor;
+            }
+            Action::Save => self.save(),
+            Action::SaveAs => {
+                if !self.tabs.is_empty() {
+                    self.open_palette(Mode::SaveAs);
+                }
+            }
+            Action::CloseEditor => self.close_editor(confirmed),
+            Action::Quit => self.quit(confirmed),
+            Action::CommandPalette => self.open_palette(Mode::Commands),
+            Action::GoToFile => self.open_palette(Mode::Files),
+            Action::GoToLine => {
+                if !self.tabs.is_empty() {
+                    self.open_palette(Mode::Line);
+                }
+            }
+            Action::Find => {
+                if !self.tabs.is_empty() {
+                    self.focus = Focus::Editor;
+                    self.open_palette(Mode::Find);
+                }
+            }
+            Action::FindNext => self.find_step(true),
+            Action::FindPrevious => self.find_step(false),
+            Action::ToggleExplorer => {
+                self.show_explorer = !self.show_explorer;
+                self.focus = if self.show_explorer && self.tabs.is_empty() { Focus::Explorer } else { Focus::Editor };
+            }
+            Action::FocusExplorer => {
+                self.show_explorer = true;
+                self.focus = Focus::Explorer;
+            }
+            Action::NextTab | Action::PreviousTab => {
+                if !self.tabs.is_empty() {
+                    let n = self.tabs.len();
+                    self.active = if action == Action::NextTab { (self.active + 1) % n } else { (self.active + n - 1) % n };
+                    self.focus = Focus::Editor;
+                }
+            }
+            Action::Tab1
+            | Action::Tab2
+            | Action::Tab3
+            | Action::Tab4
+            | Action::Tab5
+            | Action::Tab6
+            | Action::Tab7
+            | Action::Tab8
+            | Action::Tab9 => {
+                let n = action.id()[4..].parse::<usize>().unwrap_or(1);
+                if !self.tabs.is_empty() {
+                    self.active = if n == 9 { self.tabs.len() - 1 } else { (n - 1).min(self.tabs.len() - 1) };
+                    self.focus = Focus::Editor;
+                }
+            }
+            Action::Copy => {
+                if let Some((text, whole)) = self.current().map(|e| e.copy_text()) {
+                    self.clipboard.copy(text, whole);
+                }
+            }
+            Action::Cut => {
+                if let Some((text, whole)) = self.editor().map(|e| e.cut()) {
+                    self.clipboard.copy(text, whole);
+                }
+            }
+            Action::Paste => {
+                let (text, whole) = self.clipboard.paste();
+                if let Some(e) = self.editor() {
+                    e.paste(&text, whole);
+                }
+            }
+            Action::ToggleComment => {
+                if let Some(e) = self.editor()
+                    && !e.toggle_comment()
+                {
+                    self.message = Some("This file type has no line comments".into());
+                }
+            }
+            _ => {
+                let Some(e) = self.tabs.get_mut(self.active) else { return };
+                match action {
+                    Action::Undo => {
+                        e.undo();
+                    }
+                    Action::Redo => {
+                        e.redo();
+                    }
+                    Action::SelectAll => e.select_all(),
+                    Action::MoveLineUp => e.move_lines(true),
+                    Action::MoveLineDown => e.move_lines(false),
+                    Action::DuplicateLine => e.duplicate_lines(),
+                    Action::DeleteLine => e.delete_lines(),
+                    Action::Indent => e.indent(),
+                    Action::Outdent => e.outdent(),
+                    Action::Newline => e.newline(),
+                    Action::DeleteLeft => e.backspace(),
+                    Action::DeleteRight => e.delete_forward(),
+                    Action::DeleteWordLeft => e.delete_word_left(),
+                    Action::DeleteToLineStart => e.delete_to_line_start(),
+                    Action::CursorLeft => e.left(false),
+                    Action::CursorRight => e.right(false),
+                    Action::CursorUp => e.up(false),
+                    Action::CursorDown => e.down(false),
+                    Action::CursorWordLeft => e.word_left(false),
+                    Action::CursorWordRight => e.word_right(false),
+                    Action::CursorLineStart => e.line_home(false),
+                    Action::CursorLineEnd => e.line_end_move(false),
+                    Action::CursorTop => e.top(false),
+                    Action::CursorBottom => e.bottom(false),
+                    Action::CursorPageUp => e.page_up(page, false),
+                    Action::CursorPageDown => e.page_down(page, false),
+                    Action::SelectLeft => e.left(true),
+                    Action::SelectRight => e.right(true),
+                    Action::SelectUp => e.up(true),
+                    Action::SelectDown => e.down(true),
+                    Action::SelectWordLeft => e.word_left(true),
+                    Action::SelectWordRight => e.word_right(true),
+                    Action::SelectLineStart => e.line_home(true),
+                    Action::SelectLineEnd => e.line_end_move(true),
+                    Action::SelectTop => e.top(true),
+                    Action::SelectBottom => e.bottom(true),
+                    Action::SelectPageUp => e.page_up(page, true),
+                    Action::SelectPageDown => e.page_down(page, true),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // ---- input -----------------------------------------------------------------------
+
+    pub fn handle(&mut self, event: Event) {
+        match event {
+            Event::Key(ev) if ev.kind != KeyEventKind::Release => self.key(ev),
+            Event::Paste(text) => self.paste_text(&text),
+            Event::Mouse(ev) => self.mouse(ev),
+            _ => {}
+        }
+    }
+
+    fn paste_text(&mut self, text: &str) {
+        if let Some(p) = self.palette.as_mut() {
+            p.insert(text);
+            if p.mode == Mode::Find {
+                self.find_live();
+            }
+        } else if self.focus == Focus::Editor
+            && let Some(e) = self.editor()
+        {
+            e.insert_text(text);
+            self.follow_cursor = true;
+        }
+    }
+
+    fn key(&mut self, ev: KeyEvent) {
+        let chord = Chord::from_event(&ev);
+        self.message = None;
+        if self.palette.is_some() {
+            self.confirm = None;
+            self.palette_key(chord, &ev);
+            return;
+        }
+        if self.focus == Focus::Explorer && self.explorer_key(chord) {
+            self.confirm = None;
+            return;
+        }
+        if let Some(action) = self.keymap.get(&chord) {
+            self.run(action);
+            return;
+        }
+        self.confirm = None;
+        match ev.code {
+            KeyCode::Char(c) if chord.mods & (CMD | CTRL | ALT) == 0 => {
+                if self.focus == Focus::Editor
+                    && let Some(e) = self.editor()
+                {
+                    e.insert_char(c);
+                    self.follow_cursor = true;
+                }
+            }
+            KeyCode::Esc => {
+                if let Some(e) = self.editor() {
+                    e.anchor = None;
+                }
+                if !self.tabs.is_empty() {
+                    self.focus = Focus::Editor;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Keys the Explorer handles itself while it has focus.
+    fn explorer_key(&mut self, chord: Chord) -> bool {
+        if chord.mods != 0 {
+            return false;
+        }
+        match chord.key {
+            KeyCode::Up => self.explorer.up(),
+            KeyCode::Down => self.explorer.down(),
+            KeyCode::Left => self.explorer.collapse(),
+            KeyCode::Right => self.explorer.expand(),
+            KeyCode::Home => self.explorer.selected = 0,
+            KeyCode::End => self.explorer.selected = self.explorer.rows.len().saturating_sub(1),
+            KeyCode::Enter | KeyCode::Char(' ') => self.explorer_open(self.explorer.selected),
+            KeyCode::Esc => {
+                if !self.tabs.is_empty() {
+                    self.focus = Focus::Editor;
+                }
+            }
+            KeyCode::Char(_) | KeyCode::Tab | KeyCode::Backspace | KeyCode::Delete => {}
+            _ => return false,
+        }
+        true
+    }
+
+    fn explorer_open(&mut self, row: usize) {
+        let Some(r) = self.explorer.rows.get(row) else { return };
+        if r.dir {
+            self.explorer.toggle(row);
+        } else {
+            let path = r.path.clone();
+            self.open(&path);
+        }
+    }
+
+    fn mouse(&mut self, ev: MouseEvent) {
+        let at = Position::new(ev.column, ev.row);
+        let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
+        match ev.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.message = None;
+                if let Some(p) = &self.palette {
+                    let list = self.layout.palette_list;
+                    if list.contains(at) && p.mode.has_list() {
+                        let i = p.scroll + (ev.row - list.y) as usize;
+                        if let Some(p) = self.palette.as_mut()
+                            && i < p.matches.len()
+                        {
+                            p.selected = i;
+                            self.palette_accept(false);
+                        }
+                    } else {
+                        self.palette = None;
+                    }
+                    return;
+                }
+                if let Some((_, i)) = self.layout.tabs.iter().find(|(r, _)| r.contains(at)) {
+                    self.active = *i;
+                    self.focus = Focus::Editor;
+                    self.follow_cursor = true;
+                } else if self.layout.explorer.contains(at) {
+                    self.focus = Focus::Explorer;
+                    let row = self.explorer.scroll + (ev.row - self.layout.explorer.y) as usize;
+                    if row < self.explorer.rows.len() {
+                        self.explorer.selected = row;
+                        self.explorer_open(row);
+                    }
+                } else if self.layout.text.contains(at) {
+                    self.focus = Focus::Editor;
+                    self.click_text(at, shift);
+                    self.dragging = true;
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
+                let text = self.layout.text;
+                let clamped = Position::new(
+                    ev.column.clamp(text.x, text.right().saturating_sub(1)),
+                    ev.row.clamp(text.y, text.bottom().saturating_sub(1)),
+                );
+                self.click_text(clamped, true);
+                if ev.row < text.y {
+                    self.scroll(-1);
+                } else if ev.row >= text.bottom() {
+                    self.scroll(1);
+                }
+            }
+            MouseEventKind::Up(_) => self.dragging = false,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
+                if self.layout.explorer.contains(at) {
+                    let max = self.explorer.rows.len().saturating_sub(1) as isize;
+                    self.explorer.scroll = (self.explorer.scroll as isize + lines).clamp(0, max) as usize;
+                } else if let Some(p) = self.palette.as_mut() {
+                    if lines < 0 { p.up() } else { p.down() }
+                } else {
+                    self.scroll(lines);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn scroll(&mut self, lines: isize) {
+        if let Some(e) = self.editor() {
+            e.scroll_by(lines);
+            self.follow_cursor = false;
+        }
+    }
+
+    fn click_text(&mut self, at: Position, select: bool) {
+        let text = self.layout.text;
+        let Some(e) = self.editor() else { return };
+        let line = e.scroll_line + (at.y - text.y) as usize;
+        let col = e.scroll_col + (at.x - text.x) as usize;
+        let pos = if line >= e.line_count() { e.len() } else { e.pos_at_screen_col(line, col) };
+        e.place(pos, select);
+        self.follow_cursor = true;
+    }
+}
+
+/// The checked-out branch, read from .git/HEAD.
+fn git_branch(root: &Path) -> Option<String> {
+    let mut dir = Some(root);
+    while let Some(d) = dir {
+        if let Ok(head) = std::fs::read_to_string(d.join(".git/HEAD")) {
+            let head = head.trim();
+            return Some(match head.strip_prefix("ref: refs/heads/") {
+                Some(branch) => branch.to_string(),
+                None => head.chars().take(7).collect(),
+            });
+        }
+        dir = d.parent();
+    }
+    None
+}

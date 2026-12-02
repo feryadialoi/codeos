@@ -1,0 +1,261 @@
+//! An open file: its text with unsaved edits, undo history, language and colors.
+
+use std::io::{self, BufWriter};
+use std::path::{Path, PathBuf};
+
+use ropey::Rope;
+
+use crate::syntax::{self, Language, Span};
+
+/// How lines are indented.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Indent {
+    Spaces(usize),
+    Tabs,
+}
+
+impl Indent {
+    pub fn width(self) -> usize {
+        match self {
+            Indent::Spaces(n) => n,
+            Indent::Tabs => crate::editor::TAB_WIDTH,
+        }
+    }
+
+    pub fn unit(self) -> String {
+        match self {
+            Indent::Spaces(n) => " ".repeat(n),
+            Indent::Tabs => "\t".into(),
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Indent::Spaces(n) => format!("Spaces: {n}"),
+            Indent::Tabs => "Tabs".into(),
+        }
+    }
+}
+
+/// The text and cursor at one point in history.
+#[derive(Clone)]
+pub struct Snapshot {
+    pub text: Rope,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
+    revision: u64,
+}
+
+pub struct File {
+    pub path: Option<PathBuf>,
+    pub text: Rope,
+    pub language: Option<Language>,
+    pub indent: Indent,
+    /// Changes with every edit; undo restores an earlier value, so undoing back to the saved
+    /// text makes the file clean again.
+    revision: u64,
+    next_revision: u64,
+    saved_revision: u64,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    highlights: Option<(u64, Option<Vec<Span>>)>,
+}
+
+impl File {
+    pub fn untitled() -> File {
+        File::with_text(None, Rope::new())
+    }
+
+    pub fn open(path: &Path) -> io::Result<File> {
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a UTF-8 text file"))?;
+        Ok(File::with_text(Some(path.to_path_buf()), Rope::from_str(&text)))
+    }
+
+    fn with_text(path: Option<PathBuf>, text: Rope) -> File {
+        let language = path.as_deref().and_then(Language::detect);
+        let indent = detect_indent(&text, language);
+        File {
+            path,
+            text,
+            language,
+            indent,
+            revision: 0,
+            next_revision: 1,
+            saved_revision: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            highlights: None,
+        }
+    }
+
+    /// Writes the text through a temporary file and a rename, so a crash never leaves half a
+    /// file. The file keeps its permissions.
+    pub fn save(&mut self) -> io::Result<()> {
+        let path = self.path.clone().ok_or_else(|| io::Error::other("the file has no name yet"))?;
+        let tmp = path.with_file_name(format!(
+            ".{}.codeos-save",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
+        ));
+        let result = (|| {
+            let mut out = BufWriter::new(std::fs::File::create(&tmp)?);
+            self.text.write_to(&mut out)?;
+            out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            if let Ok(meta) = std::fs::metadata(&path) {
+                std::fs::set_permissions(&tmp, meta.permissions())?;
+            }
+            std::fs::rename(&tmp, &path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result?;
+        self.saved_revision = self.revision;
+        Ok(())
+    }
+
+    /// Gives the file a new path, as Save As does.
+    pub fn set_path(&mut self, path: PathBuf) {
+        self.language = Language::detect(&path);
+        if self.text.len_chars() == 0 {
+            self.indent = detect_indent(&self.text, self.language);
+        }
+        self.path = Some(path);
+        self.highlights = None;
+    }
+
+    pub fn name(&self) -> String {
+        self.path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.revision != self.saved_revision
+    }
+
+    /// Records the state before an edit, so undo can return to it.
+    pub fn checkpoint(&mut self, cursor: usize, anchor: Option<usize>) {
+        self.undo.push(self.snapshot(cursor, anchor));
+        self.redo.clear();
+    }
+
+    /// Marks the text as changed.
+    pub fn changed(&mut self) {
+        self.revision = self.next_revision;
+        self.next_revision += 1;
+    }
+
+    pub fn undo(&mut self, cursor: usize, anchor: Option<usize>) -> Option<Snapshot> {
+        let snapshot = self.undo.pop()?;
+        self.redo.push(self.snapshot(cursor, anchor));
+        self.restore(&snapshot);
+        Some(snapshot)
+    }
+
+    pub fn redo(&mut self, cursor: usize, anchor: Option<usize>) -> Option<Snapshot> {
+        let snapshot = self.redo.pop()?;
+        self.undo.push(self.snapshot(cursor, anchor));
+        self.restore(&snapshot);
+        Some(snapshot)
+    }
+
+    fn snapshot(&self, cursor: usize, anchor: Option<usize>) -> Snapshot {
+        // A rope clone shares its nodes, so this is cheap.
+        Snapshot { text: self.text.clone(), cursor, anchor, revision: self.revision }
+    }
+
+    fn restore(&mut self, snapshot: &Snapshot) {
+        self.text = snapshot.text.clone();
+        self.revision = snapshot.revision;
+    }
+
+    /// Works out the colored runs again if the text changed since the last time.
+    pub fn update_highlights(&mut self) {
+        let Some(language) = self.language else { return };
+        if matches!(&self.highlights, Some((rev, _)) if *rev == self.revision) {
+            return;
+        }
+        let source = self.text.to_string();
+        self.highlights = Some((self.revision, syntax::highlight(language, source.as_bytes())));
+    }
+
+    /// The colored runs of the current text, if they are up to date.
+    pub fn highlights(&self) -> Option<&[Span]> {
+        match &self.highlights {
+            Some((rev, spans)) if *rev == self.revision => spans.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Guesses the indentation from the first indented lines, else from the language.
+fn detect_indent(text: &Rope, language: Option<Language>) -> Indent {
+    let (mut tabs, mut spaces, mut smallest) = (0, 0, usize::MAX);
+    for line in text.lines().take(2000) {
+        match line.chars().next() {
+            Some('\t') => tabs += 1,
+            Some(' ') => {
+                let n = line.chars().take_while(|c| *c == ' ').count();
+                if line.chars().nth(n).is_some_and(|c| !c.is_whitespace()) {
+                    spaces += 1;
+                    smallest = smallest.min(n);
+                }
+            }
+            _ => {}
+        }
+    }
+    if tabs > spaces {
+        Indent::Tabs
+    } else if spaces > 0 && (smallest == 2 || smallest == 4 || smallest == 8) {
+        Indent::Spaces(smallest)
+    } else if language.is_some_and(Language::uses_tabs) {
+        Indent::Tabs
+    } else {
+        Indent::Spaces(4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indent_detection() {
+        assert_eq!(detect_indent(&Rope::from_str("a\n  b\n    c\n"), None), Indent::Spaces(2));
+        assert_eq!(detect_indent(&Rope::from_str("a\n\tb\n"), None), Indent::Tabs);
+        assert_eq!(detect_indent(&Rope::from_str(""), Some(Language::Go)), Indent::Tabs);
+        assert_eq!(detect_indent(&Rope::from_str(""), Some(Language::Rust)), Indent::Spaces(4));
+    }
+
+    #[test]
+    fn undo_to_saved_text_is_clean() {
+        let mut f = File::untitled();
+        f.checkpoint(0, None);
+        f.text.insert(0, "x");
+        f.changed();
+        assert!(f.is_dirty());
+        f.undo(1, None);
+        assert!(!f.is_dirty());
+        f.redo(0, None);
+        assert!(f.is_dirty());
+    }
+
+    #[test]
+    fn save_round_trip() {
+        let dir = std::env::temp_dir().join(format!("codeos-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.rs");
+        std::fs::write(&path, "fn a() {}\n").unwrap();
+        let mut f = File::open(&path).unwrap();
+        f.text.insert(0, "// hi\n");
+        f.changed();
+        f.save().unwrap();
+        assert!(!f.is_dirty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "// hi\nfn a() {}\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,0 +1,66 @@
+//! Copy and paste through the system clipboard, with OSC 52 when there is none (over SSH).
+
+use std::io::Write;
+
+pub struct Clipboard {
+    system: Option<arboard::Clipboard>,
+    /// The last text CodeOS copied, and whether it was a whole line.
+    last: String,
+    last_whole_line: bool,
+}
+
+impl Clipboard {
+    pub fn new() -> Clipboard {
+        Clipboard { system: arboard::Clipboard::new().ok(), last: String::new(), last_whole_line: false }
+    }
+
+    pub fn copy(&mut self, text: String, whole_line: bool) {
+        let copied = self.system.as_mut().is_some_and(|c| c.set_text(text.clone()).is_ok());
+        if !copied {
+            // OSC 52 asks the terminal itself to put the text on the clipboard.
+            let mut out = std::io::stdout();
+            let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
+            let _ = out.flush();
+        }
+        self.last = text;
+        self.last_whole_line = whole_line;
+    }
+
+    /// The clipboard's text, and whether it is a whole line CodeOS copied.
+    pub fn paste(&mut self) -> (String, bool) {
+        match self.system.as_mut().and_then(|c| c.get_text().ok()) {
+            Some(text) => {
+                let whole = self.last_whole_line && text == self.last;
+                (text, whole)
+            }
+            None => (self.last.clone(), self.last_whole_line),
+        }
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_matches_known_values() {
+        assert_eq!(super::base64(b"Man"), "TWFu");
+        assert_eq!(super::base64(b"Ma"), "TWE=");
+        assert_eq!(super::base64(b"M"), "TQ==");
+        assert_eq!(super::base64(b""), "");
+    }
+}

@@ -1,0 +1,822 @@
+//! An Editor shows one File: the cursor, the selection, scrolling and every edit.
+
+use unicode_width::UnicodeWidthChar;
+
+use crate::file::{File, Indent};
+
+/// Columns a tab character takes on screen.
+pub const TAB_WIDTH: usize = 4;
+
+/// What the last change was, so a run of typing undoes as one step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    None,
+    Typing,
+    Deleting,
+    Other,
+}
+
+pub struct Editor {
+    pub file: File,
+    /// Character index of the cursor.
+    pub cursor: usize,
+    /// The other end of the selection, when there is one.
+    pub anchor: Option<usize>,
+    /// Screen column that up and down try to keep.
+    want_col: Option<usize>,
+    pub scroll_line: usize,
+    pub scroll_col: usize,
+    last_change: Change,
+}
+
+/// The on-screen width of a character at screen column `col`.
+pub fn char_width(c: char, col: usize) -> usize {
+    match c {
+        '\t' => TAB_WIDTH - col % TAB_WIDTH,
+        '\n' | '\r' => 0,
+        c => c.width().unwrap_or(0),
+    }
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+impl Editor {
+    pub fn new(file: File) -> Editor {
+        Editor {
+            file,
+            cursor: 0,
+            anchor: None,
+            want_col: None,
+            scroll_line: 0,
+            scroll_col: 0,
+            last_change: Change::None,
+        }
+    }
+
+    // ---- positions -------------------------------------------------------------------
+
+    pub fn len(&self) -> usize {
+        self.file.text.len_chars()
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.file.text.len_lines()
+    }
+
+    pub fn line_of(&self, pos: usize) -> usize {
+        self.file.text.char_to_line(pos.min(self.len()))
+    }
+
+    pub fn line_start(&self, line: usize) -> usize {
+        self.file.text.line_to_char(line.min(self.line_count() - 1))
+    }
+
+    /// Where the line's text ends, before its line break.
+    pub fn line_end(&self, line: usize) -> usize {
+        let line = line.min(self.line_count() - 1);
+        let start = self.line_start(line);
+        let slice = self.file.text.line(line);
+        let mut len = slice.len_chars();
+        while len > 0 && matches!(slice.char(len - 1), '\n' | '\r') {
+            len -= 1;
+        }
+        start + len
+    }
+
+    /// The line's text without its line break.
+    pub fn line_text(&self, line: usize) -> String {
+        self.file.text.slice(self.line_start(line)..self.line_end(line)).to_string()
+    }
+
+    /// (line, column in characters) of a position.
+    pub fn line_col(&self, pos: usize) -> (usize, usize) {
+        let line = self.line_of(pos);
+        (line, pos - self.line_start(line))
+    }
+
+    /// Screen column of a position, counting tabs and wide characters.
+    pub fn screen_col(&self, pos: usize) -> usize {
+        let line = self.line_of(pos);
+        let mut col = 0;
+        for c in self.file.text.slice(self.line_start(line)..pos).chars() {
+            col += char_width(c, col);
+        }
+        col
+    }
+
+    /// The position on `line` closest to screen column `col`.
+    pub fn pos_at_screen_col(&self, line: usize, col: usize) -> usize {
+        let start = self.line_start(line);
+        let end = self.line_end(line);
+        let mut x = 0;
+        for (i, c) in self.file.text.slice(start..end).chars().enumerate() {
+            let w = char_width(c, x);
+            if x + w / 2 >= col && w > 0 || x >= col {
+                return start + i;
+            }
+            x += w;
+        }
+        end
+    }
+
+    /// The selection as an ordered range, when it is not empty.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        (anchor != self.cursor).then(|| (anchor.min(self.cursor), anchor.max(self.cursor)))
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.selection().map(|(a, b)| self.file.text.slice(a..b).to_string())
+    }
+
+    /// First and last line touched by the selection, or the cursor's line.
+    fn selected_lines(&self) -> (usize, usize) {
+        match self.selection() {
+            Some((a, b)) => {
+                let last = self.line_of(b);
+                // A selection ending at the start of a line does not include that line.
+                let last = if b == self.line_start(last) && last > self.line_of(a) { last - 1 } else { last };
+                (self.line_of(a), last)
+            }
+            None => {
+                let l = self.line_of(self.cursor);
+                (l, l)
+            }
+        }
+    }
+
+    // ---- moving ----------------------------------------------------------------------
+
+    fn move_to(&mut self, pos: usize, select: bool) {
+        if select {
+            self.anchor.get_or_insert(self.cursor);
+        } else {
+            self.anchor = None;
+        }
+        self.cursor = pos.min(self.len());
+        self.last_change = Change::None;
+    }
+
+    pub fn left(&mut self, select: bool) {
+        self.want_col = None;
+        match self.selection() {
+            Some((a, _)) if !select => self.move_to(a, false),
+            _ => self.move_to(self.cursor.saturating_sub(1), select),
+        }
+    }
+
+    pub fn right(&mut self, select: bool) {
+        self.want_col = None;
+        match self.selection() {
+            Some((_, b)) if !select => self.move_to(b, false),
+            _ => self.move_to(self.cursor + 1, select),
+        }
+    }
+
+    fn vertical(&mut self, lines: isize, select: bool) {
+        let want = *self.want_col.get_or_insert(self.screen_col(self.cursor));
+        let line = self.line_of(self.cursor) as isize + lines;
+        let pos = if line < 0 {
+            0
+        } else if line as usize >= self.line_count() {
+            self.len()
+        } else {
+            self.pos_at_screen_col(line as usize, want)
+        };
+        self.move_to(pos, select);
+    }
+
+    pub fn up(&mut self, select: bool) {
+        self.vertical(-1, select);
+    }
+
+    pub fn down(&mut self, select: bool) {
+        self.vertical(1, select);
+    }
+
+    pub fn page_up(&mut self, height: usize, select: bool) {
+        self.scroll_line = self.scroll_line.saturating_sub(height);
+        self.vertical(-(height.max(1) as isize), select);
+    }
+
+    pub fn page_down(&mut self, height: usize, select: bool) {
+        self.scroll_line = (self.scroll_line + height).min(self.line_count().saturating_sub(1));
+        self.vertical(height.max(1) as isize, select);
+    }
+
+    pub fn word_left(&mut self, select: bool) {
+        self.want_col = None;
+        let text = &self.file.text;
+        let mut pos = self.cursor;
+        while pos > 0 && text.char(pos - 1).is_whitespace() {
+            pos -= 1;
+        }
+        if pos > 0 {
+            let word = is_word(text.char(pos - 1));
+            while pos > 0 && is_word(text.char(pos - 1)) == word && !text.char(pos - 1).is_whitespace() {
+                pos -= 1;
+            }
+        }
+        self.move_to(pos, select);
+    }
+
+    pub fn word_right(&mut self, select: bool) {
+        self.want_col = None;
+        let text = &self.file.text;
+        let len = self.len();
+        let mut pos = self.cursor;
+        while pos < len && text.char(pos).is_whitespace() {
+            pos += 1;
+        }
+        if pos < len {
+            let word = is_word(text.char(pos));
+            while pos < len && is_word(text.char(pos)) == word && !text.char(pos).is_whitespace() {
+                pos += 1;
+            }
+        }
+        self.move_to(pos, select);
+    }
+
+    /// Home goes to the first non-blank character, then to the start of the line.
+    pub fn line_home(&mut self, select: bool) {
+        self.want_col = None;
+        let line = self.line_of(self.cursor);
+        let start = self.line_start(line);
+        let indent = self.line_text(line).chars().take_while(|c| c.is_whitespace()).count();
+        let target = if self.cursor == start + indent { start } else { start + indent };
+        self.move_to(target, select);
+    }
+
+    pub fn line_end_move(&mut self, select: bool) {
+        self.want_col = None;
+        let end = self.line_end(self.line_of(self.cursor));
+        self.move_to(end, select);
+    }
+
+    pub fn top(&mut self, select: bool) {
+        self.want_col = None;
+        self.move_to(0, select);
+    }
+
+    pub fn bottom(&mut self, select: bool) {
+        self.want_col = None;
+        self.move_to(self.len(), select);
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.cursor = self.len();
+        self.last_change = Change::None;
+    }
+
+    pub fn select(&mut self, start: usize, end: usize) {
+        self.anchor = Some(start);
+        self.cursor = end;
+        self.want_col = None;
+        self.last_change = Change::None;
+    }
+
+    /// Puts the cursor somewhere, as a mouse click does.
+    pub fn place(&mut self, pos: usize, select: bool) {
+        self.want_col = None;
+        self.move_to(pos, select);
+    }
+
+    pub fn go_to_line(&mut self, line: usize, col: usize) {
+        let line = line.min(self.line_count() - 1);
+        let pos = (self.line_start(line) + col).min(self.line_end(line));
+        self.place(pos, false);
+    }
+
+    // ---- editing ---------------------------------------------------------------------
+
+    fn begin(&mut self, change: Change) {
+        if change == Change::Other || change != self.last_change {
+            self.file.checkpoint(self.cursor, self.anchor);
+        }
+        self.last_change = change;
+        self.want_col = None;
+    }
+
+    fn replace(&mut self, start: usize, end: usize, text: &str) {
+        if end > start {
+            self.file.text.remove(start..end);
+        }
+        if !text.is_empty() {
+            self.file.text.insert(start, text);
+        }
+        self.file.changed();
+    }
+
+    fn delete_selection(&mut self) -> bool {
+        match self.selection() {
+            Some((a, b)) => {
+                self.replace(a, b, "");
+                self.cursor = a;
+                self.anchor = None;
+                true
+            }
+            None => {
+                self.anchor = None;
+                false
+            }
+        }
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        let typing = c != '\n' && self.selection().is_none();
+        self.begin(if typing { Change::Typing } else { Change::Other });
+        self.delete_selection();
+        let mut buf = [0; 4];
+        self.replace(self.cursor, self.cursor, c.encode_utf8(&mut buf));
+        self.cursor += 1;
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n");
+        self.begin(Change::Other);
+        self.delete_selection();
+        self.replace(self.cursor, self.cursor, &text);
+        self.cursor += text.chars().count();
+    }
+
+    /// Enter: a new line indented like this one, one level deeper after an opening bracket.
+    pub fn newline(&mut self) {
+        self.begin(Change::Other);
+        self.delete_selection();
+        let line = self.line_of(self.cursor);
+        let start = self.line_start(line);
+        let before: String = self.file.text.slice(start..self.cursor).to_string();
+        let mut indent: String = before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let opens = before.trim_end().chars().last().is_some_and(|c| matches!(c, '{' | '(' | '[' | ':'));
+        let next = (self.cursor < self.len()).then(|| self.file.text.char(self.cursor));
+        let closes = matches!(next, Some('}' | ')' | ']'));
+        // Drop spaces the cursor sits in front of, so the new line starts at its indent.
+        let mut end = self.cursor;
+        while end < self.line_end(line) && matches!(self.file.text.char(end), ' ' | '\t') {
+            end += 1;
+        }
+        let mut text = format!("\n{indent}");
+        if opens {
+            indent.push_str(&self.file.indent.unit());
+            text = format!("\n{indent}");
+            if closes {
+                // Between brackets: the closing one goes on its own line below.
+                let outer: String = before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+                let cursor = self.cursor + text.chars().count();
+                text.push_str(&format!("\n{outer}"));
+                self.replace(self.cursor, end, &text);
+                self.cursor = cursor;
+                return;
+            }
+        }
+        self.replace(self.cursor, end, &text);
+        self.cursor += text.chars().count();
+    }
+
+    /// Tab: indents the selected lines, or inserts one indent at the cursor.
+    pub fn indent(&mut self) {
+        if let Some((a, b)) = self.selection()
+            && self.line_of(a) != self.line_of(b)
+        {
+            let unit = self.file.indent.unit();
+            self.edit_lines(|line| if line.trim().is_empty() { line.to_string() } else { format!("{unit}{line}") });
+            return;
+        }
+        self.begin(Change::Other);
+        self.delete_selection();
+        let text = match self.file.indent {
+            Indent::Tabs => "\t".to_string(),
+            Indent::Spaces(n) => " ".repeat(n - self.screen_col(self.cursor) % n),
+        };
+        self.replace(self.cursor, self.cursor, &text);
+        self.cursor += text.chars().count();
+    }
+
+    /// Shift+Tab: removes one indent from the selected lines.
+    pub fn outdent(&mut self) {
+        let width = self.file.indent.width();
+        self.edit_lines(|line| {
+            let strip = if line.starts_with('\t') {
+                1
+            } else {
+                line.chars().take(width).take_while(|c| *c == ' ').count()
+            };
+            line[strip..].to_string()
+        });
+    }
+
+    /// Rewrites each selected line with `f`, keeping the cursor and selection on their lines.
+    fn edit_lines(&mut self, f: impl Fn(&str) -> String) {
+        self.begin(Change::Other);
+        let (first, last) = self.selected_lines();
+        let (cl, cc) = self.line_col(self.cursor);
+        let anchor = self.anchor.map(|a| self.line_col(a));
+        let old: Vec<String> = (first..=last).map(|l| self.line_text(l)).collect();
+        let new: Vec<String> = old.iter().map(|l| f(l)).collect();
+        let start = self.line_start(first);
+        let end = self.line_end(last);
+        self.replace(start, end, &new.join("\n"));
+        let shift = |(line, col): (usize, usize)| -> usize {
+            if line < first || line > last {
+                return self.line_start(line) + col;
+            }
+            let i = line - first;
+            let delta = new[i].chars().count() as isize - old[i].chars().count() as isize;
+            let col = if col == 0 && delta > 0 { 0 } else { (col as isize + delta).max(0) as usize };
+            (self.line_start(line) + col).min(self.line_end(line))
+        };
+        let cursor = shift((cl, cc));
+        let anchor = anchor.map(shift);
+        self.cursor = cursor;
+        self.anchor = anchor;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.selection().is_some() {
+            self.begin(Change::Other);
+            self.delete_selection();
+            return;
+        }
+        if self.cursor == 0 {
+            return;
+        }
+        self.begin(Change::Deleting);
+        let line = self.line_of(self.cursor);
+        let start = self.line_start(line);
+        let before = self.file.text.slice(start..self.cursor).to_string();
+        let mut from = self.cursor - 1;
+        if let Indent::Spaces(n) = self.file.indent
+            && !before.is_empty()
+            && before.chars().all(|c| c == ' ')
+        {
+            // In leading spaces, delete back to the previous indent stop.
+            let col = before.chars().count();
+            from = self.cursor - (col - (col - 1) / n * n);
+        } else if before.is_empty() && from > 0 && self.file.text.char(from) == '\n' && self.file.text.char(from - 1) == '\r'
+        {
+            from -= 1;
+        }
+        self.replace(from, self.cursor, "");
+        self.cursor = from;
+    }
+
+    pub fn delete_forward(&mut self) {
+        if self.selection().is_some() {
+            self.begin(Change::Other);
+            self.delete_selection();
+            return;
+        }
+        if self.cursor >= self.len() {
+            return;
+        }
+        self.begin(Change::Deleting);
+        let mut to = self.cursor + 1;
+        if self.file.text.char(self.cursor) == '\r' && to < self.len() && self.file.text.char(to) == '\n' {
+            to += 1;
+        }
+        self.replace(self.cursor, to, "");
+    }
+
+    pub fn delete_word_left(&mut self) {
+        if self.selection().is_none() {
+            self.word_left(true);
+        }
+        self.begin(Change::Other);
+        self.delete_selection();
+    }
+
+    pub fn delete_to_line_start(&mut self) {
+        if self.selection().is_none() {
+            let start = self.line_start(self.line_of(self.cursor));
+            if start == self.cursor {
+                self.backspace();
+                return;
+            }
+            self.anchor = Some(start);
+        }
+        self.begin(Change::Other);
+        self.delete_selection();
+    }
+
+    /// Moves the selected lines up or down by one line.
+    pub fn move_lines(&mut self, up: bool) {
+        let (first, last) = self.selected_lines();
+        if (up && first == 0) || (!up && last + 1 >= self.line_count()) {
+            return;
+        }
+        self.begin(Change::Other);
+        let (a, b) = if up { (first - 1, last) } else { (first, last + 1) };
+        let mut lines: Vec<String> = (a..=b).map(|l| self.line_text(l)).collect();
+        let moved_by = if up {
+            let above = lines.remove(0);
+            let n = above.chars().count() + 1;
+            lines.push(above);
+            -(n as isize)
+        } else {
+            let below = lines.pop().unwrap_or_default();
+            let n = below.chars().count() + 1;
+            lines.insert(0, below);
+            n as isize
+        };
+        let start = self.line_start(a);
+        let end = self.line_end(b);
+        self.replace(start, end, &lines.join("\n"));
+        self.cursor = (self.cursor as isize + moved_by) as usize;
+        self.anchor = self.anchor.map(|x| (x as isize + moved_by) as usize);
+    }
+
+    /// Copies the selected lines below themselves.
+    pub fn duplicate_lines(&mut self) {
+        self.begin(Change::Other);
+        let (first, last) = self.selected_lines();
+        let block = self.file.text.slice(self.line_start(first)..self.line_end(last)).to_string();
+        let end = self.line_end(last);
+        let shift = block.chars().count() + 1;
+        self.replace(end, end, &format!("\n{block}"));
+        self.cursor += shift;
+        self.anchor = self.anchor.map(|x| x + shift);
+    }
+
+    pub fn delete_lines(&mut self) {
+        self.begin(Change::Other);
+        let (first, last) = self.selected_lines();
+        let start = self.line_start(first);
+        let (from, to) = if last + 1 < self.line_count() {
+            (start, self.line_start(last + 1))
+        } else if first > 0 {
+            (self.line_end(first - 1), self.len())
+        } else {
+            (start, self.len())
+        };
+        self.replace(from, to, "");
+        self.anchor = None;
+        self.cursor = self.line_start(self.line_of(from.min(self.len())));
+    }
+
+    /// Comments the selected lines out, or back in when all of them are comments.
+    pub fn toggle_comment(&mut self) -> bool {
+        let Some(prefix) = self.file.language.and_then(|l| l.line_comment()) else {
+            return false;
+        };
+        let (first, last) = self.selected_lines();
+        let lines: Vec<String> = (first..=last).map(|l| self.line_text(l)).collect();
+        let filled: Vec<&String> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
+        let all = !filled.is_empty() && filled.iter().all(|l| l.trim_start().starts_with(prefix));
+        let indent =
+            filled.iter().map(|l| l.chars().take_while(|c| c.is_whitespace()).count()).min().unwrap_or(0);
+        self.edit_lines(|line| {
+            if line.trim().is_empty() {
+                return line.to_string();
+            }
+            if all {
+                let at = line.len() - line.trim_start().len();
+                let rest = &line[at + prefix.len()..];
+                let rest = rest.strip_prefix(' ').unwrap_or(rest);
+                format!("{}{rest}", &line[..at])
+            } else {
+                let at: usize = line.chars().take(indent).map(char::len_utf8).sum();
+                format!("{}{prefix} {}", &line[..at], &line[at..])
+            }
+        });
+        true
+    }
+
+    /// The text for Copy: the selection, or the whole line (with `true`) when nothing is
+    /// selected.
+    pub fn copy_text(&self) -> (String, bool) {
+        match self.selected_text() {
+            Some(text) => (text, false),
+            None => {
+                let line = self.line_of(self.cursor);
+                (format!("{}\n", self.line_text(line)), true)
+            }
+        }
+    }
+
+    pub fn cut(&mut self) -> (String, bool) {
+        let copied = self.copy_text();
+        if copied.1 {
+            self.delete_lines();
+        } else {
+            self.begin(Change::Other);
+            self.delete_selection();
+        }
+        copied
+    }
+
+    /// Pastes text; a whole line copied without a selection goes above the cursor's line.
+    pub fn paste(&mut self, text: &str, whole_line: bool) {
+        if whole_line && self.selection().is_none() {
+            self.begin(Change::Other);
+            let start = self.line_start(self.line_of(self.cursor));
+            let text = text.replace("\r\n", "\n");
+            self.replace(start, start, &text);
+            self.cursor += text.chars().count();
+            return;
+        }
+        self.insert_text(text);
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(s) = self.file.undo(self.cursor, self.anchor) else { return false };
+        self.cursor = s.cursor.min(self.len());
+        self.anchor = s.anchor.map(|a| a.min(self.len()));
+        self.last_change = Change::None;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(s) = self.file.redo(self.cursor, self.anchor) else { return false };
+        self.cursor = s.cursor.min(self.len());
+        self.anchor = s.anchor.map(|a| a.min(self.len()));
+        self.last_change = Change::None;
+        true
+    }
+
+    // ---- find ------------------------------------------------------------------------
+
+    /// Every match of `query` as character ranges. Lowercase queries ignore case.
+    pub fn find_all(&self, query: &str) -> Vec<(usize, usize)> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let ignore_case = !query.chars().any(char::is_uppercase);
+        let text = self.file.text.to_string();
+        let (hay, needle) = if ignore_case {
+            (text.to_lowercase(), query.to_lowercase())
+        } else {
+            (text.clone(), query.to_string())
+        };
+        // Lowercasing can change byte lengths; fall back to an exact search when it does.
+        let (hay, needle) = if hay.len() == text.len() { (hay, needle) } else { (text.clone(), query.to_string()) };
+        let qlen = needle.chars().count();
+        let mut out = Vec::new();
+        let mut from = 0;
+        while let Some(i) = hay[from..].find(&needle) {
+            let byte = from + i;
+            let start = self.file.text.byte_to_char(byte);
+            out.push((start, start + qlen));
+            from = byte + needle.len().max(1);
+            if out.len() >= 10_000 {
+                break;
+            }
+        }
+        out
+    }
+
+    // ---- view ------------------------------------------------------------------------
+
+    /// Scrolls so the cursor is inside a view of `height` lines and `width` columns.
+    pub fn reveal_cursor(&mut self, height: usize, width: usize) {
+        let line = self.line_of(self.cursor);
+        let margin = if height > 10 { 3 } else { 0 };
+        if line < self.scroll_line + margin {
+            self.scroll_line = line.saturating_sub(margin);
+        } else if line + margin + 1 > self.scroll_line + height {
+            self.scroll_line = (line + margin + 1).saturating_sub(height);
+        }
+        let col = self.screen_col(self.cursor);
+        if col < width {
+            // The cursor fits without scrolling sideways, so don't.
+            self.scroll_col = 0;
+        } else if col < self.scroll_col {
+            self.scroll_col = col.saturating_sub(8);
+        } else if width > 0 && col + 1 > self.scroll_col + width {
+            self.scroll_col = col + 1 + 8 - width.min(col + 9);
+        }
+    }
+
+    pub fn scroll_by(&mut self, lines: isize) {
+        let max = self.line_count().saturating_sub(1) as isize;
+        self.scroll_line = (self.scroll_line as isize + lines).clamp(0, max) as usize;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::Language;
+    use ropey::Rope;
+
+    fn editor(text: &str) -> Editor {
+        let mut file = File::untitled();
+        file.text = Rope::from_str(text);
+        file.language = Some(Language::Rust);
+        file.indent = Indent::Spaces(4);
+        Editor::new(file)
+    }
+
+    fn text(e: &Editor) -> String {
+        e.file.text.to_string()
+    }
+
+    #[test]
+    fn typing_undoes_as_one_step() {
+        let mut e = editor("");
+        for c in "hello".chars() {
+            e.insert_char(c);
+        }
+        assert_eq!(text(&e), "hello");
+        e.undo();
+        assert_eq!(text(&e), "");
+        e.redo();
+        assert_eq!(text(&e), "hello");
+    }
+
+    #[test]
+    fn newline_keeps_indent_and_opens_blocks() {
+        let mut e = editor("    fn a() {}");
+        e.cursor = 12; // between { and }
+        e.newline();
+        assert_eq!(text(&e), "    fn a() {\n        \n    }");
+        assert_eq!(e.line_col(e.cursor), (1, 8));
+    }
+
+    #[test]
+    fn backspace_removes_one_indent_level() {
+        let mut e = editor("        x");
+        e.cursor = 8;
+        e.backspace();
+        assert_eq!(text(&e), "    x");
+    }
+
+    #[test]
+    fn move_line_up_and_down() {
+        let mut e = editor("a\nb\nc");
+        e.cursor = 2; // on b
+        e.move_lines(true);
+        assert_eq!(text(&e), "b\na\nc");
+        assert_eq!(e.cursor, 0);
+        e.move_lines(false);
+        e.move_lines(false);
+        assert_eq!(text(&e), "a\nc\nb");
+        assert_eq!(e.line_col(e.cursor), (2, 0));
+    }
+
+    #[test]
+    fn toggle_comment_both_ways() {
+        let mut e = editor("    a\n    b\n");
+        e.select(0, 9);
+        e.toggle_comment();
+        assert_eq!(text(&e), "    // a\n    // b\n");
+        e.toggle_comment();
+        assert_eq!(text(&e), "    a\n    b\n");
+    }
+
+    #[test]
+    fn copy_and_paste_whole_line() {
+        let mut e = editor("one\ntwo\n");
+        e.cursor = 5;
+        let (copied, whole) = e.copy_text();
+        assert_eq!((copied.as_str(), whole), ("two\n", true));
+        e.paste(&copied, whole);
+        assert_eq!(text(&e), "one\ntwo\ntwo\n");
+    }
+
+    #[test]
+    fn cut_line_without_selection() {
+        let mut e = editor("one\ntwo\nthree");
+        e.cursor = 5;
+        e.cut();
+        assert_eq!(text(&e), "one\nthree");
+    }
+
+    #[test]
+    fn indent_and_outdent_selection() {
+        let mut e = editor("a\nb");
+        e.select(0, 3);
+        e.indent();
+        assert_eq!(text(&e), "    a\n    b");
+        e.outdent();
+        assert_eq!(text(&e), "a\nb");
+    }
+
+    #[test]
+    fn find_ignores_case_for_lowercase_queries() {
+        let e = editor("Foo foo FOO");
+        assert_eq!(e.find_all("foo").len(), 3);
+        assert_eq!(e.find_all("Foo").len(), 1);
+    }
+
+    #[test]
+    fn word_movement() {
+        let mut e = editor("let foo_bar = 1;");
+        e.word_right(false);
+        assert_eq!(e.cursor, 3);
+        e.word_right(false);
+        assert_eq!(e.cursor, 11);
+        e.word_left(false);
+        assert_eq!(e.cursor, 4);
+    }
+
+    #[test]
+    fn up_down_keep_column_across_tabs() {
+        let mut e = editor("\tab\nabcdef");
+        e.cursor = 2; // after "\ta", screen column 5
+        e.down(false);
+        assert_eq!(e.cursor, 4 + 5);
+    }
+}

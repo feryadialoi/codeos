@@ -1,0 +1,291 @@
+//! Languages and syntax highlighting with tree-sitter.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use ratatui::style::{Color, Modifier, Style};
+use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
+
+/// The languages CodeOS knows by name. Only some have a grammar for highlighting.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Language {
+    Rust,
+    Go,
+    Python,
+    JavaScript,
+    TypeScript,
+    Tsx,
+    Json,
+    Shell,
+    Markdown,
+    Toml,
+    Yaml,
+    Html,
+    Css,
+    C,
+    Cpp,
+    Java,
+    Sql,
+    Dockerfile,
+    Makefile,
+}
+
+impl Language {
+    pub fn detect(path: &Path) -> Option<Language> {
+        let name = path.file_name()?.to_str()?;
+        match name {
+            "Dockerfile" | "Containerfile" => return Some(Language::Dockerfile),
+            "Makefile" | "makefile" | "GNUmakefile" => return Some(Language::Makefile),
+            ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile" => {
+                return Some(Language::Shell);
+            }
+            _ => {}
+        }
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match ext.as_str() {
+            "rs" => Language::Rust,
+            "go" => Language::Go,
+            "py" | "pyi" => Language::Python,
+            "js" | "mjs" | "cjs" | "jsx" => Language::JavaScript,
+            "ts" | "mts" | "cts" => Language::TypeScript,
+            "tsx" => Language::Tsx,
+            "json" | "jsonc" => Language::Json,
+            "sh" | "bash" | "zsh" => Language::Shell,
+            "md" | "markdown" => Language::Markdown,
+            "toml" => Language::Toml,
+            "yaml" | "yml" => Language::Yaml,
+            "html" | "htm" => Language::Html,
+            "css" | "scss" => Language::Css,
+            "c" | "h" => Language::C,
+            "cc" | "cpp" | "cxx" | "hpp" | "hh" => Language::Cpp,
+            "java" => Language::Java,
+            "sql" => Language::Sql,
+            "mk" => Language::Makefile,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::Rust => "Rust",
+            Language::Go => "Go",
+            Language::Python => "Python",
+            Language::JavaScript => "JavaScript",
+            Language::TypeScript => "TypeScript",
+            Language::Tsx => "TypeScript JSX",
+            Language::Json => "JSON",
+            Language::Shell => "Shell",
+            Language::Markdown => "Markdown",
+            Language::Toml => "TOML",
+            Language::Yaml => "YAML",
+            Language::Html => "HTML",
+            Language::Css => "CSS",
+            Language::C => "C",
+            Language::Cpp => "C++",
+            Language::Java => "Java",
+            Language::Sql => "SQL",
+            Language::Dockerfile => "Dockerfile",
+            Language::Makefile => "Makefile",
+        }
+    }
+
+    /// What starts a line comment, for Toggle Comment.
+    pub fn line_comment(self) -> Option<&'static str> {
+        match self {
+            Language::Rust
+            | Language::Go
+            | Language::JavaScript
+            | Language::TypeScript
+            | Language::Tsx
+            | Language::C
+            | Language::Cpp
+            | Language::Java
+            | Language::Json => Some("//"),
+            Language::Python
+            | Language::Shell
+            | Language::Toml
+            | Language::Yaml
+            | Language::Dockerfile
+            | Language::Makefile => Some("#"),
+            Language::Sql => Some("--"),
+            Language::Markdown | Language::Html | Language::Css => None,
+        }
+    }
+
+    /// Whether the language indents with tabs by convention.
+    pub fn uses_tabs(self) -> bool {
+        matches!(self, Language::Go | Language::Makefile)
+    }
+
+    /// Slot in the grammar table, for languages with a grammar.
+    fn grammar(self) -> Option<usize> {
+        Some(match self {
+            Language::Rust => 0,
+            Language::Go => 1,
+            Language::Python => 2,
+            Language::JavaScript => 3,
+            Language::TypeScript => 4,
+            Language::Tsx => 5,
+            Language::Json => 6,
+            Language::Shell => 7,
+            _ => return None,
+        })
+    }
+}
+
+/// Highlight names CodeOS colors. tree-sitter matches each capture to the longest prefix here.
+const NAMES: &[&str] = &[
+    "attribute",
+    "boolean",
+    "comment",
+    "constant",
+    "constant.builtin",
+    "constructor",
+    "escape",
+    "function",
+    "function.builtin",
+    "function.macro",
+    "function.method",
+    "keyword",
+    "label",
+    "module",
+    "number",
+    "operator",
+    "property",
+    "punctuation",
+    "string",
+    "string.special",
+    "tag",
+    "type",
+    "type.builtin",
+    "variable.builtin",
+    "variable.parameter",
+];
+
+/// The color of a highlight name, from the terminal's own palette so it follows its theme.
+pub fn style(highlight: u16) -> Style {
+    let name = NAMES.get(highlight as usize).copied().unwrap_or("");
+    let fg = |c| Style::default().fg(c);
+    match name {
+        "keyword" => fg(Color::Magenta),
+        "function" | "function.builtin" | "function.method" => fg(Color::Blue),
+        "function.macro" => fg(Color::LightMagenta),
+        "type" | "type.builtin" | "constructor" => fg(Color::Yellow),
+        "string" | "string.special" => fg(Color::Green),
+        "escape" => fg(Color::LightCyan),
+        "comment" => fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
+        "number" | "boolean" | "constant" | "constant.builtin" => fg(Color::Cyan),
+        "property" => fg(Color::LightBlue),
+        "attribute" | "label" => fg(Color::LightYellow),
+        "tag" => fg(Color::LightRed),
+        "module" | "variable.builtin" => fg(Color::LightRed),
+        "variable.parameter" => fg(Color::LightCyan),
+        _ => Style::default(),
+    }
+}
+
+/// A run of bytes with one highlight. Runs are sorted and never overlap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub highlight: u16,
+}
+
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 8] = [const { OnceLock::new() }; 8];
+
+fn config(language: Language) -> Option<&'static HighlightConfiguration> {
+    let slot = language.grammar()?;
+    GRAMMARS[slot]
+        .get_or_init(|| {
+            let ts_query = format!(
+                "{}\n{}",
+                tree_sitter_typescript::HIGHLIGHTS_QUERY,
+                tree_sitter_javascript::HIGHLIGHT_QUERY
+            );
+            let (lang, query): (tree_sitter::Language, &str) = match language {
+                Language::Rust => (tree_sitter_rust::LANGUAGE.into(), tree_sitter_rust::HIGHLIGHTS_QUERY),
+                Language::Go => (tree_sitter_go::LANGUAGE.into(), tree_sitter_go::HIGHLIGHTS_QUERY),
+                Language::Python => (tree_sitter_python::LANGUAGE.into(), tree_sitter_python::HIGHLIGHTS_QUERY),
+                Language::JavaScript => (
+                    tree_sitter_javascript::LANGUAGE.into(),
+                    tree_sitter_javascript::HIGHLIGHT_QUERY,
+                ),
+                Language::TypeScript => (tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), &ts_query),
+                Language::Tsx => (tree_sitter_typescript::LANGUAGE_TSX.into(), &ts_query),
+                Language::Json => (tree_sitter_json::LANGUAGE.into(), tree_sitter_json::HIGHLIGHTS_QUERY),
+                Language::Shell => (tree_sitter_bash::LANGUAGE.into(), tree_sitter_bash::HIGHLIGHT_QUERY),
+                _ => return None,
+            };
+            let mut config = HighlightConfiguration::new(lang, language.name(), query, "", "").ok()?;
+            config.configure(NAMES);
+            Some(config)
+        })
+        .as_ref()
+}
+
+/// Files larger than this are shown without colors, to keep typing fast.
+const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
+
+thread_local! {
+    static HIGHLIGHTER: RefCell<Highlighter> = RefCell::new(Highlighter::new());
+}
+
+/// The highlighted runs of `source`, or None when the language has no grammar.
+pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
+    if source.len() > MAX_HIGHLIGHT_BYTES {
+        return None;
+    }
+    let config = config(language)?;
+    HIGHLIGHTER.with_borrow_mut(|highlighter| {
+        let events = highlighter.highlight(config, source, None, None, |_| None).ok()?;
+        let mut spans: Vec<Span> = Vec::new();
+        let mut stack: Vec<u16> = Vec::new();
+        for event in events {
+            match event.ok()? {
+                HighlightEvent::HighlightStart(h) => stack.push(h.0 as u16),
+                HighlightEvent::HighlightEnd => {
+                    stack.pop();
+                }
+                HighlightEvent::Source { start, end } => {
+                    let Some(&highlight) = stack.last() else { continue };
+                    match spans.last_mut() {
+                        Some(last) if last.end == start && last.highlight == highlight => last.end = end,
+                        _ => spans.push(Span { start, end, highlight }),
+                    }
+                }
+            }
+        }
+        Some(spans)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_grammar_loads() {
+        for language in [
+            Language::Rust,
+            Language::Go,
+            Language::Python,
+            Language::JavaScript,
+            Language::TypeScript,
+            Language::Tsx,
+            Language::Json,
+            Language::Shell,
+        ] {
+            assert!(config(language).is_some(), "{} grammar failed to load", language.name());
+        }
+    }
+
+    #[test]
+    fn rust_keyword_is_highlighted() {
+        let spans = highlight(Language::Rust, b"fn main() {}").unwrap();
+        let first = spans[0];
+        assert_eq!((first.start, first.end), (0, 2));
+        assert_eq!(NAMES[first.highlight as usize], "keyword");
+    }
+}

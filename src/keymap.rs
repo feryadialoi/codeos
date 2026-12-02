@@ -1,0 +1,471 @@
+//! Actions, the keys bound to them, and the user's keybindings.toml.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::path::Path;
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+macro_rules! actions {
+    ($($name:ident = $id:literal, $title:literal;)*) => {
+        /// Everything a key can do. The id is what keybindings.toml uses.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum Action { $($name),* }
+
+        impl Action {
+            pub const ALL: &[Action] = &[$(Action::$name),*];
+
+            pub fn id(self) -> &'static str {
+                match self { $(Action::$name => $id),* }
+            }
+
+            pub fn title(self) -> &'static str {
+                match self { $(Action::$name => $title),* }
+            }
+        }
+    };
+}
+
+actions! {
+    NewFile = "file.new", "File: New File";
+    Save = "file.save", "File: Save";
+    SaveAs = "file.saveAs", "File: Save As...";
+    CloseEditor = "editor.close", "View: Close Editor";
+    Quit = "app.quit", "Quit CodeOS";
+    Undo = "edit.undo", "Edit: Undo";
+    Redo = "edit.redo", "Edit: Redo";
+    Copy = "edit.copy", "Edit: Copy";
+    Cut = "edit.cut", "Edit: Cut";
+    Paste = "edit.paste", "Edit: Paste";
+    SelectAll = "edit.selectAll", "Selection: Select All";
+    MoveLineUp = "edit.moveLineUp", "Edit: Move Line Up";
+    MoveLineDown = "edit.moveLineDown", "Edit: Move Line Down";
+    DuplicateLine = "edit.duplicateLine", "Edit: Duplicate Line";
+    DeleteLine = "edit.deleteLine", "Edit: Delete Line";
+    ToggleComment = "edit.toggleComment", "Edit: Toggle Line Comment";
+    Indent = "edit.indent", "Edit: Indent Line";
+    Outdent = "edit.outdent", "Edit: Outdent Line";
+    Newline = "edit.newline", "Edit: New Line";
+    DeleteLeft = "edit.deleteLeft", "Edit: Delete Left";
+    DeleteRight = "edit.deleteRight", "Edit: Delete Right";
+    DeleteWordLeft = "edit.deleteWordLeft", "Edit: Delete Word Left";
+    DeleteToLineStart = "edit.deleteToLineStart", "Edit: Delete to Line Start";
+    Find = "find.inFile", "Find in File";
+    FindNext = "find.next", "Find Next";
+    FindPrevious = "find.previous", "Find Previous";
+    GoToFile = "go.toFile", "Go to File...";
+    GoToLine = "go.toLine", "Go to Line...";
+    CommandPalette = "palette.open", "Show All Commands";
+    ToggleExplorer = "explorer.toggle", "View: Toggle Explorer";
+    FocusExplorer = "explorer.focus", "View: Focus Explorer";
+    NextTab = "tab.next", "View: Next Tab";
+    PreviousTab = "tab.previous", "View: Previous Tab";
+    Tab1 = "tab.1", "View: Open Tab 1";
+    Tab2 = "tab.2", "View: Open Tab 2";
+    Tab3 = "tab.3", "View: Open Tab 3";
+    Tab4 = "tab.4", "View: Open Tab 4";
+    Tab5 = "tab.5", "View: Open Tab 5";
+    Tab6 = "tab.6", "View: Open Tab 6";
+    Tab7 = "tab.7", "View: Open Tab 7";
+    Tab8 = "tab.8", "View: Open Tab 8";
+    Tab9 = "tab.9", "View: Open Last Tab";
+    CursorLeft = "cursor.left", "Cursor Left";
+    CursorRight = "cursor.right", "Cursor Right";
+    CursorUp = "cursor.up", "Cursor Up";
+    CursorDown = "cursor.down", "Cursor Down";
+    CursorWordLeft = "cursor.wordLeft", "Cursor Word Left";
+    CursorWordRight = "cursor.wordRight", "Cursor Word Right";
+    CursorLineStart = "cursor.lineStart", "Cursor Line Start";
+    CursorLineEnd = "cursor.lineEnd", "Cursor Line End";
+    CursorTop = "cursor.top", "Go to Top";
+    CursorBottom = "cursor.bottom", "Go to Bottom";
+    CursorPageUp = "cursor.pageUp", "Page Up";
+    CursorPageDown = "cursor.pageDown", "Page Down";
+    SelectLeft = "select.left", "Select Left";
+    SelectRight = "select.right", "Select Right";
+    SelectUp = "select.up", "Select Up";
+    SelectDown = "select.down", "Select Down";
+    SelectWordLeft = "select.wordLeft", "Select Word Left";
+    SelectWordRight = "select.wordRight", "Select Word Right";
+    SelectLineStart = "select.lineStart", "Select to Line Start";
+    SelectLineEnd = "select.lineEnd", "Select to Line End";
+    SelectTop = "select.top", "Select to Top";
+    SelectBottom = "select.bottom", "Select to Bottom";
+    SelectPageUp = "select.pageUp", "Select Page Up";
+    SelectPageDown = "select.pageDown", "Select Page Down";
+}
+
+impl Action {
+    pub fn from_id(id: &str) -> Option<Action> {
+        Action::ALL.iter().copied().find(|a| a.id() == id)
+    }
+
+    /// Actions that change or move inside the file in the Editor.
+    pub fn is_editing(self) -> bool {
+        let id = self.id();
+        (id.starts_with("edit.") || id.starts_with("cursor.") || id.starts_with("select.") || id.starts_with("find."))
+            && self != Action::Find
+    }
+
+    /// Whether the Command Palette lists it. Plain cursor moves are left out.
+    pub fn in_palette(self) -> bool {
+        let id = self.id();
+        !(id.starts_with("cursor.") || id.starts_with("select.") || id.starts_with("tab."))
+            && !matches!(self, Action::Newline | Action::DeleteLeft | Action::DeleteRight | Action::Indent | Action::Outdent)
+    }
+}
+
+pub const CMD: u8 = 1;
+pub const CTRL: u8 = 2;
+pub const ALT: u8 = 4;
+pub const SHIFT: u8 = 8;
+
+/// A key with its modifiers, like ⌘⇧P.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Chord {
+    pub mods: u8,
+    pub key: KeyCode,
+}
+
+impl Chord {
+    pub fn from_event(ev: &KeyEvent) -> Chord {
+        let m = ev.modifiers;
+        let mut mods = 0;
+        if m.contains(KeyModifiers::SUPER) || m.contains(KeyModifiers::META) {
+            mods |= CMD;
+        }
+        if m.contains(KeyModifiers::CONTROL) {
+            mods |= CTRL;
+        }
+        if m.contains(KeyModifiers::ALT) {
+            mods |= ALT;
+        }
+        if m.contains(KeyModifiers::SHIFT) {
+            mods |= SHIFT;
+        }
+        let key = match ev.code {
+            KeyCode::Char(c) if c.is_ascii_uppercase() => {
+                mods |= SHIFT;
+                KeyCode::Char(c.to_ascii_lowercase())
+            }
+            KeyCode::Char(c) => {
+                // A shifted symbol already says shift in its character (? rather than /).
+                if !c.is_alphabetic() && c != ' ' {
+                    mods &= !SHIFT;
+                }
+                KeyCode::Char(c)
+            }
+            KeyCode::BackTab => {
+                mods |= SHIFT;
+                KeyCode::Tab
+            }
+            code => code,
+        };
+        Chord { mods, key }
+    }
+
+    pub fn parse(text: &str) -> Option<Chord> {
+        let text = text.trim().to_ascii_lowercase();
+        // The key is after the last +, unless the key itself is + ("cmd++").
+        let (mods_part, key_part) = match text.strip_suffix("++") {
+            Some(rest) => (rest, "+"),
+            None => match text.rsplit_once('+') {
+                Some((m, k)) => (m, k),
+                None => ("", text.as_str()),
+            },
+        };
+        let mut mods = 0;
+        for m in mods_part.split('+').filter(|m| !m.is_empty()) {
+            mods |= match m {
+                "cmd" | "super" | "meta" | "⌘" => CMD,
+                "ctrl" | "control" | "⌃" => CTRL,
+                "alt" | "opt" | "option" | "⌥" => ALT,
+                "shift" | "⇧" => SHIFT,
+                _ => return None,
+            };
+        }
+        let key = match key_part {
+            "up" => KeyCode::Up,
+            "down" => KeyCode::Down,
+            "left" => KeyCode::Left,
+            "right" => KeyCode::Right,
+            "home" => KeyCode::Home,
+            "end" => KeyCode::End,
+            "pageup" => KeyCode::PageUp,
+            "pagedown" => KeyCode::PageDown,
+            "enter" | "return" => KeyCode::Enter,
+            "tab" => KeyCode::Tab,
+            "backspace" => KeyCode::Backspace,
+            "delete" | "del" => KeyCode::Delete,
+            "esc" | "escape" => KeyCode::Esc,
+            "space" => KeyCode::Char(' '),
+            k if k.starts_with('f') && k.len() > 1 => KeyCode::F(k[1..].parse().ok()?),
+            k if k.chars().count() == 1 => KeyCode::Char(k.chars().next()?),
+            _ => return None,
+        };
+        Some(Chord { mods, key })
+    }
+}
+
+impl fmt::Display for Chord {
+    /// Mac style: ⌃⌥⇧⌘P.
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        for (bit, sym) in [(CTRL, "⌃"), (ALT, "⌥"), (SHIFT, "⇧"), (CMD, "⌘")] {
+            if self.mods & bit != 0 {
+                f.write_str(sym)?;
+            }
+        }
+        match self.key {
+            KeyCode::Char(' ') => f.write_str("Space"),
+            KeyCode::Char(c) => write!(f, "{}", c.to_ascii_uppercase()),
+            KeyCode::F(n) => write!(f, "F{n}"),
+            KeyCode::Up => f.write_str("↑"),
+            KeyCode::Down => f.write_str("↓"),
+            KeyCode::Left => f.write_str("←"),
+            KeyCode::Right => f.write_str("→"),
+            KeyCode::Enter => f.write_str("↵"),
+            KeyCode::Tab => f.write_str("⇥"),
+            KeyCode::Backspace => f.write_str("⌫"),
+            KeyCode::Delete => f.write_str("⌦"),
+            KeyCode::Esc => f.write_str("Esc"),
+            KeyCode::Home => f.write_str("Home"),
+            KeyCode::End => f.write_str("End"),
+            KeyCode::PageUp => f.write_str("PgUp"),
+            KeyCode::PageDown => f.write_str("PgDn"),
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
+/// The default keys. Each ⌘ key has a Ctrl twin for terminals that keep ⌘ to themselves.
+const DEFAULTS: &[(&str, Action)] = &[
+    ("cmd+n", Action::NewFile),
+    ("ctrl+n", Action::NewFile),
+    ("cmd+s", Action::Save),
+    ("ctrl+s", Action::Save),
+    ("cmd+shift+s", Action::SaveAs),
+    ("ctrl+shift+s", Action::SaveAs),
+    ("cmd+w", Action::CloseEditor),
+    ("ctrl+w", Action::CloseEditor),
+    ("cmd+q", Action::Quit),
+    ("ctrl+q", Action::Quit),
+    ("cmd+z", Action::Undo),
+    ("ctrl+z", Action::Undo),
+    ("cmd+shift+z", Action::Redo),
+    ("ctrl+shift+z", Action::Redo),
+    ("ctrl+y", Action::Redo),
+    ("cmd+c", Action::Copy),
+    ("ctrl+c", Action::Copy),
+    ("cmd+x", Action::Cut),
+    ("ctrl+x", Action::Cut),
+    ("cmd+v", Action::Paste),
+    ("ctrl+v", Action::Paste),
+    ("cmd+a", Action::SelectAll),
+    ("ctrl+a", Action::SelectAll),
+    ("alt+shift+up", Action::MoveLineUp),
+    ("alt+shift+down", Action::MoveLineDown),
+    ("cmd+shift+d", Action::DuplicateLine),
+    ("ctrl+shift+d", Action::DuplicateLine),
+    ("cmd+shift+k", Action::DeleteLine),
+    ("ctrl+shift+k", Action::DeleteLine),
+    ("cmd+/", Action::ToggleComment),
+    ("ctrl+/", Action::ToggleComment),
+    ("ctrl+7", Action::ToggleComment),
+    ("tab", Action::Indent),
+    ("shift+tab", Action::Outdent),
+    ("enter", Action::Newline),
+    ("backspace", Action::DeleteLeft),
+    ("shift+backspace", Action::DeleteLeft),
+    ("delete", Action::DeleteRight),
+    ("alt+backspace", Action::DeleteWordLeft),
+    ("ctrl+backspace", Action::DeleteWordLeft),
+    ("cmd+backspace", Action::DeleteToLineStart),
+    ("cmd+f", Action::Find),
+    ("ctrl+f", Action::Find),
+    ("f3", Action::FindNext),
+    ("cmd+g", Action::FindNext),
+    ("shift+f3", Action::FindPrevious),
+    ("cmd+shift+g", Action::FindPrevious),
+    ("cmd+p", Action::GoToFile),
+    ("ctrl+p", Action::GoToFile),
+    ("ctrl+g", Action::GoToLine),
+    ("cmd+shift+p", Action::CommandPalette),
+    ("ctrl+shift+p", Action::CommandPalette),
+    ("f1", Action::CommandPalette),
+    ("cmd+b", Action::ToggleExplorer),
+    ("ctrl+b", Action::ToggleExplorer),
+    ("cmd+shift+e", Action::FocusExplorer),
+    ("ctrl+shift+e", Action::FocusExplorer),
+    ("ctrl+pagedown", Action::NextTab),
+    ("ctrl+pageup", Action::PreviousTab),
+    ("cmd+alt+right", Action::NextTab),
+    ("cmd+alt+left", Action::PreviousTab),
+    ("cmd+1", Action::Tab1),
+    ("cmd+2", Action::Tab2),
+    ("cmd+3", Action::Tab3),
+    ("cmd+4", Action::Tab4),
+    ("cmd+5", Action::Tab5),
+    ("cmd+6", Action::Tab6),
+    ("cmd+7", Action::Tab7),
+    ("cmd+8", Action::Tab8),
+    ("cmd+9", Action::Tab9),
+    ("alt+1", Action::Tab1),
+    ("alt+2", Action::Tab2),
+    ("alt+3", Action::Tab3),
+    ("alt+4", Action::Tab4),
+    ("alt+5", Action::Tab5),
+    ("alt+6", Action::Tab6),
+    ("alt+7", Action::Tab7),
+    ("alt+8", Action::Tab8),
+    ("alt+9", Action::Tab9),
+    ("left", Action::CursorLeft),
+    ("right", Action::CursorRight),
+    ("up", Action::CursorUp),
+    ("down", Action::CursorDown),
+    ("alt+left", Action::CursorWordLeft),
+    ("alt+right", Action::CursorWordRight),
+    ("alt+b", Action::CursorWordLeft),
+    ("alt+f", Action::CursorWordRight),
+    ("ctrl+left", Action::CursorWordLeft),
+    ("ctrl+right", Action::CursorWordRight),
+    ("home", Action::CursorLineStart),
+    ("end", Action::CursorLineEnd),
+    ("cmd+left", Action::CursorLineStart),
+    ("cmd+right", Action::CursorLineEnd),
+    ("cmd+up", Action::CursorTop),
+    ("cmd+down", Action::CursorBottom),
+    ("ctrl+home", Action::CursorTop),
+    ("ctrl+end", Action::CursorBottom),
+    ("pageup", Action::CursorPageUp),
+    ("pagedown", Action::CursorPageDown),
+    ("shift+left", Action::SelectLeft),
+    ("shift+right", Action::SelectRight),
+    ("shift+up", Action::SelectUp),
+    ("shift+down", Action::SelectDown),
+    ("alt+shift+left", Action::SelectWordLeft),
+    ("alt+shift+right", Action::SelectWordRight),
+    ("ctrl+shift+left", Action::SelectWordLeft),
+    ("ctrl+shift+right", Action::SelectWordRight),
+    ("shift+home", Action::SelectLineStart),
+    ("shift+end", Action::SelectLineEnd),
+    ("cmd+shift+left", Action::SelectLineStart),
+    ("cmd+shift+right", Action::SelectLineEnd),
+    ("cmd+shift+up", Action::SelectTop),
+    ("cmd+shift+down", Action::SelectBottom),
+    ("ctrl+shift+home", Action::SelectTop),
+    ("ctrl+shift+end", Action::SelectBottom),
+    ("shift+pageup", Action::SelectPageUp),
+    ("shift+pagedown", Action::SelectPageDown),
+];
+
+pub struct Keymap {
+    bindings: HashMap<Chord, Action>,
+    /// Whether ⌘ keys reach CodeOS, which decides the keys shown in menus.
+    pub cmd_works: bool,
+}
+
+impl Keymap {
+    pub fn defaults() -> Keymap {
+        let bindings = DEFAULTS.iter().filter_map(|(k, a)| Some((Chord::parse(k)?, *a))).collect();
+        Keymap { bindings, cmd_works: false }
+    }
+
+    /// Defaults with the user's keybindings.toml on top. Returns problems found in the file.
+    pub fn load(path: &Path) -> (Keymap, Vec<String>) {
+        let mut keymap = Keymap::defaults();
+        let mut problems = Vec::new();
+        let Ok(text) = std::fs::read_to_string(path) else { return (keymap, problems) };
+        match text.parse::<toml::Table>() {
+            Ok(table) => {
+                let bindings = table.get("bindings").and_then(|b| b.as_table());
+                for (key, value) in bindings.into_iter().flatten() {
+                    let Some(chord) = Chord::parse(key) else {
+                        problems.push(format!("unknown key {key:?}"));
+                        continue;
+                    };
+                    match value.as_str() {
+                        Some("none") => {
+                            keymap.bindings.remove(&chord);
+                        }
+                        Some(id) => match Action::from_id(id) {
+                            Some(action) => {
+                                keymap.bindings.insert(chord, action);
+                            }
+                            None => problems.push(format!("unknown action {id:?}")),
+                        },
+                        None => problems.push(format!("{key:?} needs an action id")),
+                    }
+                }
+            }
+            Err(e) => problems.push(format!("{}: {}", path.display(), e.message())),
+        }
+        (keymap, problems)
+    }
+
+    pub fn get(&self, chord: &Chord) -> Option<Action> {
+        self.bindings.get(chord).copied()
+    }
+
+    /// The key to show for an action: a ⌘ key when ⌘ works here, else the first other one.
+    pub fn shortcut(&self, action: Action) -> Option<Chord> {
+        let mut keys: Vec<Chord> =
+            self.bindings.iter().filter(|(_, a)| **a == action).map(|(c, _)| *c).collect();
+        keys.sort_by_key(|c| (c.mods.count_ones(), c.mods, format!("{c}")));
+        let works = |c: &&Chord| self.cmd_works || c.mods & CMD == 0;
+        let preferred = keys.iter().filter(works).find(|c| (c.mods & CMD != 0) == self.cmd_works);
+        preferred.or_else(|| keys.iter().find(works)).copied()
+    }
+
+    pub fn shortcut_label(&self, action: Action) -> String {
+        self.shortcut(action).map(|c| c.to_string()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::crossterm::event::KeyEventKind;
+
+    fn ev(code: KeyCode, m: KeyModifiers) -> KeyEvent {
+        KeyEvent::new_with_kind(code, m, KeyEventKind::Press)
+    }
+
+    #[test]
+    fn every_default_parses() {
+        for (k, _) in DEFAULTS {
+            assert!(Chord::parse(k).is_some(), "{k}");
+        }
+    }
+
+    #[test]
+    fn events_match_parsed_chords() {
+        let p = Chord::from_event(&ev(KeyCode::Char('P'), KeyModifiers::SUPER | KeyModifiers::SHIFT));
+        assert_eq!(p, Chord::parse("cmd+shift+p").unwrap());
+        let tab = Chord::from_event(&ev(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(tab, Chord::parse("shift+tab").unwrap());
+        let q = Chord::from_event(&ev(KeyCode::Char('?'), KeyModifiers::SHIFT));
+        assert_eq!(q, Chord::parse("?").unwrap());
+    }
+
+    #[test]
+    fn user_file_rebinds_and_unbinds() {
+        let dir = std::env::temp_dir().join(format!("codeos-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keybindings.toml");
+        std::fs::write(&path, "[bindings]\n\"cmd+k\" = \"file.save\"\n\"cmd+p\" = \"none\"\n\"cmd+j\" = \"nope\"\n")
+            .unwrap();
+        let (keymap, problems) = Keymap::load(&path);
+        assert_eq!(keymap.get(&Chord::parse("cmd+k").unwrap()), Some(Action::Save));
+        assert_eq!(keymap.get(&Chord::parse("cmd+p").unwrap()), None);
+        assert_eq!(problems.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shortcut_prefers_cmd_only_when_it_works() {
+        let mut keymap = Keymap::defaults();
+        assert_eq!(keymap.shortcut_label(Action::GoToFile), "⌃P");
+        keymap.cmd_works = true;
+        assert_eq!(keymap.shortcut_label(Action::GoToFile), "⌘P");
+    }
+}
