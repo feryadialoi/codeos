@@ -56,10 +56,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         let [tabs, editor] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
         draw_tabs(frame, app, tabs);
-        let editor = if app.test.is_some() && editor.height > 12 {
+        app.layout.frames.clear();
+        let editor = if (app.test.is_some() || app.debug.is_some()) && editor.height > 12 {
             let size = (editor.height * 2 / 5).clamp(6, 16);
             let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
-            draw_test_results(frame, app, panel);
+            if app.debug.is_some() {
+                draw_debug(frame, app, panel);
+            } else {
+                draw_test_results(frame, app, panel);
+            }
             top
         } else {
             editor
@@ -268,6 +273,10 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let diags = app.tab_diagnostics(tab);
     let follow = app.follow_cursor && is_focused_pane;
     let read_docs = app.read_docs;
+    // Breakpoints and the line the debugger stopped on, for this tab's file.
+    let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
+    let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
+    let exec_line = app.debug.as_ref().and_then(|d| d.exec()).filter(|(p, _)| Some(p) == tab_path.as_ref()).map(|(_, l)| l);
     let crumbs = match app.tabs.get(tab).and_then(|e| e.file.path.clone()) {
         Some(path) => app.relative(&path),
         None => "Untitled".to_string(),
@@ -327,11 +336,24 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             None if line == cursor_line => Style::default().fg(Color::White),
             None => Style::default().fg(DIM),
         };
-        numbers.push(Line::styled(format!("{:>w$}  ", line + 1, w = digits as usize), style));
-        match rendered.remove(&line) {
-            Some(doc) => lines.push(doc),
-            None => lines.push(render_line(editor, line, text.width as usize, &diags)),
-        }
+        let (mark, mark_style) = if exec_line == Some(line) {
+            ("▶", Style::default().fg(Color::Yellow).bold())
+        } else if marks.contains(&line) {
+            ("●", Style::default().fg(Color::Red))
+        } else {
+            (" ", Style::default())
+        };
+        numbers.push(Line::from(vec![
+            Span::styled(format!("{:>w$}", line + 1, w = digits as usize), style),
+            Span::styled(mark, mark_style),
+            Span::raw(" "),
+        ]));
+        let shown = match rendered.remove(&line) {
+            Some(doc) => doc,
+            None => render_line(editor, line, text.width as usize, &diags),
+        };
+        // The line the debugger stopped on.
+        lines.push(if exec_line == Some(line) { shown.style(Style::default().bg(Color::Rgb(62, 54, 20))) } else { shown });
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
@@ -352,6 +374,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
 
     if is_focused_pane {
         app.layout.text = text;
+        app.layout.gutter = Rect { width: gutter, ..inner };
     }
     if focused {
         let (line, col) = (cursor_line, editor.screen_col(shown_cursor));
@@ -909,4 +932,71 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The Debug panel: state, call stack, variables and the program's output.
+fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
+    use crate::debug::State;
+    let Some(d) = &app.debug else { return };
+    let (badge, color) = match &d.state {
+        State::Building => ("building".to_string(), Color::Yellow),
+        State::Starting => ("starting".to_string(), Color::Yellow),
+        State::Running => ("running".to_string(), Color::Green),
+        State::Stopped { reason, .. } => (format!("paused: {reason}"), Color::Yellow),
+        State::Ended(why) => (format!("ended: {why}"), Color::Gray),
+    };
+    let title = Line::from(vec![
+        Span::styled(" Debug ", Style::default().fg(Color::White).bold()),
+        Span::styled(format!("{} ", d.label), Style::default().fg(Color::Gray)),
+        Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
+        Span::raw(" "),
+    ]);
+    let hint = if d.is_live() { " F5 continue · F10 over · F11 into · ⇧F11 out · ⇧F5 stop " } else { " Esc close · F5 debug again " };
+    let block = card(title, false).title(Line::from(hint).right_aligned().fg(DIM));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [stack, vars, out] = Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(35), Constraint::Percentage(35)]).areas(inner);
+    let heading = |t: &str| Line::styled(format!(" {t}"), Style::default().fg(DIM).bold());
+
+    // Call stack: function and file:line, the selected frame marked.
+    let mut lines = vec![heading("CALL STACK")];
+    let mut rows = Vec::new();
+    for (i, f) in d.frames.iter().enumerate().take(stack.height.saturating_sub(1) as usize) {
+        let place = f.path.as_ref().map(|p| format!("{}:{}", p.file_name().unwrap_or_default().to_string_lossy(), f.line + 1)).unwrap_or_default();
+        let selected = i == d.frame;
+        let style = if selected { Style::default().fg(Color::White).bg(ROW) } else { Style::default().fg(Color::Gray) };
+        lines.push(Line::from(vec![
+            Span::styled(if selected { " ▶ " } else { "   " }, Style::default().fg(Color::Yellow)),
+            Span::styled(f.name.clone(), style),
+            Span::styled(format!("  {place}"), Style::default().fg(DIM)),
+        ]));
+        rows.push((Rect::new(stack.x, stack.y + 1 + i as u16, stack.width, 1), i));
+    }
+    frame.render_widget(Paragraph::new(lines), stack);
+
+    // Variables of the selected frame.
+    let mut lines = vec![heading("VARIABLES")];
+    for (name, value, ty) in d.variables.iter().take(vars.height.saturating_sub(1) as usize) {
+        let mut spans = vec![
+            Span::styled(format!(" {name}"), Style::default().fg(ACCENT)),
+            Span::styled(" = ", Style::default().fg(DIM)),
+            Span::styled(value.replace('\n', " "), Style::default().fg(Color::White)),
+        ];
+        if !ty.is_empty() {
+            spans.push(Span::styled(format!("  {ty}"), Style::default().fg(DIM)));
+        }
+        lines.push(Line::from(spans));
+    }
+    if d.variables.is_empty() && matches!(d.state, State::Running) {
+        lines.push(Line::styled(" (running)", Style::default().fg(DIM)));
+    }
+    frame.render_widget(Paragraph::new(lines), vars);
+
+    // Output, newest at the bottom.
+    let room = out.height.saturating_sub(1) as usize;
+    let mut lines = vec![heading("OUTPUT")];
+    let start = d.output.len().saturating_sub(room);
+    lines.extend(d.output[start..].iter().map(|l| Line::styled(format!(" {l}"), Style::default().fg(Color::Gray))));
+    frame.render_widget(Paragraph::new(lines), out);
+    app.layout.frames = rows;
 }

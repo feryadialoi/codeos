@@ -82,6 +82,12 @@ actions! {
     RerunTest = "test.rerun", "Test: Rerun Last Run";
     CloseTestResults = "test.close", "Test: Close Test Results";
     ToggleReadDocs = "view.toggleReadDocs", "View: Toggle Reading Mode for Doc Comments";
+    StartDebugging = "debug.start", "Debug: Start or Continue";
+    StopDebugging = "debug.stop", "Debug: Stop";
+    StepOver = "debug.stepOver", "Debug: Step Over";
+    StepInto = "debug.stepInto", "Debug: Step Into";
+    StepOut = "debug.stepOut", "Debug: Step Out";
+    ToggleBreakpoint = "debug.toggleBreakpoint", "Debug: Toggle Breakpoint";
     NextTab = "tab.next", "View: Next Tab";
     PreviousTab = "tab.previous", "View: Previous Tab";
     Tab1 = "tab.1", "View: Open Tab 1";
@@ -335,6 +341,11 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+\\", Action::SplitEditor),
     ("f6", Action::FocusNextEditor),
     ("f7", Action::RunTest),
+    ("f5", Action::StartDebugging),
+    ("shift+f5", Action::StopDebugging),
+    ("f11", Action::StepInto),
+    ("shift+f11", Action::StepOut),
+    ("ctrl+f8", Action::ToggleBreakpoint),
     ("ctrl+alt+q", Action::ToggleReadDocs),
     ("cmd+alt+q", Action::ToggleReadDocs),
     ("shift+f7", Action::RunFileTests),

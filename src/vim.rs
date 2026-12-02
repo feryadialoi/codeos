@@ -295,6 +295,8 @@ pub const LEADER: &[(char, Action)] = &[
     ('t', Action::RunTest),
     ('T', Action::RunFileTests),
     ('m', Action::ToggleReadDocs),
+    ('B', Action::ToggleBreakpoint),
+    ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
     ('d', Action::GoToDefinition),

@@ -282,8 +282,21 @@ Built: **click feedback**. A click on a tab, a tab's close button, an Explorer r
 row or another split's title lights it in the accent color for 160 ms, so a click is
 seen to land. A click in text needs none: the cursor moves there.
 
-Next:
-- **Debugger** that is easy to use (DAP): breakpoints in the gutter, step, variables
+Built: **Debugger** (Debug Adapter Protocol, own client in `dap.rs`). Easy by default: `F5`
+debugs the test the cursor is in, or else the program, with no launch file. Rust builds with
+`cargo test --no-run` or `cargo build` first and debugs the result with lldb-dap (found with
+`xcrun` on macOS); Go uses `dlv dap` (TCP), Python `debugpy` (`pytest` for a test).
+Breakpoints: click a line number, `⌃F8`, or vim `Space B`; a red ● marks them, sent to the
+debugger at start and whenever they change. When it stops, the file opens at the line,
+marked ▶ with a yellow band, and the Debug panel shows the call stack (click a frame to
+see it), the frame's local variables and the program's output. `F5` continue, `F10` step
+over (only while paused; otherwise F10 is the shortcuts), `F11` into, `⇧F11` out, `⇧F5`
+stop; vim `Space D` starts or continues. Verified with lldb-dap: breakpoints in a program
+and in a test, step over, continue, stop. Go and Python are written but not yet verified
+(dlv and debugpy are not installed here).
+
+Later for the debugger: expanding nested variables, watch expressions, conditional
+breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
 ### Later
 - Find in Project

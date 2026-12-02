@@ -65,19 +65,22 @@ fn declared(line: &str, keyword: &str) -> Option<String> {
 }
 
 /// The function at or above `line`, if it is a test (`#[test]`, `#[tokio::test]`, ...).
-fn rust_test(lines: &[&str], line: usize) -> Option<String> {
+pub fn rust_test(lines: &[&str], line: usize) -> Option<String> {
     for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
         let Some(name) = declared(lines[i], "fn") else { continue };
-        let attrs = lines[i.saturating_sub(4)..i].iter().any(|l| {
-            let l = l.trim();
-            l.starts_with("#[") && l.contains("test")
-        });
+        // Only the attributes and doc comments directly on this function.
+        let attrs = lines[..i]
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .take_while(|l| l.starts_with("#[") || l.starts_with("//"))
+            .any(|l| l.starts_with("#[") && l.contains("test"));
         return attrs.then_some(name);
     }
     None
 }
 
-fn go_test(lines: &[&str], line: usize) -> Option<String> {
+pub fn go_test(lines: &[&str], line: usize) -> Option<String> {
     for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
         let Some(name) = declared(lines[i], "func") else { continue };
         return name.starts_with("Test").then_some(name);
@@ -86,7 +89,7 @@ fn go_test(lines: &[&str], line: usize) -> Option<String> {
 }
 
 /// `Class::test_name` or `test_name` for the def at or above the cursor.
-fn python_test(lines: &[&str], line: usize) -> Option<String> {
+pub fn python_test(lines: &[&str], line: usize) -> Option<String> {
     let indent = |l: &str| l.len() - l.trim_start().len();
     for i in (0..=line.min(lines.len().saturating_sub(1))).rev() {
         let l = lines[i].trim_start();
@@ -321,6 +324,8 @@ mod tests {
         assert_eq!(name, "adds");
         assert_eq!(cmd, "cargo test 'adds'");
         assert!(command(Language::Rust, root, Path::new("src/vim.rs"), RUST, 0, Scope::Here).is_err());
+        let below = "#[test]\nfn adds() {}\nfn main() {}\n";
+        assert!(command(Language::Rust, root, Path::new("src/main.rs"), below, 2, Scope::Here).is_err());
         let (cmd, _) = command(Language::Rust, root, Path::new("src/vim.rs"), RUST, 0, Scope::File).unwrap();
         assert_eq!(cmd, "cargo test 'vim::'");
         let (cmd, _) = command(Language::Rust, root, Path::new("tests/api.rs"), RUST, 4, Scope::Here).unwrap();

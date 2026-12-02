@@ -36,6 +36,10 @@ pub struct Layout {
     pub cursor: Option<Position>,
     /// Each split's area, for clicks.
     pub panes: Vec<(Rect, usize)>,
+    /// The focused split's line numbers, where a click sets a breakpoint.
+    pub gutter: Rect,
+    /// The Debug panel's call stack rows.
+    pub frames: Vec<(Rect, usize)>,
 }
 
 pub struct App {
@@ -66,6 +70,10 @@ pub struct App {
     pub read_docs: bool,
     /// What was just clicked, lit up for a moment as feedback.
     pub flash: Option<(Rect, std::time::Instant)>,
+    /// The debug session and its Debug panel.
+    pub debug: Option<crate::debug::Debug>,
+    /// Breakpoint lines (0-based) per file.
+    pub breakpoints: crate::debug::Breakpoints,
     pub keymap: Keymap,
     pub icons: Icons,
     pub clipboard: Clipboard,
@@ -106,6 +114,8 @@ impl App {
             test: None,
             read_docs: false,
             flash: None,
+            debug: None,
+            breakpoints: Default::default(),
             keymap,
             icons: config.icons,
             clipboard: Clipboard::new(),
@@ -668,6 +678,12 @@ impl App {
             Action::RunFileTests => self.run_test(crate::testrun::Scope::File),
             Action::RerunTest => self.rerun_test(),
             Action::CloseTestResults => self.test = None,
+            Action::StartDebugging => self.start_debugging(),
+            Action::StopDebugging => self.stop_debugging(),
+            Action::StepOver => self.step("next"),
+            Action::StepInto => self.step("stepIn"),
+            Action::StepOut => self.step("stepOut"),
+            Action::ToggleBreakpoint => self.toggle_breakpoint_here(),
             Action::ToggleReadDocs => {
                 self.read_docs = !self.read_docs;
                 self.message = Some(
@@ -840,6 +856,16 @@ impl App {
             return;
         }
         if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
+        // While stopped in the debugger, F10 steps over (it opens the shortcuts otherwise).
+        if chord.mods == 0 && chord.key == KeyCode::F(10) && self.debug_stopped() && self.palette.is_none() {
+            self.step("next");
+            return;
+        }
+        // An ended debug session's panel closes with Esc.
+        if chord.mods == 0 && chord.key == KeyCode::Esc && self.debug.as_ref().is_some_and(|d| !d.is_live()) && self.palette.is_none() {
+            self.debug = None;
             return;
         }
         // Esc closes Test Results when the Editor has nothing of its own to clear.
@@ -1061,6 +1087,18 @@ impl App {
                     self.flash_at(Rect::new(r.x, r.y, r.width, 1));
                     // A click in another split focuses it; the next click places the cursor.
                     self.focus_pane(k);
+                } else if self.layout.gutter.contains(at) {
+                    // A click on a line number sets or clears a breakpoint.
+                    self.flash_at(Rect::new(self.layout.gutter.x, ev.row, self.layout.gutter.width, 1));
+                    if let Some(e) = self.current() {
+                        let line = e.scroll_line + (ev.row - self.layout.gutter.y) as usize;
+                        if line < e.line_count() {
+                            self.toggle_breakpoint(line);
+                        }
+                    }
+                } else if let Some(&(_, i)) = self.layout.frames.iter().find(|(r, _)| r.contains(at)) {
+                    self.flash_at(Rect::new(self.layout.frames[0].0.x, ev.row, self.layout.frames[0].0.width, 1));
+                    self.select_frame(i);
                 } else if self.layout.text.contains(at) {
                     self.focus = Focus::Editor;
                     self.click_text(at, shift);

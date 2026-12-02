@@ -5,6 +5,8 @@ mod cli;
 mod clipboard;
 mod completion;
 mod config;
+mod dap;
+mod debug;
 mod docs;
 mod editor;
 mod explorer;
@@ -121,7 +123,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.flash_ended() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() {
                 dirty = true;
             }
             if !dirty {
