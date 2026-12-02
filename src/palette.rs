@@ -17,6 +17,8 @@ pub enum Mode {
     References,
     Problems,
     CodeActions,
+    /// Replace's second step: the replacement for the Find query.
+    Replace,
 }
 
 impl Mode {
@@ -32,6 +34,7 @@ impl Mode {
             Mode::References => "References",
             Mode::Problems => "Problems",
             Mode::CodeActions => "Refactor / Quick Fix",
+            Mode::Replace => "Replace",
         }
     }
 
@@ -47,6 +50,7 @@ impl Mode {
             Mode::References => "Filter references",
             Mode::Problems => "Filter problems",
             Mode::CodeActions => "Filter actions",
+            Mode::Replace => "Replace with",
         }
     }
 

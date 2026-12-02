@@ -88,6 +88,9 @@ pub struct App {
     /// Find: the last query, and where the cursor was when Find opened.
     pub find_query: String,
     find_origin: usize,
+    /// Find is Replace's first step; the last replacement typed.
+    pub replacing: bool,
+    pub replace_text: String,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
     palette_origin: Option<(usize, Option<usize>, usize)>,
     dragging: bool,
@@ -125,6 +128,8 @@ impl App {
             quit: false,
             confirm: None,
             find_query: String::new(),
+            replacing: false,
+            replace_text: String::new(),
             find_origin: 0,
             palette_origin: None,
             dragging: false,
@@ -378,7 +383,14 @@ impl App {
                 return;
             }
             Mode::References | Mode::Problems | Mode::CodeActions => Vec::new(),
+            Mode::Replace => {
+                input = self.replace_text.clone();
+                Vec::new()
+            }
         };
+        if !matches!(mode, Mode::Find | Mode::Replace) {
+            self.replacing = false;
+        }
         self.palette_origin = self.current().map(|e| (e.cursor, e.anchor, e.scroll_line));
         self.palette = Some(Palette::new(mode, items, input));
         if mode == Mode::Find {
@@ -492,6 +504,48 @@ impl App {
         self.follow_cursor = true;
     }
 
+    /// Replaces the selected match, then selects the next one.
+    pub fn replace_one(&mut self) {
+        let query = self.find_query.clone();
+        let text = self.replace_text.clone();
+        let Some(editor) = self.editor() else { return };
+        let matches = editor.find_all(&query);
+        let Some(sel) = editor.selection().filter(|s| matches.contains(s)) else {
+            self.find_step(true);
+            return;
+        };
+        editor.replace_range(sel.0, sel.1, &text);
+        let after = sel.0 + text.chars().count();
+        editor.set_cursor(after);
+        let matches = editor.find_all(&query);
+        match matches.iter().find(|m| m.0 >= after).or(matches.first()) {
+            Some(&(a, b)) => editor.select(a, b),
+            None => self.message = Some("All replaced".into()),
+        }
+        self.follow_cursor = true;
+    }
+
+    /// Replaces every match as one undo step.
+    pub fn replace_all(&mut self) {
+        let query = self.find_query.clone();
+        let text = self.replace_text.clone();
+        let Some(editor) = self.editor() else { return };
+        let matches = editor.find_all(&query);
+        if matches.is_empty() {
+            self.message = Some("No results".into());
+            return;
+        }
+        editor.begin_group();
+        for &(a, b) in matches.iter().rev() {
+            editor.replace_range(a, b, &text);
+        }
+        editor.end_group();
+        self.palette = None;
+        self.replacing = false;
+        self.message = Some(format!("Replaced {} occurrences", matches.len()));
+        self.follow_cursor = true;
+    }
+
     /// "3 of 12" for the Find box.
     pub fn find_status(&self) -> String {
         let Some(editor) = self.current() else { return String::new() };
@@ -512,7 +566,14 @@ impl App {
     fn palette_accept(&mut self, shift: bool) {
         let Some(palette) = self.palette.as_ref() else { return };
         match palette.mode {
+            // Replace: the query is set, now the replacement.
+            Mode::Find if self.replacing => {
+                if !self.find_query.is_empty() {
+                    self.open_palette(Mode::Replace);
+                }
+            }
             Mode::Find => self.find_step(!shift),
+            Mode::Replace => self.replace_one(),
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
                 self.palette = None;
@@ -568,6 +629,10 @@ impl App {
         match (chord.mods, chord.key) {
             (_, KeyCode::Esc) => {
                 self.palette_cancel();
+                return;
+            }
+            (m, KeyCode::Enter) if mode == Mode::Replace && m & (ALT | CMD | CTRL) != 0 => {
+                self.replace_all();
                 return;
             }
             (m, KeyCode::Enter) => {
@@ -629,6 +694,11 @@ impl App {
         let typed = matches!(chord.key, KeyCode::Char(_) | KeyCode::Backspace);
         if mode == Mode::Find && typed {
             self.find_live();
+        }
+        if mode == Mode::Replace
+            && let Some(p) = self.palette.as_ref()
+        {
+            self.replace_text = p.input.clone();
         }
         if typed {
             self.palette_retarget();
@@ -707,6 +777,14 @@ impl App {
             Action::Find => {
                 if !self.tabs.is_empty() {
                     self.focus = Focus::Editor;
+                    self.replacing = false;
+                    self.open_palette(Mode::Find);
+                }
+            }
+            Action::Replace => {
+                if !self.tabs.is_empty() {
+                    self.focus = Focus::Editor;
+                    self.replacing = true;
                     self.open_palette(Mode::Find);
                 }
             }

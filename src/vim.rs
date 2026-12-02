@@ -296,6 +296,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('T', Action::RunFileTests),
     ('m', Action::ToggleReadDocs),
     ('B', Action::ToggleBreakpoint),
+    ('R', Action::Replace),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
@@ -1821,6 +1822,22 @@ mod tests {
         assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
         keys(&mut a, "x");
         assert_eq!(a.current().unwrap().file.text.to_string(), "\n");
+    }
+
+    #[test]
+    fn replace_one_then_all() {
+        let mut a = app("foo bar foo foo\n", 0);
+        keys(&mut a, " Rfoo<cr>baz<cr>");
+        let text = |a: &App| a.current().unwrap().file.text.to_string();
+        assert_eq!(text(&a), "baz bar foo foo\n");
+        // The next match is selected for the next Enter.
+        assert_eq!(a.current().unwrap().selection(), Some((8, 11)));
+        a.replace_all();
+        assert_eq!(text(&a), "baz bar baz baz\n");
+        assert!(a.palette.is_none());
+        // Replace all is one undo step.
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "baz bar foo foo\n");
     }
 
     #[test]

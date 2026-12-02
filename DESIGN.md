@@ -295,6 +295,10 @@ stop; vim `Space D` starts or continues. Verified with lldb-dap: breakpoints in 
 and in a test, step over, continue, stop. Go and Python are written but not yet verified
 (dlv and debugpy are not installed here).
 
+Built: **Replace in File**. `⌥⌘F` (`⌃⌥F`, vim `Space R`) opens Find as Replace's first
+step: the query highlights live, Enter moves to the replacement. There Enter replaces the
+selected match and selects the next; `⌥Enter` replaces every match as one undo step.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

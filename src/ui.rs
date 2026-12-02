@@ -649,18 +649,33 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     let find_status = app.find_status();
     let icons = app.icons;
+    let replacing = app.replacing;
+    let find_query = app.find_query.clone();
     let Some(p) = app.palette.as_mut() else { return };
 
-    if p.mode == Mode::Find {
+    if matches!(p.mode, Mode::Find | Mode::Replace) {
         // A small box in the top right of the Editor, like other editors.
-        let width = 48.min(main.width);
-        let rect = Rect::new(main.right().saturating_sub(width + 2), main.y + 2, width, 3);
+        let replace = p.mode == Mode::Replace;
+        let width = 52.min(main.width);
+        let rect = Rect::new(main.right().saturating_sub(width + 2), main.y + 2, width, if replace { 5 } else { 3 });
         frame.render_widget(Clear, rect);
-        let block = card(Line::from(format!(" {} Find ", icons.search())), true)
+        let title = if replace || replacing { "Replace" } else { "Find" };
+        let block = card(Line::from(format!(" {} {title} ", icons.search())), true)
             .title(Line::from(format!(" {find_status} ")).right_aligned());
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
-        draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), inner);
+        if replace {
+            let [query, input, hint] = Layout::vertical([Constraint::Length(1); 3]).areas(inner);
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![Span::styled(" Find  ", Style::default().fg(DIM)), Span::raw(find_query)])),
+                query,
+            );
+            draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), input);
+            frame.render_widget(Paragraph::new(Line::styled(" Enter replace · ⌥Enter replace all · Esc close", Style::default().fg(DIM))), hint);
+        } else {
+            let placeholder = if replacing { "Find, then Enter for the replacement" } else { p.mode.placeholder() };
+            draw_input(frame, &p.input, p.cursor, placeholder, inner);
+        }
         return;
     }
 
