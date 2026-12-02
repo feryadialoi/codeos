@@ -115,6 +115,11 @@ pub struct App {
     find_origin: usize,
     /// Find is Replace's first step; the last replacement typed.
     pub replacing: bool,
+    /// Replace in Project: the search's Enter goes on to the replacement.
+    pub replacing_project: bool,
+    /// The last replacement, and the one the next Enter would apply (after the count).
+    pub project_replace_text: String,
+    pub project_replace_armed: Option<String>,
     pub replace_text: String,
     /// The last Find in Project query.
     pub search_query: String,
@@ -174,6 +179,9 @@ impl App {
             confirm: None,
             find_query: String::new(),
             replacing: false,
+            replacing_project: false,
+            project_replace_text: String::new(),
+            project_replace_armed: None,
             replace_text: String::new(),
             search_query: String::new(),
             moving: None,
@@ -547,6 +555,10 @@ impl App {
                 self.scm_commit_prompt();
                 return;
             }
+            Mode::ProjectReplace => {
+                self.replace_in_project();
+                return;
+            }
             Mode::Search => {
                 // The selected text, else the last search.
                 input = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n')).unwrap_or_else(|| self.search_query.clone());
@@ -623,6 +635,8 @@ impl App {
     fn palette_cancel(&mut self) {
         let mode = self.palette.as_ref().map(|p| p.mode);
         self.palette = None;
+        self.replacing_project = false;
+        self.project_replace_armed = None;
         if mode == Some(Mode::Symbols)
             && let Some((cursor, anchor, scroll)) = self.palette_origin
             && let Some(e) = self.editor()
@@ -741,6 +755,11 @@ impl App {
         let Some(palette) = self.palette.as_ref() else { return };
         let mode = palette.mode;
         match palette.mode {
+            Mode::Search if self.replacing_project => {
+                self.replacing_project = false;
+                self.project_replace_prompt();
+            }
+            Mode::ProjectReplace => self.project_replace_accept(),
             // Replace: the query is set, now the replacement.
             Mode::Find if self.replacing => {
                 if !self.find_query.is_empty() {
@@ -989,7 +1008,11 @@ impl App {
                     self.open_palette(Mode::Find);
                 }
             }
-            Action::FindInProject => self.open_palette(Mode::Search),
+            Action::FindInProject => {
+                self.replacing_project = false;
+                self.open_palette(Mode::Search);
+            }
+            Action::ReplaceInProject => self.replace_in_project(),
             Action::NewPath => self.new_path(),
             Action::FormatDocument => self.format_document(),
             Action::Fold => self.with_editor(Editor::fold),

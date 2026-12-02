@@ -303,6 +303,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('O', Action::OpenRecent),
     ('j', Action::ToggleTerminal),
     ('G', Action::ShowSourceControl),
+    ('H', Action::ReplaceInProject),
     ('D', Action::StartDebugging),
     ('x', Action::ShowProblems),
     ('k', Action::Hover),
@@ -1887,6 +1888,31 @@ mod tests {
         assert_eq!(e.file.name(), "b.rs");
         // Vim Normal mode keeps no selection: the cursor is on the match.
         assert_eq!(e.file.text.slice(e.cursor..e.cursor + 6).to_string(), "Needle");
+    }
+
+    #[test]
+    fn replace_in_project_asks_then_replaces_open_and_closed_files() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "old(1);\nlet Old = old;\n").unwrap();
+        std::fs::write(root.join("c.rs"), "fn old() {}\n").unwrap();
+        a.open(&root.join("c.rs"));
+        keys(&mut a, " Hold<cr>");
+        assert_eq!(a.palette.as_ref().unwrap().mode, crate::palette::Mode::ProjectReplace);
+        keys(&mut a, "new<cr>");
+        // First Enter: the count, nothing changed yet.
+        assert!(a.message.as_deref().unwrap_or("").starts_with("Replace 4 matches"), "{:?}", a.message);
+        assert!(std::fs::read_to_string(root.join("b.rs")).unwrap().contains("old(1)"));
+        keys(&mut a, "<cr>");
+        assert!(a.palette.is_none());
+        // Closed file: written. Open file: changed in its tab, not saved, one undo step.
+        assert_eq!(std::fs::read_to_string(root.join("b.rs")).unwrap(), "new(1);\nlet new = new;\n");
+        assert_eq!(std::fs::read_to_string(root.join("c.rs")).unwrap(), "fn old() {}\n");
+        let e = a.current().unwrap();
+        assert_eq!(e.file.text.to_string(), "fn new() {}\n");
+        assert!(e.file.is_dirty());
+        a.editor().unwrap().undo();
+        assert_eq!(a.current().unwrap().file.text.to_string(), "fn old() {}\n");
     }
 
     #[test]

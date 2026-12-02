@@ -63,6 +63,7 @@ actions! {
     ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
     GitPull = "git.pull", "Git: Pull";
     GitPush = "git.push", "Git: Push";
+    ReplaceInProject = "search.replaceInProject", "Replace in Project";
     Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
     StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
     Fold = "fold.fold", "Fold";
@@ -372,6 +373,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+r", Action::OpenRecent),
     ("ctrl+`", Action::ToggleTerminal),
     ("cmd+j", Action::ToggleTerminal),
+    ("cmd+shift+h", Action::ReplaceInProject),
+    ("ctrl+shift+h", Action::ReplaceInProject),
     ("cmd+shift+g", Action::ShowSourceControl),
     ("ctrl+shift+g", Action::ShowSourceControl),
     ("cmd+alt+b", Action::ToggleBlame),

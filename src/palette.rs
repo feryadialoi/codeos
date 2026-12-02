@@ -25,6 +25,8 @@ pub enum Mode {
     RenamePath,
     /// The commit message, from Source Control.
     Commit,
+    /// Replace in Project's second step: the replacement, Find in Project's matches listed.
+    ProjectReplace,
 }
 
 impl Mode {
@@ -45,6 +47,7 @@ impl Mode {
             Mode::NewPath => "New File or Folder",
             Mode::RenamePath => "Rename / Move",
             Mode::Commit => "Commit",
+            Mode::ProjectReplace => "Replace in Project",
         }
     }
 
@@ -65,6 +68,7 @@ impl Mode {
             Mode::NewPath => "Path of the new file; end with / for a folder",
             Mode::RenamePath => "New path",
             Mode::Commit => "Commit message (Enter commits the staged files)",
+            Mode::ProjectReplace => "Replace with (Enter shows the count, Enter again replaces)",
         }
     }
 
@@ -81,7 +85,14 @@ impl Mode {
     pub fn has_list(self) -> bool {
         matches!(
             self,
-            Mode::Commands | Mode::Files | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search
+            Mode::Commands
+                | Mode::Files
+                | Mode::Symbols
+                | Mode::References
+                | Mode::Problems
+                | Mode::CodeActions
+                | Mode::Search
+                | Mode::ProjectReplace
         )
     }
 }
@@ -133,6 +144,11 @@ impl Palette {
         self.scroll = 0;
         if !self.mode.has_list() {
             self.matches.clear();
+            return;
+        }
+        // The replacement's input does not filter the matches it will replace.
+        if self.mode == Mode::ProjectReplace {
+            self.matches = (0..self.items.len()).map(|i| Match { item: i, hits: Vec::new() }).collect();
             return;
         }
         // Search results already match; mark where the text is in each line.

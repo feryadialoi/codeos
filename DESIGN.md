@@ -447,6 +447,14 @@ goes to the Trash itself. Staged changes are never discarded (unstage first), an
 open with unsaved edits is refused. Verified: a hunk discarded (the other kept), an
 untracked file trashed, the cancel, and the backup copy found in the Trash.
 
+Built: **Replace in Project** (`⇧⌘H`). It starts as Find in Project; Enter on the search
+moves to the replacement while the matches stay listed. Enter shows how many matches in
+how many files would change, and Enter again (with the same text) replaces them. Case
+follows Find in Project: a search without capitals ignores case. Files open in a tab
+change there as one undo step and stay unsaved for review; every other file is written
+to disk, and its Git colors follow. Verified: 3 matches in 2 files, the open file changed
+unsaved, the closed one written, a file without the text untouched.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
