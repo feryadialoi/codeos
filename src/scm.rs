@@ -23,6 +23,29 @@ pub struct Scm {
     pub rows: Vec<Row>,
     pub selected: usize,
     pub scroll: usize,
+    /// Commits ahead of and behind the upstream branch; None without one.
+    pub ahead_behind: Option<(usize, usize)>,
+    /// A push or pull running in the background: what it is, and its result to come.
+    pub job: Option<(&'static str, std::sync::mpsc::Receiver<Result<String, String>>)>,
+}
+
+/// A git command for the network: never prompts (a prompt would draw over the editor).
+fn network_git(dir: &Path, args: &[String]) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null());
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+    if out.status.success() {
+        // Push reports on stderr.
+        let all = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+        Ok(all.trim().to_string())
+    } else {
+        let err = text(&out.stderr);
+        Err(err.lines().rfind(|l| !l.trim().is_empty() && !l.starts_with("hint:")).unwrap_or("git failed").to_string())
+    }
 }
 
 /// Runs git in `dir`: its output, or its error text.
@@ -107,6 +130,10 @@ impl App {
         });
         self.scm.selected = found.unwrap_or_else(|| self.scm.rows.iter().position(|r| matches!(r, Row::File { .. })).unwrap_or(0));
         self.scm.selected = self.scm.selected.min(self.scm.rows.len().saturating_sub(1));
+        self.scm.ahead_behind = git(&top, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok().and_then(|o| {
+            let mut n = o.split_whitespace().map(|v| v.parse::<usize>().ok());
+            Some((n.next()??, n.next()??))
+        });
         self.git.refresh(true);
     }
 
@@ -241,6 +268,69 @@ impl App {
         let (_, _, lines) = self.blame.get(e.file.path.as_ref()?)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
         lines.get(e.line_of(e.cursor)).map(|b| b.label(now))
+    }
+
+    /// Git: Pull (fast-forward only) or Git: Push, in the background.
+    pub fn git_sync(&mut self, push: bool) {
+        let Some(top) = self.git_top() else {
+            self.message = Some("Not a Git repository".into());
+            return;
+        };
+        if let Some((what, _)) = &self.scm.job {
+            self.message = Some(format!("{what} is still running"));
+            return;
+        }
+        let args: Vec<String> = if !push {
+            vec!["pull".into(), "--ff-only".into()]
+        } else if git(&top, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok() {
+            vec!["push".into()]
+        } else {
+            // No upstream yet: publish the branch to the only remote, or origin.
+            let remotes = git(&top, &["remote"]).unwrap_or_default();
+            let remotes: Vec<&str> = remotes.lines().collect();
+            let remote = match remotes.as_slice() {
+                [] => {
+                    self.message = Some("No remote to push to: add one with git remote add".into());
+                    return;
+                }
+                [one] => one.to_string(),
+                many if many.contains(&"origin") => "origin".into(),
+                many => many[0].to_string(),
+            };
+            vec!["push".into(), "-u".into(), remote, "HEAD".into()]
+        };
+        let what = if push { "Push" } else { "Pull" };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(network_git(&top, &args));
+        });
+        self.scm.job = Some((what, rx));
+        self.message = Some(format!("{}…", if push { "Pushing" } else { "Pulling" }));
+    }
+
+    /// The push or pull finished: report it and read the state again.
+    pub fn git_job_poll(&mut self) -> bool {
+        let Some((what, rx)) = &self.scm.job else { return false };
+        let Ok(result) = rx.try_recv() else { return false };
+        let what = *what;
+        self.scm.job = None;
+        self.message = Some(match result {
+            Ok(out) if what == "Pull" && out.contains("Already up to date") => "Already up to date".into(),
+            Ok(_) => format!("{what} done"),
+            Err(e) if what == "Pull" && (e.contains("fast-forward") || e.contains("diverg")) => {
+                "Pull needs a merge or rebase: do it in the Terminal (⌃`)".into()
+            }
+            Err(e) => format!("{what} failed: {e}"),
+        });
+        if self.show_scm {
+            self.scm_refresh();
+        } else {
+            self.git.refresh(true);
+        }
+        self.branch = crate::app::git_branch(&self.root);
+        // Files the pull changed reload on the next disk check.
+        self.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        true
     }
 
     /// Stages a file from Changes, or unstages one from Staged.

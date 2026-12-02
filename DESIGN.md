@@ -428,13 +428,23 @@ on stdin, so unsaved edits line up, and again at most every 500 ms after a chang
 Verified in a scratch repository: one of two hunks staged and unstaged, blame on committed
 and edited lines.
 
+Built: **push and pull**. In Source Control `p` pulls and `P` pushes (also Git: Pull and
+Git: Push in the Command Palette); the title shows commits ahead ↑ and behind ↓ the
+upstream and "push…"/"pull…" while one runs in the background. Pull is `--ff-only`: one
+that needs a merge or rebase stops and says to do it in the Terminal panel, so CodeOS
+never leaves a half-done merge. Push without an upstream publishes the branch (`push -u`)
+to the only remote, or origin. Git never prompts (`GIT_TERMINAL_PROMPT=0`, ssh in batch
+mode), since a prompt would draw over the editor: a remote needing a password fails with
+git's message instead. Files a pull changed reload. Verified against a local bare remote:
+publish, pull from another clone (the open file reloaded), push ↑1, and a diverged pull.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
 ### Later
 - Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
-- Git: discard changes, push and pull
+- Git: discard changes, fetch on a timer, credentials prompts
 
 ## 6. Distribution
 

@@ -203,7 +203,18 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
 fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
     use crate::scm::Row;
     let focused = app.focus == Focus::SourceControl && app.palette.is_none();
-    let branch = app.branch.clone().map(|b| format!(" · {b}")).unwrap_or_default();
+    let mut branch = app.branch.clone().map(|b| format!(" · {b}")).unwrap_or_default();
+    if let Some((ahead, behind)) = app.scm.ahead_behind {
+        if ahead > 0 {
+            branch.push_str(&format!(" ↑{ahead}"));
+        }
+        if behind > 0 {
+            branch.push_str(&format!(" ↓{behind}"));
+        }
+    }
+    if let Some((what, _)) = &app.scm.job {
+        branch.push_str(&format!(" · {}…", what.to_lowercase()));
+    }
     let block = card(Line::from(format!(" SOURCE CONTROL{branch} ")).bold(), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -255,7 +266,7 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
     // The keys, on the last row.
     if inner.height > 2 {
         let hint = Rect { y: inner.y + inner.height - 1, height: 1, ..inner };
-        frame.render_widget(Paragraph::new(Line::styled(" ⏎ diff  s stage  a all  c commit", Style::default().fg(DIM))), hint);
+        frame.render_widget(Paragraph::new(Line::styled(" ⏎ diff  s stage  c commit  p pull  P push", Style::default().fg(DIM))), hint);
     }
 }
 

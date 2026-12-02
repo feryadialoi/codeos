@@ -61,6 +61,8 @@ actions! {
     ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
     ShowSourceControl = "view.sourceControl", "View: Source Control";
     ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
+    GitPull = "git.pull", "Git: Pull";
+    GitPush = "git.push", "Git: Push";
     StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";

@@ -1001,6 +1001,8 @@ impl App {
             Action::ToggleTerminal => self.toggle_terminal(),
             Action::ShowSourceControl => self.toggle_scm(),
             Action::ToggleBlame => self.toggle_blame(),
+            Action::GitPull => self.git_sync(false),
+            Action::GitPush => self.git_sync(true),
             Action::StageHunk => self.stage_hunk(),
             Action::ToggleInlayHints => {
                 self.lsp.inlay_on = !self.lsp.inlay_on;
@@ -1235,7 +1237,7 @@ impl App {
         }
         // Without a file to type in (welcome screen, Explorer) plain letters are commands,
         // so they work in every terminal, whatever it keeps for itself.
-        let no_editor = self.focus == Focus::Explorer || self.tabs.is_empty();
+        let no_editor = self.focus != Focus::SourceControl && (self.focus == Focus::Explorer || self.tabs.is_empty());
         if no_editor
             && chord.mods & (CMD | CTRL | ALT) == 0
             && let KeyCode::Char(c) = ev.code
@@ -1363,7 +1365,12 @@ impl App {
     /// Source Control's keys: move, Enter diff, s/Space stage or unstage, a stage all,
     /// c commit, r refresh, Esc back to the Editor.
     fn scm_key(&mut self, chord: Chord) -> bool {
-        if chord.mods != 0 && chord.mods != SHIFT {
+        // P (p with Shift) pushes; other keys take no modifier.
+        if chord.mods == SHIFT && chord.key == KeyCode::Char('p') {
+            self.git_sync(true);
+            return true;
+        }
+        if chord.mods != 0 {
             return false;
         }
         match chord.key {
@@ -1380,6 +1387,7 @@ impl App {
             KeyCode::Char('a') => self.scm_stage_all(),
             KeyCode::Char('c') => self.scm_commit_prompt(),
             KeyCode::Char('r') => self.scm_refresh(),
+            KeyCode::Char('p') => self.git_sync(false),
             KeyCode::Esc => self.focus = Focus::Editor,
             _ => return false,
         }
