@@ -418,13 +418,23 @@ colored by line (added green, removed red, hunks cyan), reused for the same file
 never unsaved. Discarding changes is left out on purpose: it destroys work and needs a
 safer design first. Verified: diff, stage and commit in a scratch repository.
 
+Built: **stage by hunk and blame**. In a diff tab (⏎ from Source Control now moves focus
+into it), `s` stages the hunk under the cursor: CodeOS cuts the file header and that hunk
+out of the diff and runs `git apply --cached`, or `--reverse` to unstage from a staged
+diff; the tab then shows what is left. Git: Toggle Blame (`⌃⌥B`/`⌘⌥B`, vim `gb`) shows
+after the cursor's line who changed it last, how long ago, the commit's summary and hash,
+or "Not committed yet". It runs `git blame --porcelain --contents -` with the editor's text
+on stdin, so unsaved edits line up, and again at most every 500 ms after a change.
+Verified in a scratch repository: one of two hunks staged and unstaged, blame on committed
+and edited lines.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
 ### Later
 - Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview
-- Git: discard changes, stage by hunk, blame, push and pull
+- Git: discard changes, push and pull
 
 ## 6. Distribution
 

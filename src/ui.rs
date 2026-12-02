@@ -348,6 +348,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let focused = is_focused_pane && app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
     let diags = app.tab_diagnostics(tab);
     let follow = app.follow_cursor && is_focused_pane;
+    let blame = if is_focused_pane { app.blame_here() } else { None };
     let read_docs = app.read_docs;
     let wrap = app.wrap;
     // Breakpoints and the line the debugger stopped on, for this tab's file.
@@ -459,6 +460,10 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 Some(doc) if k == 0 => doc,
                 _ => render_line(editor, line, left, w, &diags),
             };
+            // Blame: the cursor line's last commit, after its text.
+            if line == cursor_line && k == segments - 1 && is_focused_pane && let Some(b) = &blame {
+                shown.spans.push(Span::styled(format!("      {b}"), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)));
+            }
             // A folded line says how much it hides.
             if let Some((s, e)) = folded.filter(|_| k == segments - 1) {
                 shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(theme().row)));

@@ -65,6 +65,8 @@ pub struct File {
     pub disk: Option<(std::time::SystemTime, u64)>,
     /// A view that is not a file on disk (a diff): its tab's name. Never unsaved.
     pub title: Option<String>,
+    /// A diff view's file (relative to the repository) and whether it shows staged changes.
+    pub diff_of: Option<(String, bool)>,
 }
 
 /// A file's modification time and size on disk.
@@ -116,6 +118,7 @@ impl File {
             tree: None,
             disk: None,
             title: None,
+            diff_of: None,
         }
     }
 

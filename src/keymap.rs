@@ -60,6 +60,8 @@ actions! {
     ToggleTerminal = "view.toggleTerminal", "View: Toggle Terminal";
     ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
     ShowSourceControl = "view.sourceControl", "View: Source Control";
+    ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
+    StageHunk = "git.stageHunk", "Git: Stage or Unstage Hunk (in a diff tab)";
     Fold = "fold.fold", "Fold";
     Unfold = "fold.unfold", "Unfold";
     ToggleFold = "fold.toggle", "Toggle Fold";
@@ -369,6 +371,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("cmd+j", Action::ToggleTerminal),
     ("cmd+shift+g", Action::ShowSourceControl),
     ("ctrl+shift+g", Action::ShowSourceControl),
+    ("cmd+alt+b", Action::ToggleBlame),
+    ("ctrl+alt+b", Action::ToggleBlame),
     ("cmd+alt+[", Action::Fold),
     ("cmd+alt+]", Action::Unfold),
     ("ctrl+shift+[", Action::Fold),

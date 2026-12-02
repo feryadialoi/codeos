@@ -131,26 +131,23 @@ impl App {
     pub fn scm_open_diff(&mut self) {
         let Some(top) = self.git_top() else { return };
         let Some((rel, staged, status)) = self.scm.selected_file().map(|(r, s, c)| (r.to_string(), s, c)) else { return };
-        let text = if status == 'U' {
-            // Untracked: the whole file is new.
-            std::fs::read_to_string(top.join(&rel))
-                .map(|t| format!("new file {rel}\n@@ +1,{} @@\n{}", t.lines().count(), t.lines().map(|l| format!("+{l}\n")).collect::<String>()))
-                .unwrap_or_else(|e| format!("{rel}: {e}\n"))
-        } else {
-            let mut args = vec!["diff", "--no-color", "--no-ext-diff"];
-            if staged {
-                args.push("--cached");
-            }
-            args.extend(["--", &rel]);
-            git(&top, &args).unwrap_or_else(|e| format!("git diff failed: {e}\n"))
-        };
-        let title = format!("{} ({})", Path::new(&rel).file_name().unwrap_or_default().to_string_lossy(), if staged { "staged" } else { "changes" });
+        self.show_diff(&top, &rel, staged, status);
+    }
+
+    /// Opens (or refreshes) the diff tab of `rel`, keeping its cursor line.
+    fn show_diff(&mut self, top: &Path, rel: &str, staged: bool, status: char) {
+        let text = diff_text(top, rel, staged, status);
+        let title = format!("{} ({})", Path::new(rel).file_name().unwrap_or_default().to_string_lossy(), if staged { "staged" } else { "changes" });
         // The same diff tab is reused.
         let mut file = File::view(title.clone(), Rope::from_str(&text), Some(crate::syntax::Language::Diff));
         file.indent = crate::file::Indent::Spaces(4);
+        file.diff_of = Some((rel.to_string(), staged));
         match self.tabs.iter().position(|e| e.file.title.as_deref() == Some(&title)) {
             Some(i) => {
-                self.tabs[i] = Editor::new(file);
+                let line = self.tabs[i].line_of(self.tabs[i].cursor);
+                let mut e = Editor::new(file);
+                e.go_to_line(line.min(e.line_count().saturating_sub(1)), 0);
+                self.tabs[i] = e;
                 self.active = i;
             }
             None => {
@@ -159,6 +156,91 @@ impl App {
             }
         }
         self.follow_cursor = true;
+    }
+
+    /// In a diff tab: stages the hunk under the cursor, or unstages it from a staged diff.
+    pub fn stage_hunk(&mut self) {
+        let Some(top) = self.git_top() else { return };
+        let Some(e) = self.current() else { return };
+        let Some((rel, staged)) = e.file.diff_of.clone() else { return };
+        let diff = e.file.text.to_string();
+        let line = e.line_of(e.cursor);
+        // A new file is added whole.
+        if diff.starts_with("new file ") {
+            let result = git(&top, &["add", "--", &rel]);
+            self.message = Some(match result {
+                Ok(_) => format!("Staged {rel}"),
+                Err(e) => format!("Can't stage {rel}: {e}"),
+            });
+            self.scm_refresh();
+            return;
+        }
+        let Some(patch) = hunk_patch(&diff, line) else {
+            self.message = Some("Put the cursor in a hunk (from its @@ line down)".into());
+            return;
+        };
+        let mut args = vec!["apply", "--cached", "--whitespace=nowarn"];
+        if staged {
+            args.push("--reverse");
+        }
+        args.push("-");
+        match git_stdin(&top, &args, patch.as_bytes()) {
+            Ok(_) => self.message = Some(format!("{} a hunk of {rel}", if staged { "Unstaged" } else { "Staged" })),
+            Err(e) => {
+                self.message = Some(format!("Can't {} the hunk: {e}", if staged { "unstage" } else { "stage" }));
+                return;
+            }
+        }
+        // The diff tab now shows what is left.
+        self.show_diff(&top, &rel, staged, 'M');
+        self.scm_refresh();
+    }
+
+    /// Git: Toggle Blame.
+    pub fn toggle_blame(&mut self) {
+        if self.git_top().is_none() {
+            self.message = Some("Not a Git repository".into());
+            return;
+        }
+        self.blame_on = !self.blame_on;
+        self.blame.clear();
+        self.message = Some(if self.blame_on { "Blame on: the cursor's line shows its last commit" } else { "Blame off" }.into());
+    }
+
+    /// Blames the current file again when its text changed, at most every 500 ms.
+    pub fn blame_poll(&mut self) -> bool {
+        if !self.blame_on {
+            return false;
+        }
+        let Some(top) = self.git_top() else { return false };
+        let Some(e) = self.current() else { return false };
+        let Some(path) = e.file.path.clone() else { return false };
+        let revision = e.file.revision();
+        if let Some((r, at, _)) = self.blame.get(&path)
+            && (*r == revision || at.elapsed() < std::time::Duration::from_millis(500))
+        {
+            return false;
+        }
+        let Ok(rel) = path.strip_prefix(&top) else { return false };
+        let rel = rel.to_string_lossy().into_owned();
+        let text = e.file.text.to_string();
+        // The editor's text, so unsaved lines line up; a file git doesn't know has none.
+        let lines = git_stdin(&top, &["blame", "--porcelain", "--contents", "-", "--", &rel], text.as_bytes())
+            .map(|out| parse_blame(&out))
+            .unwrap_or_default();
+        self.blame.insert(path, (revision, std::time::Instant::now(), lines));
+        true
+    }
+
+    /// The blame text for the current file's cursor line.
+    pub fn blame_here(&self) -> Option<String> {
+        if !self.blame_on {
+            return None;
+        }
+        let e = self.current()?;
+        let (_, _, lines) = self.blame.get(e.file.path.as_ref()?)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+        lines.get(e.line_of(e.cursor)).map(|b| b.label(now))
     }
 
     /// Stages a file from Changes, or unstages one from Staged.
@@ -211,9 +293,152 @@ impl App {
     }
 }
 
+
+/// Runs git with `input` on stdin.
+fn git_stdin(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input).map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("git failed").to_string())
+    }
+}
+
+/// One line's last change, from `git blame --porcelain`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Blame {
+    pub hash: String,
+    pub author: String,
+    pub time: i64,
+    pub summary: String,
+}
+
+/// Parses `git blame --porcelain`: one entry per line of the file.
+pub fn parse_blame(out: &str) -> Vec<Blame> {
+    let mut commits: std::collections::HashMap<String, Blame> = std::collections::HashMap::new();
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for l in out.lines() {
+        if l.starts_with('\t') {
+            lines.push(commits.get(&current).cloned().unwrap_or(Blame { hash: current.clone(), author: String::new(), time: 0, summary: String::new() }));
+        } else if l.len() > 40 && l.as_bytes()[..40].iter().all(u8::is_ascii_hexdigit) && l.as_bytes()[40] == b' ' {
+            current = l[..40].to_string();
+            commits.entry(current.clone()).or_insert(Blame { hash: current.clone(), author: String::new(), time: 0, summary: String::new() });
+        } else if let Some(v) = l.strip_prefix("author ") {
+            if let Some(c) = commits.get_mut(&current) {
+                c.author = v.to_string();
+            }
+        } else if let Some(v) = l.strip_prefix("author-time ") {
+            if let Some(c) = commits.get_mut(&current) {
+                c.time = v.parse().unwrap_or(0);
+            }
+        } else if let Some(v) = l.strip_prefix("summary ")
+            && let Some(c) = commits.get_mut(&current)
+        {
+            c.summary = v.to_string();
+        }
+    }
+    lines
+}
+
+/// "3 days ago" for a time `secs` seconds ago.
+pub fn ago(secs: i64) -> String {
+    let (n, unit) = match secs.max(0) {
+        s if s < 60 => return "just now".into(),
+        s if s < 3600 => (s / 60, "minute"),
+        s if s < 86_400 => (s / 3600, "hour"),
+        s if s < 86_400 * 30 => (s / 86_400, "day"),
+        s if s < 86_400 * 365 => (s / (86_400 * 30), "month"),
+        s => (s / (86_400 * 365), "year"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+impl Blame {
+    /// The text shown after the cursor's line.
+    pub fn label(&self, now: i64) -> String {
+        if self.hash.bytes().all(|b| b == b'0') {
+            return "Not committed yet".into();
+        }
+        format!("{}, {} · {} ({})", self.author, ago(now - self.time), self.summary, &self.hash[..7.min(self.hash.len())])
+    }
+}
+
+/// The diff of one file: staged or not; an untracked file shows as all added.
+fn diff_text(top: &Path, rel: &str, staged: bool, status: char) -> String {
+    let text = if status == 'U' {
+        // Untracked: the whole file is new.
+        std::fs::read_to_string(top.join(rel))
+            .map(|t| format!("new file {rel}\n@@ +1,{} @@\n{}", t.lines().count(), t.lines().map(|l| format!("+{l}\n")).collect::<String>()))
+            .unwrap_or_else(|e| format!("{rel}: {e}\n"))
+    } else {
+        let mut args = vec!["diff", "--no-color", "--no-ext-diff"];
+        if staged {
+            args.push("--cached");
+        }
+        args.extend(["--", rel]);
+        git(top, &args).unwrap_or_else(|e| format!("git diff failed: {e}\n"))
+    };
+    if text.trim().is_empty() { "No changes\n".to_string() } else { text }
+}
+
+/// The patch for the hunk holding `line` of a one-file diff: the file header and that hunk.
+pub fn hunk_patch(diff: &str, line: usize) -> Option<String> {
+    let lines: Vec<&str> = diff.lines().collect();
+    let first = lines.iter().position(|l| l.starts_with("@@"))?;
+    if line < first || line >= lines.len() {
+        return None;
+    }
+    let start = (first..=line).rev().find(|&i| lines[i].starts_with("@@"))?;
+    let end = (start + 1..lines.len()).find(|&i| lines[i].starts_with("@@")).unwrap_or(lines.len());
+    let mut patch: String = lines[..first].iter().map(|l| format!("{l}\n")).collect();
+    for l in &lines[start..end] {
+        patch.push_str(l);
+        patch.push('\n');
+    }
+    Some(patch)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hunk_patch_takes_the_header_and_one_hunk() {
+        let diff = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n@@ -9,2 +9,2 @@\n x\n-y\n+Y\n";
+        let second = hunk_patch(diff, 10).unwrap();
+        assert_eq!(second, "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -9,2 +9,2 @@\n x\n-y\n+Y\n");
+        assert!(hunk_patch(diff, 6).unwrap().contains("+B\n") && !hunk_patch(diff, 6).unwrap().contains("+Y"));
+        assert_eq!(hunk_patch(diff, 1), None);
+    }
+
+    #[test]
+    fn reads_porcelain_blame() {
+        let h1 = "a".repeat(40);
+        let h0 = "0".repeat(40);
+        let out = format!(
+            "{h1} 1 1 2\nauthor Ana\nauthor-time 1000\nsummary First\nfilename f\n\tone\n{h1} 2 2\n\ttwo\n{h0} 3 3 1\nauthor Not Committed Yet\nauthor-time 2000\nsummary Version of f from -\nfilename f\n\tthree\n"
+        );
+        let b = parse_blame(&out);
+        assert_eq!(b.len(), 3);
+        assert_eq!(b[1].author, "Ana");
+        assert_eq!(b[1].label(1000 + 3 * 86_400), format!("Ana, 3 days ago · First ({})", &h1[..7]));
+        assert_eq!(b[2].label(0), "Not committed yet");
+    }
 
     #[test]
     fn rows_split_staged_and_changes() {

@@ -334,6 +334,7 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("r", "References"),
                 ("i", "Go to Implementation"),
                 ("y", "Go to Type Definition"),
+                ("b", "Toggle Blame"),
                 ("c", "Comment (gcc: this line)"),
                 ("t", "Next tab"),
                 ("T", "Previous tab"),
@@ -1045,6 +1046,7 @@ impl App {
                     'r' => self.run(Action::FindReferences),
                     'i' => self.run(Action::GoToImplementation),
                     'y' => self.run(Action::GoToTypeDefinition),
+                    'b' => self.run(Action::ToggleBlame),
                     _ => {}
                 }
                 false

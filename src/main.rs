@@ -138,7 +138,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.check_disk() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() {
                 dirty = true;
             }
             if !dirty {

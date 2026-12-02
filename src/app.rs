@@ -83,6 +83,9 @@ pub struct App {
     /// The Source Control view and whether it shows in the sidebar instead of the Explorer.
     pub scm: crate::scm::Scm,
     pub show_scm: bool,
+    /// Git: Toggle Blame, and each file's blame: its revision, when, and one entry per line.
+    pub blame_on: bool,
+    pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
     /// Format on save is on (config.toml).
     pub format_on_save: bool,
     /// A save waiting for the formatter: the file, and since when (it saves anyway after 2 s).
@@ -160,6 +163,8 @@ impl App {
             format_on_save: config.format_on_save,
             scm: Default::default(),
             show_scm: false,
+            blame_on: false,
+            blame: Default::default(),
             saving: None,
             clipboard: Clipboard::new(),
             message: None,
@@ -995,6 +1000,8 @@ impl App {
             Action::OpenRecent => self.open_recent(),
             Action::ToggleTerminal => self.toggle_terminal(),
             Action::ShowSourceControl => self.toggle_scm(),
+            Action::ToggleBlame => self.toggle_blame(),
+            Action::StageHunk => self.stage_hunk(),
             Action::ToggleInlayHints => {
                 self.lsp.inlay_on = !self.lsp.inlay_on;
                 if !self.lsp.inlay_on {
@@ -1250,6 +1257,15 @@ impl App {
             });
             return;
         }
+        // A diff tab: s stages (or unstages) the hunk under the cursor.
+        if self.focus == Focus::Editor
+            && chord.mods == 0
+            && chord.key == KeyCode::Char('s')
+            && self.current().is_some_and(|e| e.file.diff_of.is_some())
+        {
+            self.stage_hunk();
+            return;
+        }
         if self.focus == Focus::SourceControl && self.scm_key(chord) {
             self.confirm = None;
             return;
@@ -1353,7 +1369,13 @@ impl App {
         match chord.key {
             KeyCode::Up | KeyCode::Char('k') => self.scm.up(),
             KeyCode::Down | KeyCode::Char('j') => self.scm.down(),
-            KeyCode::Enter | KeyCode::Char('l') => self.scm_open_diff(),
+            KeyCode::Enter | KeyCode::Char('l') => {
+                // Into the diff, where s stages a hunk.
+                self.scm_open_diff();
+                if self.current().is_some_and(|e| e.file.diff_of.is_some()) {
+                    self.focus = Focus::Editor;
+                }
+            }
             KeyCode::Char('s' | ' ') => self.scm_toggle_stage(),
             KeyCode::Char('a') => self.scm_stage_all(),
             KeyCode::Char('c') => self.scm_commit_prompt(),
