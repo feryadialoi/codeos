@@ -829,6 +829,13 @@ agents `codeos calls` walks the same answers to `--depth` (at most 3, each level
 per row), through the per-project daemon like `refs`, and stops at a function already on
 the path to the root, marked `(recursive)`; the `calls` MCP tool maps to it.
 
+Fixed: **rust-analyzer and nested worktrees.** An agent's worktree inside the project
+(`.claude/worktrees/x`, with its own `target/`) was read by rust-analyzer as part of the
+project, so its "Roots Scanned" progress never ended. CodeOS waits for loading to end before
+asking, so hover and the CLI queries answered nothing or hung. Starting rust-analyzer, CodeOS
+now lists the repository's worktrees inside the project (`git worktree list`) and passes them
+as `files.exclude`, in the initialize options and in its answer to `workspace/configuration`.
+
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 

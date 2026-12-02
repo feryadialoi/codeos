@@ -145,12 +145,45 @@ fn ts_hints() -> Value {
     })
 }
 
-fn initialization_options(name: &str) -> Value {
+fn initialization_options(name: &str, root: &Path) -> Value {
     match name {
         "go" => settings(name)["gopls"].clone(),
         "typescript" => json!({ "preferences": ts_hints() }),
+        "rust" => rust_files(root),
         _ => Value::Null,
     }
+}
+
+/// rust-analyzer's `files` settings for a project: other git worktrees inside it (an agent's
+/// `.claude/worktrees/x`, each with its own `target/`) are left out. Read as part of the
+/// project, their files keep rust-analyzer's "Roots Scanned" from ending, and until it ends
+/// hover, definitions and references answer nothing.
+fn rust_files(root: &Path) -> Value {
+    let exclude = nested_worktrees(root);
+    if exclude.is_empty() { Value::Null } else { json!({ "files": { "exclude": exclude } }) }
+}
+
+/// The git worktrees inside `root` (not `root` itself), relative to it.
+pub fn nested_worktrees(root: &Path) -> Vec<String> {
+    let Ok(out) = std::process::Command::new("git").arg("-C").arg(root).args(["worktree", "list", "--porcelain"]).output() else {
+        return Vec::new();
+    };
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    worktrees_inside(&String::from_utf8_lossy(&out.stdout), &root)
+}
+
+fn worktrees_inside(porcelain: &str, root: &Path) -> Vec<String> {
+    let mut found: Vec<String> = porcelain
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .filter_map(|p| {
+            let p = std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+            let rel = p.strip_prefix(root).ok()?;
+            (!rel.as_os_str().is_empty()).then(|| rel.to_string_lossy().into_owned())
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// The value at a dotted `section` ("gopls", "typescript.inlayHints"), or null.
@@ -458,6 +491,11 @@ impl Server {
             versions: HashMap::new(),
             settings: settings(spec.name),
         };
+        let options = initialization_options(spec.name, root);
+        // rust-analyzer also asks for its settings after initialize; answer with the same.
+        if spec.name == "rust" && !options.is_null() {
+            server.settings = json!({ "rust-analyzer": options.clone() });
+        }
         let mut params = json!({
             "processId": std::process::id(),
             "rootUri": path_to_uri(root),
@@ -493,7 +531,6 @@ impl Server {
                 }
             }
         });
-        let options = initialization_options(spec.name);
         if !options.is_null() {
             params["initializationOptions"] = options;
         }
@@ -670,15 +707,23 @@ pub fn channel_pair() -> (Sender<Incoming>, Receiver<Incoming>) {
 mod tests {
 
     #[test]
+    fn only_worktrees_inside_the_project_are_left_out() {
+        let porcelain = "worktree /no/such/p\nHEAD 1\nbranch refs/heads/main\n\nworktree /no/such/p/.claude/worktrees/a\nHEAD 2\n\nworktree /no/such/elsewhere\nHEAD 3\n";
+        assert_eq!(worktrees_inside(porcelain, Path::new("/no/such/p")), [".claude/worktrees/a"]);
+        assert!(worktrees_inside("worktree /no/such/p\n", Path::new("/no/such/p")).is_empty());
+        assert!(rust_files(&std::env::temp_dir().join("codeos-no-repo-here")).is_null());
+    }
+
+    #[test]
     fn settings_turn_on_go_and_typescript_hints() {
         let go = settings("go");
         assert_eq!(section(&go, "gopls")["hints"]["parameterNames"], true);
-        assert_eq!(initialization_options("go")["hints"]["assignVariableTypes"], true);
+        assert_eq!(initialization_options("go", Path::new("/p"))["hints"]["assignVariableTypes"], true);
         let ts = settings("typescript");
         assert_eq!(section(&ts, "typescript.inlayHints")["includeInlayVariableTypeHints"], true);
         assert_eq!(section(&ts, "javascript")["inlayHints"]["includeInlayParameterNameHints"], "all");
         assert_eq!(section(&ts, "js/ts.inlayHints.variableTypes.enabled"), true);
-        assert_eq!(initialization_options("typescript")["preferences"]["includeInlayFunctionLikeReturnTypeHints"], true);
+        assert_eq!(initialization_options("typescript", Path::new("/p"))["preferences"]["includeInlayFunctionLikeReturnTypeHints"], true);
         // Unknown sections and servers without settings answer null.
         assert!(section(&ts, "html").is_null());
         assert!(section(&settings("rust"), "rust-analyzer").is_null());
