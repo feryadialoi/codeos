@@ -58,6 +58,7 @@ which are there.
 
 **Editing:** multi-cursor (`⌘D`, add cursor above and below), syntax-aware Expand
 Selection, Move, Duplicate and Delete Line, Toggle Comment, auto-indent, folding, word wrap,
+snippets with tabstops (`Tab` / `⇧Tab`, from the language server or your own TOML files),
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
 registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:norm`,
 `:sort`, ranges).
