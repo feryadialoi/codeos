@@ -136,6 +136,12 @@ impl Client {
         Ok(Client { child, writer, seq: 0, pending: HashMap::new() })
     }
 
+    /// Sends a request and returns its seq, for a caller that waits for the answer itself.
+    pub fn send(&mut self, command: &str, arguments: Value) -> i64 {
+        self.request(command, arguments, Request::Other);
+        self.seq
+    }
+
     pub fn request(&mut self, command: &str, arguments: Value, kind: Request) {
         self.seq += 1;
         self.pending.insert(self.seq, kind);

@@ -86,6 +86,22 @@ fn tools() -> Value {
             "annotations": read_only,
         },
         {
+            "name": "debug_snapshot",
+            "description": "Runs a test or the program under the debugger and, at each breakpoint hit, returns the call stack and the local variables (one level into structures), then continues, up to `hits` hits. In Rust a panic stops it too, so a failing test shows where it panicked and with what values. Use instead of adding prints and rerunning. Rust, C, C++, Swift (lldb-dap), Go (dlv), Python (debugpy).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "breakpoints": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Places to stop, each \"<file>:<line>\" with lines from 1" },
+                    "when": { "type": "string", "description": "Stop only when this expression is true, in the debugger's language" },
+                    "run": { "type": "string", "description": "\"<file>:<line>\" of the test to run, or of the program's code when the line is in no test. Default: the first breakpoint" },
+                    "hits": { "type": "integer", "minimum": 1, "description": "Hits to record before stopping (default 3)" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds to give the run, the build not counted (default 120)" },
+                },
+                "required": ["breakpoints"],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
             "name": "rename",
             "description": "Renames the symbol at a position everywhere the language server knows it is used, and saves the files. Reports the files changed and mentions it could not rename (comments, strings). Set dry_run to only see what would change.",
             "inputSchema": position_schema(json!({
@@ -131,6 +147,24 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
             }
             ("diagnostics", files)
         }
+        "debug_snapshot" => {
+            let breaks: Vec<String> = args["breakpoints"].as_array().into_iter().flatten().filter_map(|b| b.as_str().map(String::from)).collect();
+            if breaks.is_empty() {
+                return Err("breakpoints is required: a list of \"<file>:<line>\"".into());
+            }
+            let mut list: Vec<String> = breaks.into_iter().flat_map(|b| ["--break".to_string(), b]).collect();
+            for (key, flag) in [("when", "--when"), ("run", "--run")] {
+                if let Some(v) = args[key].as_str().filter(|v| !v.is_empty()) {
+                    list.extend([flag.to_string(), v.to_string()]);
+                }
+            }
+            for (key, flag) in [("hits", "--hits"), ("timeout", "--timeout")] {
+                if let Some(n) = args[key].as_u64() {
+                    list.extend([flag.to_string(), n.to_string()]);
+                }
+            }
+            ("debug", list)
+        }
         "rename" => {
             let mut list = vec![position_arg(args)?, string_arg(args, "new_name")?, "--json".into()];
             if args["dry_run"] == true {
@@ -151,6 +185,12 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     };
     if command == "rename" {
         return rename(&list);
+    }
+    if command == "debug" {
+        return match crate::snapshot::options(&list).and_then(|o| crate::snapshot::run(&o)) {
+            Ok(r) => text_result(crate::snapshot::text(&r), false),
+            Err(e) => text_result(e, true),
+        };
     }
     let result = match crate::daemon::ask(command, &list) {
         Some(answer) => answer,
@@ -344,7 +384,7 @@ Usage:
                                              agy, opencode, pi
   codeos mcp tools                           The tools it offers
 
-Tools: definition, refs, hover, symbols, diagnostics, rename. They answer like the codeos
+Tools: definition, refs, hover, symbols, diagnostics, debug_snapshot, rename. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -432,7 +472,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "rename"]);
+        assert_eq!(names, ["definition", "refs", "hover", "symbols", "diagnostics", "debug_snapshot", "rename"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -447,6 +487,8 @@ mod tests {
         assert_eq!(command_for("rename", &r).unwrap().1, ["a.rs:1:4", "next", "--json", "--dry-run"]);
         assert!(command_for("refs", &json!({ "file": "a.rs", "line": 0, "column": 1 })).unwrap_err().contains("line"));
         assert!(command_for("diagnostics", &json!({})).is_err());
+        let d = json!({ "breakpoints": ["a.rs:4", "b.rs:9"], "when": "n > 1", "hits": 2 });
+        assert_eq!(command_for("debug_snapshot", &d).unwrap().1, ["--break", "a.rs:4", "--break", "b.rs:9", "--when", "n > 1", "--hits", "2"]);
     }
 
     #[test]
