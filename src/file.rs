@@ -61,6 +61,8 @@ pub struct File {
     redo: Vec<Snapshot>,
     highlights: Option<(u64, Option<Vec<Span>>)>,
     tree: Option<(u64, Option<Tree>)>,
+    /// The language server's semantic tokens, for the revision they were asked at.
+    semantic: Option<(u64, Vec<crate::semantic::Sem>)>,
     /// Modification time and size of the copy on disk when last read or written.
     pub disk: Option<(std::time::SystemTime, u64)>,
     /// A view that is not a file on disk (a diff): its tab's name. Never unsaved.
@@ -118,6 +120,7 @@ impl File {
             redo: Vec::new(),
             highlights: None,
             tree: None,
+            semantic: None,
             disk: None,
             title: None,
             diff_of: None,
@@ -168,6 +171,7 @@ impl File {
         self.path = Some(path);
         self.highlights = None;
         self.tree = None;
+        self.semantic = None;
     }
 
     pub fn name(&self) -> String {
@@ -246,6 +250,22 @@ impl File {
         }
         let source = self.text.to_string();
         self.highlights = Some((self.revision, syntax::highlight(language, source.as_bytes())));
+    }
+
+    pub fn set_semantic(&mut self, revision: u64, tokens: Vec<crate::semantic::Sem>) {
+        self.semantic = Some((revision, tokens));
+    }
+
+    pub fn clear_semantic(&mut self) {
+        self.semantic = None;
+    }
+
+    /// The semantic tokens, if they were asked for the current text.
+    pub fn semantic(&self) -> Option<&[crate::semantic::Sem]> {
+        match &self.semantic {
+            Some((rev, tokens)) if *rev == self.revision => Some(tokens),
+            _ => None,
+        }
     }
 
     /// The syntax tree of the current text, parsed again only after a change.

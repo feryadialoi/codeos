@@ -794,6 +794,12 @@ scrolls up until the cursor row is below the pinned rows (a few rounds, then it 
 click there moves the cursor to the header (and the view follows, which unpins it). Each split
 computes its own, from its own scroll.
 
+Built: **Markdown reading view** (`src/markdown.rs`). Space m on a Markdown file uses the
+doc-comment reading mode's switch (`read_docs`) and its rule: every line maps to one screen
+line, so `markdown::render` only replaces the visible lines' look (through `docs::inline` for
+emphasis, code and links) and the cursor's line stays raw. Tables are measured over the
+whole table so a scrolled view keeps its columns; fences opened above the view are counted.
+
 Built: **CSV and TSV** (`src/csv.rs`). `Language::Csv`/`Tsv` have no grammar: `highlight`
 hands them to `csv::spans`, which colors field i with the i-th of six theme colors, quotes,
 `""` and newlines inside quotes understood. Space m on such a file sets `App.csv_table` to the
@@ -888,3 +894,17 @@ with SHA-256 check, or `--build` from source).
 
 - Binary name: `codeos`
 - Repo: public `feryadialoi/codeos` under MIT
+
+Built: **semantic highlighting** (`src/semantic.rs`, setting `semantic_highlighting`, on by
+default). initialize advertises `textDocument.semanticTokens` (full requests, relative format,
+the standard type and modifier lists) and `Server::initialized` keeps the server's legend. For
+the files on screen, `semantic_sync` asks `textDocument/semanticTokens/full` once the server has
+the current revision and at most every 400 ms per file; `workspace/semanticTokens/refresh` asks
+again. `decode` turns the relative integer array into char ranges (UTF-8 or UTF-16 units as the
+server agreed), and `overlay` keeps only the kinds that add to the grammar: parameter
+(`variable.parameter`), readonly variable and enumMember (`constant`), property, typeParameter
+(`type`), namespace (`module`), macro (`function.macro`), plus an underline for the `mutable`
+modifier. Functions, types and the rest stay tree-sitter's. The result lives in
+`File::semantic` with the revision it was asked at; `render_line` applies it over the grammar's
+style only while that revision is the current one, so an edit drops it until the next answer.
+Turning the setting off clears it. A server without a legend (no `full` support) is never asked.

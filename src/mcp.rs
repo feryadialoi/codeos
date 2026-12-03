@@ -1,6 +1,6 @@
 //! `codeos mcp`: the language server answers as MCP tools, over stdio, for agents that call
 //! tools rather than run commands (Claude Code, Codex, agy, opencode, pi). The tools answer
-//! like the `codeos refs/def/hover/calls/symbols/diagnostics/rename` commands and go through the
+//! like the `codeos refs/def/hover/calls/impact/symbols/diagnostics/rename` commands and go through the
 //! same per-project daemon, so warm servers answer at once.
 //!
 //! `codeos mcp install` registers the server with each of those agents that is installed.
@@ -17,7 +17,7 @@ use crate::query;
 const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
-every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), a file's outline or a project-wide symbol search (symbols), \
+every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), a file's outline or a project-wide symbol search (symbols), \
 compile errors and warnings after an edit (diagnostics), and a safe rename across files (rename). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift and HTML. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
@@ -72,6 +72,14 @@ fn tools() -> Value {
             "annotations": read_only,
         },
         {
+            "name": "impact",
+            "description": "Before changing a function: what depends on the symbol at a position. Its callers as a tree depth levels deep, the tests that reach it (any reference or caller inside a test function) with the command that runs each, and the files that use it with a reference count.",
+            "inputSchema": position_schema(json!({
+                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Levels of callers to follow (default 2, at most 3)" } },
+            })),
+            "annotations": read_only,
+        },
+        {
             "name": "symbols",
             "description": "A file's symbols (functions, types, fields), nested, with their lines. With query, symbols matching it in the whole project instead.",
             "inputSchema": {
@@ -112,15 +120,17 @@ fn tools() -> Value {
         },
         {
             "name": "test",
-            "description": "Runs the test at a line, or every test in a file, with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and returns PASSED or FAILED, each failure as path:line with its message (the assertion and its values), and the output's tail when something failed. Use instead of running the test tool yourself: no filter syntax to know and no long output to search. On a failure, debug_snapshot on the same test shows the values on the way there.",
+            "description": "Runs the test at a line, every test in a file, or (changed: true) the tests of the files changed in git, with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and returns PASSED or FAILED, each failure as path:line with its message (the assertion and its values), and the output's tail when something failed. Use instead of running the test tool yourself: no filter syntax to know and no long output to search. On a failure, debug_snapshot on the same test shows the values on the way there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "file": { "type": "string", "description": "The test file, relative to the project or absolute" },
+                    "file": { "type": "string", "description": "The test file, relative to the project or absolute; not needed with changed" },
                     "line": { "type": "integer", "minimum": 1, "description": "A line inside the test to run; leave it out to run every test in the file" },
-                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before the run is stopped, the build counted (default 600)" },
+                    "changed": { "type": "boolean", "description": "Run the tests of the files changed in git (uncommitted, staged, untracked) instead of one file: a test file runs its tests, a Rust source file its module's tests, a Go file its package" },
+                    "base": { "type": "string", "description": "With changed: also the files changed since the merge base of this git ref and HEAD" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each run is stopped, the build counted (default 600)" },
                 },
-                "required": ["file"],
+                "required": [],
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -205,6 +215,13 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
                 list.extend(["--depth".to_string(), n.to_string()]);
             }
             ("calls", list)
+        }
+        "impact" => {
+            let mut list = vec![position_arg(args)?];
+            if let Some(n) = args["depth"].as_u64() {
+                list.extend(["--depth".to_string(), n.to_string()]);
+            }
+            ("impact", list)
         }
         "symbols" => {
             let mut list = vec![string_arg(args, "file")?];
@@ -311,8 +328,15 @@ fn review_tool(name: &str, args: &Value) -> Option<Value> {
 
 /// test: runs it here; a failing test is an answer, not a tool error.
 fn test_tool(args: &Value) -> Value {
+    if args["changed"].as_bool() == Some(true) {
+        let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
+        return match crate::testcli::run_changed(args["base"].as_str().filter(|b| !b.is_empty()), timeout) {
+            Ok(c) => text_result(crate::testcli::changed_text(&c), false),
+            Err(e) => text_result(e, true),
+        };
+    }
     let Some(file) = args["file"].as_str().filter(|f| !f.is_empty()) else {
-        return text_result("file is required: the test file".into(), true);
+        return text_result("file is required: the test file (or changed: true)".into(), true);
     };
     let line = args["line"].as_u64().map(|l| l as usize);
     let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
@@ -503,7 +527,7 @@ Usage:
                                              agy, opencode, pi
   codeos mcp tools                           The tools it offers
 
-Tools: definition, refs, hover, calls, symbols, diagnostics, debug_snapshot, test,
+Tools: definition, refs, hover, calls, impact, symbols, diagnostics, debug_snapshot, test,
 review_comments, review_done, rename. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
@@ -592,7 +616,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }

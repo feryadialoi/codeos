@@ -81,6 +81,9 @@ editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, a
 
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
+`Space m` (`⌃⌥Q`) reads it rendered: headings without `#`, bullets and task boxes, links as
+their text without the URL, quotes, rules and aligned tables. Each line stays one line and
+the cursor's line shows raw, so editing works as usual.
 
 **CSV and TSV:** each column in its own color, and `Space m` (`⌃⌥Q`) shows the file as a
 table: columns aligned, numbers to the right, the header row pinned, the cursor's row and
@@ -109,6 +112,7 @@ the final say over what lands in your checkout.
 |---|---|---|
 | Agent | Definitions, references, hover, symbols, diagnostics | `codeos def`, `refs`, `hover`, `symbols`, `diagnostics` |
 | Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
+| Agent | Before changing a function: its callers, tests that reach it, files that use it | `codeos impact <file>:<line>:<col> [--depth N]` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
@@ -339,6 +343,7 @@ sticky_scroll = false   # no scope headers pinned at the top of the editor (on b
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
+semantic_highlighting = false   # no language server colors over the syntax colors (on by default)
 test_lens = false    # no Run / Debug lenses after test headers
 ```
 

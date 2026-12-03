@@ -80,6 +80,9 @@ pub struct Lsp {
     pub inlay_retries: HashMap<PathBuf, u8>,
     /// Inlay hints are drawn (View: Toggle Inlay Hints).
     pub inlay_on: bool,
+    /// Semantic highlighting is on (`semantic_highlighting`); the revision and time each file was asked.
+    pub semantic_on: bool,
+    pub semantic_asked: HashMap<PathBuf, (u64, std::time::Instant)>,
     /// Highlights of the symbol under the cursor.
     pub refs: crate::highlight::State,
 }
@@ -118,6 +121,8 @@ impl Lsp {
             pulled: HashMap::new(),
             inlay_retries: HashMap::new(),
             inlay_on: true,
+            semantic_on: true,
+            semantic_asked: HashMap::new(),
             refs: crate::highlight::State::new(),
         }
     }
@@ -257,6 +262,9 @@ impl App {
                     }
                 }
                 (Some(id), Some(method)) => {
+                    if method == "workspace/semanticTokens/refresh" {
+                        self.lsp.semantic_asked.clear();
+                    }
                     if method == "workspace/diagnostic/refresh" {
                         self.lsp.diag_asked.clear();
                     }
@@ -303,6 +311,7 @@ impl App {
                         continue;
                     }
                     let utf8 = s.utf8;
+                    let legend = s.legend.clone();
                     let result = &message["result"];
                     match pending {
                         Pending::Initialize => s.initialized(result),
@@ -332,6 +341,11 @@ impl App {
                             changed = true;
                         }
                         Pending::CallHierarchy(ask) => self.on_call_hierarchy(server, ask, result, utf8),
+                        Pending::Semantic { path, revision } => {
+                            if let Some(legend) = legend {
+                                self.on_semantic(result, utf8, &legend, &path, revision);
+                            }
+                        }
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
                         Pending::Diagnostic { path } => {
                             // "unchanged" keeps the last list.

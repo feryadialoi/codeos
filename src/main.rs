@@ -2,6 +2,7 @@
 
 mod app;
 mod calls;
+mod impact;
 mod cli;
 mod clipboard;
 mod completion;
@@ -21,6 +22,7 @@ mod conflict;
 mod replace;
 mod review;
 mod scm;
+mod semantic;
 mod script;
 mod session;
 mod substitute;
@@ -31,6 +33,7 @@ mod snippet;
 mod terminal;
 mod mcp;
 mod csv;
+mod markdown;
 mod mv;
 mod update;
 mod theme;
@@ -77,6 +80,7 @@ Usage: codeos [PATH]
        codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
        codeos refs | def | hover <file>:<line>:<column> [--json]
        codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
+       codeos impact <file>:<line>:<column> [--depth N] [--json]
        codeos symbols <file> [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
        codeos lsp status | install <name>...
@@ -86,7 +90,7 @@ Usage: codeos [PATH]
        codeos mcp [install [--agents LIST] | tools]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
        codeos review comments [--all] | done <id> [reply]
-       codeos test <file>[:<line>] [--json]
+       codeos test <file>[:<line>] | --changed [--base <ref>] [--json]
        codeos mv <from> <to> [--dry-run] [--json]
        codeos update [--check] [--force]
 
@@ -107,7 +111,7 @@ fn main() -> io::Result<()> {
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
-        Some(c @ ("refs" | "def" | "hover" | "calls" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
+        Some(c @ ("refs" | "def" | "hover" | "calls" | "impact" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
@@ -188,6 +192,7 @@ fn main() -> io::Result<()> {
             app.lsp_sync();
             app.inlay_sync();
             app.highlight_sync();
+            app.semantic_sync();
             app.diagnostic_sync();
             if app.lsp_poll() {
                 dirty = true;
