@@ -31,6 +31,7 @@ mod snippet;
 mod terminal;
 mod mcp;
 mod csv;
+mod markdown;
 mod mv;
 mod update;
 mod theme;

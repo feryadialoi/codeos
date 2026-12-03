@@ -81,6 +81,9 @@ editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, a
 
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
+`Space m` (`⌃⌥Q`) reads it rendered: headings without `#`, bullets and task boxes, links as
+their text without the URL, quotes, rules and aligned tables. Each line stays one line and
+the cursor's line shows raw, so editing works as usual.
 
 **CSV and TSV:** each column in its own color, and `Space m` (`⌃⌥Q`) shows the file as a
 table: columns aligned, numbers to the right, the header row pinned, the cursor's row and

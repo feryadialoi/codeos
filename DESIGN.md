@@ -794,6 +794,12 @@ scrolls up until the cursor row is below the pinned rows (a few rounds, then it 
 click there moves the cursor to the header (and the view follows, which unpins it). Each split
 computes its own, from its own scroll.
 
+Built: **Markdown reading view** (`src/markdown.rs`). Space m on a Markdown file uses the
+doc-comment reading mode's switch (`read_docs`) and its rule: every line maps to one screen
+line, so `markdown::render` only replaces the visible lines' look (through `docs::inline` for
+emphasis, code and links) and the cursor's line stays raw. Tables are measured over the
+whole table so a scrolled view keeps its columns; fences opened above the view are counted.
+
 Built: **CSV and TSV** (`src/csv.rs`). `Language::Csv`/`Tsv` have no grammar: `highlight`
 hands them to `csv::spans`, which colors field i with the i-th of six theme colors, quotes,
 `""` and newlines inside quotes understood. Space m on such a file sets `App.csv_table` to the

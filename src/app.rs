@@ -1299,6 +1299,12 @@ impl App {
                     self.message = Some("Save the file first to see it as a table".into());
                 }
             }
+            Action::ToggleReadDocs if self.current().and_then(|e| e.file.language) == Some(crate::syntax::Language::Markdown) => {
+                self.read_docs = !self.read_docs;
+                self.message = Some(
+                    if self.read_docs { "Markdown: reading view (the cursor's line stays editable)" } else { "Markdown: text" }.into(),
+                );
+            }
             Action::ToggleReadDocs => {
                 self.read_docs = !self.read_docs;
                 self.message = Some(

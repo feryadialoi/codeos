@@ -582,7 +582,11 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let height = inner.height as usize;
     // Reading mode: rendered doc comments for the visible lines, except the cursor's block.
     let mut rendered: std::collections::HashMap<usize, Line<'static>> = std::collections::HashMap::new();
-    if read_docs && let Some(language) = editor.file.language {
+    if read_docs && editor.file.language == Some(crate::syntax::Language::Markdown) {
+        // A Markdown file reads rendered, line for line, the cursor's line raw.
+        let all: Vec<String> = editor.file.text.lines().map(|l| l.to_string().trim_end_matches(['\n', '\r']).to_string()).collect();
+        rendered = crate::markdown::render(&all, editor.scroll_line..editor.scroll_line + height, cursor_line);
+    } else if read_docs && let Some(language) = editor.file.language {
         let all: Vec<String> = editor.file.text.lines().map(|l| l.to_string().trim_end_matches(['\n', '\r']).to_string()).collect();
         let view = editor.scroll_line..editor.scroll_line + height;
         for block in crate::docs::blocks(language, &all) {
