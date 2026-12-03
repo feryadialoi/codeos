@@ -42,7 +42,8 @@ pub const SPECS: &[Spec] = &[
         name: "python",
         commands: &[&["basedpyright-langserver", "--stdio"], &["pylsp"]],
         languages: &[Language::Python],
-        install: "npm install -g basedpyright",
+        // The PyPI package, which carries its own Node: no Node.js needed.
+        install: "uv tool install basedpyright || pipx install basedpyright",
     },
     Spec {
         name: "typescript",
@@ -301,10 +302,14 @@ pub fn which(program: &str) -> Option<PathBuf> {
     }
     let path = std::env::var_os("PATH")?;
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    // Tools installed by go and cargo are often not on PATH in a GUI-started terminal.
+    // Tools installed by go, cargo, uv and pipx are often not on PATH in a GUI-started
+    // terminal, and servers left over from nvim sit in Mason's folder, which is never on it.
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         dirs.push(home.join("go/bin"));
         dirs.push(home.join(".cargo/bin"));
+        dirs.push(home.join(".local/bin"));
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
+        dirs.push(data.join("nvim/mason/bin"));
     }
     dirs.into_iter().map(|d| d.join(program)).find(|p| p.is_file())
 }

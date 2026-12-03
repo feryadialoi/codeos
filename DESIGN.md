@@ -211,7 +211,7 @@ LSP language id are the server's name.
 |---|---|---|---|
 | rust | Rust | rust-analyzer | `rustup component add rust-analyzer` |
 | go | Go | gopls | `go install golang.org/x/tools/gopls@latest` |
-| python | Python | basedpyright or pylsp | `npm install -g basedpyright` |
+| python | Python | basedpyright or pylsp | `uv tool install basedpyright` (PyPI) |
 | typescript | JS, TS, TSX | typescript-language-server | `npm install -g typescript typescript-language-server` |
 | html | HTML | vscode-html-language-server | `npm install -g vscode-langservers-extracted` |
 | json | JSON | vscode-json-language-server | `npm install -g vscode-langservers-extracted` |
