@@ -66,6 +66,14 @@ pub struct Vim {
     /// Places jumped from (G, %, n, marks ...), for ⌃o and ⌃i, and where in them ⌃o is.
     jumps: Vec<(Option<std::path::PathBuf>, usize)>,
     jump_at: usize,
+    /// Where changes were made (for g; and g,), and the one g; last went to.
+    changes: Vec<(Option<std::path::PathBuf>, usize)>,
+    change_at: usize,
+    /// Insert mode's ⌃R waits for a register name.
+    insert_wait: bool,
+    /// Insert mode's ⌃O: 1 right after it, 2 once its one Normal command is being typed.
+    one_shot: u8,
+    one_shot_eol: bool,
 }
 
 impl Vim {
@@ -88,6 +96,11 @@ impl Vim {
             last_visual: None,
             jumps: Vec::new(),
             jump_at: 0,
+            changes: Vec::new(),
+            change_at: 0,
+            insert_wait: false,
+            one_shot: 0,
+            one_shot_eol: false,
         }
     }
 
@@ -154,6 +167,8 @@ enum Kind {
     Z(char),
     /// ]x [x: the next and previous merge conflict.
     Bracket(char, char),
+    /// ⌃W then a key: a window command.
+    Window(char),
     /// ys{target}{char}: surround the target (Target::Line is yss: the line without its indent).
     Ys(Target, char),
     /// cs{old}{new}: change a surrounding.
@@ -366,6 +381,10 @@ fn parse(text: &str) -> Parsed {
             Some(&k) => done(Kind::Z(k)),
             None => Parsed::Need,
         },
+        WINDOW => match s.get(i) {
+            Some(&k) => done(Kind::Window(k)),
+            None => Parsed::Need,
+        },
         'Z' => match s.get(i) {
             Some(&k) => done(Kind::Bracket('Z', k)),
             None => Parsed::Need,
@@ -382,6 +401,47 @@ fn parse(text: &str) -> Parsed {
             MotionParse::Yes(m) => done(Kind::Motion(m)),
         },
     }
+}
+
+fn is_path_break(c: char) -> bool {
+    c.is_whitespace() || "\"'`()<>[]{},;|*?".contains(c)
+}
+
+fn is_url_break(c: char) -> bool {
+    c.is_whitespace() || "\"'`()<>[]{}|".contains(c)
+}
+
+/// The run of characters around column `col` (in characters) that `is_break` does not split.
+fn token_at(line: &str, col: usize, is_break: fn(char) -> bool) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let col = col.min(chars.len().saturating_sub(1));
+    if chars.is_empty() || is_break(chars[col]) {
+        return None;
+    }
+    let mut a = col;
+    while a > 0 && !is_break(chars[a - 1]) {
+        a -= 1;
+    }
+    let mut b = col;
+    while b + 1 < chars.len() && !is_break(chars[b + 1]) {
+        b += 1;
+    }
+    Some(chars[a..=b].iter().collect())
+}
+
+/// `src/a.rs:12:5` as the name, the line and the column. A trailing colon is dropped.
+fn split_location(token: &str) -> (String, Option<usize>, Option<usize>) {
+    let mut name = token.trim_end_matches(':');
+    let mut nums = Vec::new();
+    while nums.len() < 2
+        && let Some((rest, tail)) = name.rsplit_once(':')
+        && let Ok(n) = tail.parse::<usize>()
+    {
+        nums.push(n);
+        name = rest;
+    }
+    nums.reverse();
+    (name.to_string(), nums.first().copied(), nums.get(1).copied())
 }
 
 /// ys, cs and ds (vim-surround): `i` is just after the s.
@@ -420,6 +480,9 @@ fn parse_surround(op: char, count: Option<usize>, s: &[char], mut i: usize) -> P
     Parsed::Done(Command { count, kind })
 }
 
+/// ⌃W in the pending keys.
+pub const WINDOW: char = '\u{17}';
+
 /// What Space then a key runs in Normal mode. The Help overlay lists the same table.
 pub const LEADER: &[(char, Action)] = &[
     ('p', Action::GoToFile),
@@ -430,12 +493,12 @@ pub const LEADER: &[(char, Action)] = &[
     ('C', Action::PickTheme),
     ('P', Action::CommandPalette),
     (' ', Action::CommandPalette),
-    ('o', Action::GoToSymbol),
+    ('o', Action::ToggleExplorerFocus),
     ('s', Action::GoToSymbol),
     ('/', Action::ToggleComment),
     ('g', Action::GoToLine),
-    ('e', Action::FocusExplorer),
-    ('b', Action::ToggleExplorer),
+    ('e', Action::ToggleExplorer),
+    ('b', Action::GoToOpenEditor),
     ('w', Action::Save),
     ('W', Action::SaveAs),
     ('n', Action::NewFile),
@@ -448,8 +511,8 @@ pub const LEADER: &[(char, Action)] = &[
     ('r', Action::RenameSymbol),
     ('a', Action::CodeActions),
     ('\\', Action::SplitEditor),
-    ('l', Action::FocusNextEditor),
-    ('h', Action::FocusPreviousEditor),
+    ('l', Action::FocusRight),
+    ('h', Action::FocusLeft),
     ('c', Action::CloseSplit),
     ('t', Action::RunTest),
     ('T', Action::RunFileTests),
@@ -502,6 +565,23 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("c", "Comment (gcc: this line)"),
                 ("t", "Next tab"),
                 ("T", "Previous tab"),
+                ("f", "Open the file under the cursor (path:line)"),
+                ("x", "Open the URL under the cursor"),
+                (";", "Previous change"),
+                (",", "Next change"),
+            ]),
+        )),
+        "\u{17}" => Some((
+            "Ctrl+W",
+            list(&[
+                ("h", "Focus left (Explorer or split)"),
+                ("l", "Focus right"),
+                ("w", "Next window"),
+                ("v", "Split"),
+                ("s", "Split"),
+                ("q", "Close split (or the editor)"),
+                ("c", "Close split (or the editor)"),
+                ("o", "Close the other splits"),
             ]),
         )),
         "z" => Some((
@@ -1290,6 +1370,33 @@ impl App {
     /// Handles a key in vim mode. Returns false to let the ordinary editor have it (Insert
     /// mode, ⌘ keys, and Ctrl keys vim does not use).
     pub fn vim_key(&mut self, ev: KeyEvent) -> bool {
+        let handled = self.vim_key_inner(ev);
+        self.vim_resume_insert();
+        handled
+    }
+
+    /// ⌃O in Insert mode: after its one Normal command, back to typing.
+    fn vim_resume_insert(&mut self) {
+        let Some(v) = self.vim.as_mut() else { return };
+        match v.one_shot {
+            1 => v.one_shot = 2,
+            2 if v.mode != Mode::Normal => v.one_shot = 0,
+            2 if v.idle() => {
+                v.one_shot = 0;
+                v.mode = Mode::Insert;
+                let eol = v.one_shot_eol;
+                if let Some(e) = self.editor() {
+                    let line = e.line_of(e.cursor);
+                    if eol && e.cursor + 1 == e.line_end(line) {
+                        e.set_cursor(e.cursor + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn vim_key_inner(&mut self, ev: KeyEvent) -> bool {
         // init.lua's mappings come before the built-in keys.
         let user_mode = self.vim.as_ref().filter(|v| v.wait.is_none() && !v.replaying).map(|v| match v.mode {
             Mode::Normal => 'n',
@@ -1309,6 +1416,9 @@ impl App {
 
         if vim.mode.typing() {
             if ev.code == KeyCode::Esc || (ctrl && ev.code == KeyCode::Char('[')) {
+                vim.insert_wait = false;
+                vim.one_shot = 0;
+                let was_change = vim.insert_change && !vim.replaying;
                 if vim.insert_change && !vim.replaying {
                     vim.recording.push(ev);
                     vim.last_change = std::mem::take(&mut vim.recording);
@@ -1324,8 +1434,55 @@ impl App {
                     }
                     e.anchor = None;
                 }
+                if was_change {
+                    self.vim_note_change();
+                }
                 return true;
             }
+            // ⌃R waits for a register name, and puts its text in.
+            if vim.insert_wait {
+                vim.insert_wait = false;
+                if let KeyCode::Char(c) = ev.code
+                    && !ctrl
+                {
+                    self.vim_insert_register(c);
+                }
+                return true;
+            }
+            if ctrl {
+                // vim's Insert keys: ⌃W a word back, ⌃U the line before the cursor, ⌃R a
+                // register, ⌃O one Normal command.
+                match ev.code {
+                    KeyCode::Char('w') => {
+                        self.run(Action::DeleteWordLeft);
+                        self.after_deleted();
+                        return true;
+                    }
+                    KeyCode::Char('u') => {
+                        self.run(Action::DeleteToLineStart);
+                        self.after_deleted();
+                        return true;
+                    }
+                    KeyCode::Char('r') => {
+                        vim.insert_wait = true;
+                        return true;
+                    }
+                    KeyCode::Char('o') => {
+                        vim.one_shot = 1;
+                        vim.mode = Mode::Normal;
+                        let eol = self.current().is_some_and(|e| e.cursor == e.line_end(e.line_of(e.cursor)));
+                        if let Some(v) = self.vim.as_mut() {
+                            v.one_shot_eol = eol;
+                        }
+                        if let Some(e) = self.editor() {
+                            e.end_group();
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            let Some(vim) = self.vim.as_mut() else { return false };
             if vim.insert_change && !vim.replaying {
                 vim.recording.push(ev);
             }
@@ -1351,7 +1508,19 @@ impl App {
             let visual = matches!(vim.mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock);
             let half = (self.layout.text.height as usize / 2).max(1) as isize;
             let vcursor = vim.vcursor;
+            // ⌃W then ⌃H, ⌃L, ⌃W ...: the same window commands.
+            if vim.pending.ends_with(WINDOW)
+                && let KeyCode::Char(k) = ev.code
+            {
+                vim.pending.clear();
+                self.vim_window(k);
+                return true;
+            }
             match ev.code {
+                KeyCode::Char('w') => {
+                    vim.pending.push(WINDOW);
+                    return true;
+                }
                 KeyCode::Char('r') => {
                     vim.pending.clear();
                     if let Some(e) = self.editor() {
@@ -1548,6 +1717,9 @@ impl App {
                     vim.last_change = std::mem::take(&mut vim.recording);
                 }
             }
+            if change && !enters_insert {
+                self.vim_note_change();
+            }
         }
         // "a lasts for one command; in Visual mode until the operator ends it.
         if !self.vim.as_ref().is_some_and(|v| matches!(v.mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock)) {
@@ -1555,6 +1727,172 @@ impl App {
         }
         self.vim_settle();
         true
+    }
+
+    /// ⌃R in Insert mode: the text of register `c` goes in.
+    fn vim_insert_register(&mut self, c: char) {
+        self.clipboard.register = c.is_ascii_alphanumeric().then_some(c);
+        let (text, _) = self.clipboard.paste();
+        self.clipboard.register = None;
+        if let Some(e) = self.editor() {
+            e.each(|e| e.insert_text(&text));
+        }
+    }
+
+    /// ⌃W then `k`.
+    fn vim_window(&mut self, k: char) {
+        match k {
+            'h' | '\u{8}' => self.run(Action::FocusLeft),
+            'l' | '\u{c}' => self.run(Action::FocusRight),
+            'w' | WINDOW => self.focus_cycle(),
+            // One split direction, so both split.
+            'v' | 's' | '\u{16}' | '\u{13}' => self.run(Action::SplitEditor),
+            'q' | 'c' | '\u{11}' => {
+                self.sync_panes();
+                if self.panes.len() > 1 {
+                    self.close_split();
+                } else {
+                    self.run(Action::CloseEditor);
+                }
+            }
+            'o' | '\u{f}' => self.close_other_splits(),
+            _ => self.message = Some(format!("Ctrl+W {k} is not bound. Press ? for all keys")),
+        }
+    }
+
+    /// Remembers where a change was made, for g; and g,.
+    fn vim_note_change(&mut self) {
+        let Some((path, pos)) = self.current().map(|e| (e.file.path.clone(), e.cursor)) else { return };
+        let Some(v) = self.vim.as_mut() else { return };
+        v.changes.retain(|c| !(c.0 == path && c.1 == pos));
+        v.changes.push((path, pos));
+        if v.changes.len() > 100 {
+            v.changes.remove(0);
+        }
+        v.change_at = v.changes.len();
+    }
+
+    /// g; (`older`) and g,: to an earlier or later change in this file.
+    fn vim_change_step(&mut self, older: bool, n: usize) {
+        let Some(path) = self.current().map(|e| e.file.path.clone()) else { return };
+        let Some(v) = self.vim.as_mut() else { return };
+        let mut at = v.change_at;
+        let mut moved = false;
+        for _ in 0..n {
+            let next = if older {
+                (0..at.min(v.changes.len())).rev().find(|&i| v.changes[i].0 == path)
+            } else {
+                (at + 1..v.changes.len()).find(|&i| v.changes[i].0 == path)
+            };
+            match next {
+                Some(i) => {
+                    at = i;
+                    moved = true;
+                }
+                None => break,
+            }
+        }
+        if !moved {
+            self.message = Some(if older { "At the oldest change" } else { "At the newest change" }.into());
+            return;
+        }
+        v.change_at = at;
+        let pos = v.changes[at].1;
+        if let Some(e) = self.editor() {
+            e.set_cursor(pos.min(e.len()));
+        }
+    }
+
+    /// gf: opens the file named under the cursor, `path:line` or `path:line:col` too. It is
+    /// looked for beside the current file, then in the project root.
+    fn vim_goto_file(&mut self, pos: usize) {
+        let Some((token, own)) = self.current().map(|e| {
+            let line = e.line_of(pos);
+            (token_at(&e.line_text(line), pos - e.line_start(line), is_path_break), e.file.path.clone())
+        }) else {
+            return;
+        };
+        let Some(token) = token else {
+            self.message = Some("No file name under the cursor".into());
+            return;
+        };
+        let (name, line, col) = split_location(&token);
+        let name = name.strip_prefix("file://").unwrap_or(&name).to_string();
+        let mut candidates = Vec::new();
+        if std::path::Path::new(&name).is_absolute() {
+            candidates.push(std::path::PathBuf::from(&name));
+        } else {
+            if let Some(dir) = own.as_ref().and_then(|p| p.parent()) {
+                candidates.push(dir.join(&name));
+            }
+            candidates.push(self.root.join(&name));
+        }
+        let Some(found) = candidates.into_iter().find(|c| c.is_file()) else {
+            self.message = Some(format!("Can't find {name}"));
+            return;
+        };
+        self.vim_push_jump(pos);
+        self.open(&found);
+        if let Some(line) = line
+            && let Some(e) = self.editor()
+        {
+            e.go_to_line(line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
+        }
+    }
+
+    /// gx: opens the URL under the cursor with the system opener.
+    fn vim_open_url(&mut self, pos: usize) {
+        let token = self.current().and_then(|e| {
+            let line = e.line_of(pos);
+            token_at(&e.line_text(line), pos - e.line_start(line), is_url_break)
+        });
+        let Some(url) = token.map(|t| t.trim_end_matches(['.', ',', ';', ':', '!', '?']).to_string()).filter(|t| t.contains("://")) else {
+            self.message = Some("No URL under the cursor".into());
+            return;
+        };
+        // Tests must not launch a browser.
+        if !cfg!(test) {
+            let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+            let started = std::process::Command::new(opener)
+                .arg(&url)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            if let Err(e) = started {
+                self.message = Some(format!("Can't run {opener}: {e}"));
+                return;
+            }
+        }
+        self.message = Some(format!("Opening {url}"));
+    }
+
+    /// ]] and [[: the start of the next or previous function or type (its definition line),
+    /// `n` times. The language server is not asked: this reads the file's own outline.
+    fn vim_section(&mut self, forward: bool, n: usize, pos: usize) {
+        let Some(e) = self.editor() else { return };
+        let here = e.line_of(pos);
+        let symbols = e.file.symbols();
+        let mut lines: Vec<usize> = symbols
+            .iter()
+            .filter(|s| !matches!(s.kind.as_str(), "constant" | "variable" | "field" | "property" | "macro" | "const"))
+            .map(|s| e.line_of(e.file.text.byte_to_char(s.byte)))
+            .collect();
+        lines.dedup();
+        let mut line = here;
+        for _ in 0..n {
+            let next = if forward { lines.iter().copied().find(|&l| l > line) } else { lines.iter().rev().copied().find(|&l| l < line) };
+            match next {
+                Some(l) => line = l,
+                None => {
+                    line = if forward { e.line_count().saturating_sub(1) } else { 0 };
+                    break;
+                }
+            }
+        }
+        let target = first_non_blank(e, line);
+        e.set_cursor(target);
+        self.vim_push_jump(pos);
     }
 
     /// Back to Normal mode before another file is shown: Insert's typing ends as one undo
@@ -1837,6 +2175,9 @@ impl App {
                 if k == 'c' {
                     self.jump_hunk(dir == ']', n.max(1));
                 }
+                if k == dir {
+                    self.vim_section(dir == ']', n.max(1), pos);
+                }
                 false
             }
             Kind::G(k) => {
@@ -1880,8 +2221,15 @@ impl App {
                     'y' => self.run(Action::GoToTypeDefinition),
                     'b' => self.run(Action::ToggleBlame),
                     'l' => self.run(Action::ShowLineDiagnostics),
+                    'f' => self.vim_goto_file(pos),
+                    'x' => self.vim_open_url(pos),
+                    ';' | ',' => self.vim_change_step(k == ';', n.max(1)),
                     _ => {}
                 }
+                false
+            }
+            Kind::Window(k) => {
+                self.vim_window(k);
                 false
             }
             Kind::Z(k) => {
@@ -2573,7 +2921,7 @@ impl App {
             Kind::Leader('/') => self.vim_visual_operator('g'),
             Kind::VisualS(ch) => self.vim_visual_surround(ch),
             Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
-            Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Replace(_) => {
+            Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Window(_) | Kind::Replace(_) => {
                 self.vim_escape();
                 self.vim_normal(command);
             }
@@ -3186,11 +3534,11 @@ mod tests {
         let shown = a.show_explorer;
         keys(&mut a, " ");
         assert_eq!(a.vim.as_ref().unwrap().pending, " ");
-        keys(&mut a, "b");
+        keys(&mut a, "e");
         assert_eq!(a.show_explorer, !shown);
         assert!(a.vim.as_ref().unwrap().pending.is_empty());
         // From the Explorer too.
-        keys(&mut a, " b");
+        keys(&mut a, " e");
         a.focus = crate::app::Focus::Explorer;
         keys(&mut a, " F");
         assert_eq!(a.palette.as_ref().map(|p| p.mode), Some(crate::palette::Mode::Search));
@@ -4495,5 +4843,204 @@ mod tests {
         // Replaying runs the :norm line once more, not its keys twice.
         keys(&mut a, "@q");
         assert_eq!(text(&a), "axx\nbxx\n");
+    }
+
+    fn with_split(a: &mut App) {
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), "b\n").unwrap();
+        a.open(&root.join("b.rs"));
+        a.run(Action::SplitEditor);
+        a.sync_panes();
+        assert_eq!(a.panes.len(), 2);
+    }
+
+    #[test]
+    fn ctrl_h_and_ctrl_l_move_focus_across_explorer_and_splits() {
+        use crate::app::Focus;
+        let mut a = app("x\n", 0);
+        assert_eq!(a.focus, Focus::Editor);
+        keys(&mut a, "<c-h>");
+        assert_eq!(a.focus, Focus::Explorer);
+        keys(&mut a, "<c-l>");
+        assert_eq!(a.focus, Focus::Editor);
+        // Nothing to the right of the last split.
+        keys(&mut a, "<c-l>");
+        assert_eq!(a.focus, Focus::Editor);
+        // A hidden Explorer is shown by moving left into it.
+        a.show_explorer = false;
+        keys(&mut a, "<c-h>");
+        assert!(a.show_explorer);
+        assert_eq!(a.focus, Focus::Explorer);
+
+        let mut a = app("x\n", 0);
+        with_split(&mut a);
+        assert_eq!(a.pane, 1);
+        keys(&mut a, "<c-h>");
+        assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
+        keys(&mut a, "<c-h>");
+        assert_eq!(a.focus, Focus::Explorer);
+        keys(&mut a, "<c-l>");
+        assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
+        keys(&mut a, "<c-l>");
+        assert_eq!((a.focus, a.pane), (Focus::Editor, 1));
+        // Space h and Space l follow the same rule.
+        keys(&mut a, " h");
+        keys(&mut a, " h");
+        assert_eq!(a.focus, Focus::Explorer);
+        keys(&mut a, " l");
+        assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
+    }
+
+    #[test]
+    fn ctrl_h_deletes_in_insert_mode_and_ctrl_l_does_nothing() {
+        use crate::app::Focus;
+        let mut a = app("abc\n", 0);
+        keys(&mut a, "A<c-h>");
+        assert_eq!(text(&a), "ab\n");
+        keys(&mut a, "<c-l>");
+        assert_eq!((a.focus, text(&a).as_str()), (Focus::Editor, "ab\n"));
+    }
+
+    #[test]
+    fn space_e_shows_or_hides_and_space_o_toggles_focus() {
+        use crate::app::Focus;
+        let mut a = app("x\n", 0);
+        let shown = a.show_explorer;
+        keys(&mut a, " e");
+        assert_eq!(a.show_explorer, !shown);
+        keys(&mut a, " e");
+        assert_eq!(a.show_explorer, shown);
+        keys(&mut a, " o");
+        assert_eq!(a.focus, Focus::Explorer);
+        // The Explorer's own Space leader goes back to the file.
+        keys(&mut a, " o");
+        assert_eq!(a.focus, Focus::Editor);
+        a.show_explorer = false;
+        keys(&mut a, " o");
+        assert!(a.show_explorer);
+        assert_eq!(a.focus, Focus::Explorer);
+        // Space b is the open editors list, Space s the symbols.
+        a.focus = Focus::Editor;
+        keys(&mut a, " b");
+        assert_eq!(a.palette.as_ref().map(|p| p.mode), Some(crate::palette::Mode::Buffers));
+        a.palette = None;
+        keys(&mut a, " s");
+        assert_eq!(a.palette.as_ref().map(|p| p.mode), Some(crate::palette::Mode::Symbols));
+        // No file open: Space o says so.
+        let mut a = app("x\n", 0);
+        keys(&mut a, " q");
+        keys(&mut a, " o");
+        assert_eq!(a.focus, Focus::Explorer);
+        keys(&mut a, " o");
+        assert_eq!(a.message.as_deref(), Some("No file is open"));
+    }
+
+    #[test]
+    fn ctrl_w_window_commands() {
+        use crate::app::Focus;
+        let mut a = app("x\n", 0);
+        with_split(&mut a);
+        keys(&mut a, "<c-w>");
+        assert_eq!(a.vim.as_ref().unwrap().pending, WINDOW.to_string());
+        keys(&mut a, "h");
+        assert!(a.vim.as_ref().unwrap().pending.is_empty());
+        assert_eq!(a.pane, 0);
+        keys(&mut a, "<c-w>h");
+        assert_eq!(a.focus, Focus::Explorer);
+        keys(&mut a, "<c-l>");
+        // w goes on through the splits, then to the Explorer, wrapping.
+        keys(&mut a, "<c-w>w");
+        assert_eq!(a.pane, 1);
+        keys(&mut a, "<c-w>w");
+        assert_eq!(a.focus, Focus::Explorer);
+        keys(&mut a, "<c-l><c-w><c-w>");
+        assert_eq!(a.pane, 1);
+        keys(&mut a, "<c-l>");
+        a.show_explorer = false;
+        keys(&mut a, "<c-w>w");
+        assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
+        keys(&mut a, "<c-w>o");
+        assert_eq!(a.panes.len(), 1);
+        keys(&mut a, "<c-w>v");
+        a.sync_panes();
+        assert_eq!(a.panes.len(), 2);
+        keys(&mut a, "<c-w>q");
+        assert_eq!(a.panes.len(), 1);
+        // With one split it closes the editor.
+        let tabs = a.tabs.len();
+        keys(&mut a, "<c-w>c");
+        assert_eq!(a.tabs.len(), tabs - 1);
+    }
+
+    #[test]
+    fn gf_opens_the_file_under_the_cursor_at_its_line() {
+        let mut a = app("see b.rs:3 here\n", 5);
+        std::fs::write(a.root.join("b.rs"), "one\ntwo\nthree\n").unwrap();
+        keys(&mut a, "gf");
+        let e = a.current().unwrap();
+        assert_eq!(e.file.path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()), Some("b.rs"));
+        assert_eq!(e.line_of(e.cursor), 2);
+        // A name that is nowhere says so.
+        let mut a = app("nope.rs\n", 2);
+        keys(&mut a, "gf");
+        assert_eq!(a.message.as_deref(), Some("Can't find nope.rs"));
+        assert_eq!(split_location("src/a.rs:12:5"), ("src/a.rs".to_string(), Some(12), Some(5)));
+        assert_eq!(split_location("a.rs:"), ("a.rs".to_string(), None, None));
+    }
+
+    #[test]
+    fn gx_finds_the_url_under_the_cursor() {
+        let mut a = app("go to (https://example.com/a?b=1). ok\n", 12);
+        keys(&mut a, "gx");
+        assert_eq!(a.message.as_deref(), Some("Opening https://example.com/a?b=1"));
+        let mut a = app("no link\n", 1);
+        keys(&mut a, "gx");
+        assert_eq!(a.message.as_deref(), Some("No URL under the cursor"));
+    }
+
+    #[test]
+    fn double_brackets_jump_between_functions() {
+        let mut a = app("fn a() {}\n\nfn b() {}\n\nfn c() {}\n", 0);
+        keys(&mut a, "]]");
+        assert_eq!(a.current().map(|e| e.line_of(e.cursor)), Some(2));
+        keys(&mut a, "]]");
+        assert_eq!(a.current().map(|e| e.line_of(e.cursor)), Some(4));
+        keys(&mut a, "[[");
+        assert_eq!(a.current().map(|e| e.line_of(e.cursor)), Some(2));
+        keys(&mut a, "2[[");
+        assert_eq!(a.current().map(|e| e.line_of(e.cursor)), Some(0));
+    }
+
+    #[test]
+    fn g_semicolon_walks_the_changes() {
+        let mut a = app("a\nb\nc\nd\n", 0);
+        keys(&mut a, "xjjx");
+        let (first, second) = (0, cursor(&a));
+        keys(&mut a, "gg");
+        keys(&mut a, "g;");
+        assert_eq!(cursor(&a), second);
+        keys(&mut a, "g;");
+        assert_eq!(cursor(&a), first);
+        keys(&mut a, "g,");
+        assert_eq!(cursor(&a), second);
+    }
+
+    #[test]
+    fn insert_mode_ctrl_keys() {
+        let mut a = app("\n", 0);
+        keys(&mut a, "ihello big world<c-w>");
+        assert_eq!(text(&a), "hello big \n");
+        keys(&mut a, "<c-u>");
+        assert_eq!(text(&a), "\n");
+        // ⌃R puts in a register.
+        let mut a = app("copy me\n", 0);
+        keys(&mut a, "\"ayw");
+        keys(&mut a, "A <c-r>a");
+        assert_eq!(text(&a), "copy me copy \n");
+        // ⌃O runs one Normal command, then typing goes on.
+        let mut a = app("abc\n", 0);
+        keys(&mut a, "A<c-o>0X");
+        assert_eq!(text(&a), "Xabc\n");
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Insert);
     }
 }

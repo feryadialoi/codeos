@@ -4,7 +4,7 @@ CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, o
 ComOS workers):
 
 1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
-   `calls`, `impact`, `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
+   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `verify`, `rename`, `edit`), as commands or as MCP tools (`codeos mcp`). The
    agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
@@ -15,9 +15,11 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
-  - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [def](#codeos-def) · [hover](#codeos-hover) ·
-    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
+  - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
+    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename) ·
+    [edit](#codeos-edit)
   - [The background daemon](#the-background-daemon)
+- [Verify your change](#codeos-verify)
 - [Debug snapshots](#debug-snapshots)
 - [MCP server](#mcp-server)
 - [Review Agent Work](#review-agent-work)
@@ -154,6 +156,61 @@ Files
 reference lies in a test function, so a test that only reaches the symbol through helpers
 shows when `--depth` is deep enough to include the helper's callers.
 
+### codeos context
+
+Before editing an unfamiliar function: everything about the symbol at a position in one call,
+instead of `def`, `hover`, `refs` and `calls` one by one.
+`codeos context <file>:<line>:<column> [--budget <tokens>]` prints six sections, in this
+priority order:
+
+1. **Symbol**: name, kind and where it is defined (`path:line`).
+2. **Signature and docs**: the server's hover, as Markdown.
+3. **Source**: the whole definition (the enclosing document symbol), with line numbers.
+4. **Types**: where the symbol's type is declared (typeDefinition), each with its declaration line.
+5. **Callers**: incoming calls, one level, each with `path:line` and the calling line.
+6. **Tests**: tests that reference or call it, with the command that runs each (as `impact`).
+
+The answer is fitted to `--budget` tokens (default 4000, estimated as characters / 4).
+Sections are filled in the order above; the first that does not fit is cut (source keeps its
+head, lists keep their first items) and a final **Cut** list says what is missing, so you
+know to ask for it (`codeos refs`, `codeos calls`, a larger `--budget`).
+
+```
+$ codeos context src/csv.rs:82:8 --budget 500
+Symbol
+  parse  function  src/csv.rs:82
+...
+Source
+   82  pub fn parse(text: &str, sep: u8) -> Table {
+  ...
+  129      }
+Types
+  (none)
+Callers
+  (cut)
+Tests
+  (none)
+
+Cut to fit the budget (ask for these, or raise --budget)
+  source: 9 more lines, src/csv.rs:130-138
+  callers: and 3 more
+  tests: and 2 more
+```
+
+```json
+{"ok": true, "server": "rust-analyzer", "budget": 4000, "tokens": 1210,
+ "symbol": {"name": "parse", "kind": "function", "path": "src/csv.rs", "line": 82},
+ "docs": "...", "source": {"path": "src/csv.rs", "start_line": 82, "total_lines": 57, "shown_lines": 57, "text": "..."},
+ "types": [{"path": "src/csv.rs", "line": 3, "header": "pub struct Table {"}],
+ "callers": [{"name": "draw_table", "path": "src/ui.rs", "line": 512, "calls": 1, "text": "..."}],
+ "tests": [{"path": "src/csv.rs", "line": 259, "name": "...", "command": "cargo test '...'"}],
+ "cut": [{"section": "callers", "omitted": 3, "at": null}]}
+```
+
+Types come from the type of the symbol at the position, not from parsing the signature, so a
+function that returns a type lists it only when the server answers typeDefinition for it.
+Sections the server cannot answer (no call hierarchy, say) come back empty.
+
 ### codeos def
 
 Where the symbol at a position is defined; several places for a trait method or an
@@ -248,6 +305,42 @@ Not renamed: 1 mentions the language server does not track
 `--dry-run` changes nothing and lists what would change. `--json`:
 `{"ok", "dry_run", "old_name", "new_name", "server", "edits", "files": [{path, edits}],
 "leftovers": [{path, line, text}]}`. `rename` always runs in its own process (no daemon).
+
+### codeos edit
+
+Edits aimed at a symbol instead of matching text, so an edit cannot fail on whitespace or a
+duplicated line. The symbol is a name path resolved against the file's symbols
+(`codeos symbols`): `parse`, `Table::row_of`, `impl Table/row_of`, `tests::parse_works`. The
+last segment names it, the earlier ones narrow it by the symbols that hold it.
+
+```
+codeos edit replace <file> <symbol> [--text-file F]        text on stdin when no --text-file
+codeos edit insert-after <file> <symbol> [--text-file F]
+codeos edit insert-before <file> <symbol> [--text-file F]
+codeos edit rename-param <file> <symbol> <param> <new_name>
+```
+
+- `replace` swaps the whole symbol, the doc comments and attributes directly above it
+  included (no blank line between), for the text.
+- `insert-after` and `insert-before` add the text as a sibling with one blank line between.
+- `rename-param` finds the parameter in the function's signature and renames it with the
+  same path as `codeos rename` (every use, in every file).
+- The text is re-indented: its common indentation goes, the symbol's is added.
+- No match lists the closest names. Several matches list each as `path:line`, its kind and
+  the exact name path to use, plus `name@LINE` to pick one when paths are equal.
+- The file is written through a temporary file and a rename (permissions kept), the language
+  server is told, and the file's diagnostics after the edit come back.
+
+```
+$ codeos edit replace src/lib.rs add < new_add.txt
+src/lib.rs:25-28  replaced function add
+Diagnostics: 1 errors, 0 warnings
+src/lib.rs:26:9  error E0425  cannot find value `undefined_name` in this scope [rustc]
+```
+
+`--json`: `{"ok", "op", "symbol", "kind", "path", "first", "last", "errors", "warnings",
+"diagnostics": [...as codeos diagnostics]}`; `rename-param` adds `param`, `new_name`, `edits`,
+`files` and `leftovers`. The command exits 0 when the edit was made: read `errors`.
 
 ### codeos mv
 
@@ -354,6 +447,48 @@ FAILED src/csv.rs in 2.1 s  (cargo test 'csv::')
 `--json` gives `passed`, `files` and `runs` (each run as above). The exit code is 0 when all
 passed or nothing ran ("No changed files with tests"), 1 when any run failed.
 
+### codeos verify
+
+The command to run after editing: is my change OK? One call replaces `diagnostics`,
+`test --changed` and a check of what else calls the code you touched.
+`codeos verify [--base <ref>] [--timeout <seconds>] [--json]` takes the files changed in git
+(the set `codeos test --changed` uses) and prints a first line, `VERIFY PASSED` or
+`VERIFY FAILED` with the counts, then three sections:
+
+- **Diagnostics**: errors and warnings of the changed files that have a language server, as
+  `path:line:column  severity  message`.
+- **Tests**: the tests of the changed files, run and formatted as `codeos test --changed`
+  does (the summary line, then each failing run with its `path:line` and message).
+- **Untested callers**: the changed functions (found from `git diff -U0`, against the merge
+  base with `--base`, else working tree against HEAD; an untracked file counts as wholly
+  changed) that have a caller, one level up, in a file the tests did not run, as
+  `function (path:line) -> caller path:line  caller`. At most 20 changed functions are
+  examined; it says when it capped. In Go a test run covers its whole package.
+
+```
+$ codeos verify
+VERIFY FAILED  2 files, 1 error, 0 warnings, 1 of 1 test run failed, 1 untested caller
+
+Diagnostics
+  src/lib.rs:3:7  error  cannot add `&str` to `i32`
+
+Tests
+  FAILED 1 of 1 run in 0.2 s  (src/lib.rs)
+  ...
+
+Untested callers
+  total (src/lib.rs:2) -> src/other.rs:2  use_it
+```
+
+The exit code is 0 only when there are no errors and every test passed; warnings and
+untested callers are listed but do not fail it. With nothing changed it says so and exits 0.
+`--json` gives one object: `ok`, `passed`, `files`, `errors`, `warnings`, `diagnostics`
+(`path`, `line`, `column`, `severity`, `code`, `message`), `tests` (as `codeos test
+--changed --json`), `untested_callers` (`function`, `path`, `line`, `caller`,
+`caller_path`, `caller_line`), `functions`, `examined`, `capped` and `notes` (what could
+not be checked, such as a language server that is not installed). The tests run in your
+process; the language server half goes through the [daemon](#the-background-daemon).
+
 ## Debug snapshots
 
 `codeos debug` runs a test or the program under a debugger and, at each breakpoint hit,
@@ -423,17 +558,23 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `hover` | `file`, `line`, `column` | `codeos hover` |
 | `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
 | `impact` | `file`, `line`, `column`, `depth` (optional) | `codeos impact` |
+| `context` | `file`, `line`, `column`, `budget` (optional) | `codeos context` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
 | `test` | `file`, `line` (optional), `timeout`; or `changed`, `base` (optional) instead of a file | `codeos test` |
+| `verify` | `base`, `timeout` (both optional) | `codeos verify` |
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
+| `replace_symbol` | `file`, `symbol`, `text` | `codeos edit replace` |
+| `insert_after_symbol` | `file`, `symbol`, `text` | `codeos edit insert-after` |
+| `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
+| `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename` changes and saves files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:

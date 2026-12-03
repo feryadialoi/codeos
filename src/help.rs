@@ -88,6 +88,18 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
     row(rows, "gl", "Show this line's diagnostics");
+    row(rows, "⌃H  ⌃L", "Focus left / right: Explorer | split | split (same as Space h / Space l)");
+    row(rows, "Space o", "Toggle focus between the Explorer and the open file");
+    row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
+    row(rows, "]]  [[", "Next / previous function or type");
+    row(rows, "g;  g,", "Previous / next change");
+
+    heading(rows, "Vim: Windows (⌃W)");
+    row(rows, "⌃W h  ⌃W l", "Focus left / right (Explorer, splits)");
+    row(rows, "⌃W w", "Next window, wrapping (the Explorer when shown)");
+    row(rows, "⌃W v  ⌃W s", "Split the editor");
+    row(rows, "⌃W q  ⌃W c", "Close the split (the editor when there is one)");
+    row(rows, "⌃W o", "Close the other splits");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");
@@ -95,6 +107,8 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "o  O", "Open a new line below / above");
     row(rows, "v  V", "Select characters / whole lines (Visual)");
     row(rows, "Esc  ⌃[  ⌃C", "Back to Normal mode");
+    row(rows, "Insert: ⌃H ⌃W ⌃U", "Delete the character, word, or line start before the cursor");
+    row(rows, "Insert: ⌃R reg  ⌃O", "Put in a register; run one Normal command");
     row(rows, ":", "Go to Line (type a number)");
 
     heading(rows, "Vim: Moving");
@@ -173,6 +187,11 @@ pub fn rows(app: &App) -> Vec<Row> {
     lift(all_rows(app), context)
 }
 
+/// A chord vim handles itself in Normal and Insert alike.
+fn vim_takes(c: &crate::keymap::Chord) -> bool {
+    c.mods == crate::keymap::CTRL && matches!(c.key, ratatui::crossterm::event::KeyCode::Char('w' | 'u' | 'r' | 'o'))
+}
+
 fn all_rows(app: &App) -> Vec<Row> {
     let mut rows = Vec::new();
     let vim = app.vim_enabled();
@@ -186,7 +205,15 @@ fn all_rows(app: &App) -> Vec<Row> {
             if section(action) != *title {
                 continue;
             }
-            let keys: Vec<String> = app.keymap.all_shortcuts(action).iter().map(|c| c.to_string()).collect();
+            // In vim mode ⌃W ⌃U ⌃R ⌃O belong to vim in both Normal and Insert, so a shortcut on
+            // one of them never reaches the action there.
+            let keys: Vec<String> = app
+                .keymap
+                .all_shortcuts(action)
+                .iter()
+                .filter(|c| !(vim && vim_takes(c)))
+                .map(|c| c.to_string())
+                .collect();
             let keys = if keys.is_empty() { "palette".to_string() } else { keys.join("  ") };
             let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
             row(&mut part, &keys, what);
@@ -212,6 +239,7 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Enter  Space", "Open the file, or open / close the folder");
     row(&mut rows, "Home  End  g G", "First / last entry");
     row(&mut rows, "Esc", "Back to the Editor");
+    row(&mut rows, "⌃L  Space o", "To the open file (⌃H from the first split comes back here)");
     for (key, action) in crate::app::LETTERS {
         let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
         let what = if *key == 'q' { "Quit (welcome screen only)".to_string() } else { what.to_string() };

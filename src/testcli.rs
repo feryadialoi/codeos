@@ -331,7 +331,7 @@ pub fn parse_porcelain(out: &str) -> Vec<String> {
 }
 
 /// Runs git in `dir`; its stdout, or its complaint.
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| format!("could not run git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -342,7 +342,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 
 /// The git root and the changed files (paths inside it): uncommitted ones, and with `base`
 /// also everything changed since the merge base of `base` and HEAD.
-fn changed_files(base: Option<&str>) -> Result<(PathBuf, Vec<String>), String> {
+pub(crate) fn changed_files(base: Option<&str>) -> Result<(PathBuf, Vec<String>), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let top = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"]).map_err(|_| "not inside a git repository".to_string())?.trim());
     let mut files = parse_porcelain(&git(&top, &["status", "--porcelain", "-z", "-uall"])?);
@@ -441,6 +441,11 @@ impl Changed {
 /// Runs the tests of the files changed in git, one run per distinct command.
 pub fn run_changed(base: Option<&str>, timeout: Duration) -> Result<Changed, String> {
     let (top, files) = changed_files(base)?;
+    Ok(run_files(&top, &files, timeout))
+}
+
+/// Runs the tests of `files` (paths inside `top`), one run per distinct command.
+pub(crate) fn run_files(top: &Path, files: &[String], timeout: Duration) -> Changed {
     let paths: Vec<PathBuf> = files.iter().map(|f| top.join(f)).collect();
     let mut covered: Vec<String> = Vec::new();
     let mut outcomes = Vec::new();
@@ -452,7 +457,7 @@ pub fn run_changed(base: Option<&str>, timeout: Duration) -> Result<Changed, Str
         }
         outcomes.push(run_command(p.language, &p.root, p.command, p.label, timeout));
     }
-    Ok(Changed { files: covered, outcomes })
+    Changed { files: covered, outcomes }
 }
 
 /// The `--changed` report: the summary line, then each failing run as `codeos test` shows it.

@@ -1182,7 +1182,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
 
     let mut right = Vec::new();
     if let Some(vim) = app.vim.as_ref().filter(|v| !v.pending.is_empty()) {
-        right.push(Span::styled(format!("{}   ", vim.pending.replace(' ', "␣")), Style::default().fg(Color::Yellow)));
+        right.push(Span::styled(format!("{}   ", vim.pending.replace(' ', "␣").replace(crate::vim::WINDOW, "^W")), Style::default().fg(Color::Yellow)));
     }
     let letters_work = app.tabs.is_empty() || app.focus == Focus::Explorer;
     let vim_normal = app.vim.as_ref().is_some_and(|v| v.mode != crate::vim::Mode::Insert);

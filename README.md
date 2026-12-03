@@ -28,7 +28,7 @@ the final say on what they change.
 | 🧠 **Language servers** | Completion, diagnostics, hover, go to definition, references, call hierarchy, rename, quick fix, inlay hints and semantic colors for Rust, Go, Python, TypeScript, Java, Swift, HTML, Markdown and any server you add |
 | 🧪 **Run and debug tests** | `▶ Run` and `⏵ Debug` on every test, results in a panel, breakpoints, stepping and variables (cargo, go, pytest, jest, vitest, bun) |
 | 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
-| 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
+| 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
 | 👀 **Review Agent Work** | Accept or reject an agent's changes hunk by hunk, and comment on a hunk for the agent to fix |
 | 📝 **Markdown and CSV** | Markdown read rendered (tables, task boxes, highlighted code blocks) and CSV as an aligned table, both on `Space m`, still editable |
 | 🎨 **Themes and Lua** | Bundled themes that follow your terminal, your own theme files, remappable keys and `init.lua` |
@@ -151,6 +151,9 @@ the final say over what lands in your checkout.
 | Agent | Definitions, references, hover, symbols, diagnostics | `codeos def`, `refs`, `hover`, `symbols`, `diagnostics` |
 | Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Before changing a function: its callers, tests that reach it, files that use it | `codeos impact <file>:<line>:<col> [--depth N]` |
+| Agent | Before editing a function: its docs, source, types, callers and tests in one call, within a token budget | `codeos context <file>:<line>:<col> [--budget N]` |
+| Agent | After editing: is my change OK? Errors, tests of what changed, untested callers | `codeos verify [--base <ref>]` |
+| Agent | Replace or insert a function by name, rename a parameter, then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param <file> <symbol> ...` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
@@ -197,8 +200,8 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 
 | Key | Action |
 |---|---|
-| `Space p`, `Space Space`, `Space o`, `Space ,` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
-| `Space /`, `Space e`, `Space b`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Focus Explorer, Show/Hide Explorer, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
+| `Space p`, `Space Space`, `Space s`, `Space ,` or `Space b` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
+| `Space /`, `Space e`, `Space o`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Show/Hide Explorer, Focus Explorer or back to the file, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
 | `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
 | `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
@@ -213,6 +216,9 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | `qa` … `q`, `@a`, `@@`, `3@a` | Record a macro into a register, play it (with a count) |
 | `ma`, `'a`, `` `a `` | Set a mark; jump to its line or its exact spot |
 | `/ n N * #`, `:` | Find, the `:` prompt (Up and Down walk its history; Visual `:` starts with `:'<,'>`) |
+| `gf`, `gx`, `]]` `[[`, `g;` `g,` | Open the file under the cursor (`path:line` jumps to the line), open the URL, next / previous function or type, previous / next change |
+| Insert: `⌃W`, `⌃U`, `⌃H`, `⌃R {reg}`, `⌃O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
+| `⌃W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
 | `⌃j ⌃k` (`⌃n ⌃p`) in a picker, then `Esc` | Move while typing; `Esc` gives the picker a Normal mode: `j k gg G`, `Enter` opens, `i` types, `Esc` or `q` closes |
@@ -250,6 +256,7 @@ there).
 | `⌥↑`, `⌥↓` | Expand, Shrink Selection by syntax |
 | `⌘⇧O`, or `@` in Go to File | Go to Symbol in File |
 | `⌘B`, `⌘⇧E` | Toggle Explorer, Focus Explorer |
+| `⌃H`, `⌃L` | Focus left / right: Explorer, then each split (not in the Terminal panel; in vim Insert `⌃H` deletes) |
 | `⌘1` to `⌘9`, `⌃PgDn`, `⌃PgUp` | Switch Tab |
 
 ### Code
@@ -302,7 +309,8 @@ there).
 
 | Key | Action |
 |---|---|
-| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` (vim `Space l` / `Space h`) move between splits |
+| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` cycle the splits; `⌃H` / `⌃L` (vim `Space h` / `Space l`) move left / right across Explorer, split, split |
+| vim `⌃W` then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |

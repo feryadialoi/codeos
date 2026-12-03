@@ -1,5 +1,5 @@
-//! The background daemon behind `codeos refs`, `def`, `hover`, `calls`, `impact`, `symbols` and
-//! `diagnostics`: one per project, holding its language servers loaded so a query answers
+//! The background daemon behind `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `symbols`,
+//! `diagnostics` and the language server half of `verify`: one per project, holding its language servers loaded so a query answers
 //! at once instead of starting a server (7 s for rust-analyzer on CodeOS itself).
 //!
 //! The first query in a project starts it (`codeos lsp daemon <root>`, detached) and asks
@@ -39,8 +39,8 @@ pub fn socket_for(root: &Path) -> PathBuf {
 
 /// The project of a command's first file argument.
 fn root_of(command: &str, a: &query::Args) -> Option<PathBuf> {
-    let first = a.positional.first()?;
-    let file = if matches!(command, "refs" | "def" | "hover" | "calls" | "impact") { parse_target(first).ok()?.0 } else { first.clone() };
+    let first = if command == "edit" { a.positional.get(1)? } else { a.positional.first()? };
+    let file = if matches!(command, "refs" | "def" | "hover" | "calls" | "impact" | "context") { parse_target(first).ok()?.0 } else { first.clone() };
     Some(project_root(&full_path(&file).ok()?))
 }
 

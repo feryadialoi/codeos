@@ -27,9 +27,16 @@ Usage:
   codeos impact <file>:<line>:<column> [--depth N] [--json]
                                                    Before changing a function: its callers, the
                                                    tests that reach it, the files that use it
+  codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
+                                                   Before editing a symbol: its docs, source,
+                                                   types, callers and tests, within a token budget
+                                                   (default 4000)
   codeos symbols <file> [--json]                   The file's symbols, nested
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
+  codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
+  codeos edit rename-param <file> <symbol> <param> <new>
+                                                   Edit a symbol by name, then its diagnostics
 
 Lines and columns count from 1. Output is path:line:column per result (like grep), paths
 relative to the project; --json prints one object with \"ok\" and the results.
@@ -44,7 +51,7 @@ const KINDS: [&str; 26] = [
     "struct", "event", "operator", "type parameter",
 ];
 
-fn kind_name(kind: &Value) -> &'static str {
+pub(crate) fn kind_name(kind: &Value) -> &'static str {
     kind.as_u64().and_then(|k| KINDS.get((k as usize).wrapping_sub(1))).copied().unwrap_or("symbol")
 }
 
@@ -103,22 +110,37 @@ pub struct Args {
     pub outgoing: bool,
     /// calls: --depth, levels of calls to follow.
     pub depth: Option<usize>,
+    /// context: --budget, tokens the answer may take.
+    pub budget: Option<usize>,
+    /// verify: --base, the git ref the change is measured from.
+    pub base: Option<String>,
+    /// verify: --covered, files the tests already ran.
+    pub covered: Vec<String>,
+    /// edit: --text, the text to write (the command line reads it from a file or stdin).
+    pub text: Option<String>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => out.json = true,
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
+            "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
+            "--base" => out.base = Some(it.next().ok_or("--base needs a git ref")?.clone()),
+            "--covered" => out.covered.push(it.next().ok_or("--covered needs a file")?.clone()),
             "--depth" => {
                 let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=crate::calls::MAX_DEPTH).contains(n));
                 out.depth = Some(n.ok_or(format!("--depth needs a number from 1 to {}", crate::calls::MAX_DEPTH))?);
+            }
+            "--budget" => {
+                let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 1);
+                out.budget = Some(n.ok_or("--budget needs a number of tokens, 1 or more")?);
             }
             "-h" | "--help" => return Err(String::new()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
@@ -190,6 +212,12 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             [target] => crate::impact::query(sessions, target, a.depth.unwrap_or(crate::impact::DEFAULT_DEPTH)),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
+        "context" => match a.positional.as_slice() {
+            [target] => crate::context::query(sessions, target, a.budget.unwrap_or(crate::context::DEFAULT_BUDGET)),
+            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
+        },
+        "verify" => crate::verify::lsp_part(sessions, a),
+        "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref()),
             _ => Err(format!("give one file\n\n{USAGE}")),
@@ -323,15 +351,16 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<O
 }
 
 /// One diagnostic as printed.
-struct Found {
-    place: Place,
-    severity: &'static str,
-    code: String,
-    source: String,
-    message: String,
+pub(crate) struct Found {
+    pub(crate) place: Place,
+    pub(crate) severity: &'static str,
+    pub(crate) code: String,
+    pub(crate) source: String,
+    pub(crate) message: String,
 }
 
-fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
+/// The diagnostics the servers have for `files`, sorted, and the servers' names.
+pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<(Vec<Found>, Vec<String>), String> {
     // Files for one server share it.
     let mut asked: Vec<(usize, PathBuf)> = Vec::new();
     for f in files {
@@ -379,6 +408,11 @@ fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, Stri
     }
     found.sort_by(|a, b| (&a.place.path, a.place.line, a.place.column, &a.message).cmp(&(&b.place.path, b.place.line, b.place.column, &b.message)));
     found.dedup_by(|a, b| a.place == b.place && a.message == b.message);
+    Ok((found, servers))
+}
+
+pub(crate) fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
+    let (found, servers) = collect_diagnostics(sessions, files)?;
     let text = found
         .iter()
         .map(|f| {

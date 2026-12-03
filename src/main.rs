@@ -3,8 +3,10 @@
 mod app;
 mod calls;
 mod impact;
+mod symedit;
 mod cli;
 mod clipboard;
+mod context;
 mod completion;
 mod comments;
 mod config;
@@ -52,6 +54,7 @@ mod syntax;
 mod testcli;
 mod testrun;
 mod ui;
+mod verify;
 mod vim;
 
 use std::io::{self, Write};
@@ -81,8 +84,10 @@ Usage: codeos [PATH]
        codeos refs | def | hover <file>:<line>:<column> [--json]
        codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
        codeos impact <file>:<line>:<column> [--depth N] [--json]
+       codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
        codeos symbols <file> [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
+       codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
        codeos lsp status | install <name>...
        codeos config check [FILE]
        codeos lsp warm [PATH] | stop
@@ -91,6 +96,7 @@ Usage: codeos [PATH]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
        codeos review comments [--all] | done <id> [reply]
        codeos test <file>[:<line>] | --changed [--base <ref>] [--json]
+       codeos verify [--base <ref>] [--timeout <secs>] [--json]
        codeos mv <from> <to> [--dry-run] [--json]
        codeos update [--check] [--force]
 
@@ -110,14 +116,16 @@ fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
+        Some("edit") => std::process::exit(symedit::run(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
-        Some(c @ ("refs" | "def" | "hover" | "calls" | "impact" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
+        Some(c @ ("refs" | "def" | "hover" | "calls" | "impact" | "context" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
         Some("debug") => std::process::exit(snapshot::cli(&args[1..])),
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
+        Some("verify") => std::process::exit(verify::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
         Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
         _ => {}
