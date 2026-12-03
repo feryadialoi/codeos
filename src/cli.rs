@@ -385,7 +385,16 @@ impl Session {
     /// the server's own requests, diagnostics). Answers come back with what they were for;
     /// `Some(None)` means a message that was handled.
     fn pump(&mut self, wait: Duration) -> Option<Option<(Pending, Value)>> {
-        let Ok(Incoming { message, .. }) = self.rx.recv_timeout(wait) else { return None };
+        let message = match self.rx.recv_timeout(wait) {
+            Ok(Incoming { message, .. }) => message,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return None,
+            // The server's output closed: wait as asked rather than spin; the caller's
+            // deadline check says why it stopped.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(wait);
+                return None;
+            }
+        };
         let method = message["method"].as_str().map(String::from);
         match (message.get("id"), method) {
             (Some(id), Some(method)) => self.server.reply(id, &method, &message["params"]),
@@ -426,7 +435,10 @@ impl Session {
         Some(None)
     }
 
-    fn deadline_passed(&self, since: Instant) -> Result<(), String> {
+    fn deadline_passed(&mut self, since: Instant) -> Result<(), String> {
+        if let Some(why) = self.server.exited() {
+            return Err(format!("{} {why}", self.program));
+        }
         if since.elapsed() > Duration::from_secs(180) {
             return Err(format!("{} did not answer within 180 s", self.program));
         }

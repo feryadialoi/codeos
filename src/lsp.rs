@@ -546,9 +546,22 @@ pub struct Server {
     pub versions: HashMap<PathBuf, (i32, u64)>,
     /// This server's settings, by section (see `settings`).
     settings: Value,
+    /// The last lines the server wrote to stderr, to say why it stopped.
+    stderr: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
 }
 
 impl Server {
+    /// Why the server process is gone, if it is: its exit status and the last thing it
+    /// wrote to stderr (a rustup stub, for one, says the component is not installed).
+    pub fn exited(&mut self) -> Option<String> {
+        let status = self.child.try_wait().ok()??;
+        // Give the stderr reader a moment to take the last lines.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let lines = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
+        let said = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+        Some(if said.is_empty() { format!("stopped ({status})") } else { format!("stopped ({status}): {said}") })
+    }
+
     /// Starts a server for a project and sends initialize.
     pub fn start(spec: &'static Spec, command: &[String], root: &Path, tx: Sender<Incoming>) -> std::io::Result<Server> {
         let program = which(&command[0]).unwrap_or_else(|| PathBuf::from(&command[0]));
@@ -557,9 +570,23 @@ impl Server {
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
         let stdin = child.stdin.take().expect("piped stdin");
+        // Read stderr all along (a full pipe would stop the server), keeping the last lines.
+        let stderr = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        if let Some(err) = child.stderr.take() {
+            let lines = stderr.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    let mut lines = lines.lock().unwrap_or_else(|e| e.into_inner());
+                    if lines.len() == 3 {
+                        lines.pop_front();
+                    }
+                    lines.push_back(line);
+                }
+            });
+        }
         let stdout = child.stdout.take().expect("piped stdout");
         let name = spec.name;
         std::thread::spawn(move || {
@@ -581,6 +608,7 @@ impl Server {
             capabilities: Value::Null,
             versions: HashMap::new(),
             settings: settings(spec.name),
+            stderr,
         };
         let options = initialization_options(spec.name, root);
         // rust-analyzer also asks for its settings after initialize; answer with the same.
@@ -628,7 +656,12 @@ impl Server {
         let id = server.next_id;
         server.next_id += 1;
         server.pending.insert(id, Pending::Initialize);
-        server.write(&json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": params }))?;
+        if let Err(e) = server.write(&json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": params })) {
+            // A server that exits at once (a rustup stub without the component) closes its
+            // input: say what it printed rather than "broken pipe".
+            let _ = server.child.wait();
+            return Err(server.exited().map_or(e, std::io::Error::other));
+        }
         Ok(server)
     }
 
