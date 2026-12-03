@@ -454,6 +454,65 @@ fn draw_editors(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// A CSV or TSV file as a table: the header row pinned, the cursor's row and cell marked,
+/// scrolled to keep them in view.
+fn draw_table(frame: &mut Frame, editor: &mut Editor, area: Rect, follow: bool) {
+    let Some(sep) = editor.file.language.and_then(crate::csv::separator) else { return };
+    let height = area.height as usize;
+    if follow {
+        editor.reveal_cursor(height, area.width as usize);
+    }
+    // Parsed once per revision of the file, not on every frame.
+    type Cached = (Option<std::path::PathBuf>, u64, std::rc::Rc<crate::csv::Table>);
+    thread_local! {
+        static TABLE: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
+    }
+    let key = (editor.file.path.clone(), editor.file.revision());
+    let table = TABLE.with_borrow_mut(|cache| match cache {
+        Some((p, r, t)) if *p == key.0 && *r == key.1 => t.clone(),
+        _ => {
+            let t = std::rc::Rc::new(crate::csv::parse(&editor.file.text.to_string(), sep));
+            *cache = Some((key.0, key.1, t.clone()));
+            t
+        }
+    });
+    let cursor_line = editor.line_of(editor.cursor);
+    let row = table.row_of(cursor_line);
+    let line_start = editor.line_start(cursor_line);
+    let line_text = editor.file.text.line(cursor_line).to_string();
+    let byte_col = line_text.char_indices().nth(editor.cursor - line_start).map_or(line_text.len(), |(b, _)| b);
+    // In a quoted field that spans lines the column is counted on its first line only.
+    let column = if table.starts.get(row) == Some(&cursor_line) { crate::csv::column_at(&line_text, byte_col, sep) } else { 0 };
+    // Rows under the header and its rule; the cursor's row stays among them.
+    let body = height.saturating_sub(2).max(1);
+    let mut first = table.row_of(editor.scroll_line).max(1);
+    if row >= 1 && row < first {
+        first = row;
+    } else if row >= first + body {
+        first = row + 1 - body;
+    }
+    // Columns from the first one that still leaves the cursor's column on screen.
+    let width = area.width as usize;
+    let mut first_column = 0;
+    while first_column < column
+        && table.widths[first_column..=column.min(table.widths.len().saturating_sub(1))].iter().map(|w| w + 3).sum::<usize>() > width
+    {
+        first_column += 1;
+    }
+    let lines = crate::csv::render(
+        &table,
+        first,
+        height,
+        width,
+        first_column,
+        (row, column),
+        Style::default().fg(theme().strong).add_modifier(Modifier::BOLD),
+        Style::default().fg(DIM),
+        Style::default().bg(theme().row),
+    );
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
 fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: usize) {
     let is_focused_pane = pane == app.pane;
     let focused = is_focused_pane && app.focus == Focus::Editor && app.palette.is_none() && app.help.is_none();
@@ -496,6 +555,15 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let block = card(Line::from(title), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
+
+    // A CSV file in table view (Space m) until an edit or Insert mode.
+    let table_view = app.csv_table.as_ref().is_some_and(|(p, rev)| {
+        Some(p) == tab_path.as_ref() && app.tabs.get(tab).is_some_and(|e| e.file.revision() == *rev)
+    }) && app.vim.as_ref().is_none_or(|v| v.mode != crate::vim::Mode::Insert);
+    if table_view && let Some(editor) = app.tabs.get_mut(tab) {
+        draw_table(frame, editor, inner, follow);
+        return;
+    }
 
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();

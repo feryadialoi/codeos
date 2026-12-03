@@ -147,7 +147,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "iw  i( ...", "Select a text object");
 
     heading(rows, "Vim: Find");
-    row(rows, "/", "Find in file");
+    row(rows, "/  Space f", "Find in file");
     row(rows, "n  N", "Next / previous match");
     row(rows, "*  #", "Find the word under the cursor, forward / back");
 }

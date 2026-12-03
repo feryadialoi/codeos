@@ -32,6 +32,9 @@ pub enum Language {
     Makefile,
     Bend,
     Swift,
+    /// Comma- and tab-separated values: columns colored by `csv::spans`, and a table view.
+    Csv,
+    Tsv,
     /// A diff or patch: lines colored by their first character.
     Diff,
     /// A language only a server in config.toml knows: an index into `lsp::user().languages`.
@@ -83,6 +86,8 @@ impl Language {
             "bend" => Language::Bend,
             "swift" => Language::Swift,
             "diff" | "patch" => Language::Diff,
+            "csv" => Language::Csv,
+            "tsv" => Language::Tsv,
             _ => return None,
         })
     }
@@ -111,6 +116,8 @@ impl Language {
             Language::Bend => "Bend",
             Language::Swift => "Swift",
             Language::Diff => "Diff",
+            Language::Csv => "CSV",
+            Language::Tsv => "TSV",
             Language::Other(i) => crate::lsp::user().languages.get(i as usize).map_or("Other", |l| l.name),
         }
     }
@@ -136,7 +143,7 @@ impl Language {
             | Language::Makefile
             | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
-            Language::Markdown | Language::Html | Language::Css | Language::Diff | Language::Other(_) => None,
+            Language::Markdown | Language::Html | Language::Css | Language::Diff | Language::Csv | Language::Tsv | Language::Other(_) => None,
         }
     }
 
@@ -201,6 +208,11 @@ const NAMES: &[&str] = &[
     "variable.builtin",
     "variable.parameter",
 ];
+
+/// The index of a highlight name in `NAMES`, as a `Span` holds it.
+pub fn highlight_id(name: &str) -> Option<u16> {
+    NAMES.iter().position(|n| *n == name).map(|i| i as u16)
+}
 
 /// The color of a highlight name, from the terminal's own palette so it follows its theme.
 pub fn style(highlight: u16) -> Style {
@@ -504,6 +516,9 @@ thread_local! {
 pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
     if source.len() > MAX_HIGHLIGHT_BYTES {
         return None;
+    }
+    if let Some(sep) = crate::csv::separator(language) {
+        return Some(crate::csv::spans(source, sep));
     }
     let config = config(language)?;
     HIGHLIGHTER.with_borrow_mut(|highlighter| {
