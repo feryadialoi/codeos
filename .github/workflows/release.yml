@@ -14,10 +14,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push makes an older run pointless.
+# A newer push makes an older pull request run pointless. On main every run is a release, so
+# none is cancelled: a later push must not throw away a release's Mac binaries still waiting
+# for a runner.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -52,11 +54,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Both Mac targets share one Apple Silicon runner (Intel is cross-compiled): hosted
-          # macOS runners are scarce, and each extra Mac job is one more chance of a job that
-          # never gets a runner.
-          - target: aarch64-apple-darwin x86_64-apple-darwin
-            os: macos-15
           # musl: one static binary for any Linux, whatever its glibc.
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
@@ -80,7 +77,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Tests run on one target only; the code has no platform-specific paths worth a matrix.
       - name: Test
-        if: matrix.os == 'macos-15'
+        if: matrix.target == 'x86_64-unknown-linux-musl'
         env:
           CARGO_INCREMENTAL: "0"
         run: cargo test --locked
@@ -106,6 +103,45 @@ jobs:
           path: codeos-*.tar.gz*
           retention-days: 7
 
+  # Hosted macOS runners are scarce and a job can wait many minutes for one, so the release does
+  # not wait for it: the Mac binaries are added to the published release when this job is done.
+  # Both Mac targets share one Apple Silicon runner (Intel is cross-compiled).
+  build-mac:
+    needs: version
+    runs-on: macos-15
+    env:
+      TARGETS: aarch64-apple-darwin x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add $TARGETS
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-15
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        env:
+          CARGO_INCREMENTAL: "0"
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          for t in $TARGETS; do
+            CODEOS_VERSION="${TAG#v}" cargo build --locked --release --bin codeos --target "$t"
+          done
+      - name: Package
+        run: |
+          for t in $TARGETS; do
+            tar -czf codeos-$t.tar.gz -C "target/$t/release" codeos -C "$GITHUB_WORKSPACE" skills
+            shasum -a 256 codeos-$t.tar.gz > codeos-$t.tar.gz.sha256
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codeos-macos-15
+          path: codeos-*.tar.gz*
+          retention-days: 7
+
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [version, build]
@@ -115,6 +151,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: codeos-ubuntu-*
           path: dist
           merge-multiple: true
       - name: Publish
@@ -124,3 +161,21 @@ jobs:
         run: >-
           gh release create "$TAG" dist/*
           --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest
+
+  # The Mac binaries, added to the release published above once the Mac build is done.
+  release-mac:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [version, build-mac, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: codeos-macos-15
+          path: dist
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
