@@ -46,6 +46,9 @@ pub struct Outcome {
     pub passed: bool,
     /// Why it did not pass when no failure says it: no test matched, a timeout.
     pub note: Option<String>,
+    /// It ran cleanly but found no test at all (a package without test files, a filter that
+    /// matched nothing). A test asked for by name fails then; a changed file is untested.
+    pub no_tests: bool,
     pub code: Option<i32>,
     pub seconds: f64,
     pub summary: Option<String>,
@@ -300,7 +303,7 @@ fn run_command(language: Language, root: &Path, command: String, label: String, 
     let note = if timed_out {
         Some(format!("timed out after {} s (--timeout)", timeout.as_secs()))
     } else if none {
-        Some("no test ran: the filter matched nothing".into())
+        Some("no test ran: no test matched, or there are none".into())
     } else if !passed && failures.is_empty() {
         Some(format!("exited with code {}", code.map_or("?".into(), |c| c.to_string())))
     } else {
@@ -309,7 +312,8 @@ fn run_command(language: Language, root: &Path, command: String, label: String, 
     let all: Vec<String> = output.lines().map(str::to_string).collect();
     let keep = if passed { 0 } else { 40 };
     let tail = all[all.len().saturating_sub(keep)..].to_vec();
-    Outcome { label, command, passed, note, code, seconds, summary: summary(&output), failures, tail }
+    let no_tests = none && !timed_out && failures.is_empty();
+    Outcome { label, command, passed, note, no_tests, code, seconds, summary: summary(&output), failures, tail }
 }
 
 /// The paths in `git status --porcelain -z` output that still exist after the change: a
@@ -416,6 +420,9 @@ pub fn changed_summary(outcomes: &[Outcome], files: &[String]) -> String {
         return "No changed files with tests".into();
     }
     let failed = outcomes.iter().filter(|o| !o.passed).count();
+    if failed == 0 && outcomes.iter().all(|o| o.no_tests) {
+        return "No tests ran".into();
+    }
     let seconds: f64 = outcomes.iter().map(|o| o.seconds).sum();
     let runs = if outcomes.len() == 1 { "run" } else { "runs" };
     let list = files.join(", ");
@@ -430,6 +437,8 @@ pub fn changed_summary(outcomes: &[Outcome], files: &[String]) -> String {
 pub struct Changed {
     pub files: Vec<String>,
     pub outcomes: Vec<Outcome>,
+    /// Changed files whose run found no test at all: a warning, not a failure.
+    pub untested: Vec<String>,
 }
 
 impl Changed {
@@ -449,20 +458,29 @@ pub(crate) fn run_files(top: &Path, files: &[String], timeout: Duration) -> Chan
     let paths: Vec<PathBuf> = files.iter().map(|f| top.join(f)).collect();
     let mut covered: Vec<String> = Vec::new();
     let mut outcomes = Vec::new();
+    let mut untested = Vec::new();
     for p in plan(&paths) {
+        let o = run_command(p.language, &p.root, p.command, p.label, timeout);
+        if o.no_tests {
+            untested.extend(p.files.iter().filter(|f| !untested.contains(*f)).cloned().collect::<Vec<_>>());
+            continue;
+        }
         for f in &p.files {
             if !covered.contains(f) {
                 covered.push(f.clone());
             }
         }
-        outcomes.push(run_command(p.language, &p.root, p.command, p.label, timeout));
+        outcomes.push(o);
     }
-    Changed { files: covered, outcomes }
+    Changed { files: covered, outcomes, untested }
 }
 
 /// The `--changed` report: the summary line, then each failing run as `codeos test` shows it.
 pub fn changed_text(c: &Changed) -> String {
     let mut out = format!("{}\n", changed_summary(&c.outcomes, &c.files));
+    if !c.untested.is_empty() {
+        out.push_str(&format!("Without tests (warning): {}\n", c.untested.join(", ")));
+    }
     for o in c.outcomes.iter().filter(|o| !o.passed) {
         out.push('\n');
         out.push_str(&text(o));
@@ -475,6 +493,7 @@ pub fn changed_json(c: &Changed) -> Value {
         "ok": true,
         "passed": c.passed(),
         "files": c.files,
+        "untested_files": c.untested,
         "runs": c.outcomes.iter().map(to_json).collect::<Vec<_>>(),
     })
 }
@@ -511,6 +530,7 @@ pub fn to_json(o: &Outcome) -> Value {
         "label": o.label,
         "command": o.command,
         "note": o.note,
+        "no_tests": o.no_tests,
         "exit_code": o.code,
         "seconds": (o.seconds * 10.0).round() / 10.0,
         "summary": o.summary,
@@ -673,7 +693,7 @@ mod tests {
 
     #[test]
     fn changed_summary_counts_runs() {
-        let o = |passed| Outcome { label: "l".into(), command: "c".into(), passed, note: None, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] };
+        let o = |passed| Outcome { label: "l".into(), command: "c".into(), passed, note: None, no_tests: false, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] };
         let files = vec!["a.rs".to_string(), "b.rs".to_string()];
         assert_eq!(changed_summary(&[], &[]), "No changed files with tests");
         assert_eq!(changed_summary(&[o(true), o(true)], &files), "PASSED 2 runs in 2.0 s  (a.rs, b.rs)");

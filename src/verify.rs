@@ -29,11 +29,12 @@ staged and untracked; with --base <ref>, also everything since the merge base of
 it prints one first line, VERIFY PASSED or VERIFY FAILED with the counts, then:
 
   Diagnostics       errors and warnings of the changed files that have a language server
-  Tests             the tests of the changed files, as `codeos test --changed` runs them
+  Tests             the tests of the changed files, as `codeos test --changed` runs them; a
+                    changed file with no test at all is listed as without tests (a warning)
   Untested callers  changed functions with a caller in a file the tests did not run
 
-Exit code 0 when there are no errors and every test passed (warnings and untested callers are
-listed but do not fail it), 1 otherwise, 2 for bad usage. Nothing changed: says so, exit 0.
+Exit code 0 when there are no errors and every test passed (warnings, files without tests and
+untested callers are listed but do not fail it), 1 otherwise, 2 for bad usage. Nothing changed: says so, exit 0.
 --timeout is the limit of each test run in seconds (default 600).";
 
 /// Changed functions examined for callers at most; the rest are counted.
@@ -365,7 +366,7 @@ fn rel(path: &Path, top: &Path) -> String {
 pub fn run(base: Option<&str>, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
     let (top, files) = testcli::changed_files(base)?;
     if files.is_empty() {
-        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new() } });
+        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() } });
     }
     let tests = testcli::run_files(&top, &files, timeout);
     let mut list: Vec<String> = files.iter().filter(|f| Language::detect(Path::new(f)).and_then(lsp::spec_for).is_some()).map(|f| top.join(f).display().to_string()).collect();
@@ -413,8 +414,9 @@ pub fn headline(r: &Report) -> String {
     } else {
         format!("{failed} of {} failed", plural(runs, "test run", "test runs"))
     };
+    let without = if r.tests.untested.is_empty() { String::new() } else { format!(", {} without tests", plural(r.tests.untested.len(), "file", "files")) };
     format!(
-        "VERIFY {verdict}  {}, {}, {}, {tests}, {}",
+        "VERIFY {verdict}  {}, {}, {}, {tests}{without}, {}",
         plural(r.files.len(), "file", "files"),
         plural(r.lsp.errors(), "error", "errors"),
         plural(r.lsp.warnings(), "warning", "warnings"),
@@ -584,7 +586,7 @@ mod tests {
     }
 
     fn outcome(passed: bool) -> Outcome {
-        Outcome { label: "l".into(), command: "cargo test".into(), passed, note: None, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] }
+        Outcome { label: "l".into(), command: "cargo test".into(), passed, note: None, no_tests: false, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] }
     }
 
     fn diag(severity: &str) -> Diag {
@@ -593,7 +595,7 @@ mod tests {
 
     fn report(diags: Vec<Diag>, tests: Vec<bool>) -> Report {
         let outcomes = tests.into_iter().map(outcome).collect();
-        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes } }
+        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() } }
     }
 
     #[test]
@@ -624,8 +626,24 @@ mod tests {
         assert!(clean.starts_with("VERIFY PASSED  1 file, 0 errors, 0 warnings, 1 test run passed, 0 untested callers\n"));
         assert!(clean.contains("\nDiagnostics\n  (none)\n"));
         assert!(clean.contains("\nUntested callers\n  (none)\n"));
-        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![] } };
+        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] } };
         assert_eq!(text(&nothing), "VERIFY PASSED  nothing changed\n");
+    }
+
+    #[test]
+    fn a_changed_file_without_tests_is_a_warning() {
+        let mut r = report(vec![], vec![true]);
+        r.files.push("shipping/shipping.go".into());
+        r.tests.untested.push("shipping/shipping.go".into());
+        assert!(r.passed());
+        let t = text(&r);
+        assert!(t.starts_with("VERIFY PASSED  2 files, 0 errors, 0 warnings, 1 test run passed, 1 file without tests, 0 untested callers\n"), "{t}");
+        assert!(t.contains("Without tests (warning): shipping/shipping.go\n"), "{t}");
+        assert_eq!(json(&r)["tests"]["untested_files"][0], "shipping/shipping.go");
+        // Only an untested file: nothing ran, still not a failure.
+        let mut only = report(vec![], vec![]);
+        only.tests.untested.push("a.go".into());
+        assert!(only.passed() && text(&only).contains("1 file without tests"));
     }
 
     #[test]
