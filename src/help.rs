@@ -187,6 +187,11 @@ pub fn rows(app: &App) -> Vec<Row> {
     lift(all_rows(app), context)
 }
 
+/// A chord vim handles itself in Normal and Insert alike.
+fn vim_takes(c: &crate::keymap::Chord) -> bool {
+    c.mods == crate::keymap::CTRL && matches!(c.key, ratatui::crossterm::event::KeyCode::Char('w' | 'u' | 'r' | 'o'))
+}
+
 fn all_rows(app: &App) -> Vec<Row> {
     let mut rows = Vec::new();
     let vim = app.vim_enabled();
@@ -200,7 +205,15 @@ fn all_rows(app: &App) -> Vec<Row> {
             if section(action) != *title {
                 continue;
             }
-            let keys: Vec<String> = app.keymap.all_shortcuts(action).iter().map(|c| c.to_string()).collect();
+            // In vim mode ⌃W ⌃U ⌃R ⌃O belong to vim in both Normal and Insert, so a shortcut on
+            // one of them never reaches the action there.
+            let keys: Vec<String> = app
+                .keymap
+                .all_shortcuts(action)
+                .iter()
+                .filter(|c| !(vim && vim_takes(c)))
+                .map(|c| c.to_string())
+                .collect();
             let keys = if keys.is_empty() { "palette".to_string() } else { keys.join("  ") };
             let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
             row(&mut part, &keys, what);
