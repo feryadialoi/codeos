@@ -209,8 +209,17 @@ fn markdown_lines(text: &str, file_language: Option<crate::syntax::Language>) ->
     out
 }
 
+/// Whether a line of test output reports a failure: a fail, panic or error word, unless it is
+/// a count of none ("0 failed", "0 errors" in a passing summary).
+fn reports_failure(lower: &str) -> bool {
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    words.iter().enumerate().any(|(i, w)| {
+        (w.starts_with("fail") || w.starts_with("panic") || w.starts_with("error")) && (i == 0 || words[i - 1] != "0")
+    })
+}
+
 /// Tabs as spaces up to the next stop of 4 columns.
-fn expand_tabs(line: &str) -> String {
+pub(crate) fn expand_tabs(line: &str) -> String {
     if !line.contains('\t') {
         return line.to_string();
     }
@@ -230,7 +239,7 @@ fn expand_tabs(line: &str) -> String {
 }
 
 /// A fence's language name (rust, ts, python, ...) as a grammar.
-fn fence_language(name: &str) -> Option<crate::syntax::Language> {
+pub(crate) fn fence_language(name: &str) -> Option<crate::syntax::Language> {
     let ext = match name.to_ascii_lowercase().as_str() {
         "rust" => "rs".to_string(),
         "python" => "py".into(),
@@ -246,7 +255,7 @@ fn fence_language(name: &str) -> Option<crate::syntax::Language> {
 }
 
 /// Code lines, highlighted when the language has a grammar.
-fn code_lines(code: &[String], language: Option<crate::syntax::Language>) -> Vec<Line<'static>> {
+pub(crate) fn code_lines(code: &[String], language: Option<crate::syntax::Language>) -> Vec<Line<'static>> {
     let source = code.join("\n");
     let spans = language.and_then(|l| crate::syntax::highlight(l, source.as_bytes()));
     let mut out = Vec::with_capacity(code.len());
@@ -1700,7 +1709,7 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
             let lower = l.to_lowercase();
             let style = if l.starts_with("$ ") {
                 Style::default().fg(theme().accent)
-            } else if lower.contains("fail") || lower.contains("panicked") || lower.contains("error") {
+            } else if reports_failure(&lower) {
                 Style::default().fg(Color::Red)
             } else if lower.contains(" ok") || lower.contains("pass") {
                 Style::default().fg(Color::Green)
@@ -1816,6 +1825,16 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_passing_summary_is_not_a_failure() {
+        assert!(!reports_failure("test result: ok. 1 passed; 0 failed; 0 ignored"));
+        assert!(reports_failure("test result: failed. 0 passed; 1 failed"));
+        assert!(reports_failure("tests: 10 failed, 2 passed"));
+        assert!(reports_failure("--- fail: testretry (0.00s)"));
+        assert!(reports_failure("thread 'x' panicked at src/csv.rs:9:5"));
+        assert!(!reports_failure("ok  \tgithub.com/x/y\t0.01s"));
+    }
 
     #[test]
     fn hover_code_keeps_tab_indentation() {
