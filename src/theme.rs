@@ -219,6 +219,9 @@ pub const THEMES: &[(&str, &Theme)] = &[("dark", &DARK), ("light", &LIGHT), ("on
 /// 1 dark, 2 light), so switching back to auto needs no new question to the terminal.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 static AUTO: AtomicU8 = AtomicU8::new(0);
+/// Whether the theme in use is "auto" (set by `set`): with no answer from the terminal, its
+/// shade is then a guess.
+static FOLLOWS_AUTO: AtomicBool = AtomicBool::new(false);
 /// The terminal's background as 0x01RRGGBB, 0 when it did not say.
 static TERMINAL_BG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// `transparent = true`: a bundled theme leaves the background to the terminal.
@@ -279,6 +282,7 @@ pub fn current_name() -> &'static str {
 
 /// Changes the theme while running: a name from THEMES, or "auto" (what startup found).
 pub fn set(setting: &str) {
+    FOLLOWS_AUTO.store(setting == "auto", Ordering::Relaxed);
     let name = if setting == "auto" { if AUTO.load(Ordering::Relaxed) == 2 { "light" } else { "dark" } } else { setting };
     if let Some(i) = THEMES.iter().position(|t| t.0 == name) {
         CURRENT.store(i as u8, Ordering::Relaxed);
@@ -321,9 +325,21 @@ pub fn choose(setting: &str) {
 /// told its background, the row is that background moved a little toward the text instead.
 pub fn row() -> Color {
     let t = theme();
-    let bg = TERMINAL_BG.load(Ordering::Relaxed);
-    if t.palette.is_some() || bg == 0 {
-        return t.row;
+    row_choice(t.row, t.palette.is_some(), TERMINAL_BG.load(Ordering::Relaxed), FOLLOWS_AUTO.load(Ordering::Relaxed))
+}
+
+/// The row color for a theme (its own `row`, whether it has its own background) on a terminal
+/// background (`TERMINAL_BG`, 0 when the terminal did not tell), with the theme "auto" or not.
+fn row_choice(own: Color, has_background: bool, bg: u32, auto: bool) -> Color {
+    if has_background {
+        return own;
+    }
+    if bg == 0 {
+        // The terminal did not tell its background (Rex in a pane made from the command line).
+        // "auto" then cannot know light from dark, and a fixed shade is wrong on one of them:
+        // the terminal's own bright black, a mid gray in light and dark themes alike, is right
+        // on both. "dark" or "light" set by name says which the terminal is: their row.
+        return if auto { Color::Indexed(8) } else { own };
     }
     row_for(((bg >> 16) & 0xff) as u8, ((bg >> 8) & 0xff) as u8, (bg & 0xff) as u8)
 }
@@ -438,6 +454,18 @@ mod tests {
         // A dark terminal gets a slightly lighter row, a light one a slightly darker row.
         assert_eq!(row_for(0x1e, 0x1e, 0x2e), Color::Rgb(52, 52, 66));
         assert_eq!(row_for(0xff, 0xff, 0xff), Color::Rgb(237, 237, 237));
+    }
+
+    #[test]
+    fn the_row_when_the_terminal_does_not_tell_its_background() {
+        let own = Color::Rgb(232, 236, 242);
+        // "auto" cannot know light from dark: the terminal's own palette decides.
+        assert_eq!(row_choice(own, false, 0, true), Color::Indexed(8));
+        // "light" or "dark" by name: the theme's row.
+        assert_eq!(row_choice(own, false, 0, false), own);
+        // A theme with its own background keeps its row; a told background shades it.
+        assert_eq!(row_choice(own, true, 0, true), own);
+        assert_eq!(row_choice(own, false, 0x0100_0000 | 0xffffff, true), Color::Rgb(237, 237, 237));
     }
 
     #[test]
