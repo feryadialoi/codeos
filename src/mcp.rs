@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), and a safe rename across files (rename). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift and HTML. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -30,6 +30,23 @@ fn position_schema(extra: Value) -> Value {
         "column": { "type": "integer", "minimum": 1, "description": "Column, from 1, in characters, on the symbol's name" },
     });
     let mut required = vec![json!("file"), json!("line"), json!("column")];
+    if let Some(e) = extra.as_object() {
+        for (k, v) in e {
+            props[k] = v["schema"].clone();
+            if v["required"] == true {
+                required.push(json!(k));
+            }
+        }
+    }
+    json!({ "type": "object", "properties": props, "required": required })
+}
+
+fn symbol_schema(extra: Value) -> Value {
+    let mut props = json!({
+        "file": { "type": "string", "description": "The file, absolute or relative to the working directory" },
+        "symbol": { "type": "string", "description": "The symbol's name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works; name@LINE picks one of several with the same path" },
+    });
+    let mut required = vec![json!("file"), json!("symbol")];
     if let Some(e) = extra.as_object() {
         for (k, v) in e {
             props[k] = v["schema"].clone();
@@ -170,6 +187,33 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         },
         {
+            "name": "replace_symbol",
+            "description": "Replaces a whole symbol (function, method, struct, ...) with text, its doc comments and attributes directly above it included. The symbol is a name path (parse, Table::row_of, \"impl Table/row_of\", tests::parse_works) resolved through the language server, so no whitespace or duplicated line can make it fail. The text is re-indented to the symbol. Returns the lines changed and the file's diagnostics after the edit. Prefer it to text edits for whole functions.",
+            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string", "description": "The new symbol, with its doc comments and attributes" }, "required": true } })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "insert_after_symbol",
+            "description": "Inserts text as a sibling right after a symbol, one blank line between, indented like it. The symbol is a name path as in replace_symbol. Returns the lines written and the file's diagnostics after the edit.",
+            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string", "description": "What to insert" }, "required": true } })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+        },
+        {
+            "name": "insert_before_symbol",
+            "description": "Inserts text as a sibling right before a symbol (above its doc comments), one blank line between, indented like it. The symbol is a name path as in replace_symbol. Returns the lines written and the file's diagnostics after the edit.",
+            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string", "description": "What to insert" }, "required": true } })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+        },
+        {
+            "name": "rename_param",
+            "description": "Renames a parameter of a function, found by name in its signature, everywhere the language server knows it is used (through the same path as rename). The function is a name path as in replace_symbol. Returns the files changed and the file's diagnostics after the edit.",
+            "inputSchema": symbol_schema(json!({
+                "param": { "schema": { "type": "string", "description": "The parameter's current name" }, "required": true },
+                "new_name": { "schema": { "type": "string", "description": "The new name" }, "required": true },
+            })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+        },
+        {
             "name": "move",
             "description": "Moves or renames a file or folder and updates what refers to it through the language server: Rust mod declarations and paths (rust-analyzer), TypeScript and JavaScript import paths (tsc --lsp, typescript-language-server). Use instead of mv or git mv, which leave those references broken. Reports each reference changed. Set dry_run to only see them.",
             "inputSchema": {
@@ -255,6 +299,18 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
             }
             ("debug", list)
         }
+        "replace_symbol" | "insert_after_symbol" | "insert_before_symbol" => {
+            let op = match name {
+                "replace_symbol" => "replace",
+                "insert_after_symbol" => "insert-after",
+                _ => "insert-before",
+            };
+            ("edit", vec![op.into(), string_arg(args, "file")?, string_arg(args, "symbol")?, "--text".into(), string_arg(args, "text")?])
+        }
+        "rename_param" => (
+            "edit",
+            vec!["rename-param".into(), string_arg(args, "file")?, string_arg(args, "symbol")?, string_arg(args, "param")?, string_arg(args, "new_name")?],
+        ),
         "rename" => {
             let mut list = vec![position_arg(args)?, string_arg(args, "new_name")?, "--json".into()];
             if args["dry_run"] == true {
@@ -528,7 +584,8 @@ Usage:
   codeos mcp tools                           The tools it offers
 
 Tools: definition, refs, hover, calls, impact, symbols, diagnostics, debug_snapshot, test,
-review_comments, review_done, rename. They answer like the codeos
+review_comments, review_done, rename, replace_symbol, insert_after_symbol,
+insert_before_symbol, rename_param. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -616,7 +673,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -628,6 +685,13 @@ mod tests {
         assert_eq!(command_for("symbols", &json!({ "file": "a.rs", "query": "Foo" })).unwrap().1, ["a.rs", "--query", "Foo"]);
         assert_eq!(command_for("diagnostics", &json!({ "files": ["a.rs", "b.rs"] })).unwrap(), ("diagnostics", vec!["a.rs".into(), "b.rs".into()]));
         let r = json!({ "file": "a.rs", "line": 1, "column": 4, "new_name": "next", "dry_run": true });
+        assert_eq!(
+            command_for("replace_symbol", &json!({ "file": "a.rs", "symbol": "T::f", "text": "fn f() {}" })).unwrap(),
+            ("edit", vec!["replace".to_string(), "a.rs".into(), "T::f".into(), "--text".into(), "fn f() {}".into()])
+        );
+        assert_eq!(command_for("insert_after_symbol", &json!({ "file": "a.rs", "symbol": "f", "text": "x" })).unwrap().1[0], "insert-after");
+        assert_eq!(command_for("rename_param", &json!({ "file": "a.rs", "symbol": "f", "param": "a", "new_name": "b" })).unwrap().1, ["rename-param", "a.rs", "f", "a", "b"]);
+        assert!(command_for("replace_symbol", &json!({ "file": "a.rs", "symbol": "f" })).is_err());
         assert_eq!(command_for("rename", &r).unwrap().1, ["a.rs:1:4", "next", "--json", "--dry-run"]);
         assert!(command_for("refs", &json!({ "file": "a.rs", "line": 0, "column": 1 })).unwrap_err().contains("line"));
         assert!(command_for("diagnostics", &json!({})).is_err());

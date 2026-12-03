@@ -30,6 +30,9 @@ Usage:
   codeos symbols <file> [--json]                   The file's symbols, nested
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
+  codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
+  codeos edit rename-param <file> <symbol> <param> <new>
+                                                   Edit a symbol by name, then its diagnostics
 
 Lines and columns count from 1. Output is path:line:column per result (like grep), paths
 relative to the project; --json prints one object with \"ok\" and the results.
@@ -44,7 +47,7 @@ const KINDS: [&str; 26] = [
     "struct", "event", "operator", "type parameter",
 ];
 
-fn kind_name(kind: &Value) -> &'static str {
+pub(crate) fn kind_name(kind: &Value) -> &'static str {
     kind.as_u64().and_then(|k| KINDS.get((k as usize).wrapping_sub(1))).copied().unwrap_or("symbol")
 }
 
@@ -103,17 +106,20 @@ pub struct Args {
     pub outgoing: bool,
     /// calls: --depth, levels of calls to follow.
     pub depth: Option<usize>,
+    /// edit: --text, the text to write (the command line reads it from a file or stdin).
+    pub text: Option<String>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, text: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => out.json = true,
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
+            "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
             "--depth" => {
@@ -190,6 +196,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             [target] => crate::impact::query(sessions, target, a.depth.unwrap_or(crate::impact::DEFAULT_DEPTH)),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
+        "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref()),
             _ => Err(format!("give one file\n\n{USAGE}")),
@@ -331,7 +338,7 @@ struct Found {
     message: String,
 }
 
-fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
+pub(crate) fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
     // Files for one server share it.
     let mut asked: Vec<(usize, PathBuf)> = Vec::new();
     for f in files {

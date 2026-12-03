@@ -3,6 +3,7 @@
 mod app;
 mod calls;
 mod impact;
+mod symedit;
 mod cli;
 mod clipboard;
 mod completion;
@@ -83,6 +84,7 @@ Usage: codeos [PATH]
        codeos impact <file>:<line>:<column> [--depth N] [--json]
        codeos symbols <file> [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
+       codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
        codeos lsp status | install <name>...
        codeos config check [FILE]
        codeos lsp warm [PATH] | stop
@@ -110,6 +112,7 @@ fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
+        Some("edit") => std::process::exit(symedit::run(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
         Some(c @ ("refs" | "def" | "hover" | "calls" | "impact" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),

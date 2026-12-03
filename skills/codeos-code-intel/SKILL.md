@@ -25,6 +25,8 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
+| Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |
+| Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |
 | Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
 | Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
 | Run the tests of what you changed in git | `codeos test --changed` (`--base main`: the whole branch) |
@@ -33,7 +35,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
 **As MCP tools.** If your tools include `definition`, `refs`, `calls`, `impact`, `hover`, `symbols`,
-`diagnostics`, `test`, `debug_snapshot` and `rename` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol` and `rename_param` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 ## Positions
@@ -66,6 +68,7 @@ Add `--json` for one object to parse:
 - impact: `{"ok":true,"symbol":..,"callers":[..as calls..],"tests":[{"path","line","name","command"}],"files":[{"path","refs"}]}`
 - symbols: `{"ok":true,"symbols":[{"name","kind","container","path","line","column"}]}`
 - diagnostics: `{"ok":true,"errors":N,"warnings":N,"diagnostics":[{"path","line","column","severity","code","source","message","text"}]}`
+- edit: `{"ok":true,"op","symbol","path","first","last","errors":N,"warnings":N,"diagnostics":[..as diagnostics]}`
 - rename: `{"ok":true,"edits":N,"files":[{"path","edits"}],"leftovers":[{"path","line","text"}]}`
 - any failure: `{"ok":false,"error":"..."}`
 
@@ -80,6 +83,7 @@ Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 ba
 - **Before changing a function, run `codeos impact`** for its callers, the tests to rerun and the files it touches.
 - **Before changing a function's signature, run `codeos refs`** on it to see every caller,
   or `codeos calls --depth 2` to see the callers of those callers too.
+- **Prefer `codeos edit replace` / `insert-after` / `insert-before` to text edits for whole functions.** The symbol is a name path (`Table::row_of`); no whitespace or duplicated line can make it fail, and the file's diagnostics come back at once.
 - **Rename with `codeos rename`, not search and replace.** Read its "Not renamed" list:
   mentions in comments, docs and strings that you should update by hand.
 - **Move files with `codeos mv`, not `mv` or `git mv`.** It updates Rust `mod` lines and
