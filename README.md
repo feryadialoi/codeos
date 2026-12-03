@@ -152,7 +152,7 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | Key | Action |
 |---|---|
 | `Space p`, `Space Space`, `Space o`, `Space ,` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
-| `Space /`, `Space e`, `Space b`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Focus Explorer, Show/Hide Explorer, Save, Close Editor; Find is `/` |
+| `Space /`, `Space e`, `Space b`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Focus Explorer, Show/Hide Explorer, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
 | `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
 | `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |

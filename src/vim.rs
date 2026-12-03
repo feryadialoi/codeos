@@ -423,7 +423,8 @@ fn parse_surround(op: char, count: Option<usize>, s: &[char], mut i: usize) -> P
 /// What Space then a key runs in Normal mode. The Help overlay lists the same table.
 pub const LEADER: &[(char, Action)] = &[
     ('p', Action::GoToFile),
-    ('f', Action::GoToFile),
+    // Find in File: Space / became Toggle Comment; Space F is Find in Project.
+    ('f', Action::Find),
     (',', Action::GoToOpenEditor),
     ('A', Action::ReviewAgentWork),
     ('C', Action::PickTheme),
