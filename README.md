@@ -22,6 +22,9 @@ its SHA-256 sum). For the agents it finds, it also installs CodeOS's agent skill
 plugin in Claude Code, in `~/.agents/skills` for Codex, agy, opencode and pi) and registers
 its MCP server.
 
+`codeos update` installs the latest release the same way when it is newer than yours
+(`--check` only says whether there is one).
+
 The skills alone, in Claude Code:
 
 ```
