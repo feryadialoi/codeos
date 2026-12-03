@@ -26,6 +26,7 @@ mod review;
 mod scm;
 mod semantic;
 mod script;
+mod shape;
 mod session;
 mod substitute;
 mod settings;
@@ -99,6 +100,7 @@ Usage: codeos [PATH]
        codeos review comments [--all] | done <id> [reply]
        codeos test <file>[:<line>] | --changed [--base <ref>] [--json]
        codeos verify [--base <ref>] [--timeout <secs>] [--json]
+       codeos shape new <name> -- <command> | check [<name>...] [--json] | list
        codeos mv <from> <to> [--dry-run] [--json]
        codeos update [--check] [--force]
        codeos uninstall [--yes] [--purge]
@@ -129,6 +131,7 @@ fn main() -> io::Result<()> {
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
         Some("verify") => std::process::exit(verify::cli(&args[1..])),
+        Some("shape") => std::process::exit(shape::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
         Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
         Some("uninstall") => std::process::exit(uninstall::cli(&args[1..])),

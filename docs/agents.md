@@ -489,6 +489,24 @@ untested callers are listed but do not fail it. With nothing changed it says so 
 not be checked, such as a language server that is not installed). The tests run in your
 process; the language server half goes through the [daemon](#the-background-daemon).
 
+### codeos shape
+
+Program by showing the result instead of describing it. A shape is a command (requests to an
+API, a CLI run, a script) and the output wanted from it, kept in the project as
+`.codeos/shapes/<name>.cmd` and `<name>.out`.
+
+```
+$ codeos shape new tasks -- sh .codeos/shapes/tasks.sh
+saved .codeos/shapes/tasks.out (32 lines): edit it into the output you want, then codeos shape check tasks
+```
+
+Edit `tasks.out` into what the command should print: add `"due": "2026-12-10"` to a response,
+change a status to 422 with the exact error message. Text that changes on every run is written
+`{{any}}`. Then `codeos shape check` (MCP `shape_check`) runs the command and lists each
+difference, `+` a line the output should have and `-` one it should not, with its line in the
+wanted output. That list is the agent's task: change the code until the check passes. Exit code
+1 while one differs. `codeos verify` runs every shape too, and fails while one differs.
+
 ## Debug snapshots
 
 `codeos debug` runs a test or the program under a debugger and, at each breakpoint hit,
@@ -564,6 +582,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
 | `test` | `file`, `line` (optional), `timeout`; or `changed`, `base` (optional) instead of a file | `codeos test` |
 | `verify` | `base`, `timeout` (both optional) | `codeos verify` |
+| `shape_check` | `dir`, `names` (both optional) | `codeos shape check` |
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |

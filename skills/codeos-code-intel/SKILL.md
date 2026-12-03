@@ -26,6 +26,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
 | Is my change OK: errors, tests of what changed, changed functions with callers the tests did not run | `codeos verify` (`--base main`: the whole branch) |
+| What the person wants the program to print: how today's output differs from the one they edited | `codeos shape check` (MCP `shape_check`) |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
 | Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |
 | Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |
@@ -82,6 +83,9 @@ Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 ba
 
 - **After editing code, run `codeos verify`** before saying the change works: errors,
   tests of what you changed and untested callers in one call, exit 0 only when it is OK.
+- **When the project has shapes (`.codeos/shapes/`), `codeos shape check` is the task.** Each
+  is a command and the output the person edited it to print: change the code, never the
+  `.out` file, until it passes. Fix the first difference first; later ones often follow from it.
 - **For one file, `codeos diagnostics` on it is the quick check.** It includes the compiler's own check (cargo check, tsc) and is
   much faster than a full build when the server is warm.
 - **Before editing an unfamiliar function, run `codeos context`** instead of separate def, hover, refs and calls calls. If its Cut list names something you need, ask for it or raise `--budget`.

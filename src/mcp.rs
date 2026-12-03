@@ -173,6 +173,19 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
+            "name": "shape_check",
+            "description": "The person's wanted outputs (shapes): each is a command and the output they edited it to print (codeos shape new, then their edit). Returns SHAPE PASSED, or for each that differs the lines to add (+) and to drop (-), with the line in the wanted output. That difference is your task: change the code, never the .out file, until this passes. {{any}} in a wanted line matches any text.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dir": { "type": "string", "description": "A folder or file of the project (default: this one)" },
+                    "names": { "type": "array", "items": { "type": "string" }, "description": "Only these shapes (default: all)" },
+                },
+                "required": [],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true },
+        },
+        {
             "name": "review_comments",
             "description": "The person's review comments on this branch's work, written in CodeOS's Review Agent Work: each with its number, file and line, the comment, and the hunk it is about. Check after reporting work for review, and when the person says they left comments. Fix each, then mark it with review_done.",
             "inputSchema": {
@@ -363,6 +376,14 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
         let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
         return match crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), timeout, false, sessions) {
             Ok(r) => text_result(crate::verify::text(&r), false),
+            Err(e) => text_result(e, true),
+        };
+    }
+    if name == "shape_check" {
+        let top = crate::shape::top(args["dir"].as_str().filter(|d| !d.is_empty()).map(std::path::Path::new));
+        let names: Vec<String> = args["names"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        return match crate::shape::check(&top, &names) {
+            Ok(c) => text_result(crate::shape::text(&c), false),
             Err(e) => text_result(e, true),
         };
     }
@@ -765,7 +786,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
