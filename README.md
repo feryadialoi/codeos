@@ -76,6 +76,9 @@ highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Docum
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 
+**Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
+own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
+
 **Makefiles:** syntax colors, targets in Go to Symbol, and `▶ Run` on each target, which runs
 `make <target>` in the Test Results panel (`Space t` on a target does the same).
 
