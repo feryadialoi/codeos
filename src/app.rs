@@ -84,6 +84,9 @@ pub struct App {
     pub calls: Option<crate::calls::Hierarchy>,
     /// Doc comments drawn rendered, except the one at the cursor.
     pub read_docs: bool,
+    /// A CSV or TSV file shown as a table (Space m): its path and the revision it was turned
+    /// on at; an edit shows the text again.
+    pub csv_table: Option<(PathBuf, u64)>,
     /// Long lines wrap at the Editor's width.
     pub wrap: bool,
     /// Recently opened files, newest first, across projects.
@@ -199,6 +202,7 @@ impl App {
             test: None,
             calls: None,
             read_docs: false,
+            csv_table: None,
             wrap: config.wrap,
             recent: Vec::new(),
             terminals: Vec::new(),
@@ -1282,6 +1286,19 @@ impl App {
             Action::StepInto => self.step("stepIn"),
             Action::StepOut => self.step("stepOut"),
             Action::ToggleBreakpoint => self.toggle_breakpoint_here(),
+            Action::ToggleReadDocs
+                if self.current().and_then(|e| e.file.language).and_then(crate::csv::separator).is_some() =>
+            {
+                let here = self.current().and_then(|e| e.file.path.clone().map(|p| (p, e.file.revision())));
+                let on = self.csv_table.as_ref().is_some_and(|t| Some(t) == here.as_ref());
+                self.csv_table = if on { None } else { here };
+                self.message = Some(
+                    if self.csv_table.is_some() { "Table view: Space m (or an edit) shows the text" } else { "Text view" }.into(),
+                );
+                if !on && self.csv_table.is_none() {
+                    self.message = Some("Save the file first to see it as a table".into());
+                }
+            }
             Action::ToggleReadDocs => {
                 self.read_docs = !self.read_docs;
                 self.message = Some(

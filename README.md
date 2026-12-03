@@ -82,6 +82,10 @@ editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, a
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
 
+**CSV and TSV:** each column in its own color, and `Space m` (`⌃⌥Q`) shows the file as a
+table: columns aligned, numbers to the right, the header row pinned, the cursor's row and
+cell marked. Moving works as in the text; `i` or any edit shows the text again.
+
 **Makefiles:** syntax colors, targets in Go to Symbol, and `▶ Run` on each target, which runs
 `make <target>` in the Test Results panel (`Space t` on a target does the same).
 

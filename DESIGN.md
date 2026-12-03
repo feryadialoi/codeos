@@ -794,6 +794,14 @@ scrolls up until the cursor row is below the pinned rows (a few rounds, then it 
 click there moves the cursor to the header (and the view follows, which unpins it). Each split
 computes its own, from its own scroll.
 
+Built: **CSV and TSV** (`src/csv.rs`). `Language::Csv`/`Tsv` have no grammar: `highlight`
+hands them to `csv::spans`, which colors field i with the i-th of six theme colors, quotes,
+`""` and newlines inside quotes understood. Space m on such a file sets `App.csv_table` to the
+path and revision; `ui::draw_table` draws `csv::render` instead of the text while the revision
+is unchanged and vim is not in Insert, so moving uses the ordinary cursor (its record is
+`Table::row_of`, its field `csv::column_at`) and any edit falls back to the text. The parsed
+table is cached per path and revision.
+
 Built: **Markdown colors**. tree-sitter-md is two grammars: the block grammar is Markdown's
 slot, and the highlighter's injection callback (`syntax::injected`) gives each `inline` node
 the inline grammar (`MARKDOWN_INLINE`) and each code fence the grammar its info string names.
