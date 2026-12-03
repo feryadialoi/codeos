@@ -289,6 +289,7 @@ FAILED fails in 0.1 s  (cargo test 'fails')
 | Go | `go test ./<dir> -v -run '^Name$'` | `file.go:line:` lines, and the first project frame of a panic |
 | Python | `python3 -m pytest -q file::Class::test` | `file.py:line: Error`, with the `E` lines |
 | JS/TS | `bun test`, `npx vitest run` or `npx jest`, `-t <name>` | the first stack frame outside `node_modules` |
+| Makefile | `make -C <dir> [-f <file>] <target>`: the target whose rule holds the line; no line runs the default goal | make's own output (the tail) |
 
 The line can be anywhere inside the test; with no line, every test in the file runs.
 The test picked is the one the editor's Run Test picks at that line. `--json` gives

@@ -612,7 +612,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 && folded.is_none()
                 && let Some(i) = lens_marks.iter().position(|m| m.lens_line == line)
             {
-                let pieces = crate::lens::pieces(lens_status[i]);
+                let pieces = crate::lens::pieces(lens_status[i], editor.file.language != Some(crate::syntax::Language::Makefile));
                 let total: usize = pieces.iter().map(|p| crate::editor::text_width(&p.text)).sum();
                 if total <= w.saturating_sub(shown.width()) {
                     let mut x = text.x + shown.width() as u16;

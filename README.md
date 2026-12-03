@@ -76,6 +76,9 @@ highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Docum
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 
+**Makefiles:** syntax colors, targets in Go to Symbol, and `▶ Run` on each target, which runs
+`make <target>` in the Test Results panel (`Space t` on a target does the same).
+
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
 (lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).
@@ -219,7 +222,7 @@ there).
 
 | Key | Action |
 |---|---|
-| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, `bun test` in Bun projects); `⇧F7` (`Space T`) the file's tests, `⌃F7` rerun |
+| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, `bun test` in Bun projects), or the Makefile target; `⇧F7` (`Space T`) the file's tests, `⌃F7` rerun |
 | `F5`, vim `Space D` | Debug the test at the cursor or the program; `F5` again continues |
 | `⌃F8`, or a click on a line number | Set or clear a breakpoint |
 | `F10` / `F11` / `⇧F11`, `⇧F5` | Step over / into / out, stop |
