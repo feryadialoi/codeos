@@ -84,8 +84,10 @@ download() {
     [ -n "$t" ] || { say "no prebuilt binary for $(uname -s) $(uname -m)"; return 1; }
     url="$REPO/releases/latest/download/codeos-$t.tar.gz"
     say "downloading $url"
-    if ! curl -fsSL "$url" -o "$TMP/release.tar.gz" || ! curl -fsSL "$url.sha256" -o "$TMP/sum"; then
-        say "download failed"
+    # A release is published once Linux is built; its Mac binaries follow when a macOS runner
+    # is free, so for a few minutes the latest release may have none for this machine.
+    if ! curl -fsSL "$url" -o "$TMP/release.tar.gz" 2>/dev/null || ! curl -fsSL "$url.sha256" -o "$TMP/sum" 2>/dev/null; then
+        say "the latest release has no codeos-$t binary yet (its build may still be running)"
         return 1
     fi
     [ "$(sha256 "$TMP/release.tar.gz")" = "$(cut -d' ' -f1 < "$TMP/sum")" ] || { say "checksum mismatch, not installing it"; return 1; }
