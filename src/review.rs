@@ -446,7 +446,7 @@ impl App {
         }
         self.message = Some(if whole_file { format!("Accepted {} ({n} hunks)", p.rel) } else { format!("Accepted a hunk of {}", p.rel) });
         // Open tabs of the file reload; the gutter and Explorer show the change.
-        self.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        self.disk_dirty = true;
         self.explorer.refresh();
         self.scm_refresh();
         self.show_review(key);

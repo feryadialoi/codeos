@@ -138,7 +138,7 @@ impl App {
         }
         self.message = Some(msg);
         // Files on disk changed: the Explorer's Git colors and open clean tabs follow.
-        self.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        self.disk_dirty = true;
         self.git.saved();
     }
 }

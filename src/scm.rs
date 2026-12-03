@@ -351,7 +351,7 @@ impl App {
         }
         self.branch = crate::app::git_branch(&self.root);
         // Files the pull changed reload on the next disk check.
-        self.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        self.disk_dirty = true;
         true
     }
 
@@ -416,7 +416,7 @@ impl App {
             }
         }
         // Open tabs of it reload; a diff tab shows what is left.
-        self.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        self.disk_dirty = true;
         if in_diff {
             self.show_diff(&top, &rel, false, status);
         }

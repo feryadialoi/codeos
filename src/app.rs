@@ -166,8 +166,11 @@ pub struct App {
     pub search_query: String,
     /// The file or folder Rename / Move is moving.
     pub moving: Option<PathBuf>,
-    /// When open files were last compared with the disk.
-    pub disk_checked: std::time::Instant,
+    /// Compare open files with the disk on the next loop: the file watcher saw a change in
+    /// their folder, or CodeOS wrote files itself (review, discard, replace).
+    pub disk_dirty: bool,
+    /// Changes on disk from the operating system.
+    pub watcher: crate::watch::Watcher,
     /// Changed files and lines, from git.
     pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
@@ -256,7 +259,8 @@ impl App {
             replace_text: String::new(),
             search_query: String::new(),
             moving: None,
-            disk_checked: std::time::Instant::now(),
+            disk_dirty: false,
+            watcher: crate::watch::Watcher::new(),
             find_origin: 0,
             palette_origin: None,
             preview: palette::PreviewCache::default(),
@@ -383,13 +387,42 @@ impl App {
         }
     }
 
-    /// Reloads files that changed on disk; files with unsaved edits get a warning instead.
-    /// Checked about once a second. Returns whether anything changed.
+    /// Changes on disk the file watcher told: the Explorer reads a changed folder again, and
+    /// open files in a changed folder are compared with the disk. Keeps the watched folders to
+    /// the Explorer's shown ones and those of open files. Returns whether anything changed.
+    pub fn watch_poll(&mut self) -> bool {
+        let mut dirs = self.explorer.shown.clone();
+        dirs.extend(self.tabs.iter().filter_map(|e| e.file.path.as_deref()?.parent().map(Path::to_path_buf)));
+        self.watcher.set_dirs(dirs);
+        if let Some(e) = self.watcher.error.take() {
+            self.message = Some(e);
+        }
+        let changes = self.watcher.changes();
+        let mut tree = false;
+        if !changes.is_empty() {
+            // Folders as the system names them (/tmp is /private/tmp on macOS); an empty path
+            // means events were lost, so everything counts as changed.
+            let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+            let all = changes.iter().any(|p| p.as_os_str().is_empty());
+            let changed: std::collections::HashSet<PathBuf> =
+                changes.iter().flat_map(|p| [real(p), p.parent().map(real).unwrap_or_default()]).collect();
+            tree = all || self.explorer.shown.iter().any(|d| changed.contains(&real(d)));
+            if tree {
+                self.explorer.refresh();
+            }
+            if all || self.tabs.iter().any(|e| e.file.path.as_deref().and_then(Path::parent).is_some_and(|d| changed.contains(&real(d)))) {
+                self.disk_dirty = true;
+            }
+        }
+        self.check_disk() || tree
+    }
+
+    /// Reloads open files that changed on disk, when `disk_dirty` says to look; files with
+    /// unsaved edits get a warning instead. Returns whether anything changed.
     pub fn check_disk(&mut self) -> bool {
-        if self.disk_checked.elapsed() < std::time::Duration::from_secs(1) {
+        if !std::mem::take(&mut self.disk_dirty) {
             return false;
         }
-        self.disk_checked = std::time::Instant::now();
         let mut notes = Vec::new();
         for e in self.tabs.iter_mut() {
             if !e.file.changed_on_disk() {

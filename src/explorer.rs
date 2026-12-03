@@ -16,6 +16,8 @@ pub struct Explorer {
     pub rows: Vec<Row>,
     pub selected: usize,
     pub scroll: usize,
+    /// The folders shown, the root and the open ones: what the file watcher watches.
+    pub shown: HashSet<PathBuf>,
 }
 
 /// Names never worth showing.
@@ -25,7 +27,7 @@ fn hidden(name: &str) -> bool {
 
 impl Explorer {
     pub fn new(root: PathBuf) -> Explorer {
-        let mut e = Explorer { root, expanded: HashSet::new(), rows: Vec::new(), selected: 0, scroll: 0 };
+        let mut e = Explorer { root, expanded: HashSet::new(), rows: Vec::new(), selected: 0, scroll: 0, shown: HashSet::new() };
         e.refresh();
         e
     }
@@ -34,6 +36,7 @@ impl Explorer {
     pub fn refresh(&mut self) {
         let selected = self.rows.get(self.selected).map(|r| r.path.clone());
         self.rows.clear();
+        self.shown.clear();
         let root = self.root.clone();
         self.add_children(&root, 0);
         if let Some(path) = selected
@@ -45,6 +48,7 @@ impl Explorer {
     }
 
     fn add_children(&mut self, dir: &Path, depth: usize) {
+        self.shown.insert(dir.to_path_buf());
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         let mut items: Vec<(bool, String, PathBuf)> = entries
             .flatten()
@@ -145,6 +149,20 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shown_folders_are_the_root_and_the_open_ones() {
+        let dir = std::env::temp_dir().join(format!("codeos-explorer-shown-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src/deep")).unwrap();
+        let mut e = Explorer::new(dir.clone());
+        assert_eq!(e.shown, [dir.clone()].into());
+        let src = e.rows.iter().position(|r| r.name == "src").unwrap();
+        e.toggle(src);
+        assert_eq!(e.shown, [dir.clone(), dir.join("src")].into());
+        e.toggle(src);
+        assert_eq!(e.shown, [dir.clone()].into());
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn folders_first_and_reveal_opens_parents() {

@@ -3386,7 +3386,7 @@ mod tests {
         let mut a = app("one\ntwo\n", 4);
         let path = a.current().unwrap().file.path.clone().unwrap();
         let check = |a: &mut App| {
-            a.disk_checked = std::time::Instant::now() - std::time::Duration::from_secs(2);
+            a.disk_dirty = true;
             a.check_disk()
         };
         assert!(!check(&mut a));
