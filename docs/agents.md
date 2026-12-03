@@ -4,7 +4,7 @@ CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, o
 ComOS workers):
 
 1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
-   `calls`, `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
+   `calls`, `impact`, `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
    agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
@@ -15,7 +15,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
-  - [refs](#codeos-refs) · [calls](#codeos-calls) · [def](#codeos-def) · [hover](#codeos-hover) ·
+  - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
   - [The background daemon](#the-background-daemon)
 - [Debug snapshots](#debug-snapshots)
@@ -117,6 +117,42 @@ already on the way up to the root says `(recursive)` and is not followed again. 
 ```
 
 `sites` lists every call of that row; `calls` nests the next level.
+
+### codeos impact
+
+Before changing a function: what depends on the symbol at a position, in one call.
+`codeos impact <file>:<line>:<column> [--depth N]` prints three headings.
+
+- **Callers**: the incoming call hierarchy, the same tree as `codeos calls`, `--depth N`
+  levels deep (default 2, at most 3).
+- **Tests**: every reference or caller, at any depth, that sits inside a test function
+  (Rust, Go, Python, JavaScript and TypeScript), once per test, with the exact command that
+  runs it (the one `codeos test` and Run Test use).
+- **Files**: the files with references to the symbol and how many each has, most first.
+
+```
+$ codeos impact src/csv.rs:42:8
+Callers
+  src/csv.rs:42:8  parse
+  src/ui.rs:310:21    draw_csv
+  src/ui.rs:318:17      draw_editor
+Tests
+  src/csv.rs:210  splits_quoted_fields  cargo test 'splits_quoted_fields'
+Files
+  src/csv.rs  6 refs
+  src/ui.rs  2 refs
+```
+
+```json
+{"ok": true, "server": "rust-analyzer", "depth": 2, "symbol": "parse",
+ "callers": [{"name": "parse", "path": "src/csv.rs", "line": 42, "column": 8, "sites": [...], "calls": [...]}],
+ "tests": [{"path": "src/csv.rs", "line": 210, "name": "splits_quoted_fields", "command": "cargo test 'splits_quoted_fields'"}],
+ "files": [{"path": "src/csv.rs", "refs": 6}]}
+```
+
+`files` counts references (the declaration is not one); a test is found when a call site or
+reference lies in a test function, so a test that only reaches the symbol through helpers
+shows when `--depth` is deep enough to include the helper's callers.
 
 ### codeos def
 
@@ -386,6 +422,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `refs` | `file`, `line`, `column` | `codeos refs` |
 | `hover` | `file`, `line`, `column` | `codeos hover` |
 | `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
+| `impact` | `file`, `line`, `column`, `depth` (optional) | `codeos impact` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |

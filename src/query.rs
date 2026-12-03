@@ -24,6 +24,9 @@ Usage:
   codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
                                                    Who calls the function there (--outgoing:
                                                    what it calls), N levels deep (1 to 3)
+  codeos impact <file>:<line>:<column> [--depth N] [--json]
+                                                   Before changing a function: its callers, the
+                                                   tests that reach it, the files that use it
   codeos symbols <file> [--json]                   The file's symbols, nested
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
@@ -183,6 +186,10 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             [target] => crate::calls::query(sessions, target, a.outgoing, a.depth.unwrap_or(1)),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
+        "impact" => match a.positional.as_slice() {
+            [target] => crate::impact::query(sessions, target, a.depth.unwrap_or(crate::impact::DEFAULT_DEPTH)),
+            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
+        },
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref()),
             _ => Err(format!("give one file\n\n{USAGE}")),
@@ -243,7 +250,7 @@ fn at_position(sessions: &mut Sessions, command: &str, target: &str) -> Result<O
     }
 }
 
-fn located(session: &Session, result: &Value) -> Vec<Place> {
+pub(crate) fn located(session: &Session, result: &Value) -> Vec<Place> {
     let mut texts = Texts::new(session);
     lsp::locations(result).iter().map(|(path, at)| texts.place(session, path, at)).collect()
 }
