@@ -35,7 +35,9 @@ pub const SPECS: &[Spec] = &[
     Spec {
         name: "go",
         commands: &[&["gopls"]],
-        languages: &[Language::Go],
+        // gopls also checks go.mod and go.work: unknown modules, versions, a go.mod that
+        // `go mod tidy` would change, with hovers on module paths.
+        languages: &[Language::Go, Language::GoMod, Language::GoWork],
         install: "go install golang.org/x/tools/gopls@latest",
     },
     Spec {
@@ -337,6 +339,8 @@ pub fn language_id(language: Language) -> &'static str {
     match language {
         Language::Rust => "rust",
         Language::Go => "go",
+        Language::GoMod => "go.mod",
+        Language::GoWork => "go.work",
         Language::Python => "python",
         Language::JavaScript => "javascript",
         Language::TypeScript => "typescript",

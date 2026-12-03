@@ -226,6 +226,17 @@ pub struct Session {
 /// An opened file: its text, the version the server has, and its stamp on disk.
 type Doc = (ropey::Rope, i32, Option<(std::time::SystemTime, u64)>);
 
+/// Progress titles that report a state rather than work: gopls opens "Error loading
+/// workspace" when the project cannot load (a go.mod that does not parse) and closes it only
+/// once that is fixed, having already sent the error as a diagnostic. Waiting for it to end
+/// would wait for the user's fix.
+const STATUS_TITLES: &[&str] = &["Error loading workspace"];
+
+/// Whether a `$/progress` begin is work to wait for, not a standing status.
+fn is_loading(begin: &Value) -> bool {
+    !STATUS_TITLES.contains(&begin["title"].as_str().unwrap_or(""))
+}
+
 /// The language and server spec of a file.
 fn spec_of(path: &Path) -> Result<(crate::syntax::Language, &'static lsp::Spec), String> {
     let language = crate::syntax::Language::detect(path).ok_or_else(|| format!("{}: unknown language", path.display()))?;
@@ -403,7 +414,7 @@ impl Session {
                     self.last_activity = Instant::now();
                     let token = message["params"]["token"].to_string();
                     match message["params"]["value"]["kind"].as_str() {
-                        Some("begin") => {
+                        Some("begin") if is_loading(&message["params"]["value"]) => {
                             self.progress.insert(token);
                         }
                         Some("end") => {
@@ -625,4 +636,15 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_standing_error_status_is_not_loading() {
+        assert!(is_loading(&json!({ "kind": "begin", "title": "Setting up workspace" })));
+        assert!(!is_loading(&json!({ "kind": "begin", "title": "Error loading workspace", "message": "go.mod:5: ..." })));
+    }
 }
