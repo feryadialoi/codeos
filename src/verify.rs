@@ -310,10 +310,11 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
         let session = sessions.for_path(path)?;
         let doc = session.doc(path)?;
         let mut at = lsp::from_position(&doc, &json!({ "line": sym.name_line, "character": sym.name_char }), session.utf8());
-        if !sym.exact && sym.name_line < doc.len_lines() {
-            // A flat symbol list starts at `pub fn`, not at the name the call hierarchy needs.
-            let line = doc.line(sym.name_line).to_string();
-            at = doc.line_to_char(sym.name_line) + name_column(&line, &sym.name);
+        if !sym.exact
+            && let Some(found) = (sym.name_line..sym.end.min(doc.len_lines())).find_map(|l| name_in_line(&doc.line(l).to_string(), &sym.name).map(|c| doc.line_to_char(l) + c))
+        {
+            // A flat symbol list starts at the doc comment or `pub fn`, not at the name the call hierarchy needs.
+            at = found;
         }
         let root = session.root.clone();
         let rows = match calls::tree(session, path, &doc, at, false, 1) {
@@ -337,17 +338,20 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
     Ok(Output { text: String::new(), json: lsp.to_json() })
 }
 
-/// The char column of `name` in `line` as a whole word; 0 when it is not there.
-pub fn name_column(line: &str, name: &str) -> usize {
+/// The char column of `name` in `line` as a whole word, unless the line is a comment or an
+/// attribute.
+pub fn name_in_line(line: &str, name: &str) -> Option<usize> {
+    let t = line.trim_start();
+    if ["//", "#", "/*", "*", "@"].iter().any(|p| t.starts_with(p)) {
+        return None;
+    }
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let chars: Vec<char> = line.chars().collect();
     let want: Vec<char> = name.chars().collect();
     if want.is_empty() || chars.len() < want.len() {
-        return 0;
+        return None;
     }
-    (0..=chars.len() - want.len())
-        .find(|&i| chars[i..i + want.len()] == want[..] && (i == 0 || !word(chars[i - 1])) && chars.get(i + want.len()).is_none_or(|c| !word(*c)))
-        .unwrap_or(0)
+    (0..=chars.len() - want.len()).find(|&i| chars[i..i + want.len()] == want[..] && (i == 0 || !word(chars[i - 1])) && chars.get(i + want.len()).is_none_or(|c| !word(*c)))
 }
 
 fn rel(path: &Path, top: &Path) -> String {
@@ -556,9 +560,11 @@ mod tests {
 
     #[test]
     fn names_are_found_as_whole_words() {
-        assert_eq!(name_column("pub fn total(a: i32) -> i32 {", "total"), 7);
-        assert_eq!(name_column("fn subtotal() { total() }", "total"), 16);
-        assert_eq!(name_column("x", "total"), 0);
+        assert_eq!(name_in_line("pub fn total(a: i32) -> i32 {", "total"), Some(7));
+        assert_eq!(name_in_line("fn subtotal() { total() }", "total"), Some(16));
+        assert_eq!(name_in_line("x", "total"), None);
+        assert_eq!(name_in_line("/// total of the cart", "total"), None);
+        assert_eq!(name_in_line("#[inline] // total", "total"), None);
     }
 
     #[test]
