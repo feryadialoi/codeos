@@ -1,17 +1,55 @@
-# CodeOS
+<div align="center">
 
-A code editor for the terminal, written in Rust, and built to work alongside AI coding
-agents.
+# ⌨️ CodeOS
 
-- **Vim first, but approachable.** It starts in vim mode, with `Space` and a letter for
-  every command, so no terminal can steal a key. With `mode = "default"` it works like VS
-  Code and IntelliJ instead (`⌘P`, `⌘⇧P`, typing types).
-- **An IDE, not just an editor.** Language servers, a debugger, a test runner, git with
-  hunk staging and merge conflicts, a terminal panel, all in one binary that runs over SSH.
-- **Made for agents too.** Agents get the language server and the debugger as commands and
-  MCP tools, and you review their work hunk by hunk with **Review Agent Work** (`Space A`).
+**A code editor for the terminal with a whole IDE inside, built to work alongside AI coding agents.**
 
-## Install
+![Release](https://img.shields.io/github/v/release/feryadialoi/codeos?color=61afef)
+![Rust 2024](https://img.shields.io/badge/rust-2024-b7410e?logo=rust)
+![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?logo=apple)
+![MCP server](https://img.shields.io/badge/MCP-server-8a63d2)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+
+[Why CodeOS](#-why-codeos) · [Showcase](#-showcase) · [Install](#-install) · [Features](#-features) · [For AI agents](#-for-ai-agents) · [Keys](#-keys) · [Settings](#-settings)
+
+<img src="docs/images/hero.png" alt="CodeOS editing Rust: the Explorer, sticky scope headers, inlay hints, semantic colors and a hover with docs" width="900">
+
+</div>
+
+## ✨ Why CodeOS
+
+One binary that runs anywhere a terminal does, over SSH too, with what you would otherwise
+open an IDE for. Agents get the same language servers and debugger as commands, and you keep
+the final say on what they change.
+
+| Capability | What you get |
+|---|---|
+| 🎹 **Vim first, but approachable** | Full vim (operators, text objects, macros, registers, ex commands) with `Space` and a letter for every command, so no terminal steals a key. `mode = "default"` gives VS Code keys instead |
+| 🧠 **Language servers** | Completion, diagnostics, hover, go to definition, references, call hierarchy, rename, quick fix, inlay hints and semantic colors for Rust, Go, Python, TypeScript, Java, Swift, HTML, Markdown and any server you add |
+| 🧪 **Run and debug tests** | `▶ Run` and `⏵ Debug` on every test, results in a panel, breakpoints, stepping and variables (cargo, go, pytest, jest, vitest, bun) |
+| 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
+| 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
+| 👀 **Review Agent Work** | Accept or reject an agent's changes hunk by hunk, and comment on a hunk for the agent to fix |
+| 📝 **Markdown and CSV** | Markdown read rendered (tables, task boxes, highlighted code blocks) and CSV as an aligned table, both on `Space m`, still editable |
+| 🎨 **Themes and Lua** | Bundled themes that follow your terminal, your own theme files, remappable keys and `init.lua` |
+
+## 📸 Showcase
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/markdown.png" alt="Markdown reading view"><br><b>Markdown, read rendered.</b> Headings, task boxes, links as their text, aligned tables and code blocks in their language. The cursor's line stays raw for editing.</td>
+<td width="50%"><img src="docs/images/csv.png" alt="CSV table view"><br><b>CSV as a table.</b> Columns aligned, numbers to the right, the header pinned and the cursor's cell marked.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/calls.png" alt="Call hierarchy with a preview"><br><b>Call Hierarchy.</b> Who calls a function, as a tree you expand, with a live preview of each call site.</td>
+<td width="50%"><img src="docs/images/tests.png" alt="Test lenses and Test Results"><br><b>Tests in place.</b> <code>▶ Run</code> and <code>⏵ Debug</code> after every test header, the last result next to it, the output below.</td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/images/picker.png" alt="Go to File with a preview"><br><b>Go to File.</b> Fuzzy, respects <code>.gitignore</code>, and previews the file in its colors before you open it.</td>
+</tr>
+</table>
+
+## 🚀 Install
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/feryadialoi/codeos/main/install.sh | sh
@@ -38,7 +76,7 @@ The skills alone, in Claude Code:
 | `--no-skill` | Leave out the agent skills |
 | `--no-mcp` | Don't register the MCP server |
 
-## First steps
+## 👣 First steps
 
 ```sh
 codeos              # the current folder as the project
@@ -57,7 +95,7 @@ codeos src/main.rs  # open a file
 Language servers install with `codeos lsp install <language>`; `codeos lsp status` shows
 which are there.
 
-## Features
+## 🧰 Features
 
 **Editing:** multi-cursor (`⌘D`, add cursor above and below), syntax-aware Expand
 Selection, Move, Duplicate and Delete Line, Toggle Comment, auto-indent, folding, word wrap,
@@ -103,7 +141,7 @@ Review Agent Work.
 **Everywhere else:** a terminal panel with tabs, Split Editor, file icons (Nerd Fonts),
 color themes with a live preview, remappable keys, and Lua config in `init.lua`.
 
-## For AI agents
+## 🤖 For AI agents
 
 Agents get what the compiler and the debugger know instead of what grep finds, and you keep
 the final say over what lands in your checkout.
@@ -144,7 +182,7 @@ background daemon per project keeps the language servers loaded, so after the fi
 answers take about 0.05 s. The full guide, with every command, the MCP tools and recipes, is
 [docs/agents.md](docs/agents.md).
 
-## Keys
+## 🎹 Keys
 
 `⌘` keys need a terminal that passes them on through the kitty keyboard protocol (kitty,
 Ghostty, WezTerm). Every `⌘` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...), and the
@@ -274,7 +312,7 @@ there).
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
 | `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |
 
-## Language servers
+## 🧠 Language servers
 
 CodeOS knows a server for each language and starts the one on your PATH.
 
@@ -300,7 +338,7 @@ An added server works in the editor and in the agent commands like a built-in on
 (diagnostics, definition, hover, references, rename). Syntax colors are only for the
 languages CodeOS ships a grammar for.
 
-## Themes
+## 🎨 Themes
 
 Bundled: `dark` and `light` (they follow the terminal's own colors), `one-dark`,
 `gruvbox-dark` and `gruvbox-light`; `auto` (the default) picks dark or light from the
@@ -326,7 +364,7 @@ comment = "#7f848e"
 
 An agent can make one for you: the `codeos-theme-creator` skill teaches it the format.
 
-## Settings
+## 🔧 Settings
 
 Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
@@ -383,10 +421,10 @@ codeos.opt.relative_numbers = true
 `:source` reloads init.lua and `:lua <code>` runs a line. `codeos config check` reports
 errors with their line, for CI.
 
-## Design
+## 📐 Design
 
 See [DESIGN.md](DESIGN.md) for the principles, naming and the plan.
 
-## License
+## 📄 License
 
 MIT
