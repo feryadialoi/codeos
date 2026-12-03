@@ -31,6 +31,7 @@ mod snippet;
 mod terminal;
 mod mcp;
 mod mv;
+mod update;
 mod theme;
 mod themefile;
 mod file;
@@ -86,6 +87,7 @@ Usage: codeos [PATH]
        codeos review comments [--all] | done <id> [reply]
        codeos test <file>[:<line>] [--json]
        codeos mv <from> <to> [--dry-run] [--json]
+       codeos update [--check] [--force]
 
 For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
@@ -112,6 +114,7 @@ fn main() -> io::Result<()> {
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
+        Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
         _ => {}
     }
     let mut path = None;
