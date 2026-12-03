@@ -394,6 +394,7 @@ impl App {
         let mut dirs = self.explorer.shown.clone();
         dirs.extend(self.tabs.iter().filter_map(|e| e.file.path.as_deref()?.parent().map(Path::to_path_buf)));
         self.watcher.set_dirs(dirs);
+        self.watcher.set_project(&self.explorer.root);
         if let Some(e) = self.watcher.error.take() {
             self.message = Some(e);
         }
