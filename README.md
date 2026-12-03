@@ -198,8 +198,8 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 
 | Key | Action |
 |---|---|
-| `Space p`, `Space Space`, `Space o`, `Space ,` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
-| `Space /`, `Space e`, `Space b`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Focus Explorer, Show/Hide Explorer, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
+| `Space p`, `Space Space`, `Space s`, `Space ,` or `Space b` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
+| `Space /`, `Space e`, `Space o`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Show/Hide Explorer, Focus Explorer or back to the file, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
 | `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
 | `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
@@ -214,6 +214,9 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | `qa` … `q`, `@a`, `@@`, `3@a` | Record a macro into a register, play it (with a count) |
 | `ma`, `'a`, `` `a `` | Set a mark; jump to its line or its exact spot |
 | `/ n N * #`, `:` | Find, the `:` prompt (Up and Down walk its history; Visual `:` starts with `:'<,'>`) |
+| `gf`, `gx`, `]]` `[[`, `g;` `g,` | Open the file under the cursor (`path:line` jumps to the line), open the URL, next / previous function or type, previous / next change |
+| Insert: `⌃W`, `⌃U`, `⌃H`, `⌃R {reg}`, `⌃O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
+| `⌃W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
 | `⌃j ⌃k` (`⌃n ⌃p`) in a picker, then `Esc` | Move while typing; `Esc` gives the picker a Normal mode: `j k gg G`, `Enter` opens, `i` types, `Esc` or `q` closes |
@@ -251,6 +254,7 @@ there).
 | `⌥↑`, `⌥↓` | Expand, Shrink Selection by syntax |
 | `⌘⇧O`, or `@` in Go to File | Go to Symbol in File |
 | `⌘B`, `⌘⇧E` | Toggle Explorer, Focus Explorer |
+| `⌃H`, `⌃L` | Focus left / right: Explorer, then each split (not in the Terminal panel; in vim Insert `⌃H` deletes) |
 | `⌘1` to `⌘9`, `⌃PgDn`, `⌃PgUp` | Switch Tab |
 
 ### Code
@@ -303,7 +307,8 @@ there).
 
 | Key | Action |
 |---|---|
-| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` (vim `Space l` / `Space h`) move between splits |
+| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` cycle the splits; `⌃H` / `⌃L` (vim `Space h` / `Space l`) move left / right across Explorer, split, split |
+| vim `⌃W` then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |

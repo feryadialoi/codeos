@@ -17,7 +17,7 @@ use crate::keymap::{ALT, Action, CMD, CTRL, Chord, Keymap, SHIFT};
 use crate::palette::{self, Item, Mode, Palette, Target};
 use crate::vim::{self, Vim};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Focus {
     Editor,
     Explorer,
@@ -609,6 +609,50 @@ impl App {
             self.active = tab;
             self.focus = Focus::Editor;
             self.completion = None;
+        }
+    }
+
+    /// Left through Explorer | split 1 | split 2 ...: from the leftmost split to the Explorer,
+    /// shown if it was hidden.
+    pub fn focus_left(&mut self) {
+        self.sync_panes();
+        match self.focus {
+            Focus::Explorer | Focus::SourceControl => {}
+            _ if self.pane > 0 => self.focus_pane(self.pane - 1),
+            _ => self.run(Action::FocusExplorer),
+        }
+    }
+
+    /// Right: from the Explorer to the active split, then on to the next one.
+    pub fn focus_right(&mut self) {
+        self.sync_panes();
+        match self.focus {
+            Focus::Explorer | Focus::SourceControl => self.run(Action::FocusEditor),
+            _ if self.pane + 1 < self.panes.len() => self.focus_pane(self.pane + 1),
+            _ => {}
+        }
+    }
+
+    /// Ctrl+W w: the next window, wrapping; the Explorer counts only when it is shown.
+    pub fn focus_cycle(&mut self) {
+        self.sync_panes();
+        if matches!(self.focus, Focus::Explorer | Focus::SourceControl) {
+            self.run(Action::FocusEditor);
+        } else if self.pane + 1 < self.panes.len() {
+            self.focus_pane(self.pane + 1);
+        } else if self.show_explorer {
+            self.run(Action::FocusExplorer);
+        } else {
+            self.focus_pane(0);
+        }
+    }
+
+    /// Ctrl+W o: close every split but this one.
+    pub fn close_other_splits(&mut self) {
+        self.sync_panes();
+        if self.panes.len() > 1 {
+            self.panes = vec![self.active];
+            self.pane = 0;
         }
     }
 
@@ -1448,6 +1492,22 @@ impl App {
                 self.show_scm = false;
                 self.focus = Focus::Explorer;
             }
+            Action::ToggleExplorerFocus => {
+                if self.focus == Focus::Explorer {
+                    self.run(Action::FocusEditor);
+                } else {
+                    self.run(Action::FocusExplorer);
+                }
+            }
+            Action::FocusEditor => {
+                if self.tabs.is_empty() {
+                    self.message = Some("No file is open".into());
+                } else {
+                    self.focus_pane(self.pane);
+                }
+            }
+            Action::FocusLeft => self.focus_left(),
+            Action::FocusRight => self.focus_right(),
             Action::NextTab | Action::PreviousTab => {
                 if !self.tabs.is_empty() {
                     let n = self.tabs.len();
@@ -1751,7 +1811,16 @@ impl App {
             self.confirm = None;
             return;
         }
-        if let Some(action) = self.keymap.get(&chord) {
+        let mut bound = self.keymap.get(&chord);
+        // In vim Insert mode ⌃H deletes the character before the cursor, and ⌃L does nothing.
+        if self.focus == Focus::Editor && self.vim.as_ref().is_some_and(|v| v.mode.typing()) {
+            bound = match bound {
+                Some(Action::FocusLeft) => Some(Action::DeleteLeft),
+                Some(Action::FocusRight) => None,
+                other => other,
+            };
+        }
+        if let Some(action) = bound {
             self.run(action);
             // Deleting filters the suggestions again; anything else but typing closes them.
             match action {
