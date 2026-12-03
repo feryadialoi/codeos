@@ -88,7 +88,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
     row(rows, "gl", "Show this line's diagnostics");
-    row(rows, "⌃H  ⌃L", "Focus left / right: Explorer | split | split (same as Space h / Space l)");
+    row(rows, "⌃H  ⌃L", "Focus left / right: Explorer | split | split");
     row(rows, "Space o", "Toggle focus between the Explorer and the open file");
     row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
     row(rows, "]]  [[", "Next / previous function or type");

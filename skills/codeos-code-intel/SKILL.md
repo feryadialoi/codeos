@@ -5,7 +5,7 @@ description: Find definitions, callers, types and compile errors through the lan
 
 # Code answers from the language server (codeos)
 
-`codeos` asks the same language server an editor uses (rust-analyzer, gopls, pyright,
+`codeos` asks the same language server an editor uses (rust-analyzer, gopls, basedpyright,
 typescript-language-server, ...). It knows which `new` is which, follows imports and
 traits, and ignores comments and strings. grep does none of that.
 

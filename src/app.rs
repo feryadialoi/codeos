@@ -474,6 +474,11 @@ impl App {
 
     fn close_editor(&mut self, confirmed: bool) {
         let Some(editor) = self.tabs.get(self.active) else { return };
+        if editor.file.is_dirty() && !confirmed && self.vim_enabled() {
+            // As nvim: refuse, and :w saves or :q! throws the changes away.
+            self.message = Some("E37: No write since last change (add ! to override)".into());
+            return;
+        }
         if editor.file.is_dirty() && !confirmed {
             self.message = Some(format!(
                 "{} has unsaved changes. Press {} again to close it without saving.",
@@ -551,6 +556,18 @@ impl App {
 
     fn quit(&mut self, confirmed: bool) {
         let dirty = self.tabs.iter().filter(|e| e.file.is_dirty()).count();
+        if dirty > 0 && !confirmed && self.vim_enabled() {
+            // As nvim: E37 for the one open file, E162 naming a changed file otherwise; :wqa
+            // saves them all, :qa! throws the changes away.
+            let current = self.tabs.len() == 1;
+            let name = self.tabs.iter().find(|e| e.file.is_dirty()).map(|e| e.file.name()).unwrap_or_default();
+            self.message = Some(if current {
+                "E37: No write since last change (add ! to override)".to_string()
+            } else {
+                format!("E162: No write since last change for buffer \"{name}\"")
+            });
+            return;
+        }
         if dirty > 0 && !confirmed {
             let files = if dirty == 1 { "1 file has".to_string() } else { format!("{dirty} files have") };
             self.message = Some(format!(

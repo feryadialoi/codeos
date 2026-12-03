@@ -511,8 +511,8 @@ pub const LEADER: &[(char, Action)] = &[
     ('r', Action::RenameSymbol),
     ('a', Action::CodeActions),
     ('\\', Action::SplitEditor),
-    ('l', Action::FocusRight),
-    ('h', Action::FocusLeft),
+    ('l', Action::FocusNextEditor),
+    ('h', Action::FocusPreviousEditor),
     ('c', Action::CloseSplit),
     ('t', Action::RunTest),
     ('T', Action::RunFileTests),
@@ -3664,8 +3664,18 @@ mod tests {
         keys(&mut a, "x");
         assert!(a.current().unwrap().file.is_dirty());
         // :q refuses unsaved changes, :wq writes and (last tab) quits.
+        // As nvim: :q refuses every time, with E37 and no "press again".
         keys(&mut a, ":q<cr>");
-        assert!(!a.quit && a.message.as_deref().unwrap_or("").contains("unsaved"));
+        assert!(!a.quit && a.message.as_deref().unwrap_or("").starts_with("E37: No write since last change"));
+        keys(&mut a, ":q<cr>");
+        assert!(!a.quit);
+        // Space q (Close Editor) twice, and ⌃Q twice, refuse too.
+        keys(&mut a, " q");
+        keys(&mut a, " q");
+        assert!(a.current().is_some() && a.message.as_deref().unwrap_or("").starts_with("E37"));
+        a.handle(ratatui::crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)));
+        a.handle(ratatui::crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)));
+        assert!(!a.quit);
         keys(&mut a, ":wq<cr>");
         let path = a.current().unwrap().file.path.clone().unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), "bc\n");
@@ -4883,12 +4893,11 @@ mod tests {
         assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
         keys(&mut a, "<c-l>");
         assert_eq!((a.focus, a.pane), (Focus::Editor, 1));
-        // Space h and Space l follow the same rule.
+        // Space h and Space l only move between the splits, never to the Explorer.
         keys(&mut a, " h");
-        keys(&mut a, " h");
-        assert_eq!(a.focus, Focus::Explorer);
-        keys(&mut a, " l");
         assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
+        keys(&mut a, " h");
+        assert_eq!(a.focus, Focus::Editor);
     }
 
     #[test]
