@@ -306,13 +306,12 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
     changed.truncate(MAX_FUNCTIONS);
     lsp.examined = changed.len();
 
-    let mut call_error = false;
     for (path, sym) in &changed {
         let session = sessions.for_path(path)?;
         let doc = session.doc(path)?;
         let mut at = lsp::from_position(&doc, &json!({ "line": sym.name_line, "character": sym.name_char }), session.utf8());
         if !sym.exact
-            && let Some(found) = (sym.name_line..sym.end.min(doc.len_lines())).find_map(|l| name_in_line(&doc.line(l).to_string(), &sym.name).map(|c| doc.line_to_char(l) + c))
+            && let Some(found) = (sym.name_line..sym.end.min(doc.len_lines())).find_map(|l| name_in_line(&doc.line(l).to_string(), bare_name(&sym.name)).map(|c| doc.line_to_char(l) + c))
         {
             // A flat symbol list starts at the doc comment or `pub fn`, not at the name the call hierarchy needs.
             at = found;
@@ -322,10 +321,8 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
         let rows = match calls::tree(session, path, &doc, at, false, 1) {
             Ok(r) => r,
             Err(e) => {
-                if !call_error {
-                    lsp.notes.push(format!("callers: {e}"));
-                    call_error = true;
-                }
+                // Each one: a function whose callers were not looked at is not "no untested callers".
+                lsp.notes.push(format!("callers of {} ({}:{}): {e}", sym.name, rel(path, &top), at_line));
                 continue;
             }
         };
@@ -342,6 +339,15 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
 
 /// The char column of `name` in `line` as a whole word, unless the line is a comment or an
 /// attribute.
+/// The name as written in the source: gopls calls a method `(*Store).Create` or `Store.Get`,
+/// with its receiver; the source line says `Create`.
+fn bare_name(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((_, last)) if !last.is_empty() && last.chars().all(|c| c.is_alphanumeric() || c == '_') => last,
+        _ => name,
+    }
+}
+
 pub fn name_in_line(line: &str, name: &str) -> Option<usize> {
     let t = line.trim_start();
     if ["//", "#", "/*", "*", "@"].iter().any(|p| t.starts_with(p)) {
@@ -571,6 +577,10 @@ mod tests {
         assert_eq!(name_in_line("pub fn total(a: i32) -> i32 {", "total"), Some(7));
         assert_eq!(name_in_line("fn subtotal() { total() }", "total"), Some(16));
         assert_eq!(name_in_line("x", "total"), None);
+        // Go methods as gopls names them.
+        assert_eq!(name_in_line("func (s *Store) Create(title string) (Task, error) {", bare_name("(*Store).Create")), Some(16));
+        assert_eq!(bare_name("Store.Get"), "Get");
+        assert_eq!(bare_name("total"), "total");
         assert_eq!(name_in_line("/// total of the cart", "total"), None);
         assert_eq!(name_in_line("#[inline] // total", "total"), None);
     }
