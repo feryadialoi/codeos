@@ -28,6 +28,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.tabs.clear();
     app.layout.tab_close.clear();
     app.layout.explorer = Rect::default();
+    app.layout.explorer_edge = Rect::default();
     app.layout.text = Rect::default();
     app.layout.sticky = Rect::default();
     app.layout.palette_list = Rect::default();
@@ -35,13 +36,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.lens.clear();
 
     let main = if app.show_explorer && body.width > 40 {
-        let width = (body.width / 4).clamp(24, 40);
+        // Dragged or set wider by the user, it still leaves the editor 20 columns.
+        let width = app.explorer_width.unwrap_or((body.width / 4).clamp(24, 40)).clamp(crate::app::EXPLORER_MIN, body.width - 20);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
         if app.show_scm {
             draw_scm(frame, app, left);
         } else {
             draw_explorer(frame, app, left);
         }
+        app.layout.explorer_edge = Rect::new(left.right() - 1, left.y, 1, left.height);
         right
     } else {
         body
@@ -162,13 +165,19 @@ fn markdown_lines(text: &str, file_language: Option<crate::syntax::Language>) ->
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut fence: Option<(Option<crate::syntax::Language>, Vec<String>)> = None;
     for raw in text.lines() {
-        let raw = raw.trim_end();
+        // A terminal cell has no width for a tab, so Go's tab indents would vanish.
+        let raw = expand_tabs(raw.trim_end());
+        let raw = raw.as_str();
         if let Some(info) = raw.trim_start().strip_prefix("```") {
             match fence.take() {
                 Some((lang, code)) => out.extend(code_lines(&code, lang)),
                 None => {
                     let name = info.trim();
-                    let lang = if name.is_empty() { file_language } else { fence_language(name).or(file_language) };
+                    let lang = match name {
+                        "" => file_language,
+                        "text" | "plaintext" | "txt" => None,
+                        _ => fence_language(name).or(file_language),
+                    };
                     fence = Some((lang, Vec::new()));
                 }
             }
@@ -200,8 +209,37 @@ fn markdown_lines(text: &str, file_language: Option<crate::syntax::Language>) ->
     out
 }
 
+/// Whether a line of test output reports a failure: a fail, panic or error word, unless it is
+/// a count of none ("0 failed", "0 errors" in a passing summary).
+fn reports_failure(lower: &str) -> bool {
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    words.iter().enumerate().any(|(i, w)| {
+        (w.starts_with("fail") || w.starts_with("panic") || w.starts_with("error")) && (i == 0 || words[i - 1] != "0")
+    })
+}
+
+/// Tabs as spaces up to the next stop of 4 columns.
+pub(crate) fn expand_tabs(line: &str) -> String {
+    if !line.contains('\t') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut column = 0;
+    for c in line.chars() {
+        if c == '\t' {
+            let n = 4 - column % 4;
+            out.extend(std::iter::repeat_n(' ', n));
+            column += n;
+        } else {
+            out.push(c);
+            column += crate::editor::text_width(c.encode_utf8(&mut [0; 4]));
+        }
+    }
+    out
+}
+
 /// A fence's language name (rust, ts, python, ...) as a grammar.
-fn fence_language(name: &str) -> Option<crate::syntax::Language> {
+pub(crate) fn fence_language(name: &str) -> Option<crate::syntax::Language> {
     let ext = match name.to_ascii_lowercase().as_str() {
         "rust" => "rs".to_string(),
         "python" => "py".into(),
@@ -217,7 +255,7 @@ fn fence_language(name: &str) -> Option<crate::syntax::Language> {
 }
 
 /// Code lines, highlighted when the language has a grammar.
-fn code_lines(code: &[String], language: Option<crate::syntax::Language>) -> Vec<Line<'static>> {
+pub(crate) fn code_lines(code: &[String], language: Option<crate::syntax::Language>) -> Vec<Line<'static>> {
     let source = code.join("\n");
     let spans = language.and_then(|l| crate::syntax::highlight(l, source.as_bytes()));
     let mut out = Vec::with_capacity(code.len());
@@ -292,7 +330,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         let mut line = Line::from(spans);
         if i == app.explorer.selected && focused {
-            line = line.style(Style::default().bg(theme().row));
+            line = line.style(Style::default().bg(crate::theme::row()));
         }
         lines.push(line);
     }
@@ -355,7 +393,7 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
             }
         };
         if i == scm.selected && focused {
-            line = line.style(Style::default().bg(theme().row));
+            line = line.style(Style::default().bg(crate::theme::row()));
         }
         lines.push(line);
     }
@@ -508,7 +546,7 @@ fn draw_table(frame: &mut Frame, editor: &mut Editor, area: Rect, follow: bool) 
         (row, column),
         Style::default().fg(theme().strong).add_modifier(Modifier::BOLD),
         Style::default().fg(DIM),
-        Style::default().bg(theme().row),
+        Style::default().bg(crate::theme::row()),
     );
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -638,7 +676,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 Part::Yours => theme().conflict[0],
                 Part::Base => theme().conflict[1],
                 Part::Theirs => theme().conflict[2],
-                Part::Separator => (theme().row, theme().row),
+                Part::Separator => (crate::theme::row(), crate::theme::row()),
             };
             (if here { bright } else { plain }, here && part != Part::Separator)
         });
@@ -713,7 +751,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             }
             // A folded line says how much it hides.
             if let Some((s, e)) = folded.filter(|_| k == segments - 1) {
-                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(theme().row)));
+                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(crate::theme::row())));
             }
             // A conflict's first line says how to resolve it.
             if let Some((i, c)) = conflict.filter(|(_, c)| c.start == line && k == segments - 1) {
@@ -738,7 +776,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let cursor_rows = rows.clone();
     let pinned_n = pinned.len().min(rows.len());
     for (i, &line) in pinned.iter().take(pinned_n).enumerate() {
-        let bg = Style::default().bg(theme().row);
+        let bg = Style::default().bg(crate::theme::row());
         let left = if wrap { 0 } else { editor.scroll_col };
         numbers[i] = Line::from(vec![
             Span::styled(format!("{:>w$}", line + 1, w = digits as usize), Style::default().fg(DIM)),
@@ -1291,7 +1329,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
             }
             let mut line = Line::from(spans);
             if selected {
-                line = line.style(Style::default().bg(theme().row));
+                line = line.style(Style::default().bg(crate::theme::row()));
             }
             lines.push(line);
             continue;
@@ -1340,7 +1378,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         }
         let mut line = Line::from(spans);
         if selected {
-            line = line.style(Style::default().bg(theme().row));
+            line = line.style(Style::default().bg(crate::theme::row()));
         }
         lines.push(line);
     }
@@ -1390,7 +1428,7 @@ fn draw_preview(
             let mut spans = vec![Span::styled(format!(" {:>digits$} ", i + 1), Style::default().fg(DIM))];
             spans.extend(styled.spans.iter().cloned());
             let line = Line::from(spans);
-            if marked == Some(i - first) { line.style(Style::default().bg(theme().row)) } else { line }
+            if marked == Some(i - first) { line.style(Style::default().bg(crate::theme::row())) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1551,7 +1589,7 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
                 spans.push(Span::styled(detail, Style::default().fg(DIM)));
             }
             let line = Line::from(spans);
-            if first + n == list.selected { line.style(Style::default().bg(theme().row)) } else { line }
+            if first + n == list.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1671,7 +1709,7 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
             let lower = l.to_lowercase();
             let style = if l.starts_with("$ ") {
                 Style::default().fg(theme().accent)
-            } else if lower.contains("fail") || lower.contains("panicked") || lower.contains("error") {
+            } else if reports_failure(&lower) {
                 Style::default().fg(Color::Red)
             } else if lower.contains(" ok") || lower.contains("pass") {
                 Style::default().fg(Color::Green)
@@ -1714,7 +1752,7 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     for (i, f) in d.frames.iter().enumerate().take(stack.height.saturating_sub(1) as usize) {
         let place = f.path.as_ref().map(|p| format!("{}:{}", p.file_name().unwrap_or_default().to_string_lossy(), f.line + 1)).unwrap_or_default();
         let selected = i == d.frame;
-        let style = if selected { Style::default().fg(theme().strong).bg(theme().row) } else { Style::default().fg(Color::Gray) };
+        let style = if selected { Style::default().fg(theme().strong).bg(crate::theme::row()) } else { Style::default().fg(Color::Gray) };
         lines.push(Line::from(vec![
             Span::styled(if selected { " ▶ " } else { "   " }, Style::default().fg(Color::Yellow)),
             Span::styled(f.name.clone(), style),
@@ -1787,6 +1825,23 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_passing_summary_is_not_a_failure() {
+        assert!(!reports_failure("test result: ok. 1 passed; 0 failed; 0 ignored"));
+        assert!(reports_failure("test result: failed. 0 passed; 1 failed"));
+        assert!(reports_failure("tests: 10 failed, 2 passed"));
+        assert!(reports_failure("--- fail: testretry (0.00s)"));
+        assert!(reports_failure("thread 'x' panicked at src/csv.rs:9:5"));
+        assert!(!reports_failure("ok  \tgithub.com/x/y\t0.01s"));
+    }
+
+    #[test]
+    fn hover_code_keeps_tab_indentation() {
+        let lines = markdown_lines("```go\ntype T struct {\n\tName string\n\tAge\tint\n}\n```", None);
+        let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        assert_eq!(text, ["type T struct {", "    Name string", "    Age int", "}"]);
+    }
 
     #[test]
     fn hover_markdown_highlights_code_and_drops_markers() {

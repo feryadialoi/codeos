@@ -118,6 +118,8 @@ actions! {
     ToggleVimMode = "vim.toggle", "Vim Mode: Toggle";
     ToggleExplorer = "explorer.toggle", "View: Toggle Explorer";
     FocusExplorer = "explorer.focus", "View: Focus Explorer";
+    WidenExplorer = "explorer.widen", "View: Widen Explorer";
+    NarrowExplorer = "explorer.narrow", "View: Narrow Explorer";
     SplitEditor = "view.splitEditor", "View: Split Editor";
     FocusNextEditor = "view.focusNextEditor", "View: Focus Next Split";
     FocusPreviousEditor = "view.focusPreviousEditor", "View: Focus Previous Split";

@@ -632,7 +632,7 @@ impl Server {
                 "textDocument": {
                     "synchronization": { "didSave": true },
                     "publishDiagnostics": { "relatedInformation": false },
-                    "hover": { "contentFormat": ["plaintext", "markdown"] },
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": { "linkSupport": false },
                     "references": {},
                     "rename": { "prepareSupport": false },
@@ -773,17 +773,43 @@ pub fn read_message(reader: &mut impl BufRead) -> Option<Value> {
     }
 }
 
-/// The plain text of a hover result: markdown fences and markup kept as text.
+/// A hover result as Markdown. Code a server sends as `{language, value}` becomes a fence in
+/// that language, so it is highlighted; plain text becomes a `text` fence, so its indentation
+/// and brackets are shown as they are instead of read as Markdown.
 pub fn hover_text(result: &Value) -> String {
     fn part(v: &Value) -> String {
         match v {
             Value::String(s) => s.clone(),
-            Value::Object(o) => o.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            Value::Object(o) => {
+                let value = o.get("value").and_then(|v| v.as_str()).unwrap_or("").trim_end();
+                if let Some(language) = o.get("language").and_then(|l| l.as_str()) {
+                    format!("```{language}\n{value}\n```")
+                } else if o.get("kind").and_then(|k| k.as_str()) == Some("plaintext") && !value.is_empty() {
+                    format!("```text\n{value}\n```")
+                } else {
+                    value.to_string()
+                }
+            }
             Value::Array(a) => a.iter().map(part).collect::<Vec<_>>().join("\n\n"),
             _ => String::new(),
         }
     }
     part(&result["contents"]).trim().to_string()
+}
+
+#[cfg(test)]
+mod hover_tests {
+    use super::*;
+
+    #[test]
+    fn hover_code_is_fenced_and_plain_text_kept_as_is() {
+        let marked = serde_json::json!({"contents": [{"language": "go", "value": "type T struct {\n\tX []int\n}"}, "Doc."]});
+        assert_eq!(hover_text(&marked), "```go\ntype T struct {\n\tX []int\n}\n```\n\nDoc.");
+        let plain = serde_json::json!({"contents": {"kind": "plaintext", "value": "f(a []int)"}});
+        assert_eq!(hover_text(&plain), "```text\nf(a []int)\n```");
+        let md = serde_json::json!({"contents": {"kind": "markdown", "value": "```rust\nfn x()\n```"}});
+        assert_eq!(hover_text(&md), "```rust\nfn x()\n```");
+    }
 }
 
 /// The locations of a definition or references result.

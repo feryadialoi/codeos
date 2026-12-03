@@ -47,25 +47,33 @@ fn width(spans: &[Span]) -> usize {
 pub fn render(lines: &[String], view: std::ops::Range<usize>, cursor_line: usize) -> HashMap<usize, Line<'static>> {
     let mut out = HashMap::new();
     let end = view.end.min(lines.len());
-    // Fences open before the view still count.
-    let mut in_fence = lines[..view.start.min(lines.len())].iter().filter(|l| is_fence(l)).count() % 2 == 1;
+    // Code blocks, found from the top so one opened above the view still counts; each one in
+    // view is highlighted whole, in its fence's language, tabs as spaces.
+    let mut open: Option<usize> = None;
+    let mut in_block = vec![false; end];
+    for (k, line) in lines.iter().enumerate() {
+        if k >= end && open.is_none() {
+            break;
+        }
+        if !is_fence(line) {
+            continue;
+        }
+        let Some(first) = open.take() else {
+            open = Some(k);
+            continue;
+        };
+        if k >= view.start {
+            draw_block(lines, first, k, &view, cursor_line, &mut out, &mut in_block);
+        }
+    }
+    if let Some(first) = open {
+        // An unclosed fence runs to the end of the file.
+        draw_block(lines, first, lines.len(), &view, cursor_line, &mut out, &mut in_block);
+    }
     let mut i = view.start;
     while i < end {
         let line = &lines[i];
-        if is_fence(line) {
-            let lang = line.trim_start().trim_start_matches(['`', '~']).trim();
-            if i != cursor_line {
-                let label = if !in_fence && !lang.is_empty() { format!("┄┄ {lang} ┄┄") } else { "┄".repeat(8) };
-                out.insert(i, Line::styled(label, dim()));
-            }
-            in_fence = !in_fence;
-            i += 1;
-            continue;
-        }
-        if in_fence {
-            if i != cursor_line {
-                out.insert(i, Line::from(vec![Span::styled("  ", dim()), Span::styled(line.clone(), Style::default().fg(theme().syntax.as_ref().map_or(ratatui::style::Color::Green, |s| s.string)))]));
-            }
+        if in_block[i] {
             i += 1;
             continue;
         }
@@ -131,8 +139,44 @@ pub fn render(lines: &[String], view: std::ops::Range<usize>, cursor_line: usize
     out
 }
 
+/// The fence lines `first` and `close` (a label with the language, and a rule) and the code
+/// between them, for the lines in `view`.
+fn draw_block(
+    lines: &[String],
+    first: usize,
+    close: usize,
+    view: &std::ops::Range<usize>,
+    cursor_line: usize,
+    out: &mut HashMap<usize, Line<'static>>,
+    in_block: &mut [bool],
+) {
+    let name = lines[first].trim_start().trim_start_matches(['`', '~']).trim();
+    let language = if name.is_empty() { None } else { crate::ui::fence_language(name) };
+    let code: Vec<String> = lines[first + 1..close].iter().map(|l| crate::ui::expand_tabs(l)).collect();
+    let drawn = crate::ui::code_lines(&code, language);
+    for k in first..=close.min(lines.len().saturating_sub(1)) {
+        if k < in_block.len() {
+            in_block[k] = true;
+        }
+        if !view.contains(&k) || k == cursor_line {
+            continue;
+        }
+        let shown = if k == first {
+            Line::styled(if name.is_empty() { "┄".repeat(8) } else { format!("┄┄ {name} ┄┄") }, dim())
+        } else if k == close {
+            Line::styled("┄".repeat(8), dim())
+        } else {
+            let mut spans = vec![Span::raw("  ")];
+            spans.extend(drawn[k - first - 1].spans.iter().cloned());
+            Line::from(spans)
+        };
+        out.insert(k, shown);
+    }
+}
+
 /// One line outside fences and tables; None leaves an empty line as it is.
 fn render_line(line: &str) -> Option<Line<'static>> {
+    let line = &crate::ui::expand_tabs(line);
     let t = line.trim_start();
     let indent = &line[..line.len() - t.len()];
     if t.is_empty() {
@@ -215,6 +259,12 @@ mod tests {
             shown(src, 99),
             [" id │ name     ", "────┼──────────", " 1  │ Ani Budi ", "┄┄ rust ┄┄", "  fn x() {}", "┄┄┄┄┄┄┄┄"]
         );
+    }
+
+    #[test]
+    fn code_blocks_keep_tab_indentation() {
+        let src = "```go\nfunc f() {\n\treturn\n}\n```";
+        assert_eq!(shown(src, 99), ["┄┄ go ┄┄", "  func f() {", "      return", "  }", "┄┄┄┄┄┄┄┄"]);
     }
 
     #[test]
