@@ -103,11 +103,15 @@ pub struct Args {
     pub outgoing: bool,
     /// calls: --depth, levels of calls to follow.
     pub depth: Option<usize>,
+    /// verify: --base, the git ref the change is measured from.
+    pub base: Option<String>,
+    /// verify: --covered, files the tests already ran.
+    pub covered: Vec<String>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, base: None, covered: Vec::new(), positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -116,6 +120,8 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
+            "--base" => out.base = Some(it.next().ok_or("--base needs a git ref")?.clone()),
+            "--covered" => out.covered.push(it.next().ok_or("--covered needs a file")?.clone()),
             "--depth" => {
                 let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=crate::calls::MAX_DEPTH).contains(n));
                 out.depth = Some(n.ok_or(format!("--depth needs a number from 1 to {}", crate::calls::MAX_DEPTH))?);
@@ -190,6 +196,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             [target] => crate::impact::query(sessions, target, a.depth.unwrap_or(crate::impact::DEFAULT_DEPTH)),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
+        "verify" => crate::verify::lsp_part(sessions, a),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref()),
             _ => Err(format!("give one file\n\n{USAGE}")),
@@ -323,15 +330,16 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<O
 }
 
 /// One diagnostic as printed.
-struct Found {
-    place: Place,
-    severity: &'static str,
-    code: String,
-    source: String,
-    message: String,
+pub(crate) struct Found {
+    pub(crate) place: Place,
+    pub(crate) severity: &'static str,
+    pub(crate) code: String,
+    pub(crate) source: String,
+    pub(crate) message: String,
 }
 
-fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
+/// The diagnostics the servers have for `files`, sorted, and the servers' names.
+pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<(Vec<Found>, Vec<String>), String> {
     // Files for one server share it.
     let mut asked: Vec<(usize, PathBuf)> = Vec::new();
     for f in files {
@@ -379,6 +387,11 @@ fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, Stri
     }
     found.sort_by(|a, b| (&a.place.path, a.place.line, a.place.column, &a.message).cmp(&(&b.place.path, b.place.line, b.place.column, &b.message)));
     found.dedup_by(|a, b| a.place == b.place && a.message == b.message);
+    Ok((found, servers))
+}
+
+fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
+    let (found, servers) = collect_diagnostics(sessions, files)?;
     let text = found
         .iter()
         .map(|f| {

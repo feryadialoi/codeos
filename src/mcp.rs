@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), and a safe rename across files (rename). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), and a safe rename across files (rename). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift and HTML. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -129,6 +129,19 @@ fn tools() -> Value {
                     "changed": { "type": "boolean", "description": "Run the tests of the files changed in git (uncommitted, staged, untracked) instead of one file: a test file runs its tests, a Rust source file its module's tests, a Go file its package" },
                     "base": { "type": "string", "description": "With changed: also the files changed since the merge base of this git ref and HEAD" },
                     "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each run is stopped, the build counted (default 600)" },
+                },
+                "required": [],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "verify",
+            "description": "Is my change OK? Run after editing. For the files changed in git it returns VERIFY PASSED or VERIFY FAILED with counts, then the compile errors and warnings (path:line:column), the tests of the changed files (as the test tool with changed: true runs them, each failure with its message), and the changed functions that have a caller in a file the tests did not run. Use instead of running diagnostics, test and calls yourself.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "base": { "type": "string", "description": "Also count the files changed since the merge base of this git ref and HEAD" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each test run is stopped, the build counted (default 600)" },
                 },
                 "required": [],
             },
@@ -274,6 +287,13 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     }
     if name == "test" {
         return test_tool(args);
+    }
+    if name == "verify" {
+        let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
+        return match crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), timeout, sessions) {
+            Ok(r) => text_result(crate::verify::text(&r), false),
+            Err(e) => text_result(e, true),
+        };
     }
     if name == "move" {
         return match (string_arg(args, "from"), string_arg(args, "to")) {
@@ -528,7 +548,7 @@ Usage:
   codeos mcp tools                           The tools it offers
 
 Tools: definition, refs, hover, calls, impact, symbols, diagnostics, debug_snapshot, test,
-review_comments, review_done, rename. They answer like the codeos
+verify, review_comments, review_done, rename. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -616,7 +636,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "symbols", "diagnostics", "debug_snapshot", "test", "review_comments", "review_done", "rename", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "review_comments", "review_done", "rename", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
