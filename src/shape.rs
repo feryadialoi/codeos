@@ -62,6 +62,10 @@ pub struct Checked {
     pub error: Option<String>,
     /// The differences, in order: (line in the wanted output, `+` wanted / `-` unwanted, text).
     pub diff: Vec<(usize, char, String)>,
+    /// Where the first difference is: the heading line above it in the wanted output (a line
+    /// that starts at the left edge with a word or `#`, such as `### POST /tasks`), with its
+    /// number. Later differences often follow from the first, so it is where to start.
+    pub start: Option<(usize, String)>,
 }
 
 impl Checked {
@@ -174,6 +178,15 @@ pub fn diff(wanted: &[&str], got: &[&str]) -> Vec<(usize, char, String)> {
     out
 }
 
+/// The heading over `line` (1-based) in `wanted`: the nearest line at or above it that starts
+/// with `#` (a script's `### POST /tasks`), else the nearest that starts at the left edge with
+/// a letter or digit; JSON braces and indented lines are no heading.
+fn heading(wanted: &[&str], line: usize) -> Option<(usize, String)> {
+    let last = line.min(wanted.len());
+    let find = |is: &dyn Fn(char) -> bool| (1..=last).rev().find(|&n| wanted[n - 1].chars().next().is_some_and(is)).map(|n| (n, wanted[n - 1].to_string()));
+    find(&|c| c == '#').or_else(|| find(&|c: char| c.is_alphanumeric()))
+}
+
 /// Checks the shapes named (all without names) in `top`.
 pub fn check(top: &Path, only: &[String]) -> Result<Vec<Checked>, String> {
     let all = names(top);
@@ -187,11 +200,13 @@ pub fn check(top: &Path, only: &[String]) -> Result<Vec<Checked>, String> {
     for name in all.into_iter().filter(|n| only.is_empty() || only.contains(n)) {
         let command = std::fs::read_to_string(dir.join(format!("{name}.cmd"))).map_err(|e| format!("{name}.cmd: {e}"))?.trim().to_string();
         let wanted = std::fs::read_to_string(dir.join(format!("{name}.out"))).map_err(|e| format!("{name}.out: {e}"))?;
+        let lines: Vec<&str> = wanted.lines().collect();
         let (error, diff) = match run(&command, top) {
-            Ok(got) => (None, diff(&wanted.lines().collect::<Vec<_>>(), &got.lines().collect::<Vec<_>>())),
+            Ok(got) => (None, diff(&lines, &got.lines().collect::<Vec<_>>())),
             Err(e) => (Some(e), Vec::new()),
         };
-        out.push(Checked { name, command, error, diff });
+        let start = diff.first().and_then(|(line, _, _)| heading(&lines, *line));
+        out.push(Checked { name, command, error, diff, start });
     }
     Ok(out)
 }
@@ -215,7 +230,11 @@ pub fn text(checks: &[Checked]) -> String {
             }
             continue;
         }
-        out.push_str(&format!("\n{}  {} lines differ  ({}; wanted output {DIR}/{}.out)\n", c.name, c.diff.len(), c.command, c.name));
+        let lines = if c.diff.len() == 1 { "1 line differs".to_string() } else { format!("{} lines differ", c.diff.len()) };
+        out.push_str(&format!("\n{}  {lines}  ({}; wanted output {DIR}/{}.out)\n", c.name, c.command, c.name));
+        if let Some((n, h)) = &c.start {
+            out.push_str(&format!("  start here: the first difference is under line {n}, {h}; later ones often follow from it\n"));
+        }
         for (line, sign, text) in &c.diff {
             out.push_str(&format!("  {sign} {line:>4}  {text}\n"));
         }
@@ -342,6 +361,15 @@ mod tests {
     }
 
     #[test]
+    fn the_heading_over_a_line_is_where_to_start() {
+        let wanted = ["### POST /tasks", "status 201", "{", "  \"id\": 1,", "}", "", "### GET /tasks"];
+        assert_eq!(heading(&wanted, 4), Some((1, "### POST /tasks".into())));
+        assert_eq!(heading(&["status 201", "{", "  x"], 3), Some((1, "status 201".into())));
+        assert_eq!(heading(&wanted, 7), Some((7, "### GET /tasks".into())));
+        assert_eq!(heading(&["{", "  x"], 2), None);
+    }
+
+    #[test]
     fn new_saves_and_check_compares() {
         let dir = std::env::temp_dir().join(format!("codeos-shape-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(DIR)).unwrap();
@@ -352,6 +380,8 @@ mod tests {
         let c = check(&dir, &["hello".into()]).unwrap();
         assert_eq!(c[0].diff, vec![(2, '-', "there".into()), (2, '+', "you".into())]);
         assert!(text(&c).starts_with("SHAPE FAILED  1 of 1 differ\n"));
+        // Plain text: every line is a heading, so the start is the differing line itself.
+        assert_eq!(c[0].start, Some((2, "you".into())));
         std::fs::write(dir.join(DIR).join("hello.cmd"), "echo oops >&2; exit 3\n").unwrap();
         let c = check(&dir, &[]).unwrap();
         assert!(c[0].error.as_deref().is_some_and(|e| e.starts_with("exited with code 3\noops")), "{:?}", c[0].error);

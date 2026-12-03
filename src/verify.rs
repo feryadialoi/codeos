@@ -661,7 +661,7 @@ mod tests {
     #[test]
     fn a_differing_shape_fails_verify() {
         let mut r = report(vec![], vec![true]);
-        r.shapes.push(crate::shape::Checked { name: "tasks".into(), command: "sh t.sh".into(), error: None, diff: vec![(3, '+', "  \"due\": \"x\"".into())] });
+        r.shapes.push(crate::shape::Checked { name: "tasks".into(), command: "sh t.sh".into(), error: None, diff: vec![(3, '+', "  \"due\": \"x\"".into())], start: None });
         assert!(!r.passed());
         let t = text(&r);
         assert!(t.starts_with("VERIFY FAILED  1 file, 0 errors, 0 warnings, 1 test run passed, 1 of 1 shape differing, 0 untested callers\n"), "{t}");
