@@ -298,6 +298,26 @@ The test picked is the one the editor's Run Test picks at that line. `--json` gi
 test is a failure too, with the note "no test ran". `--timeout <seconds>` (default 600, the
 build counted) stops the run and every process it started.
 
+`codeos test --changed [--base <ref>]` runs the tests of the files changed in git: the
+uncommitted ones (staged, unstaged and untracked), and with `--base` also everything since
+the merge base of `<ref>` and HEAD. Deleted files and unknown languages are skipped. A test
+file runs its tests, as `codeos test <file>` does; a Rust source file runs `cargo test
+<module path>`; a Go file runs its whole package once (`go test ./dir -v`, no `-run`
+filter), however many files of it changed. Python and JS/TS source files that are not test
+files, and Makefiles, are skipped. Identical commands run once. It prints one summary line,
+then each failing run as above:
+
+```
+$ codeos test --changed
+FAILED 1 of 2 runs in 4.2 s  (src/csv.rs, src/syntax.rs)
+
+FAILED src/csv.rs in 2.1 s  (cargo test 'csv::')
+  ...
+```
+
+`--json` gives `passed`, `files` and `runs` (each run as above). The exit code is 0 when all
+passed or nothing ran ("No changed files with tests"), 1 when any run failed.
+
 ## Debug snapshots
 
 `codeos debug` runs a test or the program under a debugger and, at each breakpoint hit,
@@ -369,7 +389,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
-| `test` | `file`, `line` (optional), `timeout` | `codeos test` |
+| `test` | `file`, `line` (optional), `timeout`; or `changed`, `base` (optional) instead of a file | `codeos test` |
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
