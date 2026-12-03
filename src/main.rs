@@ -30,6 +30,7 @@ mod sticky;
 mod snippet;
 mod terminal;
 mod mcp;
+mod mv;
 mod theme;
 mod themefile;
 mod file;
@@ -84,6 +85,7 @@ Usage: codeos [PATH]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
        codeos review comments [--all] | done <id> [reply]
        codeos test <file>[:<line>] [--json]
+       codeos mv <from> <to> [--dry-run] [--json]
 
 For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
@@ -109,6 +111,7 @@ fn main() -> io::Result<()> {
         Some("debug") => std::process::exit(snapshot::cli(&args[1..])),
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
+        Some("mv") => std::process::exit(mv::cli(&args[1..])),
         _ => {}
     }
     let mut path = None;

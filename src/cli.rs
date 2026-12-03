@@ -339,6 +339,25 @@ impl Session {
         self.seen = Some(now);
     }
 
+    /// Waits until the server has answered initialize and loaded the project, as `ask` does
+    /// before asking.
+    pub fn loaded(&mut self) -> Result<(), String> {
+        let since = Instant::now();
+        loop {
+            self.deadline_passed(since)?;
+            let warm = self.started.elapsed() > Duration::from_secs(20);
+            if if warm { self.server.ready && self.progress.is_empty() } else { self.settled(Duration::from_millis(1500)) } {
+                return Ok(());
+            }
+            self.pump(Duration::from_millis(200));
+        }
+    }
+
+    /// What the server said it can do, in its answer to initialize.
+    pub fn capabilities(&self) -> &Value {
+        &self.server.capabilities
+    }
+
     /// Whether the server answers textDocument/diagnostic (pull) as well as pushing.
     pub fn pulls_diagnostics(&self) -> bool {
         !self.server.capabilities["diagnosticProvider"].is_null()

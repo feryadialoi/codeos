@@ -288,6 +288,11 @@ impl App {
                             let path = path.clone();
                             self.finish_save(&path);
                         }
+                        // A server that can't update references does not stop the move.
+                        if let Pending::WillRename { from, to, input } = pending {
+                            self.finish_move(from, to, &input, None);
+                            continue;
+                        }
                         if !matches!(pending, Pending::Initialize) {
                             self.message = Some(format!(
                                 "{}: {}",
@@ -317,6 +322,15 @@ impl App {
                         }
                         Pending::SignatureHelp => self.on_signature(result),
                         Pending::DocHighlight { key } => self.on_doc_highlight(result, utf8, &key),
+                        Pending::WillRename { from, to, input } => {
+                            let changes = lsp::workspace_edits(result);
+                            let edits: usize = changes.iter().map(|(_, e)| e.len()).sum();
+                            match self.apply_workspace_edit(&changes, utf8) {
+                                Ok(_) => self.finish_move(from, to, &input, Some((edits, changes.len()))),
+                                Err(e) => self.message = Some(format!("Not moved: updating references failed: {e}")),
+                            }
+                            changed = true;
+                        }
                         Pending::CallHierarchy(ask) => self.on_call_hierarchy(server, ask, result, utf8),
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
                         Pending::Diagnostic { path } => {

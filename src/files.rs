@@ -91,7 +91,25 @@ impl App {
             self.message = Some(format!("Can't move to {input}: it already exists"));
             return;
         }
-        let result = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::rename(&from, &to));
+        // A language server that updates references (mod lines, import paths) is asked
+        // first; the move happens when it answers (finish_move).
+        let is_dir = from.is_dir();
+        let asked = self.lsp.servers.values_mut().find(|s| {
+            s.ready && crate::mv::wants(&s.capabilities["workspace"]["fileOperations"]["willRename"], &from, is_dir)
+        });
+        if let Some(server) = asked {
+            let pending = crate::lsp::Pending::WillRename { from: from.clone(), to: to.clone(), input: input.to_string() };
+            server.request("workspace/willRenameFiles", crate::mv::params(&from, &to), pending);
+            self.message = Some(format!("Updating references to {}...", self.rel(&from)));
+            return;
+        }
+        self.finish_move(from, to, input, None);
+    }
+
+    /// Moves the file or folder, after the server's edits (if any) are applied: open tabs
+    /// follow it, and servers that want to know are told.
+    pub fn finish_move(&mut self, from: PathBuf, to: PathBuf, input: &str, updated: Option<(usize, usize)>) {
+        let result = crate::mv::move_on_disk(&from, &to);
         if let Err(e) = result {
             self.message = Some(format!("Can't move {}: {e}", self.rel(&from)));
             return;
@@ -112,9 +130,21 @@ impl App {
         for p in moved {
             self.lsp_closed(&p);
         }
+        let is_dir = to.is_dir();
+        for server in self.lsp.servers.values_mut() {
+            if server.ready && crate::mv::wants(&server.capabilities["workspace"]["fileOperations"]["didRename"], &to, is_dir) {
+                server.notify("workspace/didRenameFiles", crate::mv::params(&from, &to_canon));
+            }
+        }
         self.explorer.refresh();
         self.explorer.reveal(&to);
-        self.message = Some(format!("Moved to {input}"));
+        self.message = Some(match updated {
+            Some((0, _)) | None => format!("Moved to {input}"),
+            Some((edits, files)) => {
+                let s = |n: usize, w: &str| if n == 1 { format!("{n} {w}") } else { format!("{n} {w}s") };
+                format!("Moved to {input}, updated {} in {}", s(edits, "reference"), s(files, "file"))
+            }
+        });
     }
 
     /// Moves the file or folder to the Trash after a second press.

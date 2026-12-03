@@ -438,6 +438,8 @@ pub enum Pending {
     Diagnostic { path: std::path::PathBuf },
     /// prepareCallHierarchy, incomingCalls or outgoingCalls (src/calls.rs).
     CallHierarchy(crate::calls::Ask),
+    /// workspace/willRenameFiles before Rename / Move moves `from` to `to` (src/mv.rs).
+    WillRename { from: PathBuf, to: PathBuf, input: String },
 }
 
 pub struct Server {
@@ -503,7 +505,7 @@ impl Server {
             "clientInfo": { "name": "codeos", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
-                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true, "inlayHint": { "refreshSupport": true } },
+                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true, "inlayHint": { "refreshSupport": true }, "fileOperations": { "willRename": true, "didRename": true } },
                 "window": { "workDoneProgress": true },
                 "textDocument": {
                     "synchronization": { "didSave": true },
