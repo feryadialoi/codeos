@@ -794,6 +794,14 @@ scrolls up until the cursor row is below the pinned rows (a few rounds, then it 
 click there moves the cursor to the header (and the view follows, which unpins it). Each split
 computes its own, from its own scroll.
 
+Built: **Markdown colors**. tree-sitter-md is two grammars: the block grammar is Markdown's
+slot, and the highlighter's injection callback (`syntax::injected`) gives each `inline` node
+the inline grammar (`MARKDOWN_INLINE`) and each code fence the grammar its info string names.
+Our own `MARKDOWN_INJECTIONS` adds `injection.include-children`, without which the inline
+layer gets no ranges and colors nothing, and the block query loses its `(fenced_code_block)
+@text.literal`, because the `@none` that undoes it inside the fence is not a highlight here.
+The `text.*` names map to theme colors in `syntax::style`.
+
 Built: **Makefiles**. tree-sitter-make gives colors and, through `MAKE_TAGS`, targets for Go to
 Symbol. `syntax::make_rules` lists each runnable rule (first target; special, pattern and
 `$(...)` targets left out) with its lines, blank lines after the recipe trimmed. Run Test

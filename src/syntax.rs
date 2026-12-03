@@ -160,6 +160,7 @@ impl Language {
             Language::Toml => 9,
             Language::Yaml => 10,
             Language::Makefile => 11,
+            Language::Markdown => 12,
             _ => return None,
         })
     }
@@ -185,9 +186,16 @@ const NAMES: &[&str] = &[
     "operator",
     "property",
     "punctuation",
+    "punctuation.special",
     "string",
     "string.special",
     "tag",
+    "text.emphasis",
+    "text.literal",
+    "text.reference",
+    "text.strong",
+    "text.title",
+    "text.uri",
     "type",
     "type.builtin",
     "variable.builtin",
@@ -214,6 +222,15 @@ pub fn style(highlight: u16) -> Style {
             "tag" => fg(s.tag),
             "module" | "variable.builtin" => fg(s.module),
             "variable.parameter" => fg(s.parameter),
+            // Markdown: headings and list markers stand out, code reads as a string, link
+            // text like a name, and long URLs step back.
+            "text.title" => fg(s.keyword).add_modifier(Modifier::BOLD),
+            "punctuation.special" => fg(s.keyword),
+            "text.strong" => Style::default().add_modifier(Modifier::BOLD),
+            "text.emphasis" => Style::default().add_modifier(Modifier::ITALIC),
+            "text.literal" => fg(s.string),
+            "text.reference" => fg(s.function),
+            "text.uri" => fg(s.comment).add_modifier(Modifier::UNDERLINED),
             _ => Style::default(),
         };
     }
@@ -231,6 +248,13 @@ pub fn style(highlight: u16) -> Style {
         "tag" => fg(Color::LightRed),
         "module" | "variable.builtin" => fg(Color::LightRed),
         "variable.parameter" => fg(Color::LightCyan),
+        "text.title" => fg(Color::Magenta).add_modifier(Modifier::BOLD),
+        "punctuation.special" => fg(Color::Magenta),
+        "text.strong" => Style::default().add_modifier(Modifier::BOLD),
+        "text.emphasis" => Style::default().add_modifier(Modifier::ITALIC),
+        "text.literal" => fg(Color::Green),
+        "text.reference" => fg(Color::Blue),
+        "text.uri" => fg(Color::DarkGray).add_modifier(Modifier::UNDERLINED),
         _ => Style::default(),
     }
 }
@@ -243,10 +267,25 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 12] = [const { OnceLock::new() }; 12];
-static TAGS: [OnceLock<Option<Query>>; 12] = [const { OnceLock::new() }; 12];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 13] = [const { OnceLock::new() }; 13];
+static TAGS: [OnceLock<Option<Query>>; 13] = [const { OnceLock::new() }; 13];
+/// Markdown's inline grammar (emphasis, links, code spans), injected into each paragraph.
+static MARKDOWN_INLINE: OnceLock<Option<HighlightConfiguration>> = OnceLock::new();
 
 /// Definitions in Bend, for Go to Symbol: the grammar ships no tags query.
+/// Markdown's injections: each paragraph's inline text through the inline grammar, and code
+/// fences through their language. tree-sitter-md's own query leaves out include-children,
+/// which tree-sitter-highlight needs to see the whole of an `inline` node.
+const MARKDOWN_INJECTIONS: &str = r#"
+(fenced_code_block
+  (info_string (language) @injection.language)
+  (code_fence_content) @injection.content)
+
+((inline) @injection.content
+  (#set! injection.language "markdown_inline")
+  (#set! injection.include-children))
+"#;
+
 /// A Makefile's targets, for Go to Symbol.
 const MAKE_TAGS: &str = r#"
 (rule (targets (word) @name (#not-match? @name "^\\."))) @definition.function
@@ -276,8 +315,43 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
         Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         Language::Makefile => tree_sitter_make::LANGUAGE.into(),
+        Language::Markdown => tree_sitter_md::LANGUAGE.into(),
         _ => return None,
     })
+}
+
+/// The grammar a Markdown injection names: `markdown_inline`, or a code fence's language
+/// (```rust, ```sh, ```ts ...).
+fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
+    let name = name.to_ascii_lowercase();
+    if name == "markdown_inline" {
+        return MARKDOWN_INLINE
+            .get_or_init(|| {
+                let mut config = HighlightConfiguration::new(
+                    tree_sitter_md::INLINE_LANGUAGE.into(),
+                    "markdown_inline",
+                    tree_sitter_md::HIGHLIGHT_QUERY_INLINE,
+                    "",
+                    "",
+                )
+                .ok()?;
+                config.configure(NAMES);
+                Some(config)
+            })
+            .as_ref();
+    }
+    let language = match name.as_str() {
+        "rust" => Language::Rust,
+        "golang" => Language::Go,
+        "python" => Language::Python,
+        "javascript" | "node" => Language::JavaScript,
+        "typescript" => Language::TypeScript,
+        "bash" | "shell" | "console" => Language::Shell,
+        "make" | "makefile" => Language::Makefile,
+        "markdown" => Language::Markdown,
+        ext => Language::detect_builtin(Path::new(&format!("x.{ext}")))?,
+    };
+    config(language)
 }
 
 fn config(language: Language) -> Option<&'static HighlightConfiguration> {
@@ -289,6 +363,7 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 tree_sitter_typescript::HIGHLIGHTS_QUERY,
                 tree_sitter_javascript::HIGHLIGHT_QUERY
             );
+            let md_block = tree_sitter_md::HIGHLIGHT_QUERY_BLOCK.replacen("  (fenced_code_block)\n", "", 1);
             let query: &str = match language {
                 Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
                 Language::Go => tree_sitter_go::HIGHLIGHTS_QUERY,
@@ -301,9 +376,14 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::Shell => tree_sitter_bash::HIGHLIGHT_QUERY,
                 Language::Bend => tree_sitter_bend::HIGHLIGHTS_QUERY,
                 Language::Makefile => tree_sitter_make::HIGHLIGHTS_QUERY,
+                // Without the whole fence as literal: its `@none` reset on the content does not
+                // apply here, so the fenced code would stay green under its own colors.
+                Language::Markdown => &md_block,
                 _ => return None,
             };
-            let mut config = HighlightConfiguration::new(grammar(language)?, language.name(), query, "", "").ok()?;
+            // Markdown colors its paragraphs and code fences through other grammars.
+            let injections = if language == Language::Markdown { MARKDOWN_INJECTIONS } else { "" };
+            let mut config = HighlightConfiguration::new(grammar(language)?, language.name(), query, injections, "").ok()?;
             config.configure(NAMES);
             Some(config)
         })
@@ -427,7 +507,9 @@ pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
     }
     let config = config(language)?;
     HIGHLIGHTER.with_borrow_mut(|highlighter| {
-        let events = highlighter.highlight(config, source, None, None, |_| None).ok()?;
+        // A closure, not the fn itself: the fn's higher-ranked lifetime does not fit.
+        #[allow(clippy::redundant_closure)]
+        let events = highlighter.highlight(config, source, None, None, |name| injected(name)).ok()?;
         let mut spans: Vec<Span> = Vec::new();
         let mut stack: Vec<u16> = Vec::new();
         for event in events {
@@ -468,6 +550,7 @@ mod tests {
             Language::Toml,
             Language::Yaml,
             Language::Makefile,
+            Language::Markdown,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
         }
@@ -484,6 +567,24 @@ mod tests {
             let spans = highlight(language, src.as_bytes()).unwrap_or_default();
             assert!(spans.len() >= 3, "{} has {} colored runs", language.name(), spans.len());
         }
+    }
+
+    #[test]
+    fn markdown_colors_inline_text_and_code_fences() {
+        let src = "# Title\n\n- **bold** and *it* with `code` and [CPL-1](https://x.dev/1)\n\n```rust\nfn main() {}\n```\n";
+        let spans = highlight(Language::Markdown, src.as_bytes()).unwrap();
+        let named = |text: &str| -> Vec<&str> {
+            let at = src.find(text).unwrap();
+            spans.iter().filter(|s| s.start <= at && at < s.end).map(|s| NAMES[s.highlight as usize]).collect()
+        };
+        assert_eq!(named("Title"), ["text.title"]);
+        assert_eq!(named("bold"), ["text.strong"]);
+        assert_eq!(named("it*"), ["text.emphasis"]);
+        assert_eq!(named("code`"), ["text.literal"]);
+        assert_eq!(named("CPL-1"), ["text.reference"]);
+        assert_eq!(named("https"), ["text.uri"]);
+        assert_eq!(named("fn main"), ["keyword"]);
+        assert_eq!(named("main()"), Vec::<&str>::new());
     }
 
     #[test]
