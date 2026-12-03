@@ -4,7 +4,7 @@ CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, o
 ComOS workers):
 
 1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
-   `calls`, `impact`, `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
+   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
    agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
@@ -15,7 +15,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
-  - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [def](#codeos-def) · [hover](#codeos-hover) ·
+  - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
   - [The background daemon](#the-background-daemon)
 - [Debug snapshots](#debug-snapshots)
@@ -153,6 +153,61 @@ Files
 `files` counts references (the declaration is not one); a test is found when a call site or
 reference lies in a test function, so a test that only reaches the symbol through helpers
 shows when `--depth` is deep enough to include the helper's callers.
+
+### codeos context
+
+Before editing an unfamiliar function: everything about the symbol at a position in one call,
+instead of `def`, `hover`, `refs` and `calls` one by one.
+`codeos context <file>:<line>:<column> [--budget <tokens>]` prints six sections, in this
+priority order:
+
+1. **Symbol**: name, kind and where it is defined (`path:line`).
+2. **Signature and docs**: the server's hover, as Markdown.
+3. **Source**: the whole definition (the enclosing document symbol), with line numbers.
+4. **Types**: where the symbol's type is declared (typeDefinition), each with its declaration line.
+5. **Callers**: incoming calls, one level, each with `path:line` and the calling line.
+6. **Tests**: tests that reference or call it, with the command that runs each (as `impact`).
+
+The answer is fitted to `--budget` tokens (default 4000, estimated as characters / 4).
+Sections are filled in the order above; the first that does not fit is cut (source keeps its
+head, lists keep their first items) and a final **Cut** list says what is missing, so you
+know to ask for it (`codeos refs`, `codeos calls`, a larger `--budget`).
+
+```
+$ codeos context src/csv.rs:82:8 --budget 500
+Symbol
+  parse  function  src/csv.rs:82
+...
+Source
+   82  pub fn parse(text: &str, sep: u8) -> Table {
+  ...
+  129      }
+Types
+  (none)
+Callers
+  (cut)
+Tests
+  (none)
+
+Cut to fit the budget (ask for these, or raise --budget)
+  source: 9 more lines, src/csv.rs:130-138
+  callers: and 3 more
+  tests: and 2 more
+```
+
+```json
+{"ok": true, "server": "rust-analyzer", "budget": 4000, "tokens": 1210,
+ "symbol": {"name": "parse", "kind": "function", "path": "src/csv.rs", "line": 82},
+ "docs": "...", "source": {"path": "src/csv.rs", "start_line": 82, "total_lines": 57, "shown_lines": 57, "text": "..."},
+ "types": [{"path": "src/csv.rs", "line": 3, "header": "pub struct Table {"}],
+ "callers": [{"name": "draw_table", "path": "src/ui.rs", "line": 512, "calls": 1, "text": "..."}],
+ "tests": [{"path": "src/csv.rs", "line": 259, "name": "...", "command": "cargo test '...'"}],
+ "cut": [{"section": "callers", "omitted": 3, "at": null}]}
+```
+
+Types come from the type of the symbol at the position, not from parsing the signature, so a
+function that returns a type lists it only when the server answers typeDefinition for it.
+Sections the server cannot answer (no call hierarchy, say) come back empty.
 
 ### codeos def
 
@@ -423,6 +478,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `hover` | `file`, `line`, `column` | `codeos hover` |
 | `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
 | `impact` | `file`, `line`, `column`, `depth` (optional) | `codeos impact` |
+| `context` | `file`, `line`, `column`, `budget` (optional) | `codeos context` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |

@@ -5,6 +5,7 @@ mod calls;
 mod impact;
 mod cli;
 mod clipboard;
+mod context;
 mod completion;
 mod comments;
 mod config;
@@ -81,6 +82,7 @@ Usage: codeos [PATH]
        codeos refs | def | hover <file>:<line>:<column> [--json]
        codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
        codeos impact <file>:<line>:<column> [--depth N] [--json]
+       codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
        codeos symbols <file> [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
        codeos lsp status | install <name>...
@@ -111,7 +113,7 @@ fn main() -> io::Result<()> {
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
-        Some(c @ ("refs" | "def" | "hover" | "calls" | "impact" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
+        Some(c @ ("refs" | "def" | "hover" | "calls" | "impact" | "context" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),

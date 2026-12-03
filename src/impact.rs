@@ -13,7 +13,7 @@ use ropey::Rope;
 use serde_json::{Value, json};
 
 use crate::calls::{self, Row};
-use crate::cli::{Sessions, char_at, full_path, parse_target};
+use crate::cli::{Session, Sessions, char_at, full_path, parse_target};
 use crate::lsp::{self, Pending};
 use crate::query::{Output, Place};
 use crate::syntax::Language;
@@ -109,6 +109,29 @@ pub fn to_json(symbol: &str, rows: &[Row], tests: &[TestHit], files: &[(String, 
     })
 }
 
+/// The references to the symbol at char offset `pos` of `path` (declaration not included), sorted.
+pub fn references(session: &mut Session, path: &Path, doc: &Rope, pos: usize) -> Result<Vec<Place>, String> {
+    let uri = lsp::path_to_uri(path);
+    let found = session.ask(
+        "textDocument/references",
+        |utf8| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(doc, pos, utf8), "context": { "includeDeclaration": false } }),
+        || Pending::References,
+    )?;
+    let mut places = crate::query::located(session, &found);
+    places.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+    places.dedup();
+    Ok(places)
+}
+
+/// The tests among the references `places` and the callers in `rows`, with their run commands.
+pub fn tests_reaching(session: &Session, places: &[Place], rows: &[Row]) -> Vec<TestHit> {
+    let mut sites: Vec<(String, usize)> = places.iter().map(|p| (p.path.clone(), p.line)).collect();
+    sites.extend(caller_sites(rows));
+    let root = session.root.clone();
+    let open = session.texts();
+    tests_in(&root, &sites, |p| open.get(p).map(Rope::to_string).or_else(|| std::fs::read_to_string(p).ok()))
+}
+
 /// `codeos impact`: callers, tests and dependent files of the symbol at `target`.
 pub fn query(sessions: &mut Sessions, target: &str, depth: usize) -> Result<Output, String> {
     let (file, line, col) = parse_target(target)?;
@@ -117,21 +140,9 @@ pub fn query(sessions: &mut Sessions, target: &str, depth: usize) -> Result<Outp
     let doc = session.doc(&path)?;
     let pos = char_at(&doc, line, col)?;
     let rows = calls::tree(session, &path, &doc, pos, false, depth)?;
-    let uri = lsp::path_to_uri(&path);
-    let found = session.ask(
-        "textDocument/references",
-        |utf8| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(&doc, pos, utf8), "context": { "includeDeclaration": false } }),
-        || Pending::References,
-    )?;
-    let mut places = crate::query::located(session, &found);
-    places.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
-    places.dedup();
+    let places = references(session, &path, &doc, pos)?;
     let symbol = rows.first().map(|r| r.name.clone()).unwrap_or_else(|| target.to_string());
-    let mut sites: Vec<(String, usize)> = places.iter().map(|p| (p.path.clone(), p.line)).collect();
-    sites.extend(caller_sites(&rows));
-    let root = session.root.clone();
-    let open = session.texts();
-    let tests = tests_in(&root, &sites, |p| open.get(p).map(Rope::to_string).or_else(|| std::fs::read_to_string(p).ok()));
+    let tests = tests_reaching(session, &places, &rows);
     let files = file_counts(&places);
     let mut json = to_json(&symbol, &rows, &tests, &files);
     json["server"] = json!(session.program);

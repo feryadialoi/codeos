@@ -1,6 +1,6 @@
 ---
 name: codeos-code-intel
-description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, def, hover, symbols, diagnostics, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
+description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, hover, symbols, diagnostics, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
 ---
 
 # Code answers from the language server (codeos)
@@ -19,6 +19,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Every use of a symbol (callers, readers, implementations' uses) | `codeos refs <file>:<line>:<col>` |
 | Who calls a function, as a tree (`--outgoing`: what it calls; `--depth 2` or `3`: further up or down) | `codeos calls <file>:<line>:<col>` |
 | Before changing a function: its callers, the tests that reach it (with the command to run each) and the files that use it | `codeos impact <file>:<line>:<col>` (`--depth 2` default, up to 3) |
+| Before editing an unfamiliar function: its definition, docs, full source, types, callers and tests in one call, fitted to a token budget | `codeos context <file>:<line>:<col>` (`--budget 4000` default; the end lists what was cut) |
 | Where a symbol is defined | `codeos def <file>:<line>:<col>` |
 | Its type, signature and docs | `codeos hover <file>:<line>:<col>` |
 | What a file declares, with positions | `codeos symbols <file>` |
@@ -32,7 +33,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
-**As MCP tools.** If your tools include `definition`, `refs`, `calls`, `impact`, `hover`, `symbols`,
+**As MCP tools.** If your tools include `definition`, `refs`, `calls`, `impact`, `context`, `hover`, `symbols`,
 `diagnostics`, `test`, `debug_snapshot` and `rename` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
@@ -63,6 +64,7 @@ Add `--json` for one object to parse:
 - refs: `{"ok":true,"server":..,"references":[{"path","line","column","text"}]}`
 - def: same with `"definitions"`; hover: `{"ok":true,"hover":"<markdown>"}`
 - calls: `{"ok":true,"direction":"incoming","roots":[{"name","path","line","column","sites","calls":[...]}]}`
+- context: `{"ok":true,"budget","tokens","symbol":{"name","kind","path","line"},"docs","source":{"path","start_line","total_lines","shown_lines","text"},"types":[{"path","line","header"}],"callers":[{"name","path","line","calls","text"}],"tests":[..as impact..],"cut":[{"section","omitted","at"}]}`
 - impact: `{"ok":true,"symbol":..,"callers":[..as calls..],"tests":[{"path","line","name","command"}],"files":[{"path","refs"}]}`
 - symbols: `{"ok":true,"symbols":[{"name","kind","container","path","line","column"}]}`
 - diagnostics: `{"ok":true,"errors":N,"warnings":N,"diagnostics":[{"path","line","column","severity","code","source","message","text"}]}`
@@ -77,6 +79,7 @@ Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 ba
 - **After editing code, run `codeos diagnostics` on the files you changed** before
   saying the change works. It includes the compiler's own check (cargo check, tsc) and is
   much faster than a full build when the server is warm.
+- **Before editing an unfamiliar function, run `codeos context`** instead of separate def, hover, refs and calls calls. If its Cut list names something you need, ask for it or raise `--budget`.
 - **Before changing a function, run `codeos impact`** for its callers, the tests to rerun and the files it touches.
 - **Before changing a function's signature, run `codeos refs`** on it to see every caller,
   or `codeos calls --depth 2` to see the callers of those callers too.

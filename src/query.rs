@@ -27,6 +27,10 @@ Usage:
   codeos impact <file>:<line>:<column> [--depth N] [--json]
                                                    Before changing a function: its callers, the
                                                    tests that reach it, the files that use it
+  codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
+                                                   Before editing a symbol: its docs, source,
+                                                   types, callers and tests, within a token budget
+                                                   (default 4000)
   codeos symbols <file> [--json]                   The file's symbols, nested
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
@@ -44,7 +48,7 @@ const KINDS: [&str; 26] = [
     "struct", "event", "operator", "type parameter",
 ];
 
-fn kind_name(kind: &Value) -> &'static str {
+pub(crate) fn kind_name(kind: &Value) -> &'static str {
     kind.as_u64().and_then(|k| KINDS.get((k as usize).wrapping_sub(1))).copied().unwrap_or("symbol")
 }
 
@@ -103,11 +107,13 @@ pub struct Args {
     pub outgoing: bool,
     /// calls: --depth, levels of calls to follow.
     pub depth: Option<usize>,
+    /// context: --budget, tokens the answer may take.
+    pub budget: Option<usize>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, budget: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -119,6 +125,10 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--depth" => {
                 let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=crate::calls::MAX_DEPTH).contains(n));
                 out.depth = Some(n.ok_or(format!("--depth needs a number from 1 to {}", crate::calls::MAX_DEPTH))?);
+            }
+            "--budget" => {
+                let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 1);
+                out.budget = Some(n.ok_or("--budget needs a number of tokens, 1 or more")?);
             }
             "-h" | "--help" => return Err(String::new()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
@@ -188,6 +198,10 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
         },
         "impact" => match a.positional.as_slice() {
             [target] => crate::impact::query(sessions, target, a.depth.unwrap_or(crate::impact::DEFAULT_DEPTH)),
+            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
+        },
+        "context" => match a.positional.as_slice() {
+            [target] => crate::context::query(sessions, target, a.budget.unwrap_or(crate::context::DEFAULT_BUDGET)),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "symbols" => match a.positional.as_slice() {
