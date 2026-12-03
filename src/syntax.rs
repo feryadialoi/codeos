@@ -30,6 +30,10 @@ pub enum Language {
     Sql,
     Dockerfile,
     Makefile,
+    /// A Go module's go.mod.
+    GoMod,
+    /// A Go workspace's go.work.
+    GoWork,
     Bend,
     Swift,
     /// Comma- and tab-separated values: columns colored by `csv::spans`, and a table view.
@@ -58,6 +62,8 @@ impl Language {
         match name {
             "Dockerfile" | "Containerfile" => return Some(Language::Dockerfile),
             "Makefile" | "makefile" | "GNUmakefile" => return Some(Language::Makefile),
+            "go.mod" => return Some(Language::GoMod),
+            "go.work" => return Some(Language::GoWork),
             ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile" => {
                 return Some(Language::Shell);
             }
@@ -113,6 +119,8 @@ impl Language {
             Language::Sql => "SQL",
             Language::Dockerfile => "Dockerfile",
             Language::Makefile => "Makefile",
+            Language::GoMod => "go.mod",
+            Language::GoWork => "go.work",
             Language::Bend => "Bend",
             Language::Swift => "Swift",
             Language::Diff => "Diff",
@@ -134,6 +142,8 @@ impl Language {
             | Language::Cpp
             | Language::Java
             | Language::Swift
+            | Language::GoMod
+            | Language::GoWork
             | Language::Json => Some("//"),
             Language::Python
             | Language::Shell
@@ -149,7 +159,7 @@ impl Language {
 
     /// Whether the language indents with tabs by convention.
     pub fn uses_tabs(self) -> bool {
-        matches!(self, Language::Go | Language::Makefile)
+        matches!(self, Language::Go | Language::GoMod | Language::GoWork | Language::Makefile)
     }
 
     /// Slot in the grammar table, for languages with a grammar.
@@ -168,6 +178,7 @@ impl Language {
             Language::Yaml => 10,
             Language::Makefile => 11,
             Language::Markdown => 12,
+            Language::GoMod => 13,
             _ => return None,
         })
     }
@@ -279,8 +290,21 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 13] = [const { OnceLock::new() }; 13];
-static TAGS: [OnceLock<Option<Query>>; 13] = [const { OnceLock::new() }; 13];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 14] = [const { OnceLock::new() }; 14];
+static TAGS: [OnceLock<Option<Query>>; 14] = [const { OnceLock::new() }; 14];
+
+/// go.mod colors: the grammar's own query colors only keywords, versions and comments, so
+/// module paths, file paths and the newer `tool` and `godebug` directives are added here.
+const GOMOD_HIGHLIGHTS: &str = r#"
+["module" "go" "toolchain" "require" "exclude" "replace" "retract" "ignore" "godebug" "tool"] @keyword
+["=>" "="] @operator
+["(" ")"] @punctuation
+(comment) @comment
+[(version) (go_version) (toolchain_name)] @string
+(file_path) @string.special
+[(module_path) (tool)] @module
+(escape_sequence) @escape
+"#;
 /// Markdown's inline grammar (emphasis, links, code spans), injected into each paragraph.
 static MARKDOWN_INLINE: OnceLock<Option<HighlightConfiguration>> = OnceLock::new();
 
@@ -328,6 +352,7 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         Language::Makefile => tree_sitter_make::LANGUAGE.into(),
         Language::Markdown => tree_sitter_md::LANGUAGE.into(),
+        Language::GoMod => tree_sitter_gomod_orchard::LANGUAGE.into(),
         _ => return None,
     })
 }
@@ -360,6 +385,8 @@ fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
         "typescript" => Language::TypeScript,
         "bash" | "shell" | "console" => Language::Shell,
         "make" | "makefile" => Language::Makefile,
+        "gomod" | "go.mod" => Language::GoMod,
+        "gowork" | "go.work" => Language::GoWork,
         "markdown" => Language::Markdown,
         ext => Language::detect_builtin(Path::new(&format!("x.{ext}")))?,
     };
@@ -388,6 +415,7 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::Shell => tree_sitter_bash::HIGHLIGHT_QUERY,
                 Language::Bend => tree_sitter_bend::HIGHLIGHTS_QUERY,
                 Language::Makefile => tree_sitter_make::HIGHLIGHTS_QUERY,
+                Language::GoMod => GOMOD_HIGHLIGHTS,
                 // Without the whole fence as literal: its `@none` reset on the content does not
                 // apply here, so the fenced code would stay green under its own colors.
                 Language::Markdown => &md_block,
@@ -520,6 +548,9 @@ pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
     if let Some(sep) = crate::csv::separator(language) {
         return Some(crate::csv::spans(source, sep));
     }
+    if language == Language::GoWork {
+        return Some(crate::gowork::spans(source));
+    }
     let config = config(language)?;
     HIGHLIGHTER.with_borrow_mut(|highlighter| {
         // A closure, not the fn itself: the fn's higher-ranked lifetime does not fit.
@@ -566,9 +597,33 @@ mod tests {
             Language::Yaml,
             Language::Makefile,
             Language::Markdown,
+            Language::GoMod,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
         }
+    }
+
+    #[test]
+    fn go_mod_colors_paths_versions_and_directives() {
+        let src = "module example.com/tasks\n\ngo 1.24.0\n\nrequire (\n\tgithub.com/a/b v1.2.3 // indirect\n)\n\ntool golang.org/x/tools/cmd/stringer\n\nreplace example.com/x v1.0.0 => ../x\n";
+        let spans = highlight(Language::GoMod, src.as_bytes()).unwrap();
+        let colored: Vec<(&str, &str)> = spans.iter().map(|s| (&src[s.start..s.end], NAMES[s.highlight as usize])).collect();
+        for want in [
+            ("module", "keyword"),
+            ("example.com/tasks", "module"),
+            ("1.24.0", "string"),
+            ("github.com/a/b", "module"),
+            ("v1.2.3", "string"),
+            ("// indirect", "comment"),
+            ("tool", "keyword"),
+            ("golang.org/x/tools/cmd/stringer", "module"),
+            ("=>", "operator"),
+            ("../x", "string.special"),
+        ] {
+            assert!(colored.contains(&want), "{want:?} not in {colored:?}");
+        }
+        assert_eq!(Language::detect(Path::new("/p/go.mod")), Some(Language::GoMod));
+        assert_eq!(Language::detect(Path::new("/p/go.work")), Some(Language::GoWork));
     }
 
     #[test]
@@ -578,6 +633,7 @@ mod tests {
             (Language::Yaml, "key: value # c\nlist:\n  - 1\n"),
             (Language::Json, "{\"a\": [1, true]}\n"),
             (Language::Makefile, "CC := cc # c\nall: main.o\n\t$(CC) -o app $^\n"),
+            (Language::GoWork, "go 1.24.0\nuse ./api // c\n"),
         ] {
             let spans = highlight(language, src.as_bytes()).unwrap_or_default();
             assert!(spans.len() >= 3, "{} has {} colored runs", language.name(), spans.len());
