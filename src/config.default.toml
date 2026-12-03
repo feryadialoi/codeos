@@ -1,0 +1,90 @@
+# CodeOS settings
+#
+# Every setting below is shown with its default value, commented out. To change one, remove
+# the "# " in front of it and edit the value. A setting left commented keeps following
+# CodeOS's own default, so you only need to uncomment what you want to change.
+#
+# Changes apply the next time CodeOS starts. Preferences: Settings (or the Command Palette)
+# changes most of them while running and writes the line here for you.
+# `codeos config check` reports a mistake in this file; `codeos config default` prints this
+# file as CodeOS ships it.
+#
+# Next to this file:
+#   keybindings.toml     your own key bindings: [bindings] "ctrl+e" = "go.toFile"
+#   init.lua             Lua scripting: codeos.keymap, codeos.command, codeos.on(event)
+#   themes/<name>.toml   your own color themes (codeos theme new <name>)
+#   snippets/<lang>.toml your own snippets for completion
+
+
+# ---- Look ------------------------------------------------------------------------------
+
+# The color theme. "auto" asks the terminal whether its background is dark or light and
+# picks "dark" or "light" to match. Bundled: "dark", "light", "one-dark", "gruvbox-dark",
+# "gruvbox-light"; a theme of your own in themes/<name>.toml is used by its name.
+# theme = "auto"
+
+# true: the bundled themes leave the background to the terminal, so a terminal with a
+# background image or transparency shows through.
+# transparent = false
+
+# File and folder icons. "nerd" needs a Nerd Font in the terminal; "none" when the icons show
+# as boxes or question marks.
+# icons = "nerd"
+
+
+# ---- Keys ------------------------------------------------------------------------------
+
+# "vim": vim's modes and keys, with Space as the leader (? lists the keys where you are).
+# "default": VS Code style keys, no modes.
+# mode = "vim"
+
+
+# ---- Editing ---------------------------------------------------------------------------
+
+# true: Save formats the file with its language server first.
+# format_on_save = false
+
+# true: long lines wrap at the edge of the editor instead of scrolling sideways.
+# wrap = false
+
+# true: line numbers count up and down from the cursor's line, as vim's relativenumber.
+# relative_numbers = false
+
+# true: the scope the top line is in (function, impl, class) stays pinned at the top of the
+# editor while you scroll through it.
+# sticky_scroll = true
+
+
+# ---- Language servers ------------------------------------------------------------------
+
+# true: an error or warning's message is shown at the end of its line.
+# inline_diagnostics = true
+
+# true: types and parameter names the language server infers are shown in the code.
+# inlay_hints = true
+
+# true: other uses of the symbol under the cursor are highlighted.
+# highlight_references = true
+
+# true: the language server's colors (what a name is: type, parameter, macro ...) are
+# drawn over the grammar's colors.
+# semantic_highlighting = true
+
+# true: Run and Debug after each test's first line, to run or debug that one test.
+# test_lens = true
+
+# Built-in servers (install one with `codeos lsp install <name>`; `codeos lsp` lists them):
+#   rust (rust-analyzer), go (gopls), python (basedpyright), typescript, html, json, yaml,
+#   toml, java, swift, bend, markdown (marksman)
+#
+# Use another command for a built-in server:
+#
+# [lsp.python]
+# command = ["pylsp"]
+#
+# Add a server CodeOS does not ship, for the files it serves (extensions or file names):
+#
+# [lsp.elixir]
+# command = ["elixir-ls"]
+# files = ["ex", "exs"]
+# install = "brew install elixir-ls"

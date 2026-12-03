@@ -376,6 +376,11 @@ An agent can make one for you: the `codeos-theme-creator` skill teaches it the f
 
 Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
+The first start writes `config.toml` with every setting commented out at its default, each with
+a line on what it does: uncomment the ones you want to change. `codeos config default` prints
+that file (for a config.toml from an older CodeOS), and Preferences: Settings changes a setting
+while running and writes its line for you. Some examples:
+
 `config.toml`:
 
 ```toml

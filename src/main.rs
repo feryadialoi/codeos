@@ -89,7 +89,7 @@ Usage: codeos [PATH]
        codeos diagnostics <file>... [--json]
        codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
        codeos lsp status | install <name>...
-       codeos config check [FILE]
+       codeos config check [FILE] | default
        codeos lsp warm [PATH] | stop
        codeos theme list | new <name> [--from <base>] | check <name> | path
        codeos mcp [install [--agents LIST] | tools]
@@ -168,6 +168,8 @@ fn main() -> io::Result<()> {
     let (keymap, mut problems) = Keymap::load(&config::dir().join("keybindings.toml"));
     // Theme files in themes/: read before config.toml names one of them.
     problems.extend(theme::reload_user().into_iter().map(|e| format!("theme {e}")));
+    // The first start writes config.toml with every setting commented out, to read and change.
+    config::write_default_if_missing();
     let config = Config::load();
 
     // Before the screen is taken over: the terminal answers on stdin.

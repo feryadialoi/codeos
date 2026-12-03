@@ -756,14 +756,21 @@ pub fn follow_ups(app: &App) -> Option<(String, Vec<(String, String)>)> {
 
 pub const CONFIG_USAGE: &str = "\
 Usage: codeos config check [FILE]
+       codeos config default
 
-Loads init.lua (or FILE) without the editor and reports the first error with its line,
-and checks config.toml and keybindings.toml. Exits 1 when something is wrong.";
+check    Loads init.lua (or FILE) without the editor and reports the first error with its
+         line, and checks config.toml and keybindings.toml. Exits 1 when something is wrong.
+default  Prints config.toml as CodeOS ships it: every setting, commented out at its default,
+         with what it does. The first start writes it when there is no config.toml.";
 
-/// `codeos config check [FILE]`, for scripts and CI.
+/// `codeos config check [FILE]` and `codeos config default`.
 pub fn config_cli(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("check") => {}
+        Some("default") => {
+            print!("{}", crate::config::DEFAULT);
+            return 0;
+        }
         _ => {
             eprintln!("{CONFIG_USAGE}");
             return 2;

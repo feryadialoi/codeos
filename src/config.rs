@@ -36,6 +36,19 @@ pub struct Config {
     pub sticky_scroll: bool,
 }
 
+/// config.toml as CodeOS ships it: every setting, commented out at its default, with what it
+/// does. Written on the first start when there is no config.toml.
+pub const DEFAULT: &str = include_str!("config.default.toml");
+
+/// Writes the commented default config.toml when there is none. An existing file is never
+/// touched.
+pub fn write_default_if_missing() {
+    let path = dir().join("config.toml");
+    if !path.exists() && std::fs::create_dir_all(dir()).is_ok() {
+        let _ = std::fs::write(&path, DEFAULT);
+    }
+}
+
 pub fn dir() -> PathBuf {
     match std::env::var_os("XDG_CONFIG_HOME") {
         Some(d) if !d.is_empty() => PathBuf::from(d).join("codeos"),
@@ -61,10 +74,17 @@ impl Config {
     /// install = "brew install elixir-ls"
     /// ```
     pub fn load() -> Config {
+        let path = dir().join("config.toml");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Config::from_text(&text, &path.display().to_string()),
+            Err(_) => Config::from_text("", ""),
+        }
+    }
+
+    /// The settings in `text`, a config.toml read from `path` (named in problems).
+    fn from_text(text: &str, path: &str) -> Config {
         let mut config =
             Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
-        let path = dir().join("config.toml");
-        let Ok(text) = std::fs::read_to_string(&path) else { return config };
         match text.parse::<toml::Table>() {
             Ok(table) => {
                 match table.get("icons").and_then(|v| v.as_str()) {
@@ -121,7 +141,7 @@ impl Config {
                     Some(other) => config.problems.push(format!("mode = {other:?}: use \"vim\" or \"default\"")),
                 }
             }
-            Err(e) => config.problems.push(format!("{}: {}", path.display(), e.message())),
+            Err(e) => config.problems.push(format!("{path}: {}", e.message())),
         }
         config
     }
@@ -141,10 +161,39 @@ pub fn save_setting(key: &str, literal: &str) -> std::io::Result<()> {
     std::fs::write(&path, with_setting(&text, key, literal))
 }
 
-/// The config text with its top-level `key` set, added at the top when missing. A comment
-/// after the old value is kept.
+/// The config text with its top-level `key` set: in place of its line, else of its
+/// commented-out default (`# key = ...`, as the shipped config.toml has it), else added at the
+/// top. A comment after the old value is kept.
 fn with_setting(text: &str, key: &str, literal: &str) -> String {
     let line = format!("{key} = {literal}");
+    let is_key = |t: &str| t.strip_prefix(key).is_some_and(|r| r.trim_start().starts_with('='));
+    let mut in_table = false;
+    let set = text.lines().any(|l| {
+        let t = l.trim_start();
+        in_table |= t.starts_with('[');
+        !in_table && is_key(t)
+    });
+    if !set {
+        let mut in_table = false;
+        let mut done = false;
+        let lines: Vec<String> = text
+            .lines()
+            .map(|l| {
+                let t = l.trim_start();
+                // A commented-out [lsp.x] example starts a table too: its lines are not settings.
+                in_table |= t.starts_with('[') || t.strip_prefix('#').is_some_and(|r| r.trim_start().starts_with('['));
+                if !in_table && !done && t.strip_prefix('#').is_some_and(|r| is_key(r.trim_start())) {
+                    done = true;
+                    line.clone()
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+        if done {
+            return lines.join("\n") + "\n";
+        }
+    }
     let mut out = Vec::new();
     let mut done = false;
     let mut in_table = false;
@@ -165,6 +214,58 @@ fn with_setting(text: &str, key: &str, literal: &str) -> String {
         out.insert(0, line);
     }
     out.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::*;
+
+    /// The shipped file with every commented-out top-level setting turned on.
+    fn uncommented() -> String {
+        let mut in_table = false;
+        DEFAULT
+            .lines()
+            .map(|l| {
+                in_table |= l.starts_with("# [");
+                match l.strip_prefix("# ") {
+                    Some(r) if !in_table && r.split_once(" = ").is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_')) => r.to_string(),
+                    _ => l.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_shipped_defaults_are_the_real_defaults() {
+        let shipped = Config::from_text(&uncommented(), "config.toml");
+        assert!(shipped.problems.is_empty(), "{:?}", shipped.problems);
+        let code = Config::from_text("", "");
+        // As written, all commented: the same as no file.
+        assert!(Config::from_text(DEFAULT, "config.toml").problems.is_empty());
+        let values = |c: &Config| {
+            let flags = [c.icons == crate::icons::Icons::Nerd, c.vim, c.format_on_save, c.wrap, c.inlay_hints, c.test_lens, c.transparent, c.relative_numbers, c.inline_diagnostics, c.highlight_references, c.semantic_highlighting, c.sticky_scroll];
+            (flags, c.theme.clone())
+        };
+        assert_eq!(values(&shipped), values(&code));
+    }
+
+    #[test]
+    fn every_setting_is_in_the_shipped_file() {
+        let text = uncommented();
+        for (key, _) in crate::settings::SETTINGS {
+            assert!(text.lines().any(|l| l.starts_with(&format!("{key} = "))), "{key} is missing from config.default.toml");
+        }
+    }
+
+    #[test]
+    fn a_setting_replaces_its_commented_default() {
+        let out = with_setting(DEFAULT, "wrap", "true");
+        assert!(out.contains("\nwrap = true\n") && !out.contains("# wrap = false"));
+        assert_eq!(out.lines().count(), DEFAULT.lines().count());
+        // A commented example inside a [lsp] table is not a setting.
+        assert_eq!(with_setting("# [lsp.x]\n# command = 1\n", "command", "2"), "command = 2\n# [lsp.x]\n# command = 1\n");
+    }
 }
 
 #[cfg(test)]
