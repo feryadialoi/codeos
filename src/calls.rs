@@ -465,10 +465,17 @@ pub fn query(sessions: &mut Sessions, target: &str, outgoing: bool, depth: usize
     let session = sessions.for_path(&path)?;
     let text = session.doc(&path)?;
     let pos = char_at(&text, line, col)?;
-    let uri = lsp::path_to_uri(&path);
+    let rows = tree(session, &path, &text, pos, outgoing, depth)?;
+    let direction = if outgoing { "outgoing" } else { "incoming" };
+    Ok(Output { text: rows_text(&rows), json: json!({ "server": session.program, "direction": direction, "depth": depth, "roots": rows_json(&rows) }) })
+}
+
+/// The rows of the call tree under the function at char offset `pos` of `path`, whose text is `text`.
+pub fn tree(session: &mut Session, path: &std::path::Path, text: &ropey::Rope, pos: usize, outgoing: bool, depth: usize) -> Result<Vec<Row>, String> {
+    let uri = lsp::path_to_uri(path);
     let result = session.ask(
         "textDocument/prepareCallHierarchy",
-        |utf8| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(&text, pos, utf8) }),
+        |utf8| json!({ "textDocument": { "uri": uri }, "position": lsp::to_position(text, pos, utf8) }),
         || Pending::CallHierarchy(Ask::Prepare { outgoing }),
     )?;
     let mut rows = Vec::new();
@@ -480,8 +487,7 @@ pub fn query(sessions: &mut Sessions, target: &str, outgoing: bool, depth: usize
         above.extend(identity(&item));
         walk(session, &item, outgoing, 1, depth, &mut above, &mut rows)?;
     }
-    let direction = if outgoing { "outgoing" } else { "incoming" };
-    Ok(Output { text: rows_text(&rows), json: json!({ "server": session.program, "direction": direction, "depth": depth, "roots": rows_json(&rows) }) })
+    Ok(rows)
 }
 
 /// Adds the calls of `item` at `depth` and, down to `max`, theirs.
