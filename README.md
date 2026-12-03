@@ -265,12 +265,22 @@ $ codeos lsp status
 $ codeos lsp install python typescript html
 ```
 
-Use another server for a language in `config.toml`:
+Use another server for a language in `config.toml`, or add one CodeOS does not ship by
+listing the files it serves (extensions or file names):
 
 ```toml
 [lsp.java]
 command = ["my-java-server", "--stdio"]
+
+[lsp.elixir]
+command = ["elixir-ls"]
+files = ["ex", "exs"]
+install = "brew install elixir-ls"   # optional: what `codeos lsp install elixir` runs
 ```
+
+An added server works in the editor and in the agent commands like a built-in one
+(diagnostics, definition, hover, references, rename). Syntax colors are only for the
+languages CodeOS ships a grammar for.
 
 ## Themes
 

@@ -33,13 +33,16 @@ pub fn lsp(args: &[String]) -> i32 {
     let config = Config::load();
     match args.first().map(String::as_str) {
         Some("status") | None => {
-            for spec in lsp::SPECS {
+            for spec in lsp::specs() {
                 let langs: Vec<&str> = spec.languages.iter().map(|l| l.name()).collect();
                 let status = match lsp::command_for(spec, &config.lsp) {
                     Some(cmd) => format!("ready     {}", cmd.join(" ")),
                     None => format!("missing   install: codeos lsp install {}", spec.name),
                 };
                 println!("{:<12} {:<40} {status}", spec.name, langs.join(", "));
+            }
+            for problem in &config.problems {
+                eprintln!("config.toml: {problem}");
             }
             0
         }
@@ -57,6 +60,11 @@ pub fn lsp(args: &[String]) -> i32 {
                 };
                 if lsp::command_for(spec, &HashMap::new()).is_some() {
                     println!("{}: already installed", spec.name);
+                    continue;
+                }
+                if spec.install.is_empty() {
+                    eprintln!("{}: no install command; add install = \"...\" to [lsp.{}] in config.toml", spec.name, spec.name);
+                    failed += 1;
                     continue;
                 }
                 println!("{}: {}", spec.name, spec.install);
@@ -377,7 +385,16 @@ impl Session {
     /// the server's own requests, diagnostics). Answers come back with what they were for;
     /// `Some(None)` means a message that was handled.
     fn pump(&mut self, wait: Duration) -> Option<Option<(Pending, Value)>> {
-        let Ok(Incoming { message, .. }) = self.rx.recv_timeout(wait) else { return None };
+        let message = match self.rx.recv_timeout(wait) {
+            Ok(Incoming { message, .. }) => message,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return None,
+            // The server's output closed: wait as asked rather than spin; the caller's
+            // deadline check says why it stopped.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(wait);
+                return None;
+            }
+        };
         let method = message["method"].as_str().map(String::from);
         match (message.get("id"), method) {
             (Some(id), Some(method)) => self.server.reply(id, &method, &message["params"]),
@@ -418,7 +435,10 @@ impl Session {
         Some(None)
     }
 
-    fn deadline_passed(&self, since: Instant) -> Result<(), String> {
+    fn deadline_passed(&mut self, since: Instant) -> Result<(), String> {
+        if let Some(why) = self.server.exited() {
+            return Err(format!("{} {why}", self.program));
+        }
         if since.elapsed() > Duration::from_secs(180) {
             return Err(format!("{} did not answer within 180 s", self.program));
         }

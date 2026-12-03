@@ -34,10 +34,23 @@ pub enum Language {
     Swift,
     /// A diff or patch: lines colored by their first character.
     Diff,
+    /// A language only a server in config.toml knows: an index into `lsp::user().languages`.
+    Other(u8),
 }
 
 impl Language {
+    /// The built-in language for a path, else one a config.toml server claims by its
+    /// extension or file name.
     pub fn detect(path: &Path) -> Option<Language> {
+        Language::detect_builtin(path).or_else(|| {
+            let name = path.file_name()?.to_str()?;
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let i = crate::lsp::user().languages.iter().position(|l| l.files.iter().any(|f| f == name || f.eq_ignore_ascii_case(ext)))?;
+            Some(Language::Other(i as u8))
+        })
+    }
+
+    pub fn detect_builtin(path: &Path) -> Option<Language> {
         let name = path.file_name()?.to_str()?;
         match name {
             "Dockerfile" | "Containerfile" => return Some(Language::Dockerfile),
@@ -98,6 +111,7 @@ impl Language {
             Language::Bend => "Bend",
             Language::Swift => "Swift",
             Language::Diff => "Diff",
+            Language::Other(i) => crate::lsp::user().languages.get(i as usize).map_or("Other", |l| l.name),
         }
     }
 
@@ -122,7 +136,7 @@ impl Language {
             | Language::Makefile
             | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
-            Language::Markdown | Language::Html | Language::Css | Language::Diff => None,
+            Language::Markdown | Language::Html | Language::Css | Language::Diff | Language::Other(_) => None,
         }
     }
 
