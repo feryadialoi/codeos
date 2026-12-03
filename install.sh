@@ -77,16 +77,24 @@ place() {
     cp "$1" "$DIR/codeos.new" && chmod 755 "$DIR/codeos.new" && mv -f "$DIR/codeos.new" "$DIR/codeos"
 }
 
-# The latest release's binary, checked against its sum. Fails, changing nothing, when
-# there is none for this machine or it does not match.
+# The newest release's binary for target $1. A release is published once Linux is built and its
+# Mac binaries follow when a macOS runner is free, so for a few minutes the newest release may
+# have none for this machine: then the release before it is the newest that has one. Releases
+# are listed newest first. Without the API (rate limited, offline) it is the latest release's.
+asset_url() {
+    api="https://api.github.com/repos/${REPO#https://github.com/}/releases?per_page=10"
+    found=$(curl -fsSL "$api" 2>/dev/null | grep -o "\"browser_download_url\": *\"[^\"]*/codeos-$1\.tar\.gz\"" | head -n 1 | sed 's/.*"\(http[^"]*\)"$/\1/')
+    if [ -n "$found" ]; then echo "$found"; else echo "$REPO/releases/latest/download/codeos-$1.tar.gz"; fi
+}
+
+# The newest release binary for this machine, checked against its sum. Fails, changing
+# nothing, when there is none or it does not match.
 download() {
     t=$(target)
-    url="$REPO/releases/latest/download/codeos-$t.tar.gz"
+    url=$(asset_url "$t")
     say "downloading $url"
-    # A release is published once Linux is built; its Mac binaries follow when a macOS runner
-    # is free, so for a few minutes the latest release may have none for this machine.
     if ! curl -fsSL "$url" -o "$TMP/release.tar.gz" 2>/dev/null || ! curl -fsSL "$url.sha256" -o "$TMP/sum" 2>/dev/null; then
-        say "the latest release has no codeos-$t binary yet (its build may still be running)"
+        say "no release has a codeos-$t binary yet (its build may still be running)"
         return 1
     fi
     [ "$(sha256 "$TMP/release.tar.gz")" = "$(cut -d' ' -f1 < "$TMP/sum")" ] || { say "checksum mismatch, not installing it"; return 1; }
