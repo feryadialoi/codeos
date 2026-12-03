@@ -94,7 +94,93 @@ pub const SPECS: &[Spec] = &[
         languages: &[Language::Bend],
         install: "cargo install bend-language-server",
     },
+    Spec {
+        name: "markdown",
+        commands: &[&["marksman", "server"]],
+        languages: &[Language::Markdown],
+        install: "brew install marksman",
+    },
 ];
+
+// ---- servers added in config.toml --------------------------------------------------------
+
+/// A language that only a server from config.toml knows: its files have no built-in
+/// language, so they get `Language::Other` with this entry's index.
+pub struct UserLanguage {
+    /// The server's name, also the language's name and its LSP language id.
+    pub name: &'static str,
+    /// Extensions (without the dot) or whole file names.
+    pub files: Vec<String>,
+}
+
+/// The servers config.toml adds or replaces: each `[lsp.<name>]` with `files`.
+#[derive(Default)]
+pub struct UserServers {
+    pub specs: Vec<&'static Spec>,
+    pub languages: Vec<UserLanguage>,
+}
+
+/// Reads the `[lsp.<name>]` sections that have `files`. Their strings are leaked: the
+/// table is read once per process, and a `Spec` holds `'static` data like the built-ins.
+///
+/// ```toml
+/// [lsp.elixir]
+/// command = ["elixir-ls"]
+/// files = ["ex", "exs"]
+/// install = "brew install elixir-ls"
+/// ```
+pub fn user_servers(table: &toml::Table) -> UserServers {
+    let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+    let mut out = UserServers::default();
+    let Some(servers) = table.get("lsp").and_then(|v| v.as_table()) else { return out };
+    for (name, server) in servers {
+        let strings = |key: &str| -> Option<Vec<String>> {
+            Some(server.get(key)?.as_array()?.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+        };
+        let (Some(command), Some(files)) = (strings("command"), strings("files")) else { continue };
+        if command.is_empty() || files.is_empty() {
+            continue;
+        }
+        let mut languages = Vec::new();
+        let mut unknown = Vec::new();
+        for file in &files {
+            let path = if file.contains('.') { PathBuf::from(file) } else { PathBuf::from(format!("x.{file}")) };
+            match Language::detect_builtin(&path) {
+                Some(l) if !languages.contains(&l) => languages.push(l),
+                Some(_) => {}
+                None => unknown.push(file.clone()),
+            }
+        }
+        if !unknown.is_empty() && out.languages.len() < u8::MAX as usize {
+            languages.push(Language::Other(out.languages.len() as u8));
+            out.languages.push(UserLanguage { name: leak(name), files: unknown });
+        }
+        let command: Vec<&'static str> = command.iter().map(|s| leak(s)).collect();
+        let commands: &'static [&'static [&'static str]] = Box::leak(vec![&*Box::leak(command.into_boxed_slice())].into_boxed_slice());
+        out.specs.push(Box::leak(Box::new(Spec {
+            name: leak(name),
+            commands,
+            languages: Box::leak(languages.into_boxed_slice()),
+            install: leak(server.get("install").and_then(|v| v.as_str()).unwrap_or("")),
+        })));
+    }
+    out
+}
+
+/// This process's servers from config.toml, read on first use.
+pub fn user() -> &'static UserServers {
+    static USER: std::sync::OnceLock<UserServers> = std::sync::OnceLock::new();
+    USER.get_or_init(|| {
+        let text = std::fs::read_to_string(crate::config::dir().join("config.toml")).unwrap_or_default();
+        text.parse::<toml::Table>().map(|t| user_servers(&t)).unwrap_or_default()
+    })
+}
+
+/// Every server: config.toml's first, then the built-ins it does not replace.
+pub fn specs() -> impl Iterator<Item = &'static Spec> {
+    let user = &user().specs;
+    user.iter().copied().chain(SPECS.iter().filter(|s| !user.iter().any(|u| u.name == s.name)))
+}
 
 /// The settings a server gets, by configuration section: in initialize, as
 /// didChangeConfiguration once it is up, and in answers to workspace/configuration.
@@ -192,7 +278,7 @@ pub fn section(settings: &Value, section: &str) -> Value {
 }
 
 pub fn spec_for(language: Language) -> Option<&'static Spec> {
-    SPECS.iter().find(|s| s.languages.contains(&language))
+    specs().find(|s| s.languages.contains(&language))
 }
 
 pub fn spec_named(name: &str) -> Option<&'static Spec> {
@@ -201,9 +287,10 @@ pub fn spec_named(name: &str) -> Option<&'static Spec> {
         "javascript" | "js" | "ts" | "tsx" => "typescript",
         "py" => "python",
         "rs" => "rust",
+        "md" => "markdown",
         other => other,
     };
-    SPECS.iter().find(|s| s.name == alias)
+    specs().find(|s| s.name == alias)
 }
 
 /// Where a program is on PATH.
@@ -256,6 +343,8 @@ pub fn language_id(language: Language) -> &'static str {
         Language::Json => "json",
         Language::Yaml => "yaml",
         Language::Toml => "toml",
+        Language::Markdown => "markdown",
+        Language::Other(i) => user().languages.get(i as usize).map_or("plaintext", |l| l.name),
         _ => "plaintext",
     }
 }
@@ -707,6 +796,39 @@ pub fn channel_pair() -> (Sender<Incoming>, Receiver<Incoming>) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn config_toml_adds_servers_for_new_and_known_languages() {
+        let table: toml::Table = r#"
+            [lsp.java]
+            command = ["my-jdtls"]
+
+            [lsp.elixir]
+            command = ["elixir-ls"]
+            files = ["ex", "exs", "mix.lock"]
+            install = "brew install elixir-ls"
+
+            [lsp.mdx]
+            command = ["mdx-server", "--stdio"]
+            files = ["md", "mdx"]
+        "#
+        .parse()
+        .unwrap();
+        let user = user_servers(&table);
+        // [lsp.java] only overrides a command: no new server.
+        let names: Vec<&str> = user.specs.iter().map(|s| s.name).collect();
+        assert_eq!(names, ["elixir", "mdx"]);
+        let elixir = user.specs[0];
+        assert_eq!(elixir.commands, &[&["elixir-ls"][..]]);
+        assert_eq!(elixir.install, "brew install elixir-ls");
+        assert_eq!(elixir.languages, &[Language::Other(0)]);
+        assert_eq!(user.languages[0].name, "elixir");
+        assert_eq!(user.languages[0].files, ["ex", "exs", "mix.lock"]);
+        // .md is Markdown already; .mdx is new, so the server serves both.
+        assert_eq!(user.specs[1].languages, &[Language::Markdown, Language::Other(1)]);
+        assert_eq!(user.specs[1].install, "");
+    }
 
     #[test]
     fn only_worktrees_inside_the_project_are_left_out() {
@@ -730,8 +852,6 @@ mod tests {
         assert!(section(&ts, "html").is_null());
         assert!(section(&settings("rust"), "rust-analyzer").is_null());
     }
-
-    use super::*;
 
     #[test]
     fn uri_round_trip() {

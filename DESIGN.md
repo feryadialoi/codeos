@@ -201,7 +201,11 @@ Find References, Hover, Rename Symbol (open files get one undo step each, others
 headless `codeos rename` that waits for the server to finish loading ($/progress) and reports
 leftover mentions. Verified with rust-analyzer and gopls. Not yet: completion, code actions.
 
-Servers (found on PATH, or `[lsp.<name>] command = [...]` in config.toml):
+Servers (found on PATH, or `[lsp.<name>] command = [...]` in config.toml). An `[lsp.<name>]`
+with `files` is a server of the user's (`lsp::user_servers`, read once and leaked into
+`'static` `Spec`s): it replaces a built-in of the same name, comes before the built-ins in
+`spec_for`, and files with no built-in language get `Language::Other(i)`, whose name and
+LSP language id are the server's name.
 
 | Name | Languages | Server | Install |
 |---|---|---|---|
@@ -216,6 +220,7 @@ Servers (found on PATH, or `[lsp.<name>] command = [...]` in config.toml):
 | java | Java | jdtls | `brew install jdtls` |
 | swift | Swift | sourcekit-lsp | Xcode command line tools |
 | bend | Bend | bend-language-server | `cargo install bend-language-server` |
+| markdown | Markdown | marksman | `brew install marksman` |
 
 Java: JetBrains' Java server is better but ships only inside its VS Code extension under a
 preview license, with no supported standalone launch, so jdtls is the default.

@@ -52,6 +52,11 @@ impl Config {
     ///
     /// [lsp.java]       # use another server for a language
     /// command = ["my-java-server", "--stdio"]
+    ///
+    /// [lsp.elixir]     # a server CodeOS does not ship, for the files listed
+    /// command = ["elixir-ls"]
+    /// files = ["ex", "exs"]
+    /// install = "brew install elixir-ls"
     /// ```
     pub fn load() -> Config {
         let mut config =
@@ -73,6 +78,14 @@ impl Config {
                             .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect());
                         match command {
                             Some(command) => {
+                                let builtin = crate::lsp::SPECS.iter().any(|s| s.name == name);
+                                match server.get("files").map(|f| f.as_array().filter(|a| !a.is_empty() && a.iter().all(|s| s.is_str()))) {
+                                    Some(None) => config.problems.push(format!("[lsp.{name}] files must be a list of extensions or file names")),
+                                    None if !builtin => config.problems.push(format!(
+                                        "[lsp.{name}] is not a built-in server: add files = [\"ext\", ...] for the files it serves"
+                                    )),
+                                    _ => {}
+                                }
                                 config.lsp.insert(name.clone(), command);
                             }
                             None => config.problems.push(format!("[lsp.{name}] needs command = [\"server\", ...]")),

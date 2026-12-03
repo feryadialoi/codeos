@@ -41,6 +41,10 @@ waits until it has loaded the project, and asks it one question. The server is t
 | Java | jdtls |
 | Swift | sourcekit-lsp |
 | TOML, JSON | taplo, vscode-json-language-server |
+| Markdown | marksman (links, headings, broken-link warnings) |
+
+Any other server can be added in config.toml with `[lsp.<name>]`, `command` and `files`
+(see the README); `codeos lsp status` lists it with the built-in ones.
 
 ### Positions and output
 

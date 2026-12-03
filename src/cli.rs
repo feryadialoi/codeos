@@ -33,13 +33,16 @@ pub fn lsp(args: &[String]) -> i32 {
     let config = Config::load();
     match args.first().map(String::as_str) {
         Some("status") | None => {
-            for spec in lsp::SPECS {
+            for spec in lsp::specs() {
                 let langs: Vec<&str> = spec.languages.iter().map(|l| l.name()).collect();
                 let status = match lsp::command_for(spec, &config.lsp) {
                     Some(cmd) => format!("ready     {}", cmd.join(" ")),
                     None => format!("missing   install: codeos lsp install {}", spec.name),
                 };
                 println!("{:<12} {:<40} {status}", spec.name, langs.join(", "));
+            }
+            for problem in &config.problems {
+                eprintln!("config.toml: {problem}");
             }
             0
         }
@@ -57,6 +60,11 @@ pub fn lsp(args: &[String]) -> i32 {
                 };
                 if lsp::command_for(spec, &HashMap::new()).is_some() {
                     println!("{}: already installed", spec.name);
+                    continue;
+                }
+                if spec.install.is_empty() {
+                    eprintln!("{}: no install command; add install = \"...\" to [lsp.{}] in config.toml", spec.name, spec.name);
+                    failed += 1;
                     continue;
                 }
                 println!("{}: {}", spec.name, spec.install);
