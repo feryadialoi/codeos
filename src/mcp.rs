@@ -584,21 +584,78 @@ fn install_for(agent: &str, bin: &str, home: &Path) -> Result<String, String> {
             run_cli("agy", &["mcp", "add", "codeos", bin, "mcp"]).map(|_| "registered".into())
         }
         "opencode" => {
-            let dir = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".config")).join("opencode");
-            let file = dir.join("opencode.json");
+            let file = opencode_file(home);
             let entry = json!({ "type": "local", "command": [bin, "mcp"], "enabled": true });
             json_entry(&file, &["mcp"], entry, json!({ "$schema": "https://opencode.ai/config.json" }))
                 .map(|had| if had { format!("already in {}", file.display()) } else { format!("added to {}", file.display()) })
         }
         "pi" => {
-            let dir = std::env::var_os("PI_CODING_AGENT_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".pi/agent"));
-            let file = dir.join("mcp.json");
+            let file = pi_file(home);
             let entry = json!({ "command": bin, "args": ["mcp"], "exposure": "direct" });
             json_entry(&file, &["mcpServers"], entry, json!({}))
                 .map(|had| if had { format!("already in {}", file.display()) } else { format!("added to {}", file.display()) })
         }
         other => Err(format!("unknown agent {other} (claude, codex, agy, opencode, pi)")),
     }
+}
+
+/// Removes `.<path...>.codeos` from a JSON config file, keeping the rest; whether it was there.
+fn json_remove(file: &Path, path: &[&str]) -> Result<bool, String> {
+    let Ok(text) = std::fs::read_to_string(file) else { return Ok(false) };
+    if text.trim().is_empty() {
+        return Ok(false);
+    }
+    let mut root: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut slot = &mut root;
+    for key in path {
+        match slot.get_mut(*key) {
+            Some(v) if v.is_object() => slot = v,
+            _ => return Ok(false),
+        }
+    }
+    if slot.as_object_mut().and_then(|o| o.remove("codeos")).is_none() {
+        return Ok(false);
+    }
+    let pretty = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(file, pretty + "\n").map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(true)
+}
+
+fn opencode_file(home: &Path) -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".config")).join("opencode/opencode.json")
+}
+
+fn pi_file(home: &Path) -> PathBuf {
+    std::env::var_os("PI_CODING_AGENT_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".pi/agent")).join("mcp.json")
+}
+
+/// Takes `codeos mcp` out of one agent's MCP servers; what was done, None when it was not there.
+pub(crate) fn uninstall_for(agent: &str, home: &Path) -> Result<Option<String>, String> {
+    let cli = |program: &str, check: &[&str], remove: &[&str]| -> Result<Option<String>, String> {
+        if !registered_with(program, check) {
+            return Ok(None);
+        }
+        run_cli(program, remove).map(|_| Some("removed".into()))
+    };
+    match agent {
+        "claude" => cli("claude", &["mcp", "get", "codeos"], &["mcp", "remove", "--scope", "user", "codeos"]),
+        "codex" => cli("codex", &["mcp", "get", "codeos"], &["mcp", "remove", "codeos"]),
+        "agy" => cli("agy", &["mcp", "list"], &["mcp", "remove", "codeos"]),
+        "opencode" => {
+            let file = opencode_file(home);
+            json_remove(&file, &["mcp"]).map(|had| had.then(|| format!("removed from {}", file.display())))
+        }
+        "pi" => {
+            let file = pi_file(home);
+            json_remove(&file, &["mcpServers"]).map(|had| had.then(|| format!("removed from {}", file.display())))
+        }
+        other => Err(format!("unknown agent {other}")),
+    }
+}
+
+/// The agents installed here, of those CodeOS registers with.
+pub(crate) fn agents_found(home: &Path) -> Vec<&'static str> {
+    AGENTS.iter().copied().filter(|a| found(a, home)).collect()
 }
 
 const AGENTS: &[&str] = &["claude", "codex", "agy", "opencode", "pi"];
@@ -760,6 +817,14 @@ mod tests {
         assert_eq!(v["theme"], "x");
         assert_eq!(v["mcp"]["other"]["type"], "local");
         assert_eq!(v["mcp"]["codeos"], entry);
+        // Uninstall takes only codeos out, once.
+        assert!(json_remove(&file, &["mcp"]).unwrap());
+        assert!(!json_remove(&file, &["mcp"]).unwrap());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["theme"], "x");
+        assert_eq!(v["mcp"]["other"]["type"], "local");
+        assert!(v["mcp"].get("codeos").is_none());
+        assert!(!json_remove(&dir.join("missing.json"), &["mcp"]).unwrap());
         std::fs::remove_dir_all(dir).ok();
     }
 }

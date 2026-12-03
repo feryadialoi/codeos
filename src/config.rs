@@ -49,6 +49,46 @@ pub fn write_default_if_missing() {
     }
 }
 
+/// `old`, a config.toml, rewritten as the shipped one: each top-level setting it sets goes in
+/// place of its commented default (one the shipped file does not know goes at the top), and
+/// its tables ([lsp.x] ...) follow at the end as written. Err when `old` is not valid TOML.
+pub fn upgraded(old: &str) -> Result<String, String> {
+    let table = old.parse::<toml::Table>().map_err(|e| e.message().to_string())?;
+    let mut out = DEFAULT.to_string();
+    for (key, value) in &table {
+        if !value.is_table() && !value.as_array().is_some_and(|a| a.iter().any(toml::Value::is_table)) {
+            out = with_setting(&out, key, &value.to_string());
+        }
+    }
+    // Top-level keys come before the first table, so the tables are everything from there on.
+    let lines: Vec<&str> = old.lines().collect();
+    if let Some(first) = lines.iter().position(|l| l.trim_start().starts_with('[')) {
+        out.push_str("\n\n# ---- Kept from your config.toml ----------------------------------------------------\n\n");
+        out.push_str(&lines[first..].join("\n"));
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// `codeos config update`: config.toml becomes the shipped file with the user's settings in
+/// it; the old file is kept as config.toml.bak.
+pub fn update_file() -> Result<String, String> {
+    let path = dir().join("config.toml");
+    let Ok(old) = std::fs::read_to_string(&path) else {
+        std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+        std::fs::write(&path, DEFAULT).map_err(|e| e.to_string())?;
+        return Ok(format!("wrote {}", path.display()));
+    };
+    let new = upgraded(&old).map_err(|e| format!("{}: {e}; fix it first (codeos config check)", path.display()))?;
+    if new == old {
+        return Ok(format!("{} is up to date", path.display()));
+    }
+    let backup = dir().join("config.toml.bak");
+    std::fs::write(&backup, &old).map_err(|e| e.to_string())?;
+    std::fs::write(&path, new).map_err(|e| e.to_string())?;
+    Ok(format!("updated {} (the old one is {})", path.display(), backup.display()))
+}
+
 pub fn dir() -> PathBuf {
     match std::env::var_os("XDG_CONFIG_HOME") {
         Some(d) if !d.is_empty() => PathBuf::from(d).join("codeos"),
@@ -256,6 +296,21 @@ mod default_tests {
         for (key, _) in crate::settings::SETTINGS {
             assert!(text.lines().any(|l| l.starts_with(&format!("{key} = "))), "{key} is missing from config.default.toml");
         }
+    }
+
+    #[test]
+    fn an_old_config_is_upgraded_with_its_settings_kept() {
+        let old = "theme = \"one-dark\"   # mine\nwrap = true\nmystery = 1\n\n[lsp.python]\ncommand = [\"pylsp\"]  # keep\n";
+        let new = upgraded(old).unwrap();
+        assert!(new.contains("\ntheme = \"one-dark\"\n") && !new.contains("# theme = \"auto\""));
+        assert!(new.contains("\nwrap = true\n") && !new.contains("# wrap = false"));
+        assert!(new.starts_with("mystery = 1\n"));
+        assert!(new.ends_with("[lsp.python]\ncommand = [\"pylsp\"]  # keep\n"));
+        // The same settings, and a second update changes nothing.
+        let (a, b) = (Config::from_text(old, "a"), Config::from_text(&new, "b"));
+        assert_eq!((a.theme, a.wrap, a.lsp), (b.theme, b.wrap, b.lsp));
+        assert_eq!(upgraded(&new).unwrap(), new);
+        assert!(upgraded("wrap = ").is_err());
     }
 
     #[test]

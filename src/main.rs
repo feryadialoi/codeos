@@ -37,6 +37,7 @@ mod mcp;
 mod csv;
 mod markdown;
 mod mv;
+mod uninstall;
 mod update;
 mod theme;
 mod themefile;
@@ -89,7 +90,7 @@ Usage: codeos [PATH]
        codeos diagnostics <file>... [--json]
        codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
        codeos lsp status | install <name>...
-       codeos config check [FILE] | default
+       codeos config check [FILE] | default | update
        codeos lsp warm [PATH] | stop
        codeos theme list | new <name> [--from <base>] | check <name> | path
        codeos mcp [install [--agents LIST] | tools]
@@ -99,6 +100,7 @@ Usage: codeos [PATH]
        codeos verify [--base <ref>] [--timeout <secs>] [--json]
        codeos mv <from> <to> [--dry-run] [--json]
        codeos update [--check] [--force]
+       codeos uninstall [--yes] [--purge]
 
 For AI agents (the CLI queries, Review Agent Work, the skills): docs/agents.md
 
@@ -128,6 +130,7 @@ fn main() -> io::Result<()> {
         Some("verify") => std::process::exit(verify::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
         Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
+        Some("uninstall") => std::process::exit(uninstall::cli(&args[1..])),
         _ => {}
     }
     let mut path = None;

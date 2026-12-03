@@ -63,6 +63,10 @@ its MCP server.
 `codeos update` installs the latest release the same way when it is newer than yours
 (`--check` only says whether there is one).
 
+`codeos uninstall` removes it again: the binary, the MCP registrations, the plugin and skills,
+and the daemons' cache. It lists what it removes and asks first. Your settings stay unless you
+add `--purge`, and language servers stay, since other editors may use them.
+
 The skills alone, in Claude Code:
 
 ```
@@ -377,9 +381,10 @@ An agent can make one for you: the `codeos-theme-creator` skill teaches it the f
 Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
 The first start writes `config.toml` with every setting commented out at its default, each with
-a line on what it does: uncomment the ones you want to change. `codeos config default` prints
-that file (for a config.toml from an older CodeOS), and Preferences: Settings changes a setting
-while running and writes its line for you. Some examples:
+a line on what it does: uncomment the ones you want to change. For a config.toml from an older
+CodeOS, `codeos config update` rewrites it as the new file with your settings in it (the old one
+is kept as `config.toml.bak`); `codeos config default` prints the file as shipped.
+Preferences: Settings changes a setting while running and writes its line for you. Some examples:
 
 `config.toml`:
 
