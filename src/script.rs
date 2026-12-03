@@ -757,12 +757,15 @@ pub fn follow_ups(app: &App) -> Option<(String, Vec<(String, String)>)> {
 pub const CONFIG_USAGE: &str = "\
 Usage: codeos config check [FILE]
        codeos config default
+       codeos config init
        codeos config update
 
 check    Loads init.lua (or FILE) without the editor and reports the first error with its
          line, and checks config.toml and keybindings.toml. Exits 1 when something is wrong.
 default  Prints config.toml as CodeOS ships it: every setting, commented out at its default,
          with what it does. The first start writes it when there is no config.toml.
+init     What a start does: writes config.toml when there is none, and brings an old one
+         (missing a setting) up to the shipped file with your settings kept. install.sh runs it.
 update   Rewrites config.toml as the shipped file with your settings in it, for a file from
          an older CodeOS; the old file is kept as config.toml.bak.";
 
@@ -772,6 +775,15 @@ pub fn config_cli(args: &[String]) -> i32 {
         Some("check") => {}
         Some("default") => {
             print!("{}", crate::config::DEFAULT);
+            return 0;
+        }
+        Some("init") => {
+            let path = crate::config::dir().join("config.toml");
+            match crate::config::prepare() {
+                crate::config::Prepared::Written => println!("wrote {}", path.display()),
+                crate::config::Prepared::Upgraded => println!("updated {} with every setting; yours are kept (the old file is config.toml.bak)", path.display()),
+                crate::config::Prepared::Kept => println!("{} is up to date", path.display()),
+            }
             return 0;
         }
         Some("update") => {

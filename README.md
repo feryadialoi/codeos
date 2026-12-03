@@ -380,10 +380,11 @@ An agent can make one for you: the `codeos-theme-creator` skill teaches it the f
 
 Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
-The first start writes `config.toml` with every setting commented out at its default, each with
-a line on what it does: uncomment the ones you want to change. For a config.toml from an older
-CodeOS, `codeos config update` rewrites it as the new file with your settings in it (the old one
-is kept as `config.toml.bak`); `codeos config default` prints the file as shipped.
+Installing (and `codeos update`) writes `config.toml` with every setting commented out at its
+default, each with a line on what it does: uncomment the ones you want to change. A config.toml
+from an older CodeOS, missing some setting, is brought up to that file on install, update and
+start, with your settings kept (the old one is kept as `config.toml.bak`); one already current is
+never touched. `codeos config default` prints the file as shipped.
 Preferences: Settings changes a setting while running and writes its line for you. Some examples:
 
 `config.toml`:

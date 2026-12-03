@@ -172,8 +172,9 @@ fn main() -> io::Result<()> {
     let (keymap, mut problems) = Keymap::load(&config::dir().join("keybindings.toml"));
     // Theme files in themes/: read before config.toml names one of them.
     problems.extend(theme::reload_user().into_iter().map(|e| format!("theme {e}")));
-    // The first start writes config.toml with every setting commented out, to read and change.
-    config::write_default_if_missing();
+    // The first start writes config.toml with every setting commented out, to read and change;
+    // an older config.toml is brought up to it, its settings kept.
+    let upgraded = config::prepare();
     let config = Config::load();
 
     // Before the screen is taken over: the terminal answers on stdin.
@@ -195,6 +196,9 @@ fn main() -> io::Result<()> {
     app.restore_session();
     if let Some(f) = arg {
         app.open(&f);
+    }
+    if upgraded == config::Prepared::Upgraded {
+        app.message = Some("config.toml now lists every setting with its default; yours are kept (the old file is config.toml.bak)".into());
     }
     app.keymap.cmd_works = enhanced;
     app.script_event("start", None);

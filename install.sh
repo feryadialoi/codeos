@@ -129,6 +129,9 @@ elif ! download; then
 fi
 
 say "installed $DIR/codeos ($("$DIR/codeos" --version))"
+# Settings: config.toml with every setting commented at its default, or an old one brought up
+# to it (yours kept); a current one is left alone.
+"$DIR/codeos" config init 2>/dev/null | sed 's/^/settings: /' || true
 # The agent skills, for the agents found.
 install_skills() {
     [ -d "$SKILLS_FROM" ] || return 0

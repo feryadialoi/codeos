@@ -40,13 +40,44 @@ pub struct Config {
 /// does. Written on the first start when there is no config.toml.
 pub const DEFAULT: &str = include_str!("config.default.toml");
 
-/// Writes the commented default config.toml when there is none. An existing file is never
-/// touched.
-pub fn write_default_if_missing() {
+/// On start: writes the commented default config.toml when there is none, and upgrades one
+/// that is old (see `is_old`) as `codeos config update` does, keeping its settings and the old
+/// file as config.toml.bak. A file already in the shipped form is never touched, so comments a
+/// user wrote in it stay. Also run by install.sh (`codeos config init`), so the folder and file
+/// are there before the editor is ever opened.
+pub fn prepare() -> Prepared {
     let path = dir().join("config.toml");
-    if !path.exists() && std::fs::create_dir_all(dir()).is_ok() {
-        let _ = std::fs::write(&path, DEFAULT);
-    }
+    let Ok(old) = std::fs::read_to_string(&path) else {
+        if !path.exists() && std::fs::create_dir_all(dir()).is_ok() && std::fs::write(&path, DEFAULT).is_ok() {
+            return Prepared::Written;
+        }
+        return Prepared::Kept;
+    };
+    // A file that is not valid TOML is left for the user to fix; loading it reports why.
+    if is_old(&old) && update_file().is_ok() { Prepared::Upgraded } else { Prepared::Kept }
+}
+
+#[derive(PartialEq, Debug)]
+pub enum Prepared {
+    /// There was none: the shipped file was written.
+    Written,
+    /// An old one now lists every setting, its settings kept; the old file is config.toml.bak.
+    Upgraded,
+    /// Already current (or not valid TOML, or not writable): untouched.
+    Kept,
+}
+
+/// Whether config.toml predates a setting: some setting has neither its line nor its commented
+/// default in it (a file from before the commented defaults, or from before a setting was added).
+fn is_old(text: &str) -> bool {
+    let top: Vec<&str> = text.lines().take_while(|l| !l.trim_start().starts_with('[')).collect();
+    crate::settings::SETTINGS.iter().any(|(key, _)| {
+        !top.iter().any(|l| {
+            let l = l.trim_start();
+            let l = l.strip_prefix('#').map_or(l, str::trim_start);
+            l.strip_prefix(key).is_some_and(|rest| rest.trim_start().starts_with('='))
+        })
+    })
 }
 
 /// `old`, a config.toml, rewritten as the shipped one: each top-level setting it sets goes in
@@ -311,6 +342,21 @@ mod default_tests {
         assert_eq!((a.theme, a.wrap, a.lsp), (b.theme, b.wrap, b.lsp));
         assert_eq!(upgraded(&new).unwrap(), new);
         assert!(upgraded("wrap = ").is_err());
+    }
+
+    #[test]
+    fn only_an_old_config_is_upgraded_on_start() {
+        assert!(is_old("theme = \"auto\"\n"));
+        assert!(is_old(""));
+        // Every setting there, set or commented: left alone, whatever else the user wrote.
+        assert!(!is_old(DEFAULT));
+        let mine = upgraded("theme = \"auto\"\n# my note\n").unwrap();
+        assert!(!is_old(&mine));
+        assert!(!is_old(&format!("# a comment of my own\n{DEFAULT}")));
+        // A setting added in a later version makes it old again.
+        assert!(is_old(&DEFAULT.replace("# wrap = false", "")));
+        // A key only inside a table does not count.
+        assert!(is_old(&format!("{}\n[x]\nwrap = true\n", DEFAULT.replace("# wrap = false", ""))));
     }
 
     #[test]
