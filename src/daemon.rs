@@ -1,5 +1,5 @@
-//! The background daemon behind `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `symbols` and
-//! `diagnostics`: one per project, holding its language servers loaded so a query answers
+//! The background daemon behind `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `symbols`,
+//! `diagnostics` and the language server half of `verify`: one per project, holding its language servers loaded so a query answers
 //! at once instead of starting a server (7 s for rust-analyzer on CodeOS itself).
 //!
 //! The first query in a project starts it (`codeos lsp daemon <root>`, detached) and asks

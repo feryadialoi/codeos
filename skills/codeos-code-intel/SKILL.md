@@ -1,6 +1,6 @@
 ---
 name: codeos-code-intel
-description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, hover, symbols, diagnostics, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
+description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, hover, symbols, diagnostics, verify, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
 ---
 
 # Code answers from the language server (codeos)
@@ -25,6 +25,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | What a file declares, with positions | `codeos symbols <file>` |
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
+| Is my change OK: errors, tests of what changed, changed functions with callers the tests did not run | `codeos verify` (`--base main`: the whole branch) |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
 | Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
 | Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
@@ -34,7 +35,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
 **As MCP tools.** If your tools include `definition`, `refs`, `calls`, `impact`, `context`, `hover`, `symbols`,
-`diagnostics`, `test`, `debug_snapshot` and `rename` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `verify`, `test`, `debug_snapshot` and `rename` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 ## Positions
@@ -76,8 +77,9 @@ Exit codes: 0 answered (also "nothing found", printed on stderr), 1 failed, 2 ba
 
 ## Habits that pay off
 
-- **After editing code, run `codeos diagnostics` on the files you changed** before
-  saying the change works. It includes the compiler's own check (cargo check, tsc) and is
+- **After editing code, run `codeos verify`** before saying the change works: errors,
+  tests of what you changed and untested callers in one call, exit 0 only when it is OK.
+- **For one file, `codeos diagnostics` on it is the quick check.** It includes the compiler's own check (cargo check, tsc) and is
   much faster than a full build when the server is warm.
 - **Before editing an unfamiliar function, run `codeos context`** instead of separate def, hover, refs and calls calls. If its Cut list names something you need, ask for it or raise `--budget`.
 - **Before changing a function, run `codeos impact`** for its callers, the tests to rerun and the files it touches.

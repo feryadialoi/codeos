@@ -4,7 +4,7 @@ CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, o
 ComOS workers):
 
 1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
-   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `rename`), as commands or as MCP tools (`codeos mcp`). The
+   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `verify`, `rename`), as commands or as MCP tools (`codeos mcp`). The
    agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
@@ -18,6 +18,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
   - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
   - [The background daemon](#the-background-daemon)
+- [Verify your change](#codeos-verify)
 - [Debug snapshots](#debug-snapshots)
 - [MCP server](#mcp-server)
 - [Review Agent Work](#review-agent-work)
@@ -409,6 +410,48 @@ FAILED src/csv.rs in 2.1 s  (cargo test 'csv::')
 `--json` gives `passed`, `files` and `runs` (each run as above). The exit code is 0 when all
 passed or nothing ran ("No changed files with tests"), 1 when any run failed.
 
+### codeos verify
+
+The command to run after editing: is my change OK? One call replaces `diagnostics`,
+`test --changed` and a check of what else calls the code you touched.
+`codeos verify [--base <ref>] [--timeout <seconds>] [--json]` takes the files changed in git
+(the set `codeos test --changed` uses) and prints a first line, `VERIFY PASSED` or
+`VERIFY FAILED` with the counts, then three sections:
+
+- **Diagnostics**: errors and warnings of the changed files that have a language server, as
+  `path:line:column  severity  message`.
+- **Tests**: the tests of the changed files, run and formatted as `codeos test --changed`
+  does (the summary line, then each failing run with its `path:line` and message).
+- **Untested callers**: the changed functions (found from `git diff -U0`, against the merge
+  base with `--base`, else working tree against HEAD; an untracked file counts as wholly
+  changed) that have a caller, one level up, in a file the tests did not run, as
+  `function (path:line) -> caller path:line  caller`. At most 20 changed functions are
+  examined; it says when it capped. In Go a test run covers its whole package.
+
+```
+$ codeos verify
+VERIFY FAILED  2 files, 1 error, 0 warnings, 1 of 1 test run failed, 1 untested caller
+
+Diagnostics
+  src/lib.rs:3:7  error  cannot add `&str` to `i32`
+
+Tests
+  FAILED 1 of 1 run in 0.2 s  (src/lib.rs)
+  ...
+
+Untested callers
+  total (src/lib.rs:2) -> src/other.rs:2  use_it
+```
+
+The exit code is 0 only when there are no errors and every test passed; warnings and
+untested callers are listed but do not fail it. With nothing changed it says so and exits 0.
+`--json` gives one object: `ok`, `passed`, `files`, `errors`, `warnings`, `diagnostics`
+(`path`, `line`, `column`, `severity`, `code`, `message`), `tests` (as `codeos test
+--changed --json`), `untested_callers` (`function`, `path`, `line`, `caller`,
+`caller_path`, `caller_line`), `functions`, `examined`, `capped` and `notes` (what could
+not be checked, such as a language server that is not installed). The tests run in your
+process; the language server half goes through the [daemon](#the-background-daemon).
+
 ## Debug snapshots
 
 `codeos debug` runs a test or the program under a debugger and, at each breakpoint hit,
@@ -483,6 +526,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
 | `test` | `file`, `line` (optional), `timeout`; or `changed`, `base` (optional) instead of a file | `codeos test` |
+| `verify` | `base`, `timeout` (both optional) | `codeos verify` |
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |

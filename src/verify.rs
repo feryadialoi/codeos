@@ -1,0 +1,640 @@
+//! `codeos verify`: the one command an agent runs after editing. It answers "is my change OK?"
+//! in one call: the compile errors and warnings in the changed files, the tests of the changed
+//! files (as `codeos test --changed` runs them), and the changed functions whose callers the
+//! tests did not run.
+//!
+//! The tests run in this process; the language server part (diagnostics, changed functions,
+//! callers) goes through the project's daemon as the `verify` query, so warm servers answer
+//! at once and a long test run never blocks the daemon.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::calls;
+use crate::cli::{Sessions, full_path};
+use crate::lsp::{self, Pending};
+use crate::query::{self, Output};
+use crate::syntax::Language;
+use crate::testcli::{self, Changed};
+
+pub const USAGE: &str = "\
+Usage:
+  codeos verify [--base <ref>] [--timeout <seconds>] [--json]
+
+The command to run after editing: is the change OK? For the files changed in git (uncommitted,
+staged and untracked; with --base <ref>, also everything since the merge base of <ref> and HEAD)
+it prints one first line, VERIFY PASSED or VERIFY FAILED with the counts, then:
+
+  Diagnostics       errors and warnings of the changed files that have a language server
+  Tests             the tests of the changed files, as `codeos test --changed` runs them
+  Untested callers  changed functions with a caller in a file the tests did not run
+
+Exit code 0 when there are no errors and every test passed (warnings and untested callers are
+listed but do not fail it), 1 otherwise, 2 for bad usage. Nothing changed: says so, exit 0.
+--timeout is the limit of each test run in seconds (default 600).";
+
+/// Changed functions examined for callers at most; the rest are counted.
+pub const MAX_FUNCTIONS: usize = 20;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diag {
+    pub path: String,
+    pub line: usize,
+    pub column: usize,
+    pub severity: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// A changed function and one caller of it in a file the tests did not run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Untested {
+    pub function: String,
+    pub path: String,
+    pub line: usize,
+    pub caller: String,
+    pub caller_path: String,
+    pub caller_line: usize,
+}
+
+/// What the language servers had to say.
+#[derive(Debug, Default, PartialEq)]
+pub struct Lsp {
+    pub diagnostics: Vec<Diag>,
+    pub untested: Vec<Untested>,
+    /// Changed functions found, and how many of them were examined (capped at MAX_FUNCTIONS).
+    pub functions: usize,
+    pub examined: usize,
+    /// What could not be checked: a server that is not installed, a failed query.
+    pub notes: Vec<String>,
+}
+
+impl Lsp {
+    pub fn errors(&self) -> usize {
+        self.diagnostics.iter().filter(|d| d.severity == "error").count()
+    }
+
+    pub fn warnings(&self) -> usize {
+        self.diagnostics.iter().filter(|d| d.severity == "warning").count()
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "diagnostics": self.diagnostics.iter().map(|d| json!({
+                "path": d.path, "line": d.line, "column": d.column, "severity": d.severity, "code": d.code, "message": d.message,
+            })).collect::<Vec<_>>(),
+            "untested_callers": self.untested.iter().map(|u| json!({
+                "function": u.function, "path": u.path, "line": u.line,
+                "caller": u.caller, "caller_path": u.caller_path, "caller_line": u.caller_line,
+            })).collect::<Vec<_>>(),
+            "functions": self.functions,
+            "examined": self.examined,
+            "notes": self.notes,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Lsp {
+        let s = |x: &Value| x.as_str().unwrap_or("").to_string();
+        let n = |x: &Value| x.as_u64().unwrap_or(0) as usize;
+        Lsp {
+            diagnostics: v["diagnostics"].as_array().into_iter().flatten().map(|d| Diag { path: s(&d["path"]), line: n(&d["line"]), column: n(&d["column"]), severity: s(&d["severity"]), code: s(&d["code"]), message: s(&d["message"]) }).collect(),
+            untested: v["untested_callers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|u| Untested { function: s(&u["function"]), path: s(&u["path"]), line: n(&u["line"]), caller: s(&u["caller"]), caller_path: s(&u["caller_path"]), caller_line: n(&u["caller_line"]) })
+                .collect(),
+            functions: n(&v["functions"]),
+            examined: n(&v["examined"]),
+            notes: v["notes"].as_array().into_iter().flatten().map(s).collect(),
+        }
+    }
+}
+
+/// The whole answer.
+pub struct Report {
+    pub files: Vec<String>,
+    pub lsp: Lsp,
+    pub tests: Changed,
+}
+
+impl Report {
+    /// No errors and every test passed.
+    pub fn passed(&self) -> bool {
+        self.lsp.errors() == 0 && self.tests.passed()
+    }
+}
+
+// ---- git diff ----
+
+/// The changed line ranges (1-based, inclusive) of each file in `git diff -U0` output, by the
+/// file's new path. A pure deletion counts as the line it was cut at.
+pub fn parse_diff(diff: &str) -> Vec<(String, Vec<(usize, usize)>)> {
+    let mut out: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
+    for l in diff.lines() {
+        if let Some(path) = l.strip_prefix("+++ ") {
+            // /dev/null is a deleted file: nothing left to check.
+            match path.strip_prefix("b/") {
+                Some(p) => out.push((p.trim_matches('"').to_string(), Vec::new())),
+                None => out.push((String::new(), Vec::new())),
+            }
+        } else if let Some(h) = l.strip_prefix("@@ ")
+            && let Some(plus) = h.split(' ').find(|p| p.starts_with('+'))
+            && let Some((_, ranges)) = out.last_mut()
+        {
+            let spec = &plus[1..];
+            let (start, count) = match spec.split_once(',') {
+                Some((a, b)) => (a.parse::<usize>(), b.parse::<usize>()),
+                None => (spec.parse::<usize>(), Ok(1)),
+            };
+            if let (Ok(start), Ok(count)) = (start, count) {
+                let first = start.max(1);
+                ranges.push((first, if count == 0 { first } else { start + count - 1 }));
+            }
+        }
+    }
+    out.retain(|(p, _)| !p.is_empty());
+    out
+}
+
+// ---- symbols ----
+
+/// A symbol with its full line span (1-based, inclusive) and where its name is (0-based).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sym {
+    pub name: String,
+    pub function: bool,
+    pub start: usize,
+    pub end: usize,
+    pub name_line: usize,
+    pub name_char: usize,
+    /// The position is the name's own (a selection range), not the start of the whole symbol.
+    pub exact: bool,
+}
+
+/// DocumentSymbol trees and flat SymbolInformation lists, as a flat list of symbols.
+pub fn parse_symbols(list: &Value) -> Vec<Sym> {
+    let mut out = Vec::new();
+    walk_symbols(list, &mut out);
+    out
+}
+
+fn walk_symbols(list: &Value, out: &mut Vec<Sym>) {
+    for s in list.as_array().into_iter().flatten() {
+        let range = if s["location"].is_object() { &s["location"]["range"] } else { &s["range"] };
+        let name_at = if s["selectionRange"].is_object() { &s["selectionRange"]["start"] } else { &range["start"] };
+        let line = |v: &Value| v.as_u64().map(|n| n as usize);
+        if let (Some(start), Some(end)) = (line(&range["start"]["line"]), line(&range["end"]["line"])) {
+            out.push(Sym {
+                name: s["name"].as_str().unwrap_or("").to_string(),
+                // method, constructor, function
+                function: matches!(s["kind"].as_u64(), Some(6 | 9 | 12)),
+                start: start + 1,
+                end: end + 1,
+                name_line: line(&name_at["line"]).unwrap_or(start),
+                name_char: line(&name_at["character"]).unwrap_or(0),
+                exact: s["selectionRange"].is_object(),
+            });
+        }
+        if s["children"].is_array() {
+            walk_symbols(&s["children"], out);
+        }
+    }
+}
+
+/// The functions (by index in `syms`) that own a changed line: the innermost function of each
+/// line in `ranges`. A function whose only changed lines sit in a function nested in it is not
+/// listed. In symbol order.
+pub fn changed_functions(syms: &[Sym], ranges: &[(usize, usize)]) -> Vec<usize> {
+    let mut hit = vec![false; syms.len()];
+    for &(a, b) in ranges {
+        for line in a..=b {
+            let owner = syms.iter().enumerate().filter(|(_, s)| s.function && s.start <= line && line <= s.end).min_by_key(|(_, s)| s.end - s.start);
+            if let Some((i, _)) = owner {
+                hit[i] = true;
+            }
+        }
+    }
+    (0..syms.len()).filter(|i| hit[*i]).collect()
+}
+
+/// Whether the tests ran `path`: it was one of the files they covered, or, in Go (which runs
+/// a whole package), sits next to one.
+pub fn is_covered(path: &str, covered: &[String]) -> bool {
+    let dir = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    covered.iter().any(|c| c == path || (path.ends_with(".go") && c.ends_with(".go") && dir(c) == dir(path)))
+}
+
+// ---- the language server part ----
+
+fn is_whole(path: &str, untracked: &[String]) -> bool {
+    untracked.iter().any(|u| u == path)
+}
+
+/// The server half, for the daemon: `a.positional` are the changed files (absolute), `a.base`
+/// the ref, `a.covered` the files the tests ran (relative to the git root).
+pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let top = std::fs::canonicalize(testcli::git(&cwd, &["rev-parse", "--show-toplevel"])?.trim()).map_err(|e| e.to_string())?;
+    let mut lsp = Lsp::default();
+
+    // Files with a server that starts.
+    let mut served: Vec<PathBuf> = Vec::new();
+    for f in &a.positional {
+        let path = full_path(f)?;
+        if Language::detect(&path).and_then(lsp::spec_for).is_none() {
+            continue;
+        }
+        match sessions.for_path(&path).and_then(|s| s.doc(&path).map(|_| ())) {
+            Ok(()) => served.push(path),
+            Err(e) => lsp.notes.push(format!("{}: {e}", rel(&path, &top))),
+        }
+    }
+
+    // Diagnostics: errors and warnings.
+    let names: Vec<String> = served.iter().map(|p| p.display().to_string()).collect();
+    if !names.is_empty() {
+        match query::collect_diagnostics(sessions, &names) {
+            Ok((found, _)) => {
+                lsp.diagnostics = found
+                    .into_iter()
+                    .filter(|f| matches!(f.severity, "error" | "warning"))
+                    .map(|f| Diag { path: f.place.path, line: f.place.line, column: f.place.column, severity: f.severity.to_string(), code: f.code, message: f.message.lines().next().unwrap_or("").to_string() })
+                    .collect();
+            }
+            Err(e) => lsp.notes.push(format!("diagnostics: {e}")),
+        }
+    }
+
+    // Changed functions and their callers.
+    let reference = match &a.base {
+        Some(b) => testcli::git(&top, &["merge-base", b, "HEAD"]).map(|m| m.trim().to_string())?,
+        None => "HEAD".to_string(),
+    };
+    let diff = testcli::git(&top, &["diff", "-U0", "--no-color", "--no-ext-diff", &reference]).unwrap_or_default();
+    let hunks: HashMap<String, Vec<(usize, usize)>> = parse_diff(&diff).into_iter().collect();
+    let untracked: Vec<String> = testcli::git(&top, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default().split('\0').filter(|f| !f.is_empty()).map(String::from).collect();
+
+    let mut changed: Vec<(PathBuf, Sym)> = Vec::new();
+    for path in &served {
+        let shown = rel(path, &top);
+        let session = sessions.for_path(path)?;
+        let doc = session.doc(path)?;
+        let ranges = if is_whole(&shown, &untracked) { vec![(1, doc.len_lines().max(1))] } else { hunks.get(&shown).cloned().unwrap_or_default() };
+        if ranges.is_empty() {
+            continue;
+        }
+        let uri = lsp::path_to_uri(path);
+        let result = match session.ask("textDocument/documentSymbol", |_| json!({ "textDocument": { "uri": uri } }), || Pending::References) {
+            Ok(r) => r,
+            Err(e) => {
+                lsp.notes.push(format!("{shown}: symbols: {e}"));
+                continue;
+            }
+        };
+        let syms = parse_symbols(&result);
+        for i in changed_functions(&syms, &ranges) {
+            changed.push((path.clone(), syms[i].clone()));
+        }
+    }
+    changed.sort_by(|a, b| (&a.0, a.1.start).cmp(&(&b.0, b.1.start)));
+    lsp.functions = changed.len();
+    changed.truncate(MAX_FUNCTIONS);
+    lsp.examined = changed.len();
+
+    let mut call_error = false;
+    for (path, sym) in &changed {
+        let session = sessions.for_path(path)?;
+        let doc = session.doc(path)?;
+        let mut at = lsp::from_position(&doc, &json!({ "line": sym.name_line, "character": sym.name_char }), session.utf8());
+        if !sym.exact
+            && let Some(found) = (sym.name_line..sym.end.min(doc.len_lines())).find_map(|l| name_in_line(&doc.line(l).to_string(), &sym.name).map(|c| doc.line_to_char(l) + c))
+        {
+            // A flat symbol list starts at the doc comment or `pub fn`, not at the name the call hierarchy needs.
+            at = found;
+        }
+        let at_line = doc.char_to_line(at) + 1;
+        let root = session.root.clone();
+        let rows = match calls::tree(session, path, &doc, at, false, 1) {
+            Ok(r) => r,
+            Err(e) => {
+                if !call_error {
+                    lsp.notes.push(format!("callers: {e}"));
+                    call_error = true;
+                }
+                continue;
+            }
+        };
+        for r in rows.iter().filter(|r| r.depth > 0) {
+            let caller_path = rel(&root.join(&r.path), &top);
+            if !is_covered(&caller_path, &a.covered) {
+                lsp.untested.push(Untested { function: sym.name.clone(), path: rel(path, &top), line: at_line, caller: r.name.clone(), caller_path, caller_line: r.line });
+            }
+        }
+    }
+    lsp.untested.dedup();
+    Ok(Output { text: String::new(), json: lsp.to_json() })
+}
+
+/// The char column of `name` in `line` as a whole word, unless the line is a comment or an
+/// attribute.
+pub fn name_in_line(line: &str, name: &str) -> Option<usize> {
+    let t = line.trim_start();
+    if ["//", "#", "/*", "*", "@"].iter().any(|p| t.starts_with(p)) {
+        return None;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let chars: Vec<char> = line.chars().collect();
+    let want: Vec<char> = name.chars().collect();
+    if want.is_empty() || chars.len() < want.len() {
+        return None;
+    }
+    (0..=chars.len() - want.len()).find(|&i| chars[i..i + want.len()] == want[..] && (i == 0 || !word(chars[i - 1])) && chars.get(i + want.len()).is_none_or(|c| !word(*c)))
+}
+
+fn rel(path: &Path, top: &Path) -> String {
+    path.strip_prefix(top).unwrap_or(path).display().to_string()
+}
+
+// ---- running it ----
+
+/// Runs the tests here and asks the servers (the daemon, else `sessions`).
+pub fn run(base: Option<&str>, timeout: Duration, sessions: &mut Sessions) -> Result<Report, String> {
+    let (top, files) = testcli::changed_files(base)?;
+    if files.is_empty() {
+        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new() } });
+    }
+    let tests = testcli::run_files(&top, &files, timeout);
+    let mut list: Vec<String> = files.iter().filter(|f| Language::detect(Path::new(f)).and_then(lsp::spec_for).is_some()).map(|f| top.join(f).display().to_string()).collect();
+    let mut lsp = Lsp::default();
+    if !list.is_empty() {
+        if let Some(b) = base {
+            list.extend(["--base".to_string(), b.to_string()]);
+        }
+        for c in &tests.files {
+            list.extend(["--covered".to_string(), c.clone()]);
+        }
+        let answer = match crate::daemon::ask("verify", &list) {
+            Some(a) => a,
+            None => query::args(&list).and_then(|a| query::answer("verify", &a, sessions)),
+        };
+        match answer {
+            Ok(out) => lsp = Lsp::from_json(&out.json),
+            Err(e) => lsp.notes.push(format!("language servers: {e}")),
+        }
+    }
+    Ok(Report { files, lsp, tests })
+}
+
+// ---- output ----
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The first line: the verdict and the counts.
+pub fn headline(r: &Report) -> String {
+    if r.files.is_empty() {
+        return "VERIFY PASSED  nothing changed".into();
+    }
+    let verdict = if r.passed() { "PASSED" } else { "FAILED" };
+    let runs = r.tests.outcomes.len();
+    let failed = r.tests.outcomes.iter().filter(|o| !o.passed).count();
+    let tests = if runs == 0 {
+        "no tests".to_string()
+    } else if failed == 0 {
+        format!("{} passed", plural(runs, "test run", "test runs"))
+    } else {
+        format!("{failed} of {} failed", plural(runs, "test run", "test runs"))
+    };
+    format!(
+        "VERIFY {verdict}  {}, {}, {}, {tests}, {}",
+        plural(r.files.len(), "file", "files"),
+        plural(r.lsp.errors(), "error", "errors"),
+        plural(r.lsp.warnings(), "warning", "warnings"),
+        plural(r.lsp.untested.len(), "untested caller", "untested callers"),
+    )
+}
+
+fn section(body: &str) -> String {
+    if body.is_empty() { "  (none)\n".to_string() } else { body.lines().map(|l| if l.is_empty() { "\n".to_string() } else { format!("  {l}\n") }).collect() }
+}
+
+pub fn text(r: &Report) -> String {
+    let mut out = format!("{}\n", headline(r));
+    if r.files.is_empty() {
+        return out;
+    }
+    out.push_str("\nDiagnostics\n");
+    let mut diags: String = r.lsp.diagnostics.iter().map(|d| format!("{}:{}:{}  {}  {}\n", d.path, d.line, d.column, d.severity, d.message)).collect();
+    for n in &r.lsp.notes {
+        diags.push_str(&format!("(not checked) {n}\n"));
+    }
+    out.push_str(&section(&diags));
+    out.push_str("\nTests\n");
+    out.push_str(&section(&testcli::changed_text(&r.tests)));
+    out.push_str("\nUntested callers\n");
+    let untested: String = r.lsp.untested.iter().map(|u| format!("{} ({}:{}) -> {}:{}  {}\n", u.function, u.path, u.line, u.caller_path, u.caller_line, u.caller)).collect();
+    out.push_str(&section(&untested));
+    if r.lsp.functions > r.lsp.examined {
+        out.push_str(&format!("  (capped: callers of {} of {} changed functions examined)\n", r.lsp.examined, r.lsp.functions));
+    }
+    out
+}
+
+pub fn json(r: &Report) -> Value {
+    let mut v = r.lsp.to_json();
+    v["ok"] = json!(true);
+    v["passed"] = json!(r.passed());
+    v["files"] = json!(r.files);
+    v["errors"] = json!(r.lsp.errors());
+    v["warnings"] = json!(r.lsp.warnings());
+    v["capped"] = json!(r.lsp.functions > r.lsp.examined);
+    v["tests"] = testcli::changed_json(&r.tests);
+    v
+}
+
+/// `codeos verify ...`; the exit code.
+pub fn cli(args: &[String]) -> i32 {
+    let mut as_json = false;
+    let mut timeout = Duration::from_secs(600);
+    let mut base: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => as_json = true,
+            "--base" => match it.next() {
+                Some(b) => base = Some(b.clone()),
+                None => {
+                    eprintln!("codeos verify: --base needs a git ref\n\n{USAGE}");
+                    return 2;
+                }
+            },
+            "--timeout" => match it.next().and_then(|v| v.parse().ok()) {
+                Some(s) => timeout = Duration::from_secs(s),
+                None => {
+                    eprintln!("codeos verify: --timeout needs seconds\n\n{USAGE}");
+                    return 2;
+                }
+            },
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return 0;
+            }
+            other => {
+                eprintln!("codeos verify: unexpected {other}\n\n{USAGE}");
+                return 2;
+            }
+        }
+    }
+    match run(base.as_deref(), timeout, &mut Sessions::default()) {
+        Ok(r) => {
+            if as_json {
+                println!("{}", json(&r));
+            } else {
+                print!("{}", text(&r));
+            }
+            if r.passed() { 0 } else { 1 }
+        }
+        Err(e) => {
+            if as_json {
+                println!("{}", json!({ "ok": false, "error": e }));
+            } else {
+                eprintln!("codeos verify: {e}");
+            }
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testcli::Outcome;
+
+    const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -3 +3 @@ fn x\n-old\n+new\n@@ -10,2 +10,3 @@\n-a\n-b\n+c\n+d\n+e\n@@ -20,2 +22,0 @@\n-gone\n-gone\ndiff --git a/old.rs b/old.rs\ndeleted file mode 100644\n--- a/old.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n";
+
+    #[test]
+    fn diff_hunks_become_line_ranges() {
+        assert_eq!(parse_diff(DIFF), vec![("src/a.rs".to_string(), vec![(3, 3), (10, 12), (22, 22)])]);
+        assert!(parse_diff("").is_empty());
+    }
+
+    fn sym(name: &str, function: bool, start: usize, end: usize) -> Sym {
+        Sym { name: name.into(), function, start, end, name_line: start - 1, name_char: 3, exact: true }
+    }
+
+    #[test]
+    fn changed_lines_map_to_the_innermost_function() {
+        let syms = vec![sym("Shop", false, 1, 40), sym("outer", true, 2, 20), sym("inner", true, 5, 8), sym("other", true, 22, 30)];
+        // Inside inner only: outer is not listed.
+        assert_eq!(changed_functions(&syms, &[(6, 6)]), vec![2]);
+        // A line of outer outside inner too.
+        assert_eq!(changed_functions(&syms, &[(6, 12)]), vec![1, 2]);
+        // Across two functions, and a gap between them.
+        assert_eq!(changed_functions(&syms, &[(19, 23)]), vec![1, 3]);
+        // Outside every function (the type's own line).
+        assert!(changed_functions(&syms, &[(1, 1), (21, 21), (35, 35)]).is_empty());
+        assert!(changed_functions(&syms, &[]).is_empty());
+    }
+
+    #[test]
+    fn symbols_parse_from_trees_and_flat_lists() {
+        let tree = json!([{
+            "name": "Shop", "kind": 23, "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 9, "character": 1 } },
+            "selectionRange": { "start": { "line": 0, "character": 7 }, "end": { "line": 0, "character": 11 } },
+            "children": [{
+                "name": "total", "kind": 6, "range": { "start": { "line": 2, "character": 4 }, "end": { "line": 5, "character": 5 } },
+                "selectionRange": { "start": { "line": 2, "character": 11 }, "end": { "line": 2, "character": 16 } },
+            }],
+        }]);
+        let syms = parse_symbols(&tree);
+        assert_eq!(syms.len(), 2);
+        assert!(!syms[0].function);
+        assert_eq!(syms[1], Sym { name: "total".into(), function: true, start: 3, end: 6, name_line: 2, name_char: 11, exact: true });
+        let flat = json!([{ "name": "run", "kind": 12, "location": { "uri": "file:///p/a.go", "range": { "start": { "line": 4, "character": 0 }, "end": { "line": 7, "character": 1 } } } }]);
+        assert_eq!(parse_symbols(&flat), vec![Sym { name: "run".into(), function: true, start: 5, end: 8, name_line: 4, name_char: 0, exact: false }]);
+    }
+
+    #[test]
+    fn names_are_found_as_whole_words() {
+        assert_eq!(name_in_line("pub fn total(a: i32) -> i32 {", "total"), Some(7));
+        assert_eq!(name_in_line("fn subtotal() { total() }", "total"), Some(16));
+        assert_eq!(name_in_line("x", "total"), None);
+        assert_eq!(name_in_line("/// total of the cart", "total"), None);
+        assert_eq!(name_in_line("#[inline] // total", "total"), None);
+    }
+
+    #[test]
+    fn coverage_is_by_file_and_by_go_package() {
+        let covered = vec!["src/a.rs".to_string(), "shop/shop_test.go".to_string()];
+        assert!(is_covered("src/a.rs", &covered));
+        assert!(!is_covered("src/b.rs", &covered));
+        assert!(is_covered("shop/cart.go", &covered));
+        assert!(!is_covered("other/cart.go", &covered));
+        assert!(!is_covered("shop/x.rs", &covered));
+    }
+
+    fn outcome(passed: bool) -> Outcome {
+        Outcome { label: "l".into(), command: "cargo test".into(), passed, note: None, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] }
+    }
+
+    fn diag(severity: &str) -> Diag {
+        Diag { path: "src/a.rs".into(), line: 4, column: 9, severity: severity.into(), code: "E0308".into(), message: "mismatched types".into() }
+    }
+
+    fn report(diags: Vec<Diag>, tests: Vec<bool>) -> Report {
+        let outcomes = tests.into_iter().map(outcome).collect();
+        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes } }
+    }
+
+    #[test]
+    fn verdict_fails_on_errors_and_failed_tests_only() {
+        assert!(report(vec![], vec![true]).passed());
+        assert!(report(vec![], vec![]).passed());
+        assert!(report(vec![diag("warning")], vec![true]).passed());
+        assert!(!report(vec![diag("error")], vec![true]).passed());
+        assert!(!report(vec![], vec![true, false]).passed());
+        let mut r = report(vec![], vec![true]);
+        r.lsp.untested.push(Untested { function: "f".into(), path: "a.rs".into(), line: 1, caller: "g".into(), caller_path: "b.rs".into(), caller_line: 2 });
+        assert!(r.passed());
+    }
+
+    #[test]
+    fn text_has_a_headline_and_three_sections() {
+        let mut r = report(vec![diag("error"), diag("warning")], vec![true, false]);
+        r.lsp.untested.push(Untested { function: "total".into(), path: "src/a.rs".into(), line: 3, caller: "main".into(), caller_path: "src/main.rs".into(), caller_line: 12 });
+        r.lsp.functions = 25;
+        r.lsp.examined = 20;
+        let t = text(&r);
+        assert!(t.starts_with("VERIFY FAILED  1 file, 1 error, 1 warning, 1 of 2 test runs failed, 1 untested caller\n"), "{t}");
+        assert!(t.contains("\nDiagnostics\n  src/a.rs:4:9  error  mismatched types\n  src/a.rs:4:9  warning  mismatched types\n"));
+        assert!(t.contains("\nTests\n  FAILED 1 of 2 runs"));
+        assert!(t.contains("\nUntested callers\n  total (src/a.rs:3) -> src/main.rs:12  main\n"));
+        assert!(t.contains("(capped: callers of 20 of 25 changed functions examined)"));
+        let clean = text(&report(vec![], vec![true]));
+        assert!(clean.starts_with("VERIFY PASSED  1 file, 0 errors, 0 warnings, 1 test run passed, 0 untested callers\n"));
+        assert!(clean.contains("\nDiagnostics\n  (none)\n"));
+        assert!(clean.contains("\nUntested callers\n  (none)\n"));
+        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![] } };
+        assert_eq!(text(&nothing), "VERIFY PASSED  nothing changed\n");
+    }
+
+    #[test]
+    fn json_has_the_verdict_and_round_trips() {
+        let mut r = report(vec![diag("error")], vec![true]);
+        r.lsp.untested.push(Untested { function: "total".into(), path: "src/a.rs".into(), line: 3, caller: "main".into(), caller_path: "src/main.rs".into(), caller_line: 12 });
+        let j = json(&r);
+        assert_eq!(j["ok"], true);
+        assert_eq!(j["passed"], false);
+        assert_eq!(j["files"][0], "src/a.rs");
+        assert_eq!(j["diagnostics"][0]["severity"], "error");
+        assert_eq!(j["untested_callers"][0]["caller_path"], "src/main.rs");
+        assert_eq!(j["tests"]["passed"], true);
+        assert_eq!(j["tests"]["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(Lsp::from_json(&r.lsp.to_json()), r.lsp);
+    }
+}

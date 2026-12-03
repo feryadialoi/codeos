@@ -152,6 +152,7 @@ the final say over what lands in your checkout.
 | Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Before changing a function: its callers, tests that reach it, files that use it | `codeos impact <file>:<line>:<col> [--depth N]` |
 | Agent | Before editing a function: its docs, source, types, callers and tests in one call, within a token budget | `codeos context <file>:<line>:<col> [--budget N]` |
+| Agent | After editing: is my change OK? Errors, tests of what changed, untested callers | `codeos verify [--base <ref>]` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |

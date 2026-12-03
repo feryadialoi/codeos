@@ -53,6 +53,7 @@ mod syntax;
 mod testcli;
 mod testrun;
 mod ui;
+mod verify;
 mod vim;
 
 use std::io::{self, Write};
@@ -93,6 +94,7 @@ Usage: codeos [PATH]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
        codeos review comments [--all] | done <id> [reply]
        codeos test <file>[:<line>] | --changed [--base <ref>] [--json]
+       codeos verify [--base <ref>] [--timeout <secs>] [--json]
        codeos mv <from> <to> [--dry-run] [--json]
        codeos update [--check] [--force]
 
@@ -120,6 +122,7 @@ fn main() -> io::Result<()> {
         Some("debug") => std::process::exit(snapshot::cli(&args[1..])),
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
+        Some("verify") => std::process::exit(verify::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
         Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
         _ => {}
