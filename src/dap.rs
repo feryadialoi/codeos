@@ -88,9 +88,12 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn start(argv: &[String], tcp: bool, tx: Sender<Event>) -> Result<Client, String> {
+    /// Starts the adapter in `root`, the project of what it runs: dlv builds the program in its
+    /// own folder, so started elsewhere (an agent's MCP server in another repo) the build fails.
+    pub fn start(argv: &[String], tcp: bool, root: &std::path::Path, tx: Sender<Event>) -> Result<Client, String> {
         let mut child = Command::new(&argv[0])
             .args(&argv[1..])
+            .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

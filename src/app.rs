@@ -400,6 +400,7 @@ impl App {
         let changes = self.watcher.changes();
         let mut tree = false;
         if !changes.is_empty() {
+            self.lsp_files_changed(&changes);
             // Folders as the system names them (/tmp is /private/tmp on macOS); an empty path
             // means events were lost, so everything counts as changed.
             let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
@@ -415,6 +416,29 @@ impl App {
             }
         }
         self.check_disk() || tree
+    }
+
+    /// Tells the language servers about files changed on disk that are not open in a tab
+    /// (workspace/didChangeWatchedFiles), as the LSP asks of an editor's file watcher: a
+    /// rename by an agent or a `git checkout` otherwise leaves the server on the old text, with
+    /// errors that are not there. Open files reach the servers through didChange instead.
+    fn lsp_files_changed(&mut self, changes: &[PathBuf]) {
+        let open: Vec<&Path> = self.tabs.iter().filter_map(|e| e.file.path.as_deref()).collect();
+        let mut list = Vec::new();
+        for p in changes {
+            if p.as_os_str().is_empty() || p.is_dir() || open.contains(&p.as_path()) || list.iter().any(|(q, _)| q == p) {
+                continue;
+            }
+            // 2 changed, 3 deleted (a file made counts as changed: servers read it either way).
+            list.push((p.clone(), if p.exists() { 2 } else { 3 }));
+        }
+        if list.is_empty() {
+            return;
+        }
+        let changes: Vec<serde_json::Value> = list.iter().map(|(p, t)| serde_json::json!({ "uri": crate::lsp::path_to_uri(p), "type": t })).collect();
+        for server in self.lsp.servers.values_mut() {
+            server.notify("workspace/didChangeWatchedFiles", serde_json::json!({ "changes": changes }));
+        }
     }
 
     /// Reloads open files that changed on disk, when `disk_dirty` says to look; files with

@@ -257,7 +257,7 @@ pub fn run(o: &Options) -> Result<Report, String> {
         output.clear();
     }
 
-    let client = Client::start(&argv, tcp, tx)?;
+    let client = Client::start(&argv, tcp, &root, tx)?;
     let mut s = Session { client, rx, backlog: VecDeque::new(), deadline: Instant::now() + o.timeout };
     s.call(
         "initialize",

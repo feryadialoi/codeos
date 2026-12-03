@@ -42,6 +42,8 @@ pub struct Debug {
     pub output: Vec<String>,
     adapter: &'static Adapter,
     launch: Value,
+    /// The project of what is debugged: where the adapter starts.
+    root: std::path::PathBuf,
     client: Option<Client>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -228,6 +230,7 @@ impl App {
             output: Vec::new(),
             adapter,
             launch: plan.launch,
+            root: root.clone(),
             client: None,
             tx,
             rx,
@@ -249,7 +252,7 @@ impl App {
     fn debug_launch(&mut self) {
         let Some(d) = self.debug.as_mut() else { return };
         let Some((argv, tcp)) = dap::command(d.adapter) else { return };
-        match Client::start(&argv, tcp, d.tx.clone()) {
+        match Client::start(&argv, tcp, &d.root, d.tx.clone()) {
             Ok(mut c) => {
                 c.request(
                     "initialize",
