@@ -650,6 +650,7 @@ mod tests {
             relative_numbers: false,
             inline_diagnostics: true,
             highlight_references: true,
+            semantic_highlighting: true,
             sticky_scroll: true,
             test_lens: true,
         };

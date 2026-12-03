@@ -16,6 +16,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("sticky_scroll", "Sticky scroll"),
     ("inlay_hints", "Inlay hints"),
     ("highlight_references", "Highlight references"),
+    ("semantic_highlighting", "Semantic highlighting"),
     ("test_lens", "Test lenses"),
     ("icons", "File icons"),
 ];
@@ -35,6 +36,7 @@ impl App {
             "sticky_scroll" => on(self.sticky_scroll),
             "inlay_hints" => on(self.lsp.inlay_on),
             "highlight_references" => on(self.lsp.refs.on),
+            "semantic_highlighting" => on(self.lsp.semantic_on),
             "test_lens" => on(self.test_lens),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
             _ => String::new(),
@@ -95,6 +97,7 @@ impl App {
             "relative_numbers" => self.relative_numbers = next == "true",
             "inline_diagnostics" => self.inline_diagnostics = next == "true",
             "highlight_references" => self.lsp.refs.on = next == "true",
+            "semantic_highlighting" => self.set_semantic(next == "true"),
             "sticky_scroll" => self.sticky_scroll = next == "true",
             "test_lens" => self.test_lens = next == "true",
             "transparent" => {

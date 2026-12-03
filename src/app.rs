@@ -194,6 +194,7 @@ impl App {
                 let mut lsp = Lsp::new(config.lsp.clone());
                 lsp.inlay_on = config.inlay_hints;
                 lsp.refs.on = config.highlight_references;
+                lsp.semantic_on = config.semantic_highlighting;
                 lsp
             },
             popup: None,

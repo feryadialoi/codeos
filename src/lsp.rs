@@ -518,6 +518,8 @@ pub enum Pending {
     Completion { start: usize },
     SignatureHelp,
     InlayHint { path: PathBuf, revision: u64 },
+    /// textDocument/semanticTokens/full for this file at this revision.
+    Semantic { path: PathBuf, revision: u64 },
     /// textDocument/documentHighlight at the cursor of `key`.
     DocHighlight { key: crate::highlight::Key },
     /// Format Document for this file at this revision.
@@ -542,6 +544,8 @@ pub struct Server {
     /// Positions count UTF-8 bytes (when the server agreed), else UTF-16 units.
     pub utf8: bool,
     pub capabilities: Value,
+    /// The semantic token legend, when the server answers semanticTokens/full.
+    pub legend: Option<crate::semantic::Legend>,
     /// The version last sent for each open file.
     pub versions: HashMap<PathBuf, (i32, u64)>,
     /// This server's settings, by section (see `settings`).
@@ -606,6 +610,7 @@ impl Server {
             queued: Vec::new(),
             utf8: false,
             capabilities: Value::Null,
+            legend: None,
             versions: HashMap::new(),
             settings: settings(spec.name),
             stderr,
@@ -622,7 +627,7 @@ impl Server {
             "clientInfo": { "name": "codeos", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
-                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true, "inlayHint": { "refreshSupport": true }, "fileOperations": { "willRename": true, "didRename": true } },
+                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true, "inlayHint": { "refreshSupport": true }, "semanticTokens": { "refreshSupport": true }, "fileOperations": { "willRename": true, "didRename": true } },
                 "window": { "workDoneProgress": true },
                 "textDocument": {
                     "synchronization": { "didSave": true },
@@ -635,6 +640,7 @@ impl Server {
                     "signatureHelp": { "signatureInformation": { "parameterInformation": { "labelOffsetSupport": true }, "activeParameterSupport": true } },
                     "inlayHint": {},
                     "documentHighlight": {},
+                    "semanticTokens": crate::semantic::capability(),
                     "implementation": { "linkSupport": false },
                     "typeDefinition": { "linkSupport": false },
                     "callHierarchy": { "dynamicRegistration": false },
@@ -695,6 +701,7 @@ impl Server {
     /// Handles the initialize response: sends initialized and everything that waited.
     pub fn initialized(&mut self, result: &Value) {
         self.capabilities = result["capabilities"].clone();
+        self.legend = crate::semantic::legend(&self.capabilities);
         self.utf8 = self.capabilities["positionEncoding"].as_str() == Some("utf-8");
         self.ready = true;
         let _ = self.write(&json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));

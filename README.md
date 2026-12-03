@@ -339,6 +339,7 @@ sticky_scroll = false   # no scope headers pinned at the top of the editor (on b
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
+semantic_highlighting = false   # no language server colors over the syntax colors (on by default)
 test_lens = false    # no Run / Debug lenses after test headers
 ```
 

@@ -30,6 +30,8 @@ pub struct Config {
     pub inline_diagnostics: bool,
     /// `highlight_references = false`: no highlight of the symbol under the cursor.
     pub highlight_references: bool,
+    /// `semantic_highlighting = false`: no colors from the language server over the grammar's.
+    pub semantic_highlighting: bool,
     /// `sticky_scroll = false`: no scope headers pinned at the top of an editor.
     pub sticky_scroll: bool,
 }
@@ -60,7 +62,7 @@ impl Config {
     /// ```
     pub fn load() -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, sticky_scroll: true, test_lens: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
         let path = dir().join("config.toml");
         let Ok(text) = std::fs::read_to_string(&path) else { return config };
         match text.parse::<toml::Table>() {
@@ -105,7 +107,7 @@ impl Config {
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
-                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens)] {
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("semantic_highlighting", &mut config.semantic_highlighting), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens)] {
                     match table.get(key) {
                         Some(toml::Value::Boolean(b)) => *slot = *b,
                         None => {}
