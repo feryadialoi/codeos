@@ -40,9 +40,9 @@ pub const SPECS: &[Spec] = &[
     },
     Spec {
         name: "python",
-        commands: &[&["pyright-langserver", "--stdio"], &["basedpyright-langserver", "--stdio"], &["pylsp"]],
+        commands: &[&["basedpyright-langserver", "--stdio"], &["pylsp"]],
         languages: &[Language::Python],
-        install: "npm install -g pyright",
+        install: "npm install -g basedpyright",
     },
     Spec {
         name: "typescript",

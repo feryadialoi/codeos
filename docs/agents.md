@@ -37,7 +37,7 @@ waits until it has loaded the project, and asks it one question. The server is t
 |---|---|
 | Rust | rust-analyzer |
 | Go | gopls |
-| Python | pyright |
+| Python | basedpyright |
 | JavaScript, TypeScript | typescript-language-server or tsc --lsp |
 | HTML | vscode-html-language-server |
 | Java | jdtls |
