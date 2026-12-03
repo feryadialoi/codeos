@@ -22,6 +22,7 @@ mod conflict;
 mod replace;
 mod review;
 mod scm;
+mod semantic;
 mod script;
 mod session;
 mod substitute;
@@ -191,6 +192,7 @@ fn main() -> io::Result<()> {
             app.lsp_sync();
             app.inlay_sync();
             app.highlight_sync();
+            app.semantic_sync();
             app.diagnostic_sync();
             if app.lsp_poll() {
                 dirty = true;

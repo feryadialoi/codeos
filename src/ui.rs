@@ -880,6 +880,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     let start = editor.line_start(line);
     let end = editor.line_end(line);
     let spans = editor.file.highlights();
+    let semantic = editor.file.semantic();
     let selections = editor.selections();
     let in_selection = |pos: usize| selections.iter().any(|(a, b)| pos >= *a && pos < *b);
     // Extra cursors are drawn as a reversed cell; the terminal's own cursor shows the main one.
@@ -900,6 +901,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
 
     let mut byte = text.char_to_byte(start);
     let mut si = spans.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
+    let mut sem_i = semantic.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut col = 0;
     let line_text = text.slice(start..end).to_string();
     // Diffs: each line colored by what it is; no indent guides.
@@ -945,6 +947,19 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
             }
             if si < sp.len() && sp[si].start <= byte {
                 style = syntax::style(sp[si].highlight);
+            }
+        }
+        if let Some(sm) = semantic {
+            while sem_i < sm.len() && sm[sem_i].end <= byte {
+                sem_i += 1;
+            }
+            if sem_i < sm.len() && sm[sem_i].start <= byte {
+                if let Some(h) = sm[sem_i].highlight {
+                    style = syntax::style(h);
+                }
+                if sm[sem_i].underline {
+                    style = style.add_modifier(Modifier::UNDERLINED);
+                }
             }
         }
         if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
