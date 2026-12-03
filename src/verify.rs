@@ -316,6 +316,7 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
             // A flat symbol list starts at the doc comment or `pub fn`, not at the name the call hierarchy needs.
             at = found;
         }
+        let at_line = doc.char_to_line(at) + 1;
         let root = session.root.clone();
         let rows = match calls::tree(session, path, &doc, at, false, 1) {
             Ok(r) => r,
@@ -330,7 +331,7 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
         for r in rows.iter().filter(|r| r.depth > 0) {
             let caller_path = rel(&root.join(&r.path), &top);
             if !is_covered(&caller_path, &a.covered) {
-                lsp.untested.push(Untested { function: sym.name.clone(), path: rel(path, &top), line: sym.start, caller: r.name.clone(), caller_path, caller_line: r.line });
+                lsp.untested.push(Untested { function: sym.name.clone(), path: rel(path, &top), line: at_line, caller: r.name.clone(), caller_path, caller_line: r.line });
             }
         }
     }
