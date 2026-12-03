@@ -118,6 +118,10 @@ actions! {
     ToggleVimMode = "vim.toggle", "Vim Mode: Toggle";
     ToggleExplorer = "explorer.toggle", "View: Toggle Explorer";
     FocusExplorer = "explorer.focus", "View: Focus Explorer";
+    ToggleExplorerFocus = "explorer.focusToggle", "View: Toggle Focus Between Explorer and File";
+    FocusEditor = "editor.focus", "View: Focus Editor";
+    FocusLeft = "view.focusLeft", "View: Focus Left (Explorer or Split)";
+    FocusRight = "view.focusRight", "View: Focus Right (Split or Editor)";
     WidenExplorer = "explorer.widen", "View: Widen Explorer";
     NarrowExplorer = "explorer.narrow", "View: Narrow Explorer";
     SplitEditor = "view.splitEditor", "View: Split Editor";
@@ -442,6 +446,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+b", Action::ToggleExplorer),
     ("cmd+shift+e", Action::FocusExplorer),
     ("ctrl+shift+e", Action::FocusExplorer),
+    ("ctrl+h", Action::FocusLeft),
+    ("ctrl+l", Action::FocusRight),
     ("ctrl+pagedown", Action::NextTab),
     ("ctrl+pageup", Action::PreviousTab),
     ("cmd+alt+right", Action::NextTab),
