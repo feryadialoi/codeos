@@ -25,6 +25,9 @@ pub enum Focus {
     SourceControl,
 }
 
+/// The narrowest the side panel can be dragged.
+pub const EXPLORER_MIN: u16 = 16;
+
 /// Where things were drawn last, for the mouse and for paging.
 #[derive(Default)]
 pub struct Layout {
@@ -33,6 +36,8 @@ pub struct Layout {
     /// The × on each tab.
     pub tab_close: Vec<(Rect, usize)>,
     pub explorer: Rect,
+    /// The side panel's right border, where a drag resizes it.
+    pub explorer_edge: Rect,
     pub palette_list: Rect,
     /// Where the Editor's cursor was drawn, for popups.
     pub cursor: Option<Position>,
@@ -170,6 +175,10 @@ pub struct App {
     /// The file the picker's preview pane shows, read once.
     pub preview: palette::PreviewCache,
     dragging: bool,
+    /// The side panel's width when the user changed it (drag or command), remembered across runs.
+    pub explorer_width: Option<u16>,
+    /// The side panel's border is being dragged.
+    resizing_explorer: bool,
     /// init.lua: its Lua state, mappings, commands and event handlers.
     pub script: crate::script::Script,
 }
@@ -252,6 +261,8 @@ impl App {
             palette_origin: None,
             preview: palette::PreviewCache::default(),
             dragging: false,
+            explorer_width: None,
+            resizing_explorer: false,
             script: crate::script::Script::new(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
@@ -1426,6 +1437,12 @@ impl App {
                 self.show_explorer = !self.show_explorer;
                 self.focus = if self.show_explorer && self.tabs.is_empty() { Focus::Explorer } else { Focus::Editor };
             }
+            Action::WidenExplorer | Action::NarrowExplorer => {
+                let now = self.explorer_width.unwrap_or(self.layout.explorer_edge.right());
+                let step: i32 = if action == Action::WidenExplorer { 4 } else { -4 };
+                self.explorer_width = Some((now as i32 + step).max(EXPLORER_MIN as i32) as u16);
+                self.show_explorer = true;
+            }
             Action::FocusExplorer => {
                 self.show_explorer = true;
                 self.show_scm = false;
@@ -1947,6 +1964,12 @@ impl App {
                     self.focus = Focus::Terminal;
                     return;
                 }
+                // The side panel's border (or the column next to it) starts a resize.
+                let edge = self.layout.explorer_edge;
+                if edge.width > 0 && (ev.column == edge.x || ev.column == edge.x + 1) && ev.row >= edge.y && ev.row < edge.bottom() {
+                    self.resizing_explorer = true;
+                    return;
+                }
                 // A click anywhere else leaves the Terminal for the Editor.
                 if self.focus == Focus::Terminal {
                     self.focus = Focus::Editor;
@@ -2024,6 +2047,10 @@ impl App {
                     self.dragging = true;
                 }
             }
+            MouseEventKind::Drag(MouseButton::Left) if self.resizing_explorer => {
+                // The border follows the pointer; ui.rs keeps room for the editor.
+                self.explorer_width = Some(ev.column.saturating_add(1).max(EXPLORER_MIN));
+            }
             MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
                 let text = self.layout.text;
                 let clamped = Position::new(
@@ -2043,7 +2070,10 @@ impl App {
                     self.close_editor(false);
                 }
             }
-            MouseEventKind::Up(_) => self.dragging = false,
+            MouseEventKind::Up(_) => {
+                self.dragging = false;
+                self.resizing_explorer = false;
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
                 if self.layout.terminal.contains(at) {

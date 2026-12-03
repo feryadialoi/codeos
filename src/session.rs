@@ -22,6 +22,8 @@ pub struct Tab {
 pub struct State {
     pub projects: HashMap<PathBuf, (Vec<Tab>, usize)>,
     pub recent: Vec<PathBuf>,
+    /// The side panel's width, once the user changed it.
+    pub explorer_width: Option<u16>,
 }
 
 fn path() -> PathBuf {
@@ -55,6 +57,7 @@ impl State {
         if let Some(r) = v["recent"].as_array() {
             state.recent = r.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
         }
+        state.explorer_width = v["explorer_width"].as_u64().map(|w| w as u16);
         state
     }
 
@@ -71,7 +74,11 @@ impl State {
             })
             .collect();
         let recent: Vec<String> = self.recent.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        serde_json::to_string_pretty(&json!({ "projects": projects, "recent": recent })).unwrap_or_default()
+        let mut v = json!({ "projects": projects, "recent": recent });
+        if let Some(w) = self.explorer_width {
+            v["explorer_width"] = json!(w);
+        }
+        serde_json::to_string_pretty(&v).unwrap_or_default()
     }
 
     pub fn load() -> State {
@@ -95,6 +102,7 @@ impl App {
     pub fn restore_session(&mut self) {
         let state = State::load();
         self.recent = state.recent.clone();
+        self.explorer_width = state.explorer_width;
         let Some((tabs, active)) = state.projects.get(&self.session_root()) else { return };
         let before = self.tabs.len();
         for t in tabs {
@@ -131,6 +139,9 @@ impl App {
             State::touch(&mut recent, p);
         }
         state.recent = recent;
+        if self.explorer_width.is_some() {
+            state.explorer_width = self.explorer_width;
+        }
         let _ = std::fs::create_dir_all(crate::config::dir());
         let _ = std::fs::write(path(), state.to_json());
     }

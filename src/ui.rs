@@ -28,6 +28,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.tabs.clear();
     app.layout.tab_close.clear();
     app.layout.explorer = Rect::default();
+    app.layout.explorer_edge = Rect::default();
     app.layout.text = Rect::default();
     app.layout.sticky = Rect::default();
     app.layout.palette_list = Rect::default();
@@ -35,13 +36,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.lens.clear();
 
     let main = if app.show_explorer && body.width > 40 {
-        let width = (body.width / 4).clamp(24, 40);
+        // Dragged or set wider by the user, it still leaves the editor 20 columns.
+        let width = app.explorer_width.unwrap_or((body.width / 4).clamp(24, 40)).clamp(crate::app::EXPLORER_MIN, body.width - 20);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
         if app.show_scm {
             draw_scm(frame, app, left);
         } else {
             draw_explorer(frame, app, left);
         }
+        app.layout.explorer_edge = Rect::new(left.right() - 1, left.y, 1, left.height);
         right
     } else {
         body
