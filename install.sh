@@ -81,7 +81,6 @@ place() {
 # there is none for this machine or it does not match.
 download() {
     t=$(target)
-    [ -n "$t" ] || { say "no prebuilt binary for $(uname -s) $(uname -m)"; return 1; }
     url="$REPO/releases/latest/download/codeos-$t.tar.gz"
     say "downloading $url"
     # A release is published once Linux is built; its Mac binaries follow when a macOS runner
@@ -110,11 +109,15 @@ build() {
     SKILLS_FROM="$TMP/src/skills"
 }
 
+# Builds only when asked, or on a machine no binary is made for. A release whose binary for
+# this machine is not up yet installs nothing: compiling on every machine is not the answer.
 if [ "$BUILD" = 1 ]; then
     build
-elif ! download; then
-    say "building from source instead"
+elif [ -z "$(target)" ]; then
+    say "no prebuilt binary for $(uname -s) $(uname -m), building from source"
     build
+elif ! download; then
+    die "nothing installed; try again in a few minutes (or --build to compile it here)"
 fi
 
 say "installed $DIR/codeos ($("$DIR/codeos" --version))"

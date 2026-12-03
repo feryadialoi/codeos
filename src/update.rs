@@ -67,6 +67,14 @@ pub fn cli(args: &[String], current: &str) -> i32 {
         eprintln!("codeos update: this codeos is a build in {}; install a release with install.sh", dir.display());
         return 1;
     }
+    // A release is published once Linux is built and its Mac binaries follow a few minutes later:
+    // wait for this machine's binary rather than compile one.
+    if let Some(t) = target()
+        && !asset_exists(&latest, t)
+    {
+        println!("CodeOS {latest_version} is out, but its {t} binary is still being built: run codeos update again in a few minutes");
+        return 0;
+    }
     println!("Updating CodeOS {current} -> {latest_version} in {}", dir.display());
     let script = format!("curl -fsSL {REPO}/raw/main/install.sh | sh -s -- --dir \"$CODEOS_DIR\"");
     match Command::new("sh").arg("-c").arg(&script).env("CODEOS_DIR", &dir).status() {
@@ -93,6 +101,27 @@ fn latest_tag() -> Result<String, String> {
         return Err("can't reach GitHub for the latest release".into());
     }
     tag_of(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| "GitHub did not say which release is the latest".into())
+}
+
+/// The release target of this machine, as install.sh names it; None where no binary is built.
+fn target() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
+        _ => None,
+    }
+}
+
+/// Whether release `tag` has the binary for `target` yet. A failed check counts as yes, so
+/// install.sh still says what went wrong.
+fn asset_exists(tag: &str, target: &str) -> bool {
+    let url = format!("{REPO}/releases/download/{tag}/codeos-{target}.tar.gz");
+    match Command::new("curl").args(["-sSLI", "-o", "/dev/null", "-w", "%{http_code}", &url]).output() {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).trim() != "404",
+        Err(_) => true,
+    }
 }
 
 /// The tag at the end of a .../releases/tag/<tag> URL.
