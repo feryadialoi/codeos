@@ -511,8 +511,8 @@ pub const LEADER: &[(char, Action)] = &[
     ('r', Action::RenameSymbol),
     ('a', Action::CodeActions),
     ('\\', Action::SplitEditor),
-    ('l', Action::FocusRight),
-    ('h', Action::FocusLeft),
+    ('l', Action::FocusNextEditor),
+    ('h', Action::FocusPreviousEditor),
     ('c', Action::CloseSplit),
     ('t', Action::RunTest),
     ('T', Action::RunFileTests),
@@ -4893,12 +4893,11 @@ mod tests {
         assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
         keys(&mut a, "<c-l>");
         assert_eq!((a.focus, a.pane), (Focus::Editor, 1));
-        // Space h and Space l follow the same rule.
+        // Space h and Space l only move between the splits, never to the Explorer.
         keys(&mut a, " h");
-        keys(&mut a, " h");
-        assert_eq!(a.focus, Focus::Explorer);
-        keys(&mut a, " l");
         assert_eq!((a.focus, a.pane), (Focus::Editor, 0));
+        keys(&mut a, " h");
+        assert_eq!(a.focus, Focus::Editor);
     }
 
     #[test]

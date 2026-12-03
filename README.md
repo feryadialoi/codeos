@@ -309,7 +309,7 @@ there).
 
 | Key | Action |
 |---|---|
-| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` cycle the splits; `⌃H` / `⌃L` (vim `Space h` / `Space l`) move left / right across Explorer, split, split |
+| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` (vim `Space l` / `Space h`) move between splits; `⌃H` / `⌃L` move left / right across Explorer, split, split |
 | vim `⌃W` then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
 | `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
