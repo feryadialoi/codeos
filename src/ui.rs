@@ -162,13 +162,19 @@ fn markdown_lines(text: &str, file_language: Option<crate::syntax::Language>) ->
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut fence: Option<(Option<crate::syntax::Language>, Vec<String>)> = None;
     for raw in text.lines() {
-        let raw = raw.trim_end();
+        // A terminal cell has no width for a tab, so Go's tab indents would vanish.
+        let raw = expand_tabs(raw.trim_end());
+        let raw = raw.as_str();
         if let Some(info) = raw.trim_start().strip_prefix("```") {
             match fence.take() {
                 Some((lang, code)) => out.extend(code_lines(&code, lang)),
                 None => {
                     let name = info.trim();
-                    let lang = if name.is_empty() { file_language } else { fence_language(name).or(file_language) };
+                    let lang = match name {
+                        "" => file_language,
+                        "text" | "plaintext" | "txt" => None,
+                        _ => fence_language(name).or(file_language),
+                    };
                     fence = Some((lang, Vec::new()));
                 }
             }
@@ -196,6 +202,26 @@ fn markdown_lines(text: &str, file_language: Option<crate::syntax::Language>) ->
     }
     while out.first().is_some_and(|l| l.width() == 0) {
         out.remove(0);
+    }
+    out
+}
+
+/// Tabs as spaces up to the next stop of 4 columns.
+fn expand_tabs(line: &str) -> String {
+    if !line.contains('\t') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut column = 0;
+    for c in line.chars() {
+        if c == '\t' {
+            let n = 4 - column % 4;
+            out.extend(std::iter::repeat_n(' ', n));
+            column += n;
+        } else {
+            out.push(c);
+            column += crate::editor::text_width(c.encode_utf8(&mut [0; 4]));
+        }
     }
     out
 }
@@ -1787,6 +1813,13 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_code_keeps_tab_indentation() {
+        let lines = markdown_lines("```go\ntype T struct {\n\tName string\n\tAge\tint\n}\n```", None);
+        let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        assert_eq!(text, ["type T struct {", "    Name string", "    Age int", "}"]);
+    }
 
     #[test]
     fn hover_markdown_highlights_code_and_drops_markers() {
