@@ -86,7 +86,7 @@ Usage: codeos [PATH]
        codeos mcp [install [--agents LIST] | tools]
        codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>] [--hits N]
        codeos review comments [--all] | done <id> [reply]
-       codeos test <file>[:<line>] [--json]
+       codeos test <file>[:<line>] | --changed [--base <ref>] [--json]
        codeos mv <from> <to> [--dry-run] [--json]
        codeos update [--check] [--force]
 

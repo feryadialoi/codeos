@@ -112,15 +112,17 @@ fn tools() -> Value {
         },
         {
             "name": "test",
-            "description": "Runs the test at a line, or every test in a file, with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and returns PASSED or FAILED, each failure as path:line with its message (the assertion and its values), and the output's tail when something failed. Use instead of running the test tool yourself: no filter syntax to know and no long output to search. On a failure, debug_snapshot on the same test shows the values on the way there.",
+            "description": "Runs the test at a line, every test in a file, or (changed: true) the tests of the files changed in git, with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and returns PASSED or FAILED, each failure as path:line with its message (the assertion and its values), and the output's tail when something failed. Use instead of running the test tool yourself: no filter syntax to know and no long output to search. On a failure, debug_snapshot on the same test shows the values on the way there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "file": { "type": "string", "description": "The test file, relative to the project or absolute" },
+                    "file": { "type": "string", "description": "The test file, relative to the project or absolute; not needed with changed" },
                     "line": { "type": "integer", "minimum": 1, "description": "A line inside the test to run; leave it out to run every test in the file" },
-                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before the run is stopped, the build counted (default 600)" },
+                    "changed": { "type": "boolean", "description": "Run the tests of the files changed in git (uncommitted, staged, untracked) instead of one file: a test file runs its tests, a Rust source file its module's tests, a Go file its package" },
+                    "base": { "type": "string", "description": "With changed: also the files changed since the merge base of this git ref and HEAD" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each run is stopped, the build counted (default 600)" },
                 },
-                "required": ["file"],
+                "required": [],
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -311,8 +313,15 @@ fn review_tool(name: &str, args: &Value) -> Option<Value> {
 
 /// test: runs it here; a failing test is an answer, not a tool error.
 fn test_tool(args: &Value) -> Value {
+    if args["changed"].as_bool() == Some(true) {
+        let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
+        return match crate::testcli::run_changed(args["base"].as_str().filter(|b| !b.is_empty()), timeout) {
+            Ok(c) => text_result(crate::testcli::changed_text(&c), false),
+            Err(e) => text_result(e, true),
+        };
+    }
     let Some(file) = args["file"].as_str().filter(|f| !f.is_empty()) else {
-        return text_result("file is required: the test file".into(), true);
+        return text_result("file is required: the test file (or changed: true)".into(), true);
     };
     let line = args["line"].as_u64().map(|l| l as usize);
     let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));

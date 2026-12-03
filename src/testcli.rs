@@ -5,7 +5,7 @@
 
 use std::io::Read;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -18,11 +18,19 @@ pub const USAGE: &str = "\
 Usage:
   codeos test <file>:<line> [--json] [--timeout <seconds>]   The test at that line
   codeos test <file> [--json] [--timeout <seconds>]          Every test in the file
+  codeos test --changed [--base <ref>] [--json] [--timeout <seconds>]
+                                                             The tests of the files changed in git
 
 Runs it with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and
 prints PASSED or FAILED, each failure as path:line with its message, and the output's tail
 when something failed. Exit code 0 when the tests passed, 1 when not (or none ran), 2 for bad
-usage. --timeout defaults to 600 seconds.";
+usage. --timeout defaults to 600 seconds.
+
+--changed runs the tests of the files changed in git (uncommitted, staged and untracked; with
+--base <ref>, also everything since the merge base of <ref> and HEAD): a test file runs its
+tests, a Rust source file runs its module's tests, a Go file runs its whole package once.
+Other source files, deleted files and unknown languages are skipped. It prints one summary
+line, then each failing run. Exit code 0 when all passed or nothing ran, 1 when any failed.";
 
 /// A failure: where, and what it said.
 #[derive(Debug, Clone, PartialEq)]
@@ -278,10 +286,15 @@ pub fn run(file: &str, line: Option<usize>, timeout: Duration) -> Result<Outcome
             e
         }
     })?;
+    Ok(run_command(language, &root, command, label, timeout))
+}
+
+/// Runs a built test command in `root` and reads its output.
+fn run_command(language: Language, root: &Path, command: String, label: String, timeout: Duration) -> Outcome {
     let started = Instant::now();
-    let (code, output, timed_out) = run_shell(&command, &root, timeout);
+    let (code, output, timed_out) = run_shell(&command, root, timeout);
     let seconds = started.elapsed().as_secs_f64();
-    let failures = failures(language, &output, &root);
+    let failures = failures(language, &output, root);
     let none = nothing_ran(language, &output, code);
     let passed = code == Some(0) && !timed_out && !none;
     let note = if timed_out {
@@ -296,7 +309,169 @@ pub fn run(file: &str, line: Option<usize>, timeout: Duration) -> Result<Outcome
     let all: Vec<String> = output.lines().map(str::to_string).collect();
     let keep = if passed { 0 } else { 40 };
     let tail = all[all.len().saturating_sub(keep)..].to_vec();
-    Ok(Outcome { label, command, passed, note, code, seconds, summary: summary(&output), failures, tail })
+    Outcome { label, command, passed, note, code, seconds, summary: summary(&output), failures, tail }
+}
+
+/// The paths in `git status --porcelain -z` output that still exist after the change: a
+/// rename counts as its new name, a deletion not at all.
+pub fn parse_porcelain(out: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut entries = out.split('\0').filter(|e| !e.is_empty());
+    while let Some(e) = entries.next() {
+        let (Some(status), Some(path)) = (e.get(..2), e.get(3..)) else { continue };
+        // A rename or copy is followed by its old name as an entry of its own.
+        if status.contains(['R', 'C']) {
+            entries.next();
+        }
+        if !status.contains('D') {
+            files.push(path.to_string());
+        }
+    }
+    files
+}
+
+/// Runs git in `dir`; its stdout, or its complaint.
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| format!("could not run git: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+/// The git root and the changed files (paths inside it): uncommitted ones, and with `base`
+/// also everything changed since the merge base of `base` and HEAD.
+fn changed_files(base: Option<&str>) -> Result<(PathBuf, Vec<String>), String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let top = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"]).map_err(|_| "not inside a git repository".to_string())?.trim());
+    let mut files = parse_porcelain(&git(&top, &["status", "--porcelain", "-z", "-uall"])?);
+    if let Some(base) = base {
+        let merge_base = git(&top, &["merge-base", base, "HEAD"])?;
+        let diff = git(&top, &["diff", "--name-only", "-z", "--diff-filter=d", merge_base.trim()])?;
+        files.extend(diff.split('\0').filter(|f| !f.is_empty()).map(String::from));
+    }
+    files.sort();
+    files.dedup();
+    files.retain(|f| top.join(f).is_file());
+    Ok((top, files))
+}
+
+/// A test run to make, and the changed files that asked for it.
+#[derive(Debug, PartialEq)]
+pub struct Planned {
+    pub root: PathBuf,
+    pub command: String,
+    pub label: String,
+    pub language: Language,
+    pub files: Vec<String>,
+}
+
+/// Whether `rel` is a test file by its name, for the languages where a source file has no
+/// tests of its own to run.
+fn is_test_file(language: Language, rel: &str) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    match language {
+        Language::Python => name.starts_with("test_") || name.ends_with("_test.py") || name == "tests.py",
+        Language::JavaScript | Language::TypeScript | Language::Tsx => name.contains(".test.") || name.contains(".spec.") || rel.contains("__tests__/"),
+        _ => false,
+    }
+}
+
+/// The runs for the changed files (absolute paths in `files`), the same commands `codeos test
+/// <file>` builds, with identical commands made one. Go runs a package once with no -run
+/// filter, so a changed source file is covered as well as a changed test file. A Python or JS
+/// source file that is no test file, a Makefile and unknown languages are skipped.
+pub fn plan(files: &[PathBuf]) -> Vec<Planned> {
+    let mut runs: Vec<Planned> = Vec::new();
+    for path in files {
+        let Some(language) = Language::detect(path) else { continue };
+        let root = crate::cli::project_root(path);
+        let rel = path.strip_prefix(&root).unwrap_or(path).to_path_buf();
+        let shown = rel.display().to_string();
+        let built = match language {
+            Language::Go => {
+                let dir = rel.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                let pkg = if dir.is_empty() { "./".to_string() } else { format!("./{dir}") };
+                Ok((format!("go test {pkg} -v"), if dir.is_empty() { ".".into() } else { dir }))
+            }
+            Language::Rust => std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| testrun::command(language, &root, &rel, &t, 0, Scope::File)),
+            Language::Python | Language::JavaScript | Language::TypeScript | Language::Tsx if is_test_file(language, &shown) => {
+                std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| testrun::command(language, &root, &rel, &t, 0, Scope::File))
+            }
+            _ => continue,
+        };
+        let Ok((command, label)) = built else { continue };
+        match runs.iter_mut().find(|r| r.root == root && r.command == command) {
+            Some(r) => r.files.push(shown),
+            None => runs.push(Planned { root, command, label, language, files: vec![shown] }),
+        }
+    }
+    runs
+}
+
+/// The one summary line of a `--changed` run: the verdict, the count and the files.
+pub fn changed_summary(outcomes: &[Outcome], files: &[String]) -> String {
+    if outcomes.is_empty() {
+        return "No changed files with tests".into();
+    }
+    let failed = outcomes.iter().filter(|o| !o.passed).count();
+    let seconds: f64 = outcomes.iter().map(|o| o.seconds).sum();
+    let runs = if outcomes.len() == 1 { "run" } else { "runs" };
+    let list = files.join(", ");
+    if failed == 0 {
+        format!("PASSED {} {runs} in {seconds:.1} s  ({list})", outcomes.len())
+    } else {
+        format!("FAILED {failed} of {} {runs} in {seconds:.1} s  ({list})", outcomes.len())
+    }
+}
+
+/// What `--changed` ran: the files it covered and each run's outcome.
+pub struct Changed {
+    pub files: Vec<String>,
+    pub outcomes: Vec<Outcome>,
+}
+
+impl Changed {
+    pub fn passed(&self) -> bool {
+        self.outcomes.iter().all(|o| o.passed)
+    }
+}
+
+/// Runs the tests of the files changed in git, one run per distinct command.
+pub fn run_changed(base: Option<&str>, timeout: Duration) -> Result<Changed, String> {
+    let (top, files) = changed_files(base)?;
+    let paths: Vec<PathBuf> = files.iter().map(|f| top.join(f)).collect();
+    let mut covered: Vec<String> = Vec::new();
+    let mut outcomes = Vec::new();
+    for p in plan(&paths) {
+        for f in &p.files {
+            if !covered.contains(f) {
+                covered.push(f.clone());
+            }
+        }
+        outcomes.push(run_command(p.language, &p.root, p.command, p.label, timeout));
+    }
+    Ok(Changed { files: covered, outcomes })
+}
+
+/// The `--changed` report: the summary line, then each failing run as `codeos test` shows it.
+pub fn changed_text(c: &Changed) -> String {
+    let mut out = format!("{}\n", changed_summary(&c.outcomes, &c.files));
+    for o in c.outcomes.iter().filter(|o| !o.passed) {
+        out.push('\n');
+        out.push_str(&text(o));
+    }
+    out
+}
+
+pub fn changed_json(c: &Changed) -> Value {
+    json!({
+        "ok": true,
+        "passed": c.passed(),
+        "files": c.files,
+        "runs": c.outcomes.iter().map(to_json).collect::<Vec<_>>(),
+    })
 }
 
 pub fn text(o: &Outcome) -> String {
@@ -344,10 +519,20 @@ pub fn cli(args: &[String]) -> i32 {
     let mut as_json = false;
     let mut timeout = Duration::from_secs(600);
     let mut positional = Vec::new();
+    let mut changed = false;
+    let mut base: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => as_json = true,
+            "--changed" => changed = true,
+            "--base" => match it.next() {
+                Some(b) => base = Some(b.clone()),
+                None => {
+                    eprintln!("codeos test: --base needs a git ref\n\n{USAGE}");
+                    return 2;
+                }
+            },
             "--timeout" => match it.next().and_then(|v| v.parse().ok()) {
                 Some(s) => timeout = Duration::from_secs(s),
                 None => {
@@ -365,6 +550,30 @@ pub fn cli(args: &[String]) -> i32 {
             }
             _ => positional.push(a.clone()),
         }
+    }
+    if changed || base.is_some() {
+        if !changed || !positional.is_empty() {
+            eprintln!("codeos test: --changed takes no file, and --base goes with --changed\n\n{USAGE}");
+            return 2;
+        }
+        return match run_changed(base.as_deref(), timeout) {
+            Ok(c) => {
+                if as_json {
+                    println!("{}", changed_json(&c));
+                } else {
+                    print!("{}", changed_text(&c));
+                }
+                if c.passed() { 0 } else { 1 }
+            }
+            Err(e) => {
+                if as_json {
+                    println!("{}", json!({ "ok": false, "error": e }));
+                } else {
+                    eprintln!("codeos test: {e}");
+                }
+                1
+            }
+        };
     }
     let [arg] = positional.as_slice() else {
         eprintln!("{USAGE}");
@@ -431,5 +640,38 @@ mod tests {
         let bun = "shop.test.ts:\n4 |   expect(total()).toBe(6001);\nerror: expect(received).toBe(expected)\n\nExpected: 6001\nReceived: 6000\n\n      at <anonymous> (/p/shop.test.ts:4:19)\n(fail) total [0.20ms]\n\n 0 pass\n 1 fail\n";
         let f = failures(Language::TypeScript, bun, Path::new("/p"));
         assert_eq!(f, vec![Failure { place: "shop.test.ts:4:19".into(), message: vec!["error: expect(received).toBe(expected)".into(), "Expected: 6001".into(), "Received: 6000".into()] }]);
+    }
+
+    #[test]
+    fn porcelain_lists_existing_files() {
+        let out = " M src/a.rs\0A  src/new.rs\0?? notes/x.py\0 D src/gone.rs\0R  src/b.rs\0src/old.rs\0D  src/c.rs\0MM with space.go\0";
+        assert_eq!(parse_porcelain(out), vec!["src/a.rs", "src/new.rs", "notes/x.py", "src/b.rs", "with space.go"]);
+        assert!(parse_porcelain("").is_empty());
+    }
+
+    #[test]
+    fn plan_dedupes_identical_commands() {
+        let dir = std::env::temp_dir().join(format!("codeos-plan-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("shop")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        for f in ["src/a.rs", "shop/a.go", "shop/b_test.go", "util.py", "test_util.py", "README.md"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let files: Vec<PathBuf> = ["src/a.rs", "src/a.rs", "shop/a.go", "shop/b_test.go", "util.py", "test_util.py", "README.md"].iter().map(|f| dir.join(f)).collect();
+        let runs = plan(&files);
+        let commands: Vec<&str> = runs.iter().map(|r| r.command.as_str()).collect();
+        assert_eq!(commands, ["cargo test 'a::'", "go test ./shop -v", "python3 -m pytest -q 'test_util.py'"]);
+        assert_eq!(runs[1].files, ["shop/a.go", "shop/b_test.go"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn changed_summary_counts_runs() {
+        let o = |passed| Outcome { label: "l".into(), command: "c".into(), passed, note: None, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] };
+        let files = vec!["a.rs".to_string(), "b.rs".to_string()];
+        assert_eq!(changed_summary(&[], &[]), "No changed files with tests");
+        assert_eq!(changed_summary(&[o(true), o(true)], &files), "PASSED 2 runs in 2.0 s  (a.rs, b.rs)");
+        assert_eq!(changed_summary(&[o(true), o(false), o(true)], &files), "FAILED 1 of 3 runs in 3.0 s  (a.rs, b.rs)");
     }
 }
