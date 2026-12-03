@@ -34,6 +34,9 @@ Usage:
   codeos symbols <file> [--json]                   The file's symbols, nested
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
+  codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
+  codeos edit rename-param <file> <symbol> <param> <new>
+                                                   Edit a symbol by name, then its diagnostics
 
 Lines and columns count from 1. Output is path:line:column per result (like grep), paths
 relative to the project; --json prints one object with \"ok\" and the results.
@@ -113,17 +116,20 @@ pub struct Args {
     pub base: Option<String>,
     /// verify: --covered, files the tests already ran.
     pub covered: Vec<String>,
+    /// edit: --text, the text to write (the command line reads it from a file or stdin).
+    pub text: Option<String>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => out.json = true,
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
+            "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
             "--base" => out.base = Some(it.next().ok_or("--base needs a git ref")?.clone()),
@@ -211,6 +217,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "verify" => crate::verify::lsp_part(sessions, a),
+        "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref()),
             _ => Err(format!("give one file\n\n{USAGE}")),
@@ -404,7 +411,7 @@ pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> 
     Ok((found, servers))
 }
 
-fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
+pub(crate) fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
     let (found, servers) = collect_diagnostics(sessions, files)?;
     let text = found
         .iter()

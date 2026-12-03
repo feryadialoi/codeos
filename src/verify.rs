@@ -22,7 +22,7 @@ use crate::testcli::{self, Changed};
 
 pub const USAGE: &str = "\
 Usage:
-  codeos verify [--base <ref>] [--timeout <seconds>] [--json]
+  codeos verify [--base <ref>] [--timeout <seconds>] [--json] [--no-daemon]
 
 The command to run after editing: is the change OK? For the files changed in git (uncommitted,
 staged and untracked; with --base <ref>, also everything since the merge base of <ref> and HEAD)
@@ -362,7 +362,7 @@ fn rel(path: &Path, top: &Path) -> String {
 // ---- running it ----
 
 /// Runs the tests here and asks the servers (the daemon, else `sessions`).
-pub fn run(base: Option<&str>, timeout: Duration, sessions: &mut Sessions) -> Result<Report, String> {
+pub fn run(base: Option<&str>, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
     let (top, files) = testcli::changed_files(base)?;
     if files.is_empty() {
         return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new() } });
@@ -376,6 +376,9 @@ pub fn run(base: Option<&str>, timeout: Duration, sessions: &mut Sessions) -> Re
         }
         for c in &tests.files {
             list.extend(["--covered".to_string(), c.clone()]);
+        }
+        if local {
+            list.push("--no-daemon".to_string());
         }
         let answer = match crate::daemon::ask("verify", &list) {
             Some(a) => a,
@@ -462,10 +465,12 @@ pub fn cli(args: &[String]) -> i32 {
     let mut as_json = false;
     let mut timeout = Duration::from_secs(600);
     let mut base: Option<String> = None;
+    let mut local = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => as_json = true,
+            "--no-daemon" => local = true,
             "--base" => match it.next() {
                 Some(b) => base = Some(b.clone()),
                 None => {
@@ -490,7 +495,7 @@ pub fn cli(args: &[String]) -> i32 {
             }
         }
     }
-    match run(base.as_deref(), timeout, &mut Sessions::default()) {
+    match run(base.as_deref(), timeout, local, &mut Sessions::default()) {
         Ok(r) => {
             if as_json {
                 println!("{}", json(&r));

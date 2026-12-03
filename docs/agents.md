@@ -4,7 +4,7 @@ CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, o
 ComOS workers):
 
 1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
-   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `verify`, `rename`), as commands or as MCP tools (`codeos mcp`). The
+   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `verify`, `rename`, `edit`), as commands or as MCP tools (`codeos mcp`). The
    agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
@@ -16,7 +16,8 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
   - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
-    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename)
+    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename) ·
+    [edit](#codeos-edit)
   - [The background daemon](#the-background-daemon)
 - [Verify your change](#codeos-verify)
 - [Debug snapshots](#debug-snapshots)
@@ -305,6 +306,42 @@ Not renamed: 1 mentions the language server does not track
 `{"ok", "dry_run", "old_name", "new_name", "server", "edits", "files": [{path, edits}],
 "leftovers": [{path, line, text}]}`. `rename` always runs in its own process (no daemon).
 
+### codeos edit
+
+Edits aimed at a symbol instead of matching text, so an edit cannot fail on whitespace or a
+duplicated line. The symbol is a name path resolved against the file's symbols
+(`codeos symbols`): `parse`, `Table::row_of`, `impl Table/row_of`, `tests::parse_works`. The
+last segment names it, the earlier ones narrow it by the symbols that hold it.
+
+```
+codeos edit replace <file> <symbol> [--text-file F]        text on stdin when no --text-file
+codeos edit insert-after <file> <symbol> [--text-file F]
+codeos edit insert-before <file> <symbol> [--text-file F]
+codeos edit rename-param <file> <symbol> <param> <new_name>
+```
+
+- `replace` swaps the whole symbol, the doc comments and attributes directly above it
+  included (no blank line between), for the text.
+- `insert-after` and `insert-before` add the text as a sibling with one blank line between.
+- `rename-param` finds the parameter in the function's signature and renames it with the
+  same path as `codeos rename` (every use, in every file).
+- The text is re-indented: its common indentation goes, the symbol's is added.
+- No match lists the closest names. Several matches list each as `path:line`, its kind and
+  the exact name path to use, plus `name@LINE` to pick one when paths are equal.
+- The file is written through a temporary file and a rename (permissions kept), the language
+  server is told, and the file's diagnostics after the edit come back.
+
+```
+$ codeos edit replace src/lib.rs add < new_add.txt
+src/lib.rs:25-28  replaced function add
+Diagnostics: 1 errors, 0 warnings
+src/lib.rs:26:9  error E0425  cannot find value `undefined_name` in this scope [rustc]
+```
+
+`--json`: `{"ok", "op", "symbol", "kind", "path", "first", "last", "errors", "warnings",
+"diagnostics": [...as codeos diagnostics]}`; `rename-param` adds `param`, `new_name`, `edits`,
+`files` and `leftovers`. The command exits 0 when the edit was made: read `errors`.
+
 ### codeos mv
 
 Moves or renames a file or folder and updates what refers to it, through the language
@@ -530,10 +567,14 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |
 | `rename` | `file`, `line`, `column`, `new_name`, `dry_run` (optional) | `codeos rename` |
+| `replace_symbol` | `file`, `symbol`, `text` | `codeos edit replace` |
+| `insert_after_symbol` | `file`, `symbol`, `text` | `codeos edit insert-after` |
+| `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
+| `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename` changes and saves files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:
