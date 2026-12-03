@@ -159,6 +159,7 @@ impl Language {
             Language::Bend => 8,
             Language::Toml => 9,
             Language::Yaml => 10,
+            Language::Makefile => 11,
             _ => return None,
         })
     }
@@ -242,10 +243,15 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 11] = [const { OnceLock::new() }; 11];
-static TAGS: [OnceLock<Option<Query>>; 11] = [const { OnceLock::new() }; 11];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 12] = [const { OnceLock::new() }; 12];
+static TAGS: [OnceLock<Option<Query>>; 12] = [const { OnceLock::new() }; 12];
 
 /// Definitions in Bend, for Go to Symbol: the grammar ships no tags query.
+/// A Makefile's targets, for Go to Symbol.
+const MAKE_TAGS: &str = r#"
+(rule (targets (word) @name (#not-match? @name "^\\."))) @definition.function
+"#;
+
 const BEND_TAGS: &str = r#"
 (fun_function_definition name: (_) @name) @definition.function
 (imp_function_definition name: (_) @name) @definition.function
@@ -269,6 +275,7 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Bend => tree_sitter_bend::language(),
         Language::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
         Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
+        Language::Makefile => tree_sitter_make::LANGUAGE.into(),
         _ => return None,
     })
 }
@@ -293,6 +300,7 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::Yaml => tree_sitter_yaml::HIGHLIGHTS_QUERY,
                 Language::Shell => tree_sitter_bash::HIGHLIGHT_QUERY,
                 Language::Bend => tree_sitter_bend::HIGHLIGHTS_QUERY,
+                Language::Makefile => tree_sitter_make::HIGHLIGHTS_QUERY,
                 _ => return None,
             };
             let mut config = HighlightConfiguration::new(grammar(language)?, language.name(), query, "", "").ok()?;
@@ -315,6 +323,7 @@ fn tags(language: Language) -> Option<&'static Query> {
                 Language::JavaScript => tree_sitter_javascript::TAGS_QUERY,
                 Language::TypeScript | Language::Tsx => &ts_query,
                 Language::Bend => BEND_TAGS,
+                Language::Makefile => MAKE_TAGS,
                 _ => return None,
             };
             Query::new(&grammar(language)?, query).ok()
@@ -377,6 +386,33 @@ pub fn symbols(language: Language, tree: &Tree, source: &[u8]) -> Vec<Symbol> {
     out
 }
 
+/// A Makefile's runnable rules: (first line, last line, target), lines from 0. A rule's
+/// first target names it; special (`.PHONY`), pattern (`%.o`) and computed (`$(X)`)
+/// targets are left out, since `make <target>` can't run them by name.
+pub fn make_rules(source: &str) -> Vec<(usize, usize, String)> {
+    let Some(tree) = parse(Language::Makefile, source.as_bytes()) else { return Vec::new() };
+    let root = tree.root_node();
+    let mut out = Vec::new();
+    let mut cursor = root.walk();
+    for rule in root.named_children(&mut cursor).filter(|n| n.kind() == "rule") {
+        let Some(targets) = rule.named_children(&mut rule.walk()).find(|n| n.kind() == "targets") else { continue };
+        let Some(word) = targets.named_children(&mut targets.walk()).find(|n| n.kind() == "word") else { continue };
+        let name = &source[word.byte_range()];
+        if name.starts_with('.') || name.contains(['%', '$']) {
+            continue;
+        }
+        let end = rule.end_position();
+        let first = rule.start_position().row;
+        let mut last = if end.column == 0 { end.row.saturating_sub(1) } else { end.row }.max(first);
+        // The grammar counts blank lines after a recipe as part of the rule.
+        while last > first && source.lines().nth(last).is_none_or(|l| l.trim().is_empty()) {
+            last -= 1;
+        }
+        out.push((first, last, name.to_string()));
+    }
+    out
+}
+
 /// Files larger than this are shown without colors, to keep typing fast.
 const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
 
@@ -431,6 +467,7 @@ mod tests {
             Language::Bend,
             Language::Toml,
             Language::Yaml,
+            Language::Makefile,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
         }
@@ -442,10 +479,26 @@ mod tests {
             (Language::Toml, "[package]\nname = \"x\" # c\nn = 1\n"),
             (Language::Yaml, "key: value # c\nlist:\n  - 1\n"),
             (Language::Json, "{\"a\": [1, true]}\n"),
+            (Language::Makefile, "CC := cc # c\nall: main.o\n\t$(CC) -o app $^\n"),
         ] {
             let spans = highlight(language, src.as_bytes()).unwrap_or_default();
             assert!(spans.len() >= 3, "{} has {} colored runs", language.name(), spans.len());
         }
+    }
+
+    #[test]
+    fn makefile_targets_are_symbols() {
+        let src = b"CC := cc\n.PHONY: all test\nall: app\n\ncheck test: all\n\t./run\n%.o: %.c\n\t$(CC) -c $<\n";
+        let tree = parse(Language::Makefile, src).unwrap();
+        let found: Vec<String> = symbols(Language::Makefile, &tree, src).into_iter().map(|s| s.name).collect();
+        // Special targets (.PHONY, .SUFFIXES) are not things to run or go to.
+        assert_eq!(found, ["all", "check", "test", "%.o"]);
+    }
+
+    #[test]
+    fn makefile_rules_cover_their_recipes() {
+        let src = "CC := cc\n.PHONY: all\nall: app\n\t@echo hi\n\t@echo there\n\n%.o: %.c\n\t$(CC) -c $<\ntest:\n\t./run\n";
+        assert_eq!(make_rules(src), [(2, 4, "all".to_string()), (8, 9, "test".to_string())]);
     }
 
     #[test]

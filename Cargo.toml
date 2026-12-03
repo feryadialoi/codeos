@@ -38,6 +38,7 @@ portable-pty = "0.9"
 vt100 = "0.18"
 libc = "0.2"
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+tree-sitter-make = "1.1.1"
 
 [profile.release]
 lto = "thin"

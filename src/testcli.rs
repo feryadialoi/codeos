@@ -272,6 +272,8 @@ pub fn run(file: &str, line: Option<usize>, timeout: Duration) -> Result<Outcome
     let (command, label) = testrun::command(language, &root, &rel, &text, line.unwrap_or(1).saturating_sub(1), scope).map_err(|e| {
         if line.is_some() && e.starts_with("No test at the cursor") {
             format!("no test at {file}:{}; leave out the line to run the file's tests", line.unwrap_or(1))
+        } else if line.is_some() && e.starts_with("No target at the cursor") {
+            format!("no make target at {file}:{}; leave out the line to run the default goal", line.unwrap_or(1))
         } else {
             e
         }

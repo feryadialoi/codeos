@@ -794,6 +794,12 @@ scrolls up until the cursor row is below the pinned rows (a few rounds, then it 
 click there moves the cursor to the header (and the view follows, which unpins it). Each split
 computes its own, from its own scroll.
 
+Built: **Makefiles**. tree-sitter-make gives colors and, through `MAKE_TAGS`, targets for Go to
+Symbol. `syntax::make_rules` lists each runnable rule (first target; special, pattern and
+`$(...)` targets left out) with its lines, blank lines after the recipe trimmed. Run Test
+treats a target as a test: `testrun::command` gives `make -C <dir> [-f <file>] <target>`, so the
+lens (`▶ Run` only, nothing to debug), Space t and `codeos test Makefile:<line>` share it.
+
 Built: **test lenses** (`src/lens.rs`, setting `test_lens`, on by default). A dim
 `▶ Run  ⏵ Debug` follows the header of each test, and `✓ passed` or `✗ failed` after a run
 of that test until the file is edited. Tests are found by the Run Test detectors

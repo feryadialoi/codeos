@@ -212,6 +212,28 @@ pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: us
                 Scope::File => Ok((format!("{runner} {}", quote(&file)), file)),
             }
         }
+        Language::Makefile => {
+            // make runs in the file's folder; a file other than make's default names is -f.
+            let mut make = String::from("make");
+            if let Some(dir) = rel.parent().filter(|d| !d.as_os_str().is_empty()) {
+                make.push_str(&format!(" -C {}", quote(&dir.to_string_lossy())));
+            }
+            let name = rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if !matches!(name.as_str(), "Makefile" | "makefile" | "GNUmakefile") {
+                make.push_str(&format!(" -f {}", quote(&name)));
+            }
+            match scope {
+                Scope::Here => {
+                    let rules = crate::syntax::make_rules(text);
+                    let (_, _, target) = rules
+                        .into_iter()
+                        .find(|(first, last, _)| (*first..=*last).contains(&line))
+                        .ok_or_else(|| "No target at the cursor. Run File Tests runs the default goal.".to_string())?;
+                    Ok((format!("{make} {}", quote(&target)), target))
+                }
+                Scope::File => Ok((make, file)),
+            }
+        }
         other => Err(format!("Run Test does not know {} yet", other.name())),
     }
 }
@@ -332,6 +354,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn make_runs_the_target_the_cursor_is_in() {
+        let src = "all: app\n\t@echo hi\n\ntest:\n\t./run\n";
+        let cmd = |rel: &str, line, scope| command(Language::Makefile, Path::new("/p"), Path::new(rel), src, line, scope);
+        assert_eq!(cmd("Makefile", 4, Scope::Here), Ok(("make 'test'".into(), "test".into())));
+        assert_eq!(cmd("web/Makefile", 1, Scope::Here), Ok(("make -C 'web' 'all'".into(), "all".into())));
+        assert_eq!(cmd("build/rules.mk", 0, Scope::Here), Ok(("make -C 'build' -f 'rules.mk' 'all'".into(), "all".into())));
+        assert_eq!(cmd("Makefile", 0, Scope::File), Ok(("make".into(), "Makefile".into())));
+        assert!(cmd("Makefile", 2, Scope::Here).is_err());
+    }
 
     const RUST: &str = "fn helper() {}\n\n#[test]\nfn adds() {\n    assert_eq!(1, 1);\n}\n";
 

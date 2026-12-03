@@ -38,9 +38,13 @@ pub struct Piece {
 }
 
 /// The pieces of a lens after a header line's code, given the test's last run.
-pub fn pieces(status: Option<Status>) -> Vec<Piece> {
+/// `debug` is false where there is nothing to debug (a Makefile target).
+pub fn pieces(status: Option<Status>, debug: bool) -> Vec<Piece> {
     let plain = |t: &str, click| Piece { text: t.to_string(), click, color: None };
-    let mut out = vec![plain("  ", None), plain("▶ Run", Some(Click::Run)), plain("  ", None), plain("⏵ Debug", Some(Click::Debug))];
+    let mut out = vec![plain("  ", None), plain("▶ Run", Some(Click::Run))];
+    if debug {
+        out.extend([plain("  ", None), plain("⏵ Debug", Some(Click::Debug))]);
+    }
     let result = match status {
         Some(Status::Running) => Some(("… running", Color::Yellow)),
         Some(Status::Passed) => Some(("✓ passed", Color::Green)),
@@ -57,6 +61,11 @@ pub fn pieces(status: Option<Status>) -> Vec<Piece> {
 /// Every test in a file, in order, found with the Run Test detectors.
 pub fn test_marks(language: Language, lines: &[&str]) -> Vec<TestMark> {
     let mut out = Vec::new();
+    if language == Language::Makefile {
+        let text = lines.join("\n");
+        let rules = crate::syntax::make_rules(&text);
+        return rules.into_iter().map(|(line, _, name)| TestMark { lens_line: line, decl_line: line, name }).collect();
+    }
     for (i, line) in lines.iter().enumerate() {
         let (name, lens_line) = match language {
             Language::Rust => {
@@ -170,6 +179,13 @@ mod tests {
     }
 
     #[test]
+    fn makefile_lens_on_each_target_without_debug() {
+        let src = ".PHONY: all\nall: app\n\t@echo hi\n\nlint test:\n\t./run\n";
+        assert_eq!(marks(Language::Makefile, src), vec![(1, 1, "all".to_string()), (4, 4, "lint".to_string())]);
+        assert!(pieces(None, false).iter().all(|p| p.click != Some(Click::Debug)));
+    }
+
+    #[test]
     fn go_lens_sits_on_the_func() {
         let src = "package x\n\nfunc helper() {}\n\nfunc TestA(t *testing.T) {\n}\n\nfunc TestB(t *testing.T) {}\n";
         assert_eq!(marks(Language::Go, src), vec![(4, 4, "TestA".to_string()), (7, 7, "TestB".to_string())]);
@@ -189,11 +205,11 @@ mod tests {
 
     #[test]
     fn pieces_show_the_result() {
-        let text = |s| pieces(s).iter().map(|p| p.text.clone()).collect::<String>();
+        let text = |s| pieces(s, true).iter().map(|p| p.text.clone()).collect::<String>();
         assert_eq!(text(None), "  ▶ Run  ⏵ Debug");
         assert_eq!(text(Some(Status::Passed)), "  ▶ Run  ⏵ Debug  ✓ passed");
         assert_eq!(text(Some(Status::Failed(101))), "  ▶ Run  ⏵ Debug  ✗ failed");
-        assert_eq!(pieces(None).iter().filter(|p| p.click.is_some()).count(), 2);
+        assert_eq!(pieces(None, true).iter().filter(|p| p.click.is_some()).count(), 2);
     }
 
     fn app(on: bool) -> App {
