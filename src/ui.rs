@@ -292,7 +292,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         let mut line = Line::from(spans);
         if i == app.explorer.selected && focused {
-            line = line.style(Style::default().bg(theme().row));
+            line = line.style(Style::default().bg(crate::theme::row()));
         }
         lines.push(line);
     }
@@ -355,7 +355,7 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
             }
         };
         if i == scm.selected && focused {
-            line = line.style(Style::default().bg(theme().row));
+            line = line.style(Style::default().bg(crate::theme::row()));
         }
         lines.push(line);
     }
@@ -508,7 +508,7 @@ fn draw_table(frame: &mut Frame, editor: &mut Editor, area: Rect, follow: bool) 
         (row, column),
         Style::default().fg(theme().strong).add_modifier(Modifier::BOLD),
         Style::default().fg(DIM),
-        Style::default().bg(theme().row),
+        Style::default().bg(crate::theme::row()),
     );
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -638,7 +638,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 Part::Yours => theme().conflict[0],
                 Part::Base => theme().conflict[1],
                 Part::Theirs => theme().conflict[2],
-                Part::Separator => (theme().row, theme().row),
+                Part::Separator => (crate::theme::row(), crate::theme::row()),
             };
             (if here { bright } else { plain }, here && part != Part::Separator)
         });
@@ -713,7 +713,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             }
             // A folded line says how much it hides.
             if let Some((s, e)) = folded.filter(|_| k == segments - 1) {
-                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(theme().row)));
+                shown.spans.push(Span::styled(format!("  ⋯ {} lines", e - s), Style::default().fg(DIM).bg(crate::theme::row())));
             }
             // A conflict's first line says how to resolve it.
             if let Some((i, c)) = conflict.filter(|(_, c)| c.start == line && k == segments - 1) {
@@ -738,7 +738,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let cursor_rows = rows.clone();
     let pinned_n = pinned.len().min(rows.len());
     for (i, &line) in pinned.iter().take(pinned_n).enumerate() {
-        let bg = Style::default().bg(theme().row);
+        let bg = Style::default().bg(crate::theme::row());
         let left = if wrap { 0 } else { editor.scroll_col };
         numbers[i] = Line::from(vec![
             Span::styled(format!("{:>w$}", line + 1, w = digits as usize), Style::default().fg(DIM)),
@@ -1291,7 +1291,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
             }
             let mut line = Line::from(spans);
             if selected {
-                line = line.style(Style::default().bg(theme().row));
+                line = line.style(Style::default().bg(crate::theme::row()));
             }
             lines.push(line);
             continue;
@@ -1340,7 +1340,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         }
         let mut line = Line::from(spans);
         if selected {
-            line = line.style(Style::default().bg(theme().row));
+            line = line.style(Style::default().bg(crate::theme::row()));
         }
         lines.push(line);
     }
@@ -1390,7 +1390,7 @@ fn draw_preview(
             let mut spans = vec![Span::styled(format!(" {:>digits$} ", i + 1), Style::default().fg(DIM))];
             spans.extend(styled.spans.iter().cloned());
             let line = Line::from(spans);
-            if marked == Some(i - first) { line.style(Style::default().bg(theme().row)) } else { line }
+            if marked == Some(i - first) { line.style(Style::default().bg(crate::theme::row())) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1551,7 +1551,7 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
                 spans.push(Span::styled(detail, Style::default().fg(DIM)));
             }
             let line = Line::from(spans);
-            if first + n == list.selected { line.style(Style::default().bg(theme().row)) } else { line }
+            if first + n == list.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1714,7 +1714,7 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     for (i, f) in d.frames.iter().enumerate().take(stack.height.saturating_sub(1) as usize) {
         let place = f.path.as_ref().map(|p| format!("{}:{}", p.file_name().unwrap_or_default().to_string_lossy(), f.line + 1)).unwrap_or_default();
         let selected = i == d.frame;
-        let style = if selected { Style::default().fg(theme().strong).bg(theme().row) } else { Style::default().fg(Color::Gray) };
+        let style = if selected { Style::default().fg(theme().strong).bg(crate::theme::row()) } else { Style::default().fg(Color::Gray) };
         lines.push(Line::from(vec![
             Span::styled(if selected { " ▶ " } else { "   " }, Style::default().fg(Color::Yellow)),
             Span::styled(f.name.clone(), style),

@@ -219,6 +219,8 @@ pub const THEMES: &[(&str, &Theme)] = &[("dark", &DARK), ("light", &LIGHT), ("on
 /// 1 dark, 2 light), so switching back to auto needs no new question to the terminal.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 static AUTO: AtomicU8 = AtomicU8::new(0);
+/// The terminal's background as 0x01RRGGBB, 0 when it did not say.
+static TERMINAL_BG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// `transparent = true`: a bundled theme leaves the background to the terminal.
 static TRANSPARENT: AtomicBool = AtomicBool::new(false);
 
@@ -301,11 +303,36 @@ pub fn set_transparent(on: bool) {
 
 /// Chooses the theme at startup: a name from THEMES, or "auto" (the terminal's background).
 pub fn choose(setting: &str) {
+    // Asked whatever the setting: the row color of "dark" and "light" comes from it too.
+    let bg = terminal_background();
+    if let Some((r, g, b)) = bg {
+        TERMINAL_BG.store(0x0100_0000 | ((r as u32 >> 8) << 16) | ((g as u32 >> 8) << 8) | (b as u32 >> 8), Ordering::Relaxed);
+    }
     if setting == "auto" {
-        let light = terminal_background().is_some_and(|(r, g, b)| luminance(r, g, b) > 0.5);
+        let light = bg.is_some_and(|(r, g, b)| luminance(r, g, b) > 0.5);
         AUTO.store(if light { 2 } else { 1 }, Ordering::Relaxed);
     }
     set(setting);
+}
+
+/// The background of the current line, a selected item and the sticky headers. A theme that
+/// follows the terminal ("dark", "light") has no background of its own, so a fixed color can
+/// be the opposite shade of the terminal's (a white bar on a dark terminal): when the terminal
+/// told its background, the row is that background moved a little toward the text instead.
+pub fn row() -> Color {
+    let t = theme();
+    let bg = TERMINAL_BG.load(Ordering::Relaxed);
+    if t.palette.is_some() || bg == 0 {
+        return t.row;
+    }
+    row_for(((bg >> 16) & 0xff) as u8, ((bg >> 8) & 0xff) as u8, (bg & 0xff) as u8)
+}
+
+/// A row color for a background: 10% toward white on a dark one, 7% toward black on a light one.
+fn row_for(r: u8, g: u8, b: u8) -> Color {
+    let light = luminance(r as u16 * 257, g as u16 * 257, b as u16 * 257) > 0.5;
+    let mix = |c: u8| if light { (c as f64 * 0.93) as u8 } else { (c as f64 + (255.0 - c as f64) * 0.10) as u8 };
+    Color::Rgb(mix(r), mix(g), mix(b))
 }
 
 /// A named color through a bundled theme's palette: Reset becomes its text color (or its
@@ -405,6 +432,13 @@ fn terminal_background() -> Option<(u16, u16, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_row_follows_the_terminal_background() {
+        // A dark terminal gets a slightly lighter row, a light one a slightly darker row.
+        assert_eq!(row_for(0x1e, 0x1e, 0x2e), Color::Rgb(52, 52, 66));
+        assert_eq!(row_for(0xff, 0xff, 0xff), Color::Rgb(237, 237, 237));
+    }
 
     #[test]
     fn reads_the_background_answer() {
