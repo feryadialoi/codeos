@@ -19,6 +19,7 @@ mod editorconfig;
 mod ex;
 mod explorer;
 mod files;
+mod flash;
 mod git;
 mod hunk;
 mod conflict;

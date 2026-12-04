@@ -212,12 +212,13 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
 | `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
+| `s` + characters + label | Jump labels (as flash.nvim): every match on screen gets a one or two letter label, type it to jump; works after `d c > < gc g~` (`ds ab` then the label deletes to there) and in Visual; `Enter` takes the nearest, `Esc` stops. `cl` changes one character |
 | `⌃d ⌃u ⌃f ⌃e ⌃y`, `zz zt zb` | Scroll (`⌃b` stays Show/Hide Explorer) |
 | `⌃o ⌃i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
 | `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
-| `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a`); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
-| `x D C s S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
+| `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a` in `ys` and `S`; after `ds` and `cs` a letter starts jump labels); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
+| `x D C S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
 | `g~ gu gU` + move (`gUiw`, `guu`), `⌃a ⌃x` | Change case; add to or take from the number at the cursor |
 | `"a` before `y d c p` (`"ayy`, `"ap`, `"A` appends) | Named registers; without one, the system clipboard |
 | `gv`, `ZZ`, `ZQ`, `&` | Reselect, write and close, close without saving, repeat the last `:s` |

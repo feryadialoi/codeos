@@ -121,6 +121,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "%", "Matching bracket");
     row(rows, "f t F T + char", "To (or before) a character on the line");
     row(rows, ";  ,", "Repeat the last f t F T, forward / back");
+    row(rows, "s + chars + label", "Jump to a match on screen by its label (also after d c > <, and in Visual; Enter: the nearest)");
     row(rows, "Enter  +", "First character of the next line");
     row(rows, "⌃D  ⌃U", "Half a page down / up");
     row(rows, "zz  zt  zb", "Scroll the line to the middle / top / bottom");
@@ -136,7 +137,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "dd cc yy >> << gcc", "The operator on the whole line (3dd: three lines)");
     row(rows, "x  X", "Delete the character under / before the cursor");
     row(rows, "D  C  Y", "Delete / change to line end, copy the line");
-    row(rows, "s  S", "Change one character / the whole line");
+    row(rows, "cl  S", "Change one character (s is jump labels) / the whole line");
     row(rows, "r + char", "Replace the character under the cursor");
     row(rows, "J", "Join the next line onto this one");
     row(rows, "~", "Switch upper / lower case");

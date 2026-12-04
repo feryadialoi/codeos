@@ -74,6 +74,8 @@ pub struct Vim {
     /// Insert mode's ⌃O: 1 right after it, 2 once its one Normal command is being typed.
     one_shot: u8,
     one_shot_eol: bool,
+    /// `s`: jump labels being typed (flash.rs).
+    pub flash: Option<crate::flash::Flash>,
 }
 
 impl Vim {
@@ -101,12 +103,13 @@ impl Vim {
             insert_wait: false,
             one_shot: 0,
             one_shot_eol: false,
+            flash: None,
         }
     }
 
     /// No command half typed and no register or mark letter awaited.
     pub fn idle(&self) -> bool {
-        self.pending.is_empty() && self.wait.is_none()
+        self.pending.is_empty() && self.wait.is_none() && self.flash.is_none()
     }
 }
 
@@ -145,6 +148,8 @@ pub enum Motion {
     LineUp,
     /// |: a column.
     Column,
+    /// A place picked with jump labels (s): exclusive, like a search.
+    Goto(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,6 +182,8 @@ enum Kind {
     Ds(char),
     /// Visual S{char}: surround the selection.
     VisualS(char),
+    /// s: jump labels, for an operator or not, maybe with the pattern's first character.
+    Flash(Option<char>, Option<char>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -291,8 +298,15 @@ fn parse(text: &str) -> Parsed {
             }
             let t = s[i];
             i += 1;
-            if t == 's' && matches!(c, 'y' | 'c' | 'd') {
-                return parse_surround(c, count, &s, i);
+            // ds and cs with a surrounding's name, and ys, are surround; s otherwise jumps
+            // to a label (ds ab, then the label, deletes to there).
+            if t == 's' {
+                return match (c, s.get(i)) {
+                    ('d' | 'c', None) => Parsed::Need,
+                    ('d' | 'c', Some(&ch)) if !is_surround_name(ch) => Parsed::Done(Command { count, kind: Kind::Flash(Some(c), Some(ch)) }),
+                    ('y' | 'c' | 'd', _) => parse_surround(c, count, &s, i),
+                    _ => Parsed::Done(Command { count, kind: Kind::Flash(Some(c), None) }),
+                };
             }
             let target = if t == c {
                 Target::Line
@@ -327,6 +341,14 @@ fn parse(text: &str) -> Parsed {
                     }
                     let t = s[i];
                     i += 1;
+                    if t == 's' {
+                        let op = match op {
+                            '~' => 'T',
+                            'u' => 'L',
+                            _ => 'R',
+                        };
+                        return done(Kind::Flash(Some(op), None));
+                    }
                     let target = if t == op || (t == 'g' && s.get(i) == Some(&op)) {
                         Target::Line
                     } else if t == 'i' || t == 'a' {
@@ -359,6 +381,9 @@ fn parse(text: &str) -> Parsed {
                     i += 1;
                     if t == 'c' {
                         return done(Kind::Operator('g', Target::Line));
+                    }
+                    if t == 's' {
+                        return done(Kind::Flash(Some('g'), None));
                     }
                     match parse_motion(t, &s, &mut i) {
                         MotionParse::Need => Parsed::Need,
@@ -393,7 +418,8 @@ fn parse(text: &str) -> Parsed {
             Some(&k) => done(Kind::Bracket(c, k)),
             None => Parsed::Need,
         },
-        'x' | 'X' | 'D' | 'C' | 's' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
+        's' => done(Kind::Flash(None, None)),
+        'x' | 'X' | 'D' | 'C' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
         | 'O' | 'v' | 'V' | 'n' | 'N' | 'K' | '*' | '#' | '.' | ':' | '/' | '?' | 'R' | '&' => done(Kind::Simple(c)),
         _ => match parse_motion(c, &s, &mut i) {
             MotionParse::Need => Parsed::Need,
@@ -478,6 +504,12 @@ fn parse_surround(op: char, count: Option<usize>, s: &[char], mut i: usize) -> P
         }
     };
     Parsed::Done(Command { count, kind })
+}
+
+/// What ds and cs take as a surrounding: brackets, quotes and t for tags. Any other letter
+/// starts jump labels with it, so `ds` then a word jumps (the b r B a aliases stay for ys).
+fn is_surround_name(ch: char) -> bool {
+    matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | 't')
 }
 
 /// ⌃W in the pending keys.
@@ -615,6 +647,7 @@ fn parse_visual(text: &str) -> Parsed {
         ['g'] => Parsed::Need,
         ['g', 'c'] => done(Kind::Simple('#')),
         ['U'] => done(Kind::Simple('U')),
+        ['s'] => done(Kind::Flash(None, None)),
         ['S'] => Parsed::Need,
         ['S', ch] => done(Kind::VisualS(*ch)),
         ['i' | 'a'] => Parsed::Need,
@@ -1397,6 +1430,10 @@ impl App {
     }
 
     fn vim_key_inner(&mut self, ev: KeyEvent) -> bool {
+        if self.vim.as_ref().is_some_and(|v| v.flash.is_some()) {
+            self.flash_key(ev);
+            return true;
+        }
         // init.lua's mappings come before the built-in keys.
         let user_mode = self.vim.as_ref().filter(|v| v.wait.is_none() && !v.replaying).map(|v| match v.mode {
             Mode::Normal => 'n',
@@ -1729,6 +1766,102 @@ impl App {
         true
     }
 
+    /// s: jump labels start, from `origin`, for an operator or to move.
+    fn flash_start(&mut self, op: Option<char>, first: Option<char>, origin: usize) {
+        if let Some(v) = self.vim.as_mut() {
+            v.flash = Some(crate::flash::Flash::new(op, origin));
+        }
+        match first {
+            Some(c) => self.flash_type(c),
+            None => self.message = Some("Jump: type what to jump to, then its label".into()),
+        }
+    }
+
+    /// The lines on screen, where jump labels look. Before the first draw (tests), 50 lines.
+    fn flash_lines(&self) -> Vec<usize> {
+        let height = match self.layout.text.height {
+            0 => 50,
+            h => h as usize,
+        };
+        self.current().map(|e| e.view_lines(height)).unwrap_or_default()
+    }
+
+    /// A character for the pattern: the matches and labels are found again.
+    fn flash_type(&mut self, c: char) {
+        let lines = self.flash_lines();
+        let Some(e) = self.tabs.get(self.active) else { return };
+        let Some(f) = self.vim.as_mut().and_then(|v| v.flash.as_mut()) else { return };
+        f.pattern.push(c);
+        f.update(e, &lines);
+        self.message = Some(match f.matches.len() {
+            0 => format!("Jump: {} (no match on screen)", f.pattern),
+            n => format!("Jump: {} ({n} on screen)", f.pattern),
+        });
+    }
+
+    /// A key while jump labels show: a label jumps, other letters search on, Backspace takes
+    /// one back, Enter jumps to the nearest match, Esc stops.
+    fn flash_key(&mut self, ev: KeyEvent) {
+        let Some(f) = self.vim.as_mut().and_then(|v| v.flash.as_mut()) else { return };
+        match ev.code {
+            KeyCode::Esc => {
+                if let Some(v) = self.vim.as_mut() {
+                    v.flash = None;
+                }
+            }
+            KeyCode::Enter => {
+                let to = f.matches.first().map(|m| m.0);
+                self.flash_jump(to);
+            }
+            KeyCode::Backspace => {
+                f.pattern.pop();
+                let pattern = std::mem::take(&mut f.pattern);
+                for c in pattern.chars() {
+                    self.flash_type(c);
+                }
+            }
+            KeyCode::Char(c) if !ev.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) => match f.label_key(c) {
+                Some(Some(at)) => self.flash_jump(Some(at)),
+                Some(None) => {}
+                None => self.flash_type(c),
+            },
+            _ => {}
+        }
+    }
+
+    /// Ends the jump labels at `to`: the cursor goes there (Visual grows to it), or the
+    /// operator acts from where the cursor was up to it. A jump is kept in the jump list.
+    fn flash_jump(&mut self, to: Option<usize>) {
+        let Some(f) = self.vim.as_mut().and_then(|v| v.flash.take()) else { return };
+        self.message = None;
+        let Some(to) = to else { return };
+        let mode = self.vim.as_ref().map_or(Mode::Normal, |v| v.mode);
+        match f.op {
+            Some(op) => {
+                self.vim_operator(op, Target::Motion(Motion::Goto(to)), None, f.origin);
+            }
+            None if matches!(mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock) => {
+                if let Some(v) = self.vim.as_mut() {
+                    v.vcursor = to;
+                }
+                if let Some(e) = self.editor() {
+                    e.cursor = to;
+                    e.forget_column();
+                }
+                self.vim_sync();
+            }
+            None => {
+                self.vim_push_jump(f.origin);
+                if let Some(e) = self.editor() {
+                    e.forget_column();
+                    e.set_cursor(to);
+                }
+            }
+        }
+        self.follow_cursor = true;
+        self.vim_settle();
+    }
+
     /// ⌃R in Insert mode: the text of register `c` goes in.
     fn vim_insert_register(&mut self, c: char) {
         self.clipboard.register = c.is_ascii_alphanumeric().then_some(c);
@@ -2035,6 +2168,7 @@ impl App {
                 (first_non_blank(e, l), true, false)
             }
             Motion::LineUp => (first_non_blank(e, line.saturating_sub(n)), true, false),
+            Motion::Goto(at) => (at.min(e.len()), false, false),
             Motion::Column => {
                 let (start, end) = (e.line_start(line), e.line_end(line));
                 ((start + n - 1).min(end.saturating_sub(1).max(start)), false, false)
@@ -2260,6 +2394,10 @@ impl App {
             Kind::Cs(old, new) => self.vim_surround_change(old, Some(new), pos),
             Kind::Ds(old) => self.vim_surround_change(old, None, pos),
             Kind::VisualS(_) => false,
+            Kind::Flash(op, first) => {
+                self.flash_start(op, first, pos);
+                false
+            }
         }
     }
 
@@ -2933,6 +3071,7 @@ impl App {
             // Space / comments the selected lines, like gc.
             Kind::Leader('/') => self.vim_visual_operator('g'),
             Kind::VisualS(ch) => self.vim_visual_surround(ch),
+            Kind::Flash(_, first) => self.flash_start(None, first, vcursor),
             Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
             Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Window(_) | Kind::Replace(_) => {
                 self.vim_escape();
@@ -3251,6 +3390,37 @@ mod tests {
         assert_eq!(a.current().unwrap().selected_text().unwrap(), "|x| x");
         keys(&mut a, "afd");
         assert_eq!(text(&a), "struct S;\nimpl S {\n    \n}\n");
+    }
+
+    #[test]
+    fn s_jumps_to_a_label_as_a_move_an_operator_and_in_visual() {
+        let src = "xx ab cd ab\nab\n";
+        // Labels go nearest first: 3 gets a, 9 gets s, 12 gets d.
+        let mut a = app(src, 0);
+        keys(&mut a, "sab");
+        let labels: Vec<(usize, String)> = a.vim.as_ref().unwrap().flash.as_ref().unwrap().matches.iter().map(|m| (m.0, m.2.clone())).collect();
+        assert_eq!(labels, [(3, "a".into()), (9, "s".into()), (12, "d".into())]);
+        keys(&mut a, "s");
+        assert_eq!(cursor(&a), 9);
+        assert!(a.vim.as_ref().unwrap().flash.is_none());
+        keys(&mut a, "<c-o>");
+        assert_eq!(cursor(&a), 0, "the jump is in the jump list");
+        // d s ab then the label deletes up to there; ds( still deletes brackets.
+        keys(&mut a, "dsaba");
+        assert_eq!(text(&a), "ab cd ab\nab\n");
+        // Visual grows to the label.
+        let mut a = app(src, 0);
+        keys(&mut a, "vsabsd");
+        assert_eq!(text(&a), "b\nab\n");
+        // Esc stops without moving; Enter takes the nearest.
+        let mut a = app(src, 0);
+        keys(&mut a, "scd<esc>x");
+        assert_eq!(text(&a), "x ab cd ab\nab\n");
+        keys(&mut a, "scd<cr>");
+        assert_eq!(cursor(&a), 5);
+        let mut b = app("f(a)\n", 2);
+        keys(&mut b, "ds(");
+        assert_eq!(text(&b), "fa\n");
     }
 
     #[test]

@@ -603,6 +603,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         return;
     }
 
+    // Jump labels (s) show in the split with focus.
+    let flash: Vec<(usize, usize, String)> =
+        if is_focused_pane { app.vim.as_ref().and_then(|v| v.flash.as_ref()).map(|f| f.matches.clone()).unwrap_or_default() } else { Vec::new() };
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
     let digits = editor.line_count().to_string().len().max(3) as u16;
@@ -788,6 +791,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
+    draw_flash(frame, editor, &flash, &rows, text);
 
     if editor.line_count() > height {
         let mut state = ScrollbarState::new(editor.line_count().saturating_sub(height))
@@ -821,6 +825,26 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
                 app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
             }
+        }
+    }
+}
+
+/// Jump labels (s): each match lit up, and its label drawn over its first characters.
+/// `rows` is each screen row's line and first column, as the text was drawn.
+fn draw_flash(frame: &mut Frame, editor: &Editor, matches: &[(usize, usize, String)], rows: &[(usize, usize)], text: Rect) {
+    let w = text.width as usize;
+    for (a, b, label) in matches {
+        let line = editor.line_of(*a);
+        let (from, to) = (editor.screen_col(*a), editor.screen_col(*b).max(editor.screen_col(*a) + 1));
+        let Some(r) = rows.iter().position(|&(l, left)| l == line && left <= from && from < left + w) else { continue };
+        let (y, x) = (text.y + r as u16, text.x + (from - rows[r].1) as u16);
+        let width = (to - from).min(w - (from - rows[r].1)) as u16;
+        let buf = frame.buffer_mut();
+        buf.set_style(Rect::new(x, y, width, 1), Style::default().bg(theme().selection));
+        if !label.is_empty() {
+            let room = (text.right() - x) as usize;
+            let shown: String = label.chars().take(room).collect();
+            buf.set_string(x, y, shown, Style::default().fg(Color::Black).bg(Color::Magenta).add_modifier(Modifier::BOLD));
         }
     }
 }
