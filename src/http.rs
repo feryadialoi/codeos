@@ -993,9 +993,17 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
+            // The whole request (headers, then the 2-byte body), so closing never resets the
+            // client while it still writes.
+            let mut req = String::new();
             let mut buf = [0u8; 4096];
-            let n = s.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            while !(req.contains("\r\n\r\n") && req.ends_with("{}")) {
+                let n = s.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                req.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
             let body = if req.starts_with("POST /tasks") && req.contains("x-a: 1") { r#"{"id":1}"# } else { "bad" };
             write!(s, "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         });
