@@ -3600,6 +3600,24 @@ mod tests {
     }
 
     #[test]
+    fn vsplit_opens_the_named_file_in_a_new_split() {
+        let mut a = app("x\n", 0);
+        let root = a.root.clone();
+        std::fs::create_dir_all(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/b.rs"), "b\n").unwrap();
+        keys(&mut a, ":vs dir/b.rs<cr>");
+        a.sync_panes();
+        assert_eq!(a.panes.len(), 2);
+        assert_eq!(a.pane, 1);
+        assert_eq!(a.current().unwrap().file.name(), "b.rs");
+        assert_eq!(a.tabs[a.panes[0]].file.name(), "a.rs");
+        // Without a file: the same file in a new split.
+        keys(&mut a, ":sp<cr>");
+        a.sync_panes();
+        assert_eq!(a.panes.len(), 3);
+    }
+
+    #[test]
     fn a_click_lights_up_what_was_clicked() {
         use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         let mut a = app("x\n", 0);

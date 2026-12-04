@@ -92,7 +92,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
     row(rows, "]t  [t", "Next / previous TODO comment (TODO FIXME HACK WARN PERF NOTE TEST)");
     row(rows, "gl", "Show this line's diagnostics");
-    row(rows, "⌃H  ⌃L", "Focus left / right: Explorer | split | split");
+    row(rows, "Ctrl+H  Ctrl+L", "Focus left / right: Explorer | split | split");
     row(rows, "Space o", "Toggle focus between the Explorer and the open file");
     row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
     row(rows, "]]  [[", "Next / previous function or type");
@@ -100,23 +100,24 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "]s  [s", "Next / previous misspelled word (spell setting: Markdown, commit messages, comments)");
     row(rows, "z=  zg  zw", "Spelling suggestions (1-9 or Enter picks); add the word to spell.txt; mark it wrong");
 
-    heading(rows, "Vim: Windows (⌃W)");
-    row(rows, "⌃W h  ⌃W l", "Focus left / right (Explorer, splits)");
-    row(rows, "⌃W w", "Next window, wrapping (the Explorer when shown)");
-    row(rows, "⌃W v  ⌃W s", "Split the editor");
-    row(rows, "⌃W q  ⌃W c", "Close the split (the editor when there is one)");
-    row(rows, "⌃W o", "Close the other splits");
-    row(rows, "⌃W m", "Maximize the split; again restores the others");
+    heading(rows, "Vim: Windows (Ctrl+W)");
+    row(rows, "Ctrl+W h  Ctrl+W l", "Focus left / right (Explorer, splits)");
+    row(rows, "Ctrl+W w", "Next window, wrapping (the Explorer when shown)");
+    row(rows, "Ctrl+W v  Ctrl+W s", "Split the editor");
+    row(rows, ":vs file  :sp file", "Split the editor and open the file there (path from the project root)");
+    row(rows, "Ctrl+W q  Ctrl+W c", "Close the split (the editor when there is one)");
+    row(rows, "Ctrl+W o", "Close the other splits");
+    row(rows, "Ctrl+W m", "Maximize the split; again restores the others");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");
     row(rows, "I  A", "Type at the line start / end");
     row(rows, "o  O", "Open a new line below / above");
     row(rows, "v  V", "Select characters / whole lines (Visual)");
-    row(rows, "Esc  ⌃[  ⌃C", "Back to Normal mode");
-    row(rows, "Insert: ⌃H ⌃W ⌃U", "Delete the character, word, or line start before the cursor");
-    row(rows, "Insert: ⌃R reg  ⌃O", "Put in a register; run one Normal command");
-    row(rows, "Insert: Tab  ⌥→ (⌃→)", "Take the AI suggestion / its next word (ai_completion in config.toml)");
+    row(rows, "Esc  Ctrl+[  Ctrl+C", "Back to Normal mode");
+    row(rows, "Insert: Ctrl+H Ctrl+W Ctrl+U", "Delete the character, word, or line start before the cursor");
+    row(rows, "Insert: Ctrl+R reg  Ctrl+O", "Put in a register; run one Normal command");
+    row(rows, "Insert: Tab  Alt+→ (Ctrl+→)", "Take the AI suggestion / its next word (ai_completion in config.toml)");
     row(rows, ":", "Go to Line (type a number)");
 
     heading(rows, "Vim: Moving");
@@ -131,7 +132,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, ";  ,", "Repeat the last f t F T, forward / back");
     row(rows, "s + chars + label", "Jump to a match on screen by its label (also after d c > <, and in Visual; Enter: the nearest)");
     row(rows, "Enter  +", "First character of the next line");
-    row(rows, "⌃D  ⌃U", "Half a page down / up");
+    row(rows, "Ctrl+D  Ctrl+U", "Half a page down / up");
     row(rows, "zz  zt  zb", "Scroll the line to the middle / top / bottom");
     row(rows, "gt  gT", "Next / previous tab");
     row(rows, "3j  5w ...", "A number repeats a move");
@@ -150,7 +151,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "J", "Join the next line onto this one");
     row(rows, "~", "Switch upper / lower case");
     row(rows, "p  P", "Paste after / before (lines go below / above)");
-    row(rows, "u  ⌃R", "Undo, redo");
+    row(rows, "u  Ctrl+R", "Undo, redo");
     row(rows, "g-  g+", "Older / newer text state, across undo branches");
     row(rows, "Space u", "Undo Tree: j k preview a state, Enter keeps it, Esc goes back");
     row(rows, ".", "Repeat the last change");
@@ -181,7 +182,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
 
     heading(rows, "Vim: Quickfix List");
     row(rows, ":grep pat  :vimgrep /pat/", "Fill it with the project's matching lines");
-    row(rows, "⌃Q in a picker", "Fill it with the picker's places (Find in Project, References, Problems)");
+    row(rows, "Ctrl+Q in a picker", "Fill it with the picker's places (Find in Project, References, Problems)");
     row(rows, ":cdiag", "Fill it with every diagnostic");
     row(rows, ":copen  :cclose", "Show / hide the list under the editors (Enter opens, q closes)");
     row(rows, "]q  [q  :cn  :cp", "Next / previous entry (a count steps that many)");
@@ -249,7 +250,7 @@ fn all_rows(app: &App) -> Vec<Row> {
             row(&mut part, &keys, what);
         }
         if !part.is_empty() {
-            let name = if vim { format!("{title} (Insert mode, and ⌃ / ⌘ keys in Normal)") } else { title.to_string() };
+            let name = if vim { format!("{title} (Insert mode, and Ctrl / Cmd keys in Normal)") } else { title.to_string() };
             heading(&mut rows, &name);
             rows.extend(part);
         }
@@ -260,10 +261,10 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "↑ ↓  Enter", "Choose, open");
     row(&mut rows, "@ name", "In Go to File: jump to a symbol in this file");
     row(&mut rows, ": number", "In Go to File: go to line (12 or 12:5 for a column)");
-    row(&mut rows, "Enter  ⇧Enter", "In Find: next / previous match");
+    row(&mut rows, "Enter  Shift+Enter", "In Find: next / previous match");
     row(&mut rows, "Esc", "Close (Go to Symbol puts the cursor back)");
-    row(&mut rows, "⌃Q", "Send the listed places to the quickfix list");
-    row(&mut rows, "Tab  ⇧Tab", "In Workspace Diagnostics: all, errors, warnings, information");
+    row(&mut rows, "Ctrl+Q", "Send the listed places to the quickfix list");
+    row(&mut rows, "Tab  Shift+Tab", "In Workspace Diagnostics: all, errors, warnings, information");
     row(&mut rows, "Space ;", "Resume Last Picker: its query and selection as you left them");
 
     heading(&mut rows, "Explorer and Welcome Screen");
@@ -272,7 +273,7 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Enter  Space", "Open the file, or open / close the folder");
     row(&mut rows, "Home  End  g G", "First / last entry");
     row(&mut rows, "Esc", "Back to the Editor");
-    row(&mut rows, "⌃L  Space o", "To the open file (⌃H from the first split comes back here)");
+    row(&mut rows, "Ctrl+L  Space o", "To the open file (Ctrl+H from the first split comes back here)");
     for (key, action) in crate::app::LETTERS {
         let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
         let what = if *key == 'q' { "Quit (welcome screen only)".to_string() } else { what.to_string() };
@@ -282,21 +283,21 @@ fn all_rows(app: &App) -> Vec<Row> {
     heading(&mut rows, "Git: History, Branches, Stash, Pull Requests");
     row(&mut rows, "Space L", "File History: the file's commits; moving shows each one's diff, Enter the whole commit");
     row(&mut rows, "Enter  r  ]c [c", "In a commit or compare tab: a file row jumps to its diff, a diff line opens the file; read again; hunks");
-    row(&mut rows, "Space V", "Branches: Enter switches (refused if changes would be overwritten), ⌃N new from the typed name, ⌃D or dd deletes after asking");
+    row(&mut rows, "Space V", "Branches: Enter switches (refused if changes would be overwritten), Ctrl+N new from the typed name, Ctrl+D or dd deletes after asking");
     row(&mut rows, "Enter  p  dd", "In Git: Stash List: apply, pop, drop (asks first)");
     row(&mut rows, "Space J", "lazygit in a floating window (brew install lazygit); quitting it reloads git state and files");
     row(&mut rows, "c  S  r", "In a pull request (Git: Pull Requests): comment on the line, submit the review (comment, approve, request changes), read it again");
 
     heading(&mut rows, "Mouse");
     row(&mut rows, "click", "Place the cursor, pick a file or tab");
-    row(&mut rows, "⇧click  drag", "Select");
+    row(&mut rows, "Shift+click  drag", "Select");
     row(&mut rows, "wheel", "Scroll");
     row(&mut rows, "× or middle click", "Close a tab");
 
     if !vim {
         heading(&mut rows, "Vim Mode");
         row(&mut rows, "palette: Vim Mode: Toggle", "Turn vim keys on (or mode = \"vim\" in config.toml)");
-        row(&mut rows, "why", "Space commands need no ⌘, which Rex and iTerm2 keep for themselves");
+        row(&mut rows, "why", "Space commands need no Cmd, which Rex and iTerm2 keep for themselves");
         vim_rows(&mut rows);
     }
 
@@ -362,10 +363,10 @@ mod tests {
     fn filter_keeps_heading_of_matches() {
         let mut rows = Vec::new();
         heading(&mut rows, "Files");
-        row(&mut rows, "⌃S", "Save");
-        row(&mut rows, "⌃N", "New File");
+        row(&mut rows, "Ctrl+S", "Save");
+        row(&mut rows, "Ctrl+N", "New File");
         heading(&mut rows, "Find");
-        row(&mut rows, "⌃F", "Find in File");
+        row(&mut rows, "Ctrl+F", "Find in File");
         let out = filtered(rows, "save");
         let names: Vec<&str> = out.iter().map(|r| r.what.as_str()).collect();
         assert_eq!(names, ["Files", "Save"]);
@@ -375,7 +376,7 @@ mod tests {
     fn lift_puts_context_first() {
         let mut rows = Vec::new();
         heading(&mut rows, "Files");
-        row(&mut rows, "⌃S", "Save");
+        row(&mut rows, "Ctrl+S", "Save");
         heading(&mut rows, "Explorer");
         row(&mut rows, "↑ ↓", "Move");
         heading(&mut rows, "Mouse");

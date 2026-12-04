@@ -714,6 +714,7 @@ impl App {
                     self.quit(false);
                 }
             }
+            _ if split_file(cmd).is_some() => self.split_open(split_file(cmd).unwrap_or_default()),
             "qa" | "qall" => self.quit(false),
             "qa!" | "qall!" => self.quit(true),
             _ => return self.ex_range_command(full),
@@ -784,6 +785,22 @@ impl App {
         self.follow_cursor = true;
         let open = self.keymap.shortcut_label(Action::GoToFile);
         self.message = Some(format!("Split: open a file here with {open} (vim: Space p)"));
+    }
+
+    /// :vsplit [file] (also :vs, :split, :sp): a new split, showing the file when one is named
+    /// (relative to the project; a file that does not exist yet is created on the first Save).
+    pub fn split_open(&mut self, file: &str) {
+        let before = self.panes.len();
+        self.split_editor();
+        if file.is_empty() || self.panes.len() == before {
+            return;
+        }
+        let path = match file.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
+            None => self.root.join(file),
+        };
+        self.open(&path);
+        self.message = None;
     }
 
     pub fn focus_pane(&mut self, k: usize) {
@@ -2640,4 +2657,10 @@ pub fn git_branch(root: &Path) -> Option<String> {
         dir = d.parent();
     }
     None
+}
+
+/// The file of a :vsplit / :vs / :split / :sp command ("" for none); None for other commands.
+fn split_file(cmd: &str) -> Option<&str> {
+    let (name, rest) = cmd.split_once(' ').unwrap_or((cmd, ""));
+    matches!(name, "vs" | "vsp" | "vsplit" | "sp" | "split").then(|| rest.trim())
 }

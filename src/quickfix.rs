@@ -445,7 +445,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         qf.scroll = qf.selected + 1 - height;
     }
     if n == 0 {
-        frame.render_widget(Paragraph::new(Span::styled("  The list is empty: :grep, :cdiag, or ⌃Q in Find in Project", Style::default().fg(crate::ui::DIM))), inner);
+        frame.render_widget(Paragraph::new(Span::styled("  The list is empty: :grep, :cdiag, or Ctrl+Q in Find in Project", Style::default().fg(crate::ui::DIM))), inner);
         return;
     }
     let root = app.root.clone();

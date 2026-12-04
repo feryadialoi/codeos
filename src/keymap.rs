@@ -67,10 +67,10 @@ actions! {
     GitPush = "git.push", "Git: Push";
     ReplaceInProject = "search.replaceInProject", "Replace in Project";
     OpenSettings = "preferences.settings", "Preferences: Settings";
-    ConflictYours = "merge.acceptYours", "Merge: Keep Yours (⌥1 in a conflict)";
-    ConflictTheirs = "merge.acceptTheirs", "Merge: Keep Theirs (⌥2 in a conflict)";
-    ConflictBoth = "merge.acceptBoth", "Merge: Keep Both (⌥3 in a conflict)";
-    ConflictBase = "merge.acceptBase", "Merge: Keep the Base (⌥0 in a conflict)";
+    ConflictYours = "merge.acceptYours", "Merge: Keep Yours (Alt+1 in a conflict)";
+    ConflictTheirs = "merge.acceptTheirs", "Merge: Keep Theirs (Alt+2 in a conflict)";
+    ConflictBoth = "merge.acceptBoth", "Merge: Keep Both (Alt+3 in a conflict)";
+    ConflictBase = "merge.acceptBase", "Merge: Keep the Base (Alt+0 in a conflict)";
     NextConflict = "merge.next", "Merge: Next Conflict (F7 in a file with conflicts)";
     PreviousConflict = "merge.previous", "Merge: Previous Conflict";
     Discard = "git.discard", "Git: Discard Changes (Source Control row or diff hunk)";
@@ -338,9 +338,9 @@ impl Chord {
 }
 
 impl fmt::Display for Chord {
-    /// Mac style: ⌃⌥⇧⌘P.
+    /// In words, as Ctrl+Alt+Shift+Cmd+P.
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        for (bit, sym) in [(CTRL, "⌃"), (ALT, "⌥"), (SHIFT, "⇧"), (CMD, "⌘")] {
+        for (bit, sym) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+"), (CMD, "Cmd+")] {
             if self.mods & bit != 0 {
                 f.write_str(sym)?;
             }
@@ -353,10 +353,10 @@ impl fmt::Display for Chord {
             KeyCode::Down => f.write_str("↓"),
             KeyCode::Left => f.write_str("←"),
             KeyCode::Right => f.write_str("→"),
-            KeyCode::Enter => f.write_str("↵"),
-            KeyCode::Tab => f.write_str("⇥"),
-            KeyCode::Backspace => f.write_str("⌫"),
-            KeyCode::Delete => f.write_str("⌦"),
+            KeyCode::Enter => f.write_str("Enter"),
+            KeyCode::Tab => f.write_str("Tab"),
+            KeyCode::Backspace => f.write_str("Backspace"),
+            KeyCode::Delete => f.write_str("Delete"),
             KeyCode::Esc => f.write_str("Esc"),
             KeyCode::Home => f.write_str("Home"),
             KeyCode::End => f.write_str("End"),
@@ -676,8 +676,8 @@ mod tests {
     #[test]
     fn shortcut_prefers_cmd_only_when_it_works() {
         let mut keymap = Keymap::defaults();
-        assert_eq!(keymap.shortcut_label(Action::GoToFile), "⌃P");
+        assert_eq!(keymap.shortcut_label(Action::GoToFile), "Ctrl+P");
         keymap.cmd_works = true;
-        assert_eq!(keymap.shortcut_label(Action::GoToFile), "⌘P");
+        assert_eq!(keymap.shortcut_label(Action::GoToFile), "Cmd+P");
     }
 }

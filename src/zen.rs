@@ -87,7 +87,7 @@ impl App {
         }
         self.maximized = !self.maximized;
         self.follow_cursor = true;
-        self.message = Some(if self.maximized { "Split maximized: ⌃W m restores the others" } else { "Splits restored" }.into());
+        self.message = Some(if self.maximized { "Split maximized: Ctrl+W m restores the others" } else { "Splits restored" }.into());
     }
 
     /// The splits drawn, by index: only the focused one when maximized or in zen.

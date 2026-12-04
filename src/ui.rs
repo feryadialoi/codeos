@@ -825,9 +825,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             }
             // A conflict's first line says how to resolve it.
             if let Some((i, c)) = conflict.filter(|(_, c)| c.start == line && k == segments - 1) {
-                let base = if c.base.is_some() { " ⌥0 base" } else { "" };
+                let base = if c.base.is_some() { " Alt+0 base" } else { "" };
                 shown.spans.push(Span::styled(
-                    format!("   conflict {} of {} · ⌥1 yours ⌥2 theirs ⌥3 both{base} · ⌥⏎ this part · F7 next", i + 1, conflicts.len()),
+                    format!("   conflict {} of {} · Alt+1 yours Alt+2 theirs Alt+3 both{base} · Alt+Enter this part · F7 next", i + 1, conflicts.len()),
                     Style::default().fg(theme().strong).add_modifier(Modifier::ITALIC),
                 ));
             }
@@ -1364,7 +1364,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
                 query,
             );
             draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), input, false);
-            frame.render_widget(Paragraph::new(Line::styled(" Enter replace · ⌥Enter replace all · Esc close", Style::default().fg(DIM))), hint);
+            frame.render_widget(Paragraph::new(Line::styled(" Enter replace · Alt+Enter replace all · Esc close", Style::default().fg(DIM))), hint);
         } else {
             let placeholder = if replacing { "Find, then Enter for the replacement" } else { p.mode.placeholder() };
             draw_input(frame, &p.input, p.cursor, placeholder, inner, false);
@@ -1940,7 +1940,7 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
         Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
         Span::raw(" "),
     ]);
-    let block = card(title, false).title(Line::from(" Esc close · F7 run · ⌃F7 rerun ").right_aligned().fg(DIM));
+    let block = card(title, false).title(Line::from(" Esc close · F7 run · Ctrl+F7 rerun ").right_aligned().fg(DIM));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let height = inner.height as usize;
@@ -1982,7 +1982,7 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
         Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
         Span::raw(" "),
     ]);
-    let hint = if d.is_live() { " F5 continue · F10 over · F11 into · ⇧F11 out · ⇧F5 stop " } else { " Esc close · F5 debug again " };
+    let hint = if d.is_live() { " F5 continue · F10 over · F11 into · Shift+F11 out · Shift+F5 stop " } else { " Esc close · F5 debug again " };
     let block = card(title, false).title(Line::from(hint).right_aligned().fg(DIM));
     let inner = block.inner(area);
     frame.render_widget(block, area);

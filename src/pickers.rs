@@ -294,7 +294,7 @@ mod tests {
         let mut a = app("x\n");
         let items = a.keymap_items();
         assert!(items.iter().any(|i| i.label.starts_with("Space p") && i.label.ends_with("Go to File...")));
-        assert!(items.iter().any(|i| i.label.starts_with("⌃P") && i.detail == "go.toFile"));
+        assert!(items.iter().any(|i| i.label.starts_with("Ctrl+P") && i.detail == "go.toFile"));
         a.open_palette(Mode::Keymaps);
         a.palette.as_mut().unwrap().insert("Toggle Explorer");
         let shown = a.show_explorer;

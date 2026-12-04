@@ -148,7 +148,7 @@ impl App {
         let Some(top) = self.git.top.clone() else { return };
         let name = self.palette.as_ref().map(|p| p.input.trim().to_string()).unwrap_or_default();
         if name.is_empty() {
-            self.message = Some("Type the new branch's name, then ⌃N".into());
+            self.message = Some("Type the new branch's name, then Ctrl+N".into());
             return;
         }
         match git(&top, &["switch", "-c", &name]) {
@@ -179,7 +179,7 @@ impl App {
         } else if armed.as_ref() == Some(&ask) {
             git(&top, &["branch", "-d", &b.name])
         } else {
-            self.message = Some(format!("Delete branch {}? ⌃D again (dd in Normal mode); any other key keeps it", b.name));
+            self.message = Some(format!("Delete branch {}? Ctrl+D again (dd in Normal mode); any other key keeps it", b.name));
             self.gitv.armed = Some(ask);
             return;
         };
@@ -191,7 +191,7 @@ impl App {
                 self.message = Some(out.trim().to_string());
             }
             Err(e) if e.contains("not fully merged") => {
-                self.message = Some(format!("{} is not merged into HEAD: ⌃D again deletes it anyway, with its commits", b.name));
+                self.message = Some(format!("{} is not merged into HEAD: Ctrl+D again deletes it anyway, with its commits", b.name));
                 self.gitv.armed = Some(force);
             }
             Err(e) => self.message = Some(refusal(&e, "deleted")),
