@@ -102,6 +102,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.spell.popup.is_some() && app.palette.is_none() {
         draw_spell(frame, app, main);
     }
+    if app.undo_tree.is_some() {
+        draw_undo_tree(frame, app, main);
+    }
     if let Some((key, keys)) = crate::script::follow_ups(app) {
         draw_follow_ups(frame, &key, &keys, main);
     }
@@ -1575,6 +1578,39 @@ fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area
 }
 
 /// The completion list under the cursor (above it near the bottom).
+/// The Undo Tree panel on the right: a row per state, branches stepped in, the current
+/// state filled.
+fn draw_undo_tree(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = &app.undo_tree else { return };
+    let width = 52.min(area.width / 2).max(24);
+    let rect = Rect::new(area.right() - width, area.y, width, area.height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(" Undo Tree "), true).title_bottom(Line::from(" j k  Enter keep  Esc back ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let height = inner.height as usize;
+    let first = p.selected.saturating_sub(height.saturating_sub(1));
+    let lines: Vec<Line> = p
+        .rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(height)
+        .map(|(i, r)| {
+            let marker = if r.current { "●" } else { "○" };
+            let line = Line::from(vec![
+                Span::styled("│ ".repeat(r.depth), Style::default().fg(DIM)),
+                Span::styled(format!("{marker} "), Style::default().fg(if r.current { theme().accent } else { DIM })),
+                Span::styled(format!("{:>3} ", r.seq), Style::default().fg(DIM)),
+                Span::styled(format!("{:>7}  ", r.age), Style::default().fg(Color::Gray)),
+                Span::styled(r.summary.clone(), Style::default().fg(theme().strong)),
+            ]);
+            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
 /// z=: the suggestions for a misspelled word, numbered, under the cursor.
 fn draw_spell(frame: &mut Frame, app: &App, area: Rect) {
     let Some(p) = &app.spell.popup else { return };

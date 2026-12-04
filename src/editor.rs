@@ -1431,6 +1431,17 @@ impl Editor {
         true
     }
 
+    /// Puts the text in another state of the undo tree.
+    pub fn go_to_state(&mut self, to: usize) -> bool {
+        self.single_cursor();
+        self.folds.clear();
+        let Some(s) = self.file.go_to_state(to, self.cursor, self.anchor) else { return false };
+        self.cursor = s.cursor.min(self.len());
+        self.anchor = s.anchor.map(|a| a.min(self.len()));
+        self.last_change = Change::None;
+        true
+    }
+
     pub fn redo(&mut self) -> bool {
         self.single_cursor();
         self.folds.clear();

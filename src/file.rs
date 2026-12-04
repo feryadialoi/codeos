@@ -57,8 +57,8 @@ pub struct File {
     revision: u64,
     next_revision: u64,
     saved_revision: u64,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    /// Every state the text has been in, as a tree (undo.rs).
+    pub history: crate::undo::Tree,
     highlights: Option<(u64, Option<Vec<Span>>)>,
     tree: Option<(u64, Option<Tree>)>,
     /// The language server's semantic tokens, for the revision they were asked at.
@@ -108,9 +108,45 @@ impl File {
         self.disk = self.path.as_deref().and_then(stamp);
     }
 
+    /// Where this file's undo history is kept in `dir`: one file per path.
+    fn undo_file(&self, dir: &Path) -> Option<PathBuf> {
+        let path = self.path.as_ref()?;
+        Some(dir.join(format!("{}.json", crate::undo::hash(&Rope::from_str(&path.to_string_lossy())))))
+    }
+
+    /// Saves the undo history into `dir` (persistent undo). A file never edited has none.
+    pub fn save_undo(&mut self, dir: &Path) -> io::Result<()> {
+        let Some(out) = self.undo_file(dir) else { return Ok(()) };
+        if self.history.nodes.len() == 1 {
+            return Ok(());
+        }
+        let json = self.history.save_json(&self.text);
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(out, serde_json::to_string(&json).map_err(io::Error::other)?)
+    }
+
+    /// Reads the undo history saved in `dir`, if it ends with the text the file has now.
+    pub fn load_undo(&mut self, dir: &Path) -> bool {
+        let Some(saved) = self.undo_file(dir).and_then(|f| std::fs::read_to_string(f).ok()) else { return false };
+        let Ok(v) = serde_json::from_str(&saved) else { return false };
+        let next = &mut self.next_revision;
+        let Some(tree) = crate::undo::Tree::from_json(&v, &self.text, || {
+            *next += 1;
+            *next
+        }) else {
+            return false;
+        };
+        self.revision = tree.nodes[tree.current].revision;
+        self.saved_revision = self.revision;
+        self.next_revision += 1;
+        self.history = tree;
+        true
+    }
+
     fn with_text(path: Option<PathBuf>, text: Rope) -> File {
         let language = path.as_deref().and_then(Language::detect);
         let indent = detect_indent(&text, language);
+        let history = crate::undo::Tree::new(text.clone(), 0);
         File {
             path,
             text,
@@ -119,8 +155,7 @@ impl File {
             revision: 0,
             next_revision: 1,
             saved_revision: 0,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history,
             highlights: None,
             tree: None,
             semantic: None,
@@ -210,20 +245,17 @@ impl File {
 
     /// Records the state before an edit, so undo can return to it.
     pub fn checkpoint(&mut self, cursor: usize, anchor: Option<usize>) {
-        self.undo.push(self.snapshot(cursor, anchor));
-        self.redo.clear();
+        self.history.checkpoint(&self.text, cursor, anchor, self.revision);
     }
 
     /// How many undo steps there are.
     pub fn undo_depth(&self) -> usize {
-        self.undo.len()
+        self.history.depth()
     }
 
     /// Folds every step recorded after `depth` into one (the state before the first).
     pub fn collapse_undo(&mut self, depth: usize) {
-        if self.undo.len() > depth + 1 {
-            self.undo.truncate(depth + 1);
-        }
+        self.history.collapse(depth);
     }
 
     /// Marks the text as changed.
@@ -233,22 +265,23 @@ impl File {
     }
 
     pub fn undo(&mut self, cursor: usize, anchor: Option<usize>) -> Option<Snapshot> {
-        let snapshot = self.undo.pop()?;
-        self.redo.push(self.snapshot(cursor, anchor));
-        self.restore(&snapshot);
-        Some(snapshot)
+        let to = self.history.undo_target()?;
+        self.go_to_state(to, cursor, anchor)
     }
 
+    /// Redo goes down the branch last visited.
     pub fn redo(&mut self, cursor: usize, anchor: Option<usize>) -> Option<Snapshot> {
-        let snapshot = self.redo.pop()?;
-        self.undo.push(self.snapshot(cursor, anchor));
-        self.restore(&snapshot);
-        Some(snapshot)
+        let to = self.history.redo_target()?;
+        self.go_to_state(to, cursor, anchor)
     }
 
-    fn snapshot(&self, cursor: usize, anchor: Option<usize>) -> Snapshot {
+    /// Puts the text in the state `to` of the undo tree (g-, g+, the Undo Tree panel).
+    pub fn go_to_state(&mut self, to: usize, cursor: usize, anchor: Option<usize>) -> Option<Snapshot> {
+        let node = self.history.go(to, &self.text, cursor, anchor, self.revision)?;
         // A rope clone shares its nodes, so this is cheap.
-        Snapshot { text: self.text.clone(), cursor, anchor, revision: self.revision }
+        let snapshot = Snapshot { text: node.text.clone(), cursor: node.cursor, anchor: node.anchor, revision: node.revision };
+        self.restore(&snapshot);
+        Some(snapshot)
     }
 
     fn restore(&mut self, snapshot: &Snapshot) {

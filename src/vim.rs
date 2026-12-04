@@ -566,6 +566,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('i', Action::PreviewHunk),
     ('S', Action::StageHunk),
     ('U', Action::ResetHunk),
+    ('u', Action::ShowUndoTree),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -601,6 +602,8 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("x", "Open the URL under the cursor"),
                 (";", "Previous change"),
                 (",", "Next change"),
+                ("-", "Older text state (undo tree)"),
+                ("+", "Newer text state (undo tree)"),
             ]),
         )),
         "\u{17}" => Some((
@@ -2365,6 +2368,7 @@ impl App {
                     'f' => self.vim_goto_file(pos),
                     'x' => self.vim_open_url(pos),
                     ';' | ',' => self.vim_change_step(k == ';', n.max(1)),
+                    '-' | '+' => self.undo_time(k == '+', n.max(1)),
                     _ => {}
                 }
                 false
@@ -3463,6 +3467,34 @@ mod tests {
         assert_eq!(cursor(&a), 13, "qick is a word now");
         keys(&mut a, "2[s");
         assert_eq!(cursor(&a), 13);
+    }
+
+    #[test]
+    fn undo_branches_walk_by_time_and_the_undo_tree_previews() {
+        let mut a = app("one\n", 0);
+        keys(&mut a, "A two<esc>A three<esc>uA four<esc>");
+        assert_eq!(text(&a), "one two four\n");
+        keys(&mut a, "g-");
+        assert_eq!(text(&a), "one two three\n", "the undone branch is still there");
+        keys(&mut a, "g+");
+        assert_eq!(text(&a), "one two four\n");
+        keys(&mut a, "2g-");
+        assert_eq!(text(&a), "one two\n");
+        keys(&mut a, "g+g+");
+        // Space u: k previews the row above, Esc puts the text back.
+        keys(&mut a, " u");
+        let rows: Vec<usize> = a.undo_tree.as_ref().unwrap().rows.iter().map(|r| r.depth).collect();
+        assert_eq!(rows, [0, 0, 1, 0]);
+        keys(&mut a, "k");
+        assert_eq!(text(&a), "one two three\n");
+        keys(&mut a, "<esc>");
+        assert!(a.undo_tree.is_none());
+        assert_eq!(text(&a), "one two four\n");
+        // g goes to the first state; Enter keeps it.
+        keys(&mut a, " ug<cr>");
+        assert_eq!(text(&a), "one\n");
+        keys(&mut a, "<c-r>");
+        assert_eq!(text(&a), "one two\n");
     }
 
     #[test]

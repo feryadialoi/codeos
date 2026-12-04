@@ -145,6 +145,8 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "~", "Switch upper / lower case");
     row(rows, "p  P", "Paste after / before (lines go below / above)");
     row(rows, "u  ⌃R", "Undo, redo");
+    row(rows, "g-  g+", "Older / newer text state, across undo branches");
+    row(rows, "Space u", "Undo Tree: j k preview a state, Enter keeps it, Esc goes back");
     row(rows, ".", "Repeat the last change");
 
     heading(rows, "Vim: Text Objects (after d c y, or in Visual)");

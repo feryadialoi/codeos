@@ -188,6 +188,8 @@ pub struct App {
     pub spell: crate::spell::Spell,
     /// Undo history is saved per file and loaded again (persistent_undo).
     pub persistent_undo: bool,
+    /// The Undo Tree panel (Space u).
+    pub undo_tree: Option<crate::undotree::Panel>,
 }
 
 impl App {
@@ -239,6 +241,7 @@ impl App {
             test_lens: config.test_lens,
             spell: crate::spell::Spell::new(config.spell),
             persistent_undo: config.persistent_undo,
+            undo_tree: None,
             lens_cache: Default::default(),
             last_substitute: None,
             review_sources: Vec::new(),
@@ -313,7 +316,10 @@ impl App {
             self.active = self.tabs.len() - 1;
         } else {
             match File::open(&path) {
-                Ok(file) => {
+                Ok(mut file) => {
+                    if self.persistent_undo {
+                        file.load_undo(&crate::undotree::undo_dir());
+                    }
                     self.tabs.push(Editor::new(file));
                     self.active = self.tabs.len() - 1;
                 }
@@ -351,10 +357,12 @@ impl App {
         let charset = editor.file.editorconfig.other_charset.clone();
         match editor.file.save() {
             Ok(()) => {
+                let undo = if self.persistent_undo { editor.file.save_undo(&crate::undotree::undo_dir()).err() } else { None };
                 self.git.saved();
-                self.message = Some(match charset {
-                    Some(c) => format!("Saved {name} as UTF-8 (.editorconfig asks for {c}, which CodeOS does not write)"),
-                    None => format!("Saved {name}"),
+                self.message = Some(match (charset, undo) {
+                    (_, Some(e)) => format!("Saved {name}, but not its undo history: {e}"),
+                    (Some(c), None) => format!("Saved {name} as UTF-8 (.editorconfig asks for {c}, which CodeOS does not write)"),
+                    (None, None) => format!("Saved {name}"),
                 });
                 if let Some(path) = path {
                     self.lsp_saved(&path);
@@ -376,6 +384,9 @@ impl App {
             if let Some(path) = e.file.path.clone()
                 && e.file.save().is_ok()
             {
+                if self.persistent_undo {
+                    let _ = e.file.save_undo(&crate::undotree::undo_dir());
+                }
                 saved.push(path);
             }
         }
@@ -561,7 +572,10 @@ impl App {
             return;
         }
         let removed = self.active;
-        let closed = self.tabs.remove(removed);
+        let mut closed = self.tabs.remove(removed);
+        if self.persistent_undo {
+            let _ = closed.file.save_undo(&crate::undotree::undo_dir());
+        }
         if let Some(path) = closed.file.path {
             self.lsp_closed(&path);
         }
@@ -1414,6 +1428,8 @@ impl App {
                 self.help = Some(Help::new(context));
             }
             Action::ToggleVimMode => self.toggle_vim(),
+            Action::ShowUndoTree => self.open_undo_tree(),
+            Action::UndoOlder | Action::UndoNewer => self.undo_time(action == Action::UndoNewer, 1),
             Action::SpellNext | Action::SpellPrevious | Action::SpellSuggest | Action::SpellAddWord | Action::SpellMarkWrong => self.run_spell(action),
             Action::SplitEditor => self.split_editor(),
             Action::FocusNextEditor => self.focus_pane((self.pane + 1) % self.panes.len().max(1)),
@@ -1750,8 +1766,8 @@ impl App {
             self.help_key(chord, &ev);
             return;
         }
-        // Spelling suggestions (z=) take the keys while they show.
-        if self.palette.is_none() && self.spell_popup_key(ev) {
+        // Spelling suggestions (z=) and the Undo Tree take the keys while they show.
+        if self.palette.is_none() && (self.spell_popup_key(ev) || self.undo_tree_key(ev)) {
             return;
         }
         // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.

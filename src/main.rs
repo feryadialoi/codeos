@@ -43,6 +43,8 @@ mod gowork;
 mod markdown;
 mod mv;
 mod uninstall;
+mod undo;
+mod undotree;
 mod update;
 mod watch;
 mod theme;
@@ -247,6 +249,7 @@ fn main() -> io::Result<()> {
     })();
 
     app.save_session();
+    app.save_undo_all();
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }
