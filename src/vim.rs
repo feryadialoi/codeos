@@ -3618,6 +3618,58 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_scrolls_the_explorer_to_both_ends_and_the_help() {
+        use ratatui::crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
+        let mut a = app("x\n", 0);
+        for i in 0..40 {
+            std::fs::write(a.root.join(format!("f{i:02}.txt")), "").unwrap();
+        }
+        a.explorer.refresh();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        let area = a.layout.explorer;
+        let wheel = |a: &mut App, down: bool, at: ratatui::layout::Rect| {
+            let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
+            a.handle(Event::Mouse(MouseEvent { kind, column: at.x + 1, row: at.y + 1, modifiers: KeyModifiers::NONE }));
+        };
+        // Down to the end, drawing between events as the app does: the last row reaches the
+        // bottom of the view, and the selected row (the top one) does not pull it back.
+        for _ in 0..30 {
+            wheel(&mut a, true, area);
+            term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        }
+        assert_eq!(a.explorer.scroll, a.explorer.rows.len() - area.height as usize);
+        for _ in 0..30 {
+            wheel(&mut a, false, area);
+            term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        }
+        assert_eq!(a.explorer.scroll, 0);
+        // The same with the Explorer focused.
+        a.focus = crate::app::Focus::Explorer;
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        for _ in 0..30 {
+            wheel(&mut a, true, area);
+            term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        }
+        assert_eq!(a.explorer.scroll, a.explorer.rows.len() - area.height as usize);
+        // A key that moves the selection brings it back into view.
+        a.handle(Event::Key(ratatui::crossterm::event::KeyEvent::new(ratatui::crossterm::event::KeyCode::Char('j'), KeyModifiers::NONE)));
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        assert!(a.explorer.scroll <= a.explorer.selected);
+
+        // The Keyboard Shortcuts overlay scrolls with the wheel.
+        a.focus = crate::app::Focus::Editor;
+        a.run(crate::keymap::Action::ShowShortcuts);
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        wheel(&mut a, true, area);
+        wheel(&mut a, true, area);
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        assert_eq!(a.help.as_ref().unwrap().scroll, 6);
+        wheel(&mut a, false, area);
+        assert_eq!(a.help.as_ref().unwrap().scroll, 3);
+    }
+
+    #[test]
     fn a_click_lights_up_what_was_clicked() {
         use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         let mut a = app("x\n", 0);

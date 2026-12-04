@@ -2536,12 +2536,16 @@ impl App {
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
-                if self.layout.terminal.contains(at) {
+                if let Some(h) = self.help.as_mut() {
+                    // The Keyboard Shortcuts overlay is drawn over everything else.
+                    h.scroll = (h.scroll as isize + lines).max(0) as usize;
+                } else if self.layout.terminal.contains(at) {
                     if let Some(t) = self.terminal() {
                         t.scroll(-lines);
                     }
                 } else if self.layout.explorer.contains(at) {
-                    let max = self.explorer.rows.len().saturating_sub(1) as isize;
+                    // The last row can come up to the bottom of the view, not to its top.
+                    let max = self.explorer.rows.len().saturating_sub(self.layout.explorer.height as usize) as isize;
                     self.explorer.scroll = (self.explorer.scroll as isize + lines).clamp(0, max) as usize;
                 } else if let Some(p) = self.palette.as_mut() {
                     if lines < 0 { p.up() } else { p.down() }
