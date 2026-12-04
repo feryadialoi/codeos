@@ -149,7 +149,7 @@ impl App {
                 self.send_request();
                 true
             }
-            Some(crate::syntax::Language::Sql) => {
+            Some(crate::syntax::Language::Sql | crate::syntax::Language::MongoDb) => {
                 self.run_statement();
                 true
             }

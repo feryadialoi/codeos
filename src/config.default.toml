@@ -157,15 +157,19 @@
 
 # ---- Tools -----------------------------------------------------------------------------
 
-# Databases for .sql files (Space t runs the statement under the cursor) and Database:
-# Browse. PostgreSQL runs through psql, MySQL through mysql, SQLite through sqlite3. A
-# project's .env DATABASE_URL is offered too.
+# Databases for .sql files and MongoDB playgrounds (.mongodb.js; Space t runs the
+# statement or block under the cursor) and Database: Browse. PostgreSQL runs through psql,
+# MySQL through mysql, SQLite through sqlite3, MongoDB through mongosh. A project's .env
+# DATABASE_URL and MONGODB_URI are offered too.
 #
 # [db.local]
 # url = "postgres://me@localhost:5432/app"
 #
 # [db.notes]
 # url = "sqlite:notes.db"
+#
+# [db.mongo]
+# url = "mongodb://localhost:27017/app"
 #
 # Tasks of your own for the tasks list (Space .), next to the ones the project's files
 # define (package.json, Cargo.toml, go.mod, Makefile, justfile, Taskfile.yml). cwd is

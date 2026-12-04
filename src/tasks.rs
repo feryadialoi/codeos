@@ -314,8 +314,8 @@ mod tests {
             names(&tasks),
             [
                 "serve = ./serve",
-                "build = pnpm run build",
                 "dev = pnpm run dev",
+                "build = pnpm run build",
                 "cargo build = cargo build",
                 "cargo test = cargo test",
                 "cargo run = cargo run",
@@ -332,7 +332,7 @@ mod tests {
         // bun's lockfile picks bun.
         std::fs::remove_file(d.join("pnpm-lock.yaml")).unwrap();
         std::fs::write(d.join("bun.lock"), "").unwrap();
-        assert_eq!(npm_tasks(&d)[0].cmd, "bun run build");
+        assert_eq!(npm_tasks(&d)[0].cmd, "bun run dev");
         let _ = std::fs::remove_dir_all(&d);
     }
 

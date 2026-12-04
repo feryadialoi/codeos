@@ -16,7 +16,7 @@ ignore = "0.4.35"
 ratatui = "0.30"
 ropey = "1.6.1"
 regex = "1.13"
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1.2.3"
 tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25.1"

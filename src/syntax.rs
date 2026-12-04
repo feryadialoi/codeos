@@ -43,6 +43,9 @@ pub enum Language {
     Diff,
     /// HTTP requests (.http, .rest) and the response view, colored by `http::spans`.
     Http,
+    /// A MongoDB playground (.mongodb.js, .mongodb): JavaScript run by mongosh (src/db.rs),
+    /// colored as JavaScript.
+    MongoDb,
     /// A language only a server in config.toml knows: an index into `lsp::user().languages`.
     Other(u8),
 }
@@ -66,6 +69,7 @@ impl Language {
             "Makefile" | "makefile" | "GNUmakefile" => return Some(Language::Makefile),
             "go.mod" => return Some(Language::GoMod),
             "go.work" => return Some(Language::GoWork),
+            _ if name.to_ascii_lowercase().ends_with(".mongodb.js") => return Some(Language::MongoDb),
             ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile" => {
                 return Some(Language::Shell);
             }
@@ -97,6 +101,7 @@ impl Language {
             "csv" => Language::Csv,
             "tsv" => Language::Tsv,
             "http" | "rest" => Language::Http,
+            "mongodb" => Language::MongoDb,
             _ => return None,
         })
     }
@@ -130,6 +135,7 @@ impl Language {
             Language::Csv => "CSV",
             Language::Tsv => "TSV",
             Language::Http => "HTTP",
+            Language::MongoDb => "MongoDB",
             Language::Other(i) => crate::lsp::user().languages.get(i as usize).map_or("Other", |l| l.name),
         }
     }
@@ -148,6 +154,7 @@ impl Language {
             | Language::Swift
             | Language::GoMod
             | Language::GoWork
+            | Language::MongoDb
             | Language::Json => Some("//"),
             Language::Python
             | Language::Shell
@@ -173,7 +180,7 @@ impl Language {
             Language::Rust => 0,
             Language::Go => 1,
             Language::Python => 2,
-            Language::JavaScript => 3,
+            Language::JavaScript | Language::MongoDb => 3,
             Language::TypeScript => 4,
             Language::Tsx => 5,
             Language::Json => 6,
@@ -352,7 +359,7 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Rust => tree_sitter_rust::LANGUAGE.into(),
         Language::Go => tree_sitter_go::LANGUAGE.into(),
         Language::Python => tree_sitter_python::LANGUAGE.into(),
-        Language::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        Language::JavaScript | Language::MongoDb => tree_sitter_javascript::LANGUAGE.into(),
         Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         Language::Json => tree_sitter_json::LANGUAGE.into(),
@@ -417,7 +424,7 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
                 Language::Go => tree_sitter_go::HIGHLIGHTS_QUERY,
                 Language::Python => tree_sitter_python::HIGHLIGHTS_QUERY,
-                Language::JavaScript => tree_sitter_javascript::HIGHLIGHT_QUERY,
+                Language::JavaScript | Language::MongoDb => tree_sitter_javascript::HIGHLIGHT_QUERY,
                 Language::TypeScript | Language::Tsx => &ts_query,
                 Language::Json => tree_sitter_json::HIGHLIGHTS_QUERY,
                 Language::Toml => tree_sitter_toml_ng::HIGHLIGHTS_QUERY,
@@ -450,7 +457,7 @@ fn tags(language: Language) -> Option<&'static Query> {
                 Language::Rust => tree_sitter_rust::TAGS_QUERY,
                 Language::Go => tree_sitter_go::TAGS_QUERY,
                 Language::Python => tree_sitter_python::TAGS_QUERY,
-                Language::JavaScript => tree_sitter_javascript::TAGS_QUERY,
+                Language::JavaScript | Language::MongoDb => tree_sitter_javascript::TAGS_QUERY,
                 Language::TypeScript | Language::Tsx => &ts_query,
                 Language::Bend => BEND_TAGS,
                 Language::Makefile => MAKE_TAGS,

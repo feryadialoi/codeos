@@ -193,6 +193,15 @@ statement of a `.sql` file has a `▶ Run`; `Space t` runs the one under the cur
 selection) and the result opens beside it as a table with its row count and time. Database:
 Browse lists a connection's tables: Enter shows the first 100 rows, `d` the columns and indexes.
 
+**MongoDB:** a `mongodb://` or `mongodb+srv://` connection (`[db.<name>]`, or `MONGODB_URI` in
+`.env`) runs through `mongosh`. A `.mongodb.js` (or `.mongodb`) file is a playground, as in VS
+Code's MongoDB extension: each block of lines up to a blank line has a `▶ Run`, and `Space t`
+runs the one under the cursor. The block's last statement is the result, so
+`const o = db.orders.findOne()` then `db.orders.find({ total: { $gt: o.total } })` works as
+one. Documents show as a table with a column per field (ObjectIds and dates readable, nested
+documents as JSON), at most 100 from a cursor. Database: Browse lists the collections: Enter
+shows the first 100 documents, `d` the fields seen in them with their types, and the indexes.
+
 **Tasks:** `Space .` lists the project's tasks: package.json scripts (run with npm, pnpm, bun or
 yarn by the lockfile), cargo build, test, run, clippy and each `[[bin]]`, Go build, test and
 `go run` of each main package, Makefile targets, justfile recipes, Taskfile tasks, and your own

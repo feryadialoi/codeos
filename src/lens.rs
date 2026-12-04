@@ -69,8 +69,9 @@ pub fn test_marks(language: Language, lines: &[&str]) -> Vec<TestMark> {
             .map(|r| TestMark { lens_line: r.line, decl_line: r.line, name: r.name.unwrap_or_else(|| format!("{} {}", r.method, r.url)) })
             .collect();
     }
-    if language == Language::Sql {
-        let list = crate::db::statements(&lines.join("\n"));
+    if language == Language::Sql || language == Language::MongoDb {
+        let text = lines.join("\n");
+        let list = if language == Language::Sql { crate::db::statements(&text) } else { crate::db::mongo_blocks(&text) };
         return list.into_iter().map(|s| TestMark { lens_line: s.first, decl_line: s.first, name: s.text }).collect();
     }
     if language == Language::Makefile {
@@ -182,7 +183,7 @@ impl App {
                 });
                 ("▶ Send", result)
             }
-            Some(Language::Sql) => {
+            Some(Language::Sql | Language::MongoDb) => {
                 use crate::db::Outcome;
                 let outcome = here.and_then(|(p, l, rev)| self.db.outcomes.get(&(p, l)).filter(|(r, _)| *r == rev).map(|(_, o)| o.clone()));
                 let result = outcome.map(|o| match o {
