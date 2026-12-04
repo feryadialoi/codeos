@@ -87,7 +87,9 @@ pub fn find(root: &Path, chosen: Option<&Path>) -> Env {
 /// The interpreters chosen per project (config.toml's `[python] interpreter` applies to
 /// every project; Python: Select Interpreter sets one for a project). Set at startup and
 /// when the user picks one; read by every part that runs Python.
-static CHOSEN: std::sync::Mutex<Option<(Option<PathBuf>, std::collections::HashMap<PathBuf, PathBuf>)>> = std::sync::Mutex::new(None);
+/// config.toml's interpreter, and the ones picked per project.
+type Chosen = (Option<PathBuf>, std::collections::HashMap<PathBuf, PathBuf>);
+static CHOSEN: std::sync::Mutex<Option<Chosen>> = std::sync::Mutex::new(None);
 
 /// Sets config.toml's `[python] interpreter` (None when it is not set).
 pub fn set_configured(python: Option<PathBuf>) {
