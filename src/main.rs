@@ -2,6 +2,7 @@
 
 mod app;
 mod calls;
+mod python;
 mod quickfix;
 mod pickers;
 mod pins;
