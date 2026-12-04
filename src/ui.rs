@@ -1845,7 +1845,7 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     spans.push(Span::styled("  +", Style::default().fg(theme().accent)));
     app.layout.terminal_tabs.push((Rect::new(x + 2, area.y, 1, 1), None));
-    spans.push(Span::styled(format!("  {key} hide "), Style::default().fg(DIM)));
+    spans.push(Span::styled(format!("  {key} hide · Esc editor "), Style::default().fg(DIM)));
     let block = card(Line::from(spans), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);

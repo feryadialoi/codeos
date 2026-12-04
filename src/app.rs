@@ -2007,12 +2007,17 @@ impl App {
         if self.palette.is_none() && (self.spell_popup_key(ev) || self.undo_tree_key(ev)) {
             return;
         }
-        // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.
+        // The Terminal panel takes every key but Cmd shortcuts, the one that hides it, and Esc
+        // at the shell's prompt.
         if self.focus == Focus::Terminal && self.palette.is_none() && self.terminal_open {
             let action = self.keymap.get(&chord);
             if matches!(action, Some(Action::NextTab | Action::PreviousTab)) {
                 // In the panel, ⌃PgDn and ⌃PgUp move between the terminals.
                 self.switch_terminal(action == Some(Action::NextTab));
+            } else if chord.key == KeyCode::Esc && chord.mods == 0 && self.terminal().is_some_and(|t| t.at_prompt()) {
+                // Esc at the shell's prompt goes back to the editor; the panel stays open.
+                // With a program running in the shell (vim, fzf, a REPL), Esc is its key.
+                self.run(Action::FocusEditor);
             } else if matches!(action, Some(Action::ToggleTerminal | Action::NewTerminal | Action::KillTerminal))
                 || (chord.mods & CMD != 0 && action.is_some())
             {
