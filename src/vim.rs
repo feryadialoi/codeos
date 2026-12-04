@@ -2530,6 +2530,11 @@ impl App {
                 let last = (line + n - 1).min(last_line(e).max(line));
                 Some((e.line_start(line), e.line_start(last), true, false))
             }
+            // Functions, classes and arguments come from the syntax tree.
+            Target::Object(inner, ch @ ('f' | 'c' | 'a')) => {
+                let e = self.editor()?;
+                crate::textobj::find(e, pos, inner, ch, n).map(|(a, b)| (a, b, false, false))
+            }
             Target::Object(inner, ch) => {
                 let e = self.current()?;
                 object(e, pos, inner, ch).map(|(a, b, lines)| (a, b, lines, false))
@@ -2833,8 +2838,16 @@ impl App {
             Kind::Operator(op, Target::Object(inner, ch)) => {
                 // In Visual mode, "iw" and friends select the object; d, c, y act on it.
                 let _ = op;
-                if let Some(e) = self.current()
-                    && let Some((a, b, _)) = object(e, vcursor, inner, ch)
+                let anchor = self.vim.as_ref().map_or(vcursor, |v| v.visual_anchor);
+                let found = if matches!(ch, 'f' | 'c' | 'a') {
+                    // Again on a selection that already is the object: the one around it.
+                    let selected = (anchor.min(vcursor), anchor.max(vcursor) + 1);
+                    let e = self.editor();
+                    e.and_then(|e| (1..=8).filter_map(|n| crate::textobj::find(e, vcursor, inner, ch, n)).find(|&r| r != selected))
+                } else {
+                    self.current().and_then(|e| object(e, vcursor, inner, ch)).map(|(a, b, _)| (a, b))
+                };
+                if let Some((a, b)) = found
                     && let Some(v) = self.vim.as_mut()
                 {
                     v.visual_anchor = a;
@@ -3211,6 +3224,33 @@ mod tests {
         assert_eq!(text(&a), "call(\"yo\", x)\n");
         keys(&mut a, "di(");
         assert_eq!(text(&a), "call()\n");
+    }
+
+    #[test]
+    fn syntax_text_objects_with_operators_counts_and_visual() {
+        let src = "struct S;\nimpl S {\n    fn go(&self, a: u8, b: u8) {\n        let f = |x| x;\n    }\n}\n";
+        let at = |s: &str| src.find(s).unwrap();
+        let mut a = app(src, at("x;"));
+        keys(&mut a, "daf");
+        assert_eq!(text(&a), src.replace("|x| x", ""));
+        let mut a = app(src, at("x;"));
+        keys(&mut a, "d2af");
+        assert_eq!(text(&a), "struct S;\nimpl S {\n    \n}\n");
+        let mut a = app(src, at("a: u8"));
+        keys(&mut a, "daa");
+        assert_eq!(text(&a), src.replace("a: u8, ", ""));
+        // The cursor is on the next argument now.
+        keys(&mut a, "cianew: i8<esc>");
+        assert_eq!(text(&a), src.replace("a: u8, b: u8", "new: i8"));
+        let mut a = app(src, at("let"));
+        keys(&mut a, "yic");
+        assert_eq!(a.clipboard.paste().0, "    fn go(&self, a: u8, b: u8) {\n        let f = |x| x;\n    }\n");
+        // Visual: af selects the function, af again the one around it.
+        let mut a = app(src, at("x;"));
+        keys(&mut a, "vaf");
+        assert_eq!(a.current().unwrap().selected_text().unwrap(), "|x| x");
+        keys(&mut a, "afd");
+        assert_eq!(text(&a), "struct S;\nimpl S {\n    \n}\n");
     }
 
     #[test]

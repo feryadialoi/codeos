@@ -215,6 +215,7 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | `⌃d ⌃u ⌃f ⌃e ⌃y`, `zz zt zb` | Scroll (`⌃b` stays Show/Hide Explorer) |
 | `⌃o ⌃i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
+| `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
 | `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a`); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
 | `x D C s S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
 | `g~ gu gU` + move (`gUiw`, `guu`), `⌃a ⌃x` | Change case; add to or take from the number at the cursor |

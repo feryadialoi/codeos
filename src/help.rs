@@ -150,6 +150,9 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "i(  i[  i{  i<", "Inside brackets (ib = i(, iB = i{)");
     row(rows, "a(  a[  a{  a<", "Brackets included");
     row(rows, "ip  ap", "A paragraph");
+    row(rows, "af  if", "A function or method / its body (2af: the one around it)");
+    row(rows, "ac  ic", "A class, struct, impl, interface or type / its body");
+    row(rows, "aa  ia", "An argument or parameter, with / without its comma");
 
     heading(rows, "Vim: Visual Mode");
     row(rows, "any move", "Grow the selection");

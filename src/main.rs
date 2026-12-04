@@ -58,6 +58,7 @@ mod query;
 mod syntax;
 mod testcli;
 mod testrun;
+mod textobj;
 mod ui;
 mod verify;
 mod vim;
