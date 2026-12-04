@@ -20,6 +20,8 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("test_lens", "Test lenses"),
     ("icons", "File icons"),
     ("ai_completion", "AI inline completion"),
+    ("color_swatches", "Color swatches"),
+    ("rainbow_brackets", "Rainbow brackets"),
 ];
 
 impl App {
@@ -40,6 +42,8 @@ impl App {
             "semantic_highlighting" => on(self.lsp.semantic_on),
             "test_lens" => on(self.test_lens),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
+            "color_swatches" => on(self.look.swatches),
+            "rainbow_brackets" => on(self.look.rainbow),
             "ai_completion" => if self.ai.setting.is_empty() { "off".into() } else { self.ai.setting.clone() },
             _ => String::new(),
         }
@@ -111,6 +115,8 @@ impl App {
             "wrap" => self.run(crate::keymap::Action::ToggleWrap),
             "inlay_hints" => self.run(crate::keymap::Action::ToggleInlayHints),
             "icons" => self.icons = if next == "none" { crate::icons::Icons::None } else { crate::icons::Icons::Nerd },
+            "color_swatches" => self.look.swatches = next == "true",
+            "rainbow_brackets" => self.look.rainbow = next == "true",
             "ai_completion" => {
                 self.ai.setting = next.to_string();
                 match crate::ai::provider(next, &self.ai.model) {

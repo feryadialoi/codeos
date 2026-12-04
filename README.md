@@ -127,6 +127,11 @@ color and the rest of the comment tinted to match. `Space Y` lists every one in 
 (files git does not ignore) in a picker with a preview; type a kind (`fixme`, `note`) to see
 only those. `]t` / `[t` move to the next / previous one in the file.
 
+**Colors in code:** a color value (`#rrggbb`, `#rrggbbaa`, and in CSS, HTML, JS and TS also
+`#rgb`, `rgb()` and `hsl()`) is drawn on its own color, as nvim-colorizer does
+(`color_swatches`, on by default). `rainbow_brackets = true` colors `()`, `[]` and `{}` by how
+deep they nest, six theme colors in turn, in code only (not in strings or comments).
+
 **AI inline completion:** with `ai_completion = "claude"` in config.toml (and
 `ANTHROPIC_API_KEY` set), a pause in typing asks Claude (`ai_model`, the newest Haiku by
 default) for the text that continues at the cursor, shown dim as in copilot: `Tab` takes it,
@@ -431,6 +436,8 @@ inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
 semantic_highlighting = false   # no language server colors over the syntax colors (on by default)
 test_lens = false    # no Run / Debug lenses after test headers
+rainbow_brackets = true   # brackets colored by depth (off by default)
+color_swatches = false    # no color values on their own color (on by default)
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).

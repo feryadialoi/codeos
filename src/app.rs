@@ -110,6 +110,8 @@ pub struct App {
     pub linter: crate::lint::Linter,
     /// AI inline completion (ai.rs).
     pub ai: crate::ai::Ai,
+    /// Color swatches and rainbow brackets (decorate.rs).
+    pub look: crate::decorate::Look,
     /// The theme setting as config.toml writes it: auto, dark or light.
     pub theme_setting: String,
     /// Bundled themes leave the background to the terminal.
@@ -236,6 +238,7 @@ impl App {
             formatters: config.quality.format.clone(),
             linter: crate::lint::Linter::new(config.quality.lint.clone()),
             ai: crate::ai::Ai::new(None),
+            look: crate::decorate::Look { swatches: config.quality.color_swatches, rainbow: config.quality.rainbow_brackets },
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,

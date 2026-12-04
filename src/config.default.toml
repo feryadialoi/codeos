@@ -61,6 +61,14 @@
 # The model for ai_completion = "claude".
 # ai_model = "claude-haiku-5-5"
 
+# true: a color value (#rrggbb, and in CSS-like files #rgb, rgb() and hsl()) is drawn on its
+# own color, as nvim-colorizer does.
+# color_swatches = true
+
+# true: (), [] and {} take a color by how deep they nest (six colors from the theme), in
+# code only (not in strings or comments), as rainbow-delimiters does.
+# rainbow_brackets = false
+
 # true: the scope the top line is in (function, impl, class) stays pinned at the top of the
 # editor while you scroll through it.
 # sticky_scroll = true

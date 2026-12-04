@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::syntax::Language;
 
 /// config.toml's settings for code quality: formatters, linters, AI completion, colors.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Quality {
     /// `[format.<language>]` tables, replacing the built-in formatters.
     pub format: HashMap<String, Spec>,
@@ -19,6 +19,23 @@ pub struct Quality {
     /// `ai_completion = "off" | "claude"` and `ai_model`: inline AI suggestions (ai.rs).
     pub ai_completion: String,
     pub ai_model: String,
+    /// `color_swatches = true`: color values on their own color; `rainbow_brackets`:
+    /// brackets colored by depth (decorate.rs).
+    pub color_swatches: bool,
+    pub rainbow_brackets: bool,
+}
+
+impl Default for Quality {
+    fn default() -> Quality {
+        Quality {
+            format: HashMap::new(),
+            lint: HashMap::new(),
+            ai_completion: String::new(),
+            ai_model: String::new(),
+            color_swatches: true,
+            rainbow_brackets: false,
+        }
+    }
 }
 
 /// The tools for one language: commands tried in order.

@@ -571,6 +571,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
     let ghost = if is_focused_pane { app.ai_ghost(tab).map(|(p, t)| (p, t.to_string())) } else { None };
+    let look = app.look;
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
     let exec_line = app.debug.as_ref().and_then(|d| d.exec()).filter(|(p, _)| Some(p) == tab_path.as_ref()).map(|(_, l)| l);
     // Lines changed since the last commit.
@@ -610,7 +611,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
 
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
-    editor.update_decorations();
+    editor.update_decorations(look);
     let digits = editor.line_count().to_string().len().max(3) as u16;
     let gutter = digits + 2;
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
