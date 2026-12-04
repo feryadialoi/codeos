@@ -230,8 +230,11 @@ pub fn run(o: &Options) -> Result<Report, String> {
     let (run_path, run_line) = o.run.clone().unwrap_or_else(|| o.breaks[0].clone());
     let language = Language::detect(&run_path).ok_or_else(|| format!("{}: unknown language", run_path.display()))?;
     let adapter = dap::adapter_for(language).ok_or_else(|| format!("no debugger for {} yet", language.name()))?;
-    let (argv, tcp) = dap::command(adapter).ok_or_else(|| format!("{} is not installed: {}", adapter.name, adapter.install))?;
     let root = crate::cli::project_root(&run_path);
+    if language == Language::Python {
+        crate::debug::ensure_python(&root)?;
+    }
+    let (argv, tcp) = dap::command(adapter, &root).ok_or_else(|| format!("{} is not installed: {}", adapter.name, dap::install_hint(adapter, &root)))?;
     let text = std::fs::read_to_string(&run_path).map_err(|e| format!("{}: {e}", run_path.display()))?;
     let plan = crate::debug::plan(language, &root, &run_path, &text, run_line - 1)?;
     let mut launch = plan.launch;

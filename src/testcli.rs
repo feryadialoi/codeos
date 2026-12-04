@@ -300,7 +300,9 @@ fn run_command(language: Language, root: &Path, command: String, label: String, 
     let failures = failures(language, &output, root);
     let none = nothing_ran(language, &output, code);
     let passed = code == Some(0) && !timed_out && !none;
-    let note = if timed_out {
+    let note = if let Some(hint) = (!passed && language == Language::Python).then(|| crate::testrun::missing_pytest(root, &output)).flatten() {
+        Some(hint)
+    } else if timed_out {
         Some(format!("timed out after {} s (--timeout)", timeout.as_secs()))
     } else if none {
         Some("no test ran: no test matched, or there are none".into())
@@ -686,7 +688,8 @@ mod tests {
         let files: Vec<PathBuf> = ["src/a.rs", "src/a.rs", "shop/a.go", "shop/b_test.go", "util.py", "test_util.py", "README.md"].iter().map(|f| dir.join(f)).collect();
         let runs = plan(&files);
         let commands: Vec<&str> = runs.iter().map(|r| r.command.as_str()).collect();
-        assert_eq!(commands, ["cargo test 'a::'", "go test ./shop -v", "python3 -m pytest -q 'test_util.py'"]);
+        assert_eq!(commands[..2], ["cargo test 'a::'", "go test ./shop -v"]);
+        assert!(commands[2].ends_with(" -m pytest -q 'test_util.py'"), "{}", commands[2]);
         assert_eq!(runs[1].files, ["shop/a.go", "shop/b_test.go"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }

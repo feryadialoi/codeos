@@ -93,20 +93,43 @@ pub(crate) fn plan(language: Language, root: &Path, path: &Path, text: &str, lin
                 None => Plan { label: "program".into(), build: None, launch: json!({ "mode": "debug", "program": dir, "cwd": cwd }) },
             })
         }
-        Language::Python => Ok(match testrun::python_test(&lines, line) {
-            Some(name) => Plan {
-                label: format!("test {name}"),
-                build: None,
-                launch: json!({ "module": "pytest", "args": [format!("{}::{name}", rel.display()), "-q", "-s"], "cwd": cwd, "justMyCode": true, "console": "internalConsole" }),
-            },
-            None => Plan {
-                label: rel.display().to_string(),
-                build: None,
-                launch: json!({ "program": path, "cwd": cwd, "justMyCode": true, "console": "internalConsole" }),
-            },
-        }),
+        Language::Python => {
+            let mut plan = match testrun::python_test(&lines, line) {
+                Some(name) => Plan {
+                    label: format!("test {name}"),
+                    build: None,
+                    launch: json!({ "module": "pytest", "args": [format!("{}::{name}", rel.display()), "-q", "-s"], "cwd": cwd, "justMyCode": true, "console": "internalConsole" }),
+                },
+                None => Plan {
+                    label: rel.display().to_string(),
+                    build: None,
+                    launch: json!({ "program": path, "cwd": cwd, "justMyCode": true, "console": "internalConsole" }),
+                },
+            };
+            // The program or pytest runs with the project's Python, whichever Python
+            // the adapter itself comes from.
+            let env = crate::python::project_env(root);
+            if env.python.is_file() {
+                plan.launch["python"] = json!([env.python.to_string_lossy()]);
+            }
+            Ok(plan)
+        }
         other => Err(format!("Debugging {} is not supported yet", other.name())),
     }
+}
+
+/// A uv project whose .venv does not exist yet gets `uv sync` (quick, blocking) so there
+/// is an interpreter to debug with.
+pub(crate) fn ensure_python(root: &Path) -> Result<(), String> {
+    let env = crate::python::project_env(root);
+    if !env.uv || env.python.is_file() || crate::lsp::which("uv").is_none() {
+        return Ok(());
+    }
+    let out = Command::new("uv").arg("sync").current_dir(root).stdin(Stdio::null()).output().map_err(|e| format!("could not run uv sync: {e}"))?;
+    if !out.status.success() || !crate::python::project_env(root).python.is_file() {
+        return Err(format!("uv sync did not create the environment: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(())
 }
 
 /// Runs a cargo build in the background; its output and the program it made come back
@@ -207,11 +230,17 @@ impl App {
             self.message = Some(format!("No debugger for {} yet", language.name()));
             return;
         };
-        if dap::command(adapter).is_none() {
-            self.message = Some(format!("{} is not installed: {}", adapter.name, adapter.install));
+        let root = crate::cli::project_root(&path);
+        if language == Language::Python
+            && let Err(msg) = ensure_python(&root)
+        {
+            self.message = Some(msg);
             return;
         }
-        let root = crate::cli::project_root(&path);
+        if dap::command(adapter, &root).is_none() {
+            self.message = Some(format!("{} is not installed: {}", adapter.name, dap::install_hint(adapter, &root)));
+            return;
+        }
         let plan = match plan(language, &root, &path, &text, line) {
             Ok(p) => p,
             Err(msg) => {
@@ -251,7 +280,7 @@ impl App {
     /// Starts the adapter and sends initialize; launch follows its answer.
     fn debug_launch(&mut self) {
         let Some(d) = self.debug.as_mut() else { return };
-        let Some((argv, tcp)) = dap::command(d.adapter) else { return };
+        let Some((argv, tcp)) = dap::command(d.adapter, &d.root) else { return };
         match Client::start(&argv, tcp, &d.root, d.tx.clone()) {
             Ok(mut c) => {
                 c.request(
