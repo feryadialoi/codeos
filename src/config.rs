@@ -13,6 +13,8 @@ pub struct Config {
     pub problems: Vec<String>,
     /// `format_on_save = true`: Save formats with the language server first.
     pub format_on_save: bool,
+    /// Formatters, linters, AI completion and code colors (tools.rs).
+    pub quality: crate::tools::Quality,
     /// `theme = "auto" | "dark" | "light"`: the UI's colors; auto follows the terminal.
     pub theme: String,
     /// `wrap = true`: long lines wrap.
@@ -162,9 +164,9 @@ impl Config {
     }
 
     /// The settings in `text`, a config.toml read from `path` (named in problems).
-    fn from_text(text: &str, path: &str) -> Config {
+    pub(crate) fn from_text(text: &str, path: &str) -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default() };
         match text.parse::<toml::Table>() {
             Ok(table) => {
                 match table.get("icons").and_then(|v| v.as_str()) {
@@ -194,6 +196,18 @@ impl Config {
                         }
                     }
                 }
+                config.quality.format = crate::tools::parse(&table, "format", &mut config.problems);
+                config.quality.lint = crate::tools::parse(&table, "lint", &mut config.problems);
+                for (key, slot) in [("ai_completion", &mut config.quality.ai_completion), ("ai_model", &mut config.quality.ai_model)] {
+                    match table.get(key) {
+                        Some(toml::Value::String(s)) => *slot = s.clone(),
+                        None => {}
+                        Some(other) => config.problems.push(format!("{key} = {other}: use a quoted name")),
+                    }
+                }
+                if !matches!(config.quality.ai_completion.as_str(), "" | "off" | "claude") {
+                    config.problems.push(format!("ai_completion = {:?}: use \"off\" or \"claude\"", config.quality.ai_completion));
+                }
                 match table.get("theme").and_then(|v| v.as_str()) {
                     Some(t) if t == "auto" || crate::theme::named(t).is_some() => config.theme = t.into(),
                     None => {}
@@ -207,7 +221,7 @@ impl Config {
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
-                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("semantic_highlighting", &mut config.semantic_highlighting), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens)] {
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("semantic_highlighting", &mut config.semantic_highlighting), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens), ("color_swatches", &mut config.quality.color_swatches), ("rainbow_brackets", &mut config.quality.rainbow_brackets)] {
                     match table.get(key) {
                         Some(toml::Value::Boolean(b)) => *slot = *b,
                         None => {}

@@ -15,6 +15,10 @@ use crate::palette::Mode;
 use crate::syntax;
 
 pub(crate) const DIM: Color = Color::DarkGray;
+/// The first column of a row that shows an AI suggestion's later line, not the file: past
+/// any real column, so the cursor is never placed on it and a click there lands at the end
+/// of its line.
+const GHOST_ROW: usize = usize::MAX / 4;
 
 pub(crate) fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
     Block::bordered()
@@ -590,6 +594,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let mut lens_hits: Vec<(Rect, usize, crate::lens::Click)> = Vec::new();
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
+    let ghost = if is_focused_pane { app.ai_ghost(tab).map(|(p, t)| (p, t.to_string())) } else { None };
+    let look = app.look;
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
     let exec_line = app.debug.as_ref().and_then(|d| d.exec()).filter(|(p, _)| Some(p) == tab_path.as_ref()).map(|(_, l)| l);
     // Lines changed since the last commit.
@@ -638,6 +644,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
 
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
+    editor.update_decorations(look);
     let digits = editor.line_count().to_string().len().max(3) as u16;
     let gutter = digits + 2;
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
@@ -748,7 +755,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             }
             let mut shown = match rendered.remove(&line) {
                 Some(doc) if k == 0 => doc,
-                _ => render_line(editor, line, left, w, &diags),
+                _ => render_line(editor, line, left, w, &diags, ghost.as_ref().map(|g| (g.0, g.1.as_str()))),
             };
             // A test's Run / Debug lens, dim, after its header.
             if k == segments - 1
@@ -803,6 +810,19 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 shown
             });
             rows.push((line, left));
+            // An AI suggestion's next lines, as rows of their own under the cursor's line.
+            if k == segments - 1
+                && let Some((_, text)) = ghost.as_ref().filter(|g| editor.line_of(g.0) == line)
+            {
+                for extra in text.split('\n').skip(1) {
+                    if rows.len() >= height {
+                        break;
+                    }
+                    numbers.push(Line::raw(""));
+                    lines.push(Line::styled(crate::ui::expand_tabs(extra), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)));
+                    rows.push((line, GHOST_ROW));
+                }
+            }
         }
     }
     // Sticky scroll: the scope headers cover the first rows, with their own line numbers.
@@ -816,7 +836,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             Span::raw("  "),
         ])
         .style(bg);
-        lines[i] = render_line(editor, line, left, w, &diags).style(bg);
+        lines[i] = render_line(editor, line, left, w, &diags, None).style(bg);
         rows[i] = (line, left);
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
@@ -943,7 +963,7 @@ fn inline_diagnostic(message: &str, free: usize) -> Option<String> {
     Some(out)
 }
 
-fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
+fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)], ghost: Option<(usize, &str)>) -> Line<'static> {
     // Inlay hints only when nothing scrolls sideways or wraps (their columns are extra).
     let hints = if left == 0 && editor.wrap_width.is_none() { editor.line_hints(line) } else { Vec::new() };
     let mut next_hint = 0;
@@ -971,6 +991,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     };
 
     let mut byte = text.char_to_byte(start);
+    let decos = editor.deco.within(byte, text.char_to_byte(end) + 1);
     let mut si = spans.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut sem_i = semantic.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut col = 0;
@@ -992,9 +1013,16 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     };
     let mut leading = !is_diff;
     let chars: Vec<char> = line_text.chars().collect();
+    // An AI suggestion's first line, dim at the cursor (ai.rs); the cursor stays before it.
+    let ghost = ghost.filter(|g| g.0 >= start && g.0 <= end).map(|(p, t)| (p - start, t.split('\n').next().unwrap_or("")));
+    let ghost_style = Style::default().fg(DIM).add_modifier(Modifier::ITALIC);
     for (i, n, w) in crate::editor::clusters(&line_text) {
         if col >= right {
             break;
+        }
+        if let Some((_, text)) = ghost.filter(|g| g.0 == i) {
+            push(text, ghost_style, &mut out, &mut run);
+            right = right.saturating_sub(crate::editor::text_width(text));
         }
         // Hints before this character take columns from the right edge.
         while next_hint < hints.len() && hints[next_hint].0 <= i {
@@ -1033,6 +1061,9 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
                 }
             }
         }
+        for d in decos.iter().filter(|d| byte >= d.start && byte < d.end) {
+            style = d.patch.apply(style);
+        }
         if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
             style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
         }
@@ -1069,6 +1100,9 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
         }
         col += w;
         byte += cluster.len();
+    }
+    if let Some((_, text)) = ghost.filter(|g| g.0 >= chars.len()) {
+        push(text, ghost_style, &mut out, &mut run);
     }
     // Hints at the end of the line.
     for h in &hints[next_hint..] {

@@ -114,6 +114,14 @@ pub struct App {
     pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
     /// Format on save is on (config.toml).
     pub format_on_save: bool,
+    /// External formatters from config.toml's [format.<language>] tables (format.rs).
+    pub formatters: std::collections::HashMap<String, crate::tools::Spec>,
+    /// Linters run on open and save (lint.rs).
+    pub linter: crate::lint::Linter,
+    /// AI inline completion (ai.rs).
+    pub ai: crate::ai::Ai,
+    /// Color swatches and rainbow brackets (decorate.rs).
+    pub look: crate::decorate::Look,
     /// The theme setting as config.toml writes it: auto, dark or light.
     pub theme_setting: String,
     /// Bundled themes leave the background to the terminal.
@@ -252,6 +260,10 @@ impl App {
             keymap,
             icons: config.icons,
             format_on_save: config.format_on_save,
+            formatters: config.quality.format.clone(),
+            linter: crate::lint::Linter::new(config.quality.lint.clone()),
+            ai: crate::ai::Ai::new(None),
+            look: crate::decorate::Look { swatches: config.quality.color_swatches, rainbow: config.quality.rainbow_brackets },
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
@@ -302,7 +314,13 @@ impl App {
             symbols_asked: Default::default(),
             breadcrumbs: true,
         };
-        let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
+        let mut problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
+        app.ai.setting = config.quality.ai_completion.clone();
+        app.ai.model = config.quality.ai_model.clone();
+        match crate::ai::provider(&config.quality.ai_completion, &config.quality.ai_model) {
+            Ok(p) => app.ai.provider = p,
+            Err(e) => problems.push(e),
+        }
         if !problems.is_empty() {
             app.message = Some(format!("Settings: {}", problems.join("; ")));
         }
@@ -835,7 +853,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } | Mode::Todos => Vec::new(),
             // The git pickers are opened by their commands, which list what they show.
             Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
             Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
@@ -1222,7 +1240,8 @@ impl App {
             | Mode::Jumps
             | Mode::History
             | Mode::Pins
-            | Mode::Crumbs => {
+            | Mode::Crumbs
+            | Mode::Todos => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1563,6 +1582,9 @@ impl App {
             Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
             Action::NextProblem => self.jump_diagnostic(true, 1, false),
+            Action::ShowTodos => self.show_todos(),
+            Action::NextTodo => self.jump_todo(true, 1),
+            Action::PreviousTodo => self.jump_todo(false, 1),
             Action::PreviousProblem => self.jump_diagnostic(false, 1, false),
             Action::ShowLineDiagnostics => self.show_line_diagnostics(),
             Action::ShowQuickfix => {
@@ -1898,6 +1920,10 @@ impl App {
             return;
         }
         if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
+        // An AI suggestion takes Tab and Alt+Right (only with no completion list open).
+        if self.palette.is_none() && self.focus == Focus::Editor && self.ai_key(chord) {
             return;
         }
         if self.snippet_key(chord) {

@@ -51,6 +51,12 @@ mod uninstall;
 mod update;
 mod watch;
 mod theme;
+mod tools;
+mod format;
+mod lint;
+mod ai;
+mod todo;
+mod decorate;
 mod themefile;
 mod file;
 mod help;
@@ -226,7 +232,7 @@ fn main() -> io::Result<()> {
             app.semantic_sync();
             app.diagnostic_sync();
             app.symbols_sync();
-            if app.lsp_poll() {
+            if app.lsp_poll() | app.lint_poll() | app.ai_poll() {
                 dirty = true;
             }
             if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() {

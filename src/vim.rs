@@ -549,6 +549,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('M', Action::PinFile),
     ('\'', Action::ShowPins),
     ('E', Action::ToggleOutline),
+    ('Y', Action::ShowTodos),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -2196,6 +2197,10 @@ impl App {
                 if k == 'q' {
                     self.quickfix_step(dir == ']', n.max(1));
                 }
+                // ]t [t: TODO comments (todo.rs).
+                if k == 't' {
+                    self.jump_todo(dir == ']', n.max(1));
+                }
                 if k == dir {
                     self.vim_section(dir == ']', n.max(1), pos);
                 }
@@ -3113,7 +3118,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default() };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -4127,7 +4132,7 @@ mod tests {
         run(&["add", "a.rs"]);
         run(&["commit", "-q", "-m", "base"]);
         std::fs::write(dir.join("a.rs"), now).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default() };
         let mut app = App::new(dir.clone(), Some(dir.join("a.rs")), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         (app, dir)

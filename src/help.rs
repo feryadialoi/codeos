@@ -88,6 +88,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "Space 1 … Space 9", "Open pinned file 1 to 9 (Space M pins, Space ' lists: J/K move, dd removes)");
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
+    row(rows, "]t  [t", "Next / previous TODO comment (TODO FIXME HACK WARN PERF NOTE TEST)");
     row(rows, "gl", "Show this line's diagnostics");
     row(rows, "⌃H  ⌃L", "Focus left / right: Explorer | split | split");
     row(rows, "Space o", "Toggle focus between the Explorer and the open file");
@@ -110,6 +111,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "Esc  ⌃[  ⌃C", "Back to Normal mode");
     row(rows, "Insert: ⌃H ⌃W ⌃U", "Delete the character, word, or line start before the cursor");
     row(rows, "Insert: ⌃R reg  ⌃O", "Put in a register; run one Normal command");
+    row(rows, "Insert: Tab  ⌥→ (⌃→)", "Take the AI suggestion / its next word (ai_completion in config.toml)");
     row(rows, ":", "Go to Line (type a number)");
 
     heading(rows, "Vim: Moving");

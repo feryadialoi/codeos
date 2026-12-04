@@ -609,7 +609,7 @@ pub(crate) mod tests {
 
     pub(crate) fn app_in(dir: &Path, open: &str) -> App {
         use crate::config::Config;
-        let config = Config { icons: crate::icons::Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+        let config = Config { icons: crate::icons::Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default() };
         let mut app = App::new(dir.to_path_buf(), Some(dir.join(open)), crate::keymap::Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app

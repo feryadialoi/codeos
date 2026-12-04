@@ -131,6 +131,36 @@ cursor, Enter or a click jumps, `za` `h` `l` fold. Breadcrumbs over the text sho
 the symbols around the cursor (`api › api.go › Handler › POST /tasks`, closures given to a
 call named by its string); a click on a part lists the files or symbols beside it.
 
+**TODO comments:** as todo-comments.nvim marks them, `TODO:`, `FIXME:`, `HACK:`, `WARN:`,
+`PERF:`, `NOTE:` and `TEST:` (or `TODO(name):`) inside a comment show their keyword in its own
+color and the rest of the comment tinted to match. `Space Y` lists every one in the project
+(files git does not ignore) in a picker with a preview; type a kind (`fixme`, `note`) to see
+only those. `]t` / `[t` move to the next / previous one in the file.
+
+**Colors in code:** a color value (`#rrggbb`, `#rrggbbaa`, and in CSS, HTML, JS and TS also
+`#rgb`, `rgb()` and `hsl()`) is drawn on its own color, as nvim-colorizer does
+(`color_swatches`, on by default). `rainbow_brackets = true` colors `()`, `[]` and `{}` by how
+deep they nest, six theme colors in turn, in code only (not in strings or comments).
+
+**AI inline completion:** with `ai_completion = "claude"` in config.toml (and
+`ANTHROPIC_API_KEY` set), a pause in typing asks Claude (`ai_model`, the newest Haiku by
+default) for the text that continues at the cursor, shown dim as in copilot: `Tab` takes it,
+`Alt+Right` / `Ctrl+Right` one word, `Esc` or typing drops it. Off by default: nothing is sent.
+
+**Formatters:** Format Document and format on save run the language's own formatter when it
+is installed, as conform.nvim does: Go `goimports` then `gofumpt` (else `gofmt`), Rust
+`rustfmt` (the crate's edition), Python `ruff format`, JS/TS/JSON/CSS/HTML/Markdown/YAML
+`prettier` (the project's node_modules first), TOML `taplo`, shell `shfmt`; otherwise the
+language server formats. Only changed lines are replaced, as one undo step; a formatter's
+error leaves the text as it was. `[format.go] commands = [["gofumpt"]]` in config.toml
+picks your own.
+
+**Linters:** as nvim-lint does, a file is linted when it is opened or saved, in the
+background: Go `golangci-lint` (1.x and 2.x), Python `ruff check`, JS/TS `eslint` (the
+project's own, when it has an eslint config), shell `shellcheck`. What they find shows with
+the language server's diagnostics, named by the linter (`gl`, Problems). `[lint.<language>]`
+in config.toml picks your own.
+
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
 `Space m` (`⌃⌥Q`) reads it rendered: headings without `#`, bullets and task boxes, links as
@@ -235,6 +265,7 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | Insert: `⌃W`, `⌃U`, `⌃H`, `⌃R {reg}`, `⌃O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
 | `⌃W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
+| `]t [t`, `Space Y` | Next / previous TODO comment; every TODO, FIXME, HACK, WARN, PERF, NOTE and TEST in the project |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
 | `⌃j ⌃k` (`⌃n ⌃p`) in a picker, then `Esc` | Move while typing; `Esc` gives the picker a Normal mode: `j k gg G`, `Enter` opens, `i` types, `Esc` or `q` closes |
 
@@ -289,8 +320,9 @@ there).
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
 | `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
-| `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
+| `⇧⌥F`, vim `Space =` | Format Document (the language's formatter when installed, else the language server's) |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
+| `Tab`, `⌥→` / `⌃→` while a dim AI suggestion shows | Take it, or its next word (`ai_completion` in config.toml) |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
 | `⌃⌥Q`, vim `Space m` | Doc comments: reading mode / editing mode |
 | `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
@@ -412,7 +444,7 @@ Preferences: Settings changes a setting while running and writes its line for yo
 ```toml
 icons = "none"   # when your terminal font has no Nerd Font glyphs
 mode = "default"   # VS Code style keys; "vim" (the default) is vim keys with Space for commands
-format_on_save = true   # Save formats with the language server first
+format_on_save = true   # Save formats first (the language's formatter, else the language server)
 theme = "one-dark"   # a bundled theme or a theme file's name; "auto" (the default) follows the terminal
 transparent = true   # bundled themes leave the background to a transparent terminal
 wrap = true          # long lines wrap
@@ -424,6 +456,8 @@ inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
 semantic_highlighting = false   # no language server colors over the syntax colors (on by default)
 test_lens = false    # no Run / Debug lenses after test headers
+rainbow_brackets = true   # brackets colored by depth (off by default)
+color_swatches = false    # no color values on their own color (on by default)
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).

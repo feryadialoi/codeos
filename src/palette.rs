@@ -76,6 +76,8 @@ pub enum Mode {
     Pins,
     /// A breadcrumb's siblings: a folder's entries, or the symbols beside one (src/outline.rs).
     Crumbs,
+    /// Find: TODO Comments, every TODO, FIXME, NOTE ... in the project (src/todo.rs).
+    Todos,
 }
 
 impl Mode {
@@ -125,6 +127,7 @@ impl Mode {
             Mode::History => "Command History",
             Mode::Pins => "Pinned Files",
             Mode::Crumbs => "Breadcrumbs",
+            Mode::Todos => "TODO Comments",
         }
     }
 
@@ -169,6 +172,7 @@ impl Mode {
             Mode::History => "Search : commands (Enter runs one again)",
             Mode::Pins => "J/K move · dd remove",
             Mode::Crumbs => "Go to a file or symbol beside this one",
+            Mode::Todos => "Filter   (a kind, fixme todo hack warn perf note test, shows only those)",
         }
     }
 
@@ -213,12 +217,13 @@ impl Mode {
                 | Mode::History
                 | Mode::Pins
                 | Mode::Crumbs
+                | Mode::Todos
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps | Mode::Pins | Mode::Crumbs)
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps | Mode::Pins | Mode::Crumbs | Mode::Todos)
             || self.git_preview()
     }
 
@@ -353,6 +358,20 @@ impl Palette {
             }
             self.matches = out;
             self.skip_group();
+            return;
+        }
+        // TODO comments: a kind's name keeps only that kind; the rest of the input matches.
+        if self.mode == Mode::Todos {
+            let (kinds, rest) = crate::todo::split_filter(query);
+            let mut scored: Vec<(i32, Match)> = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| kinds.is_empty() || kinds.iter().any(|k| item.label.starts_with(k)))
+                .filter_map(|(i, item)| fuzzy(&rest, &item.label).map(|(score, hits)| (score, Match { item: i, hits })))
+                .collect();
+            scored.sort_by_key(|s| std::cmp::Reverse(s.0));
+            self.matches = scored.into_iter().map(|(_, m)| m).collect();
             return;
         }
         // A tree keeps its order: the filter only hides rows.
