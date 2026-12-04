@@ -155,7 +155,7 @@ impl Config {
     }
 
     /// The settings in `text`, a config.toml read from `path` (named in problems).
-    fn from_text(text: &str, path: &str) -> Config {
+    pub(crate) fn from_text(text: &str, path: &str) -> Config {
         let mut config =
             Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default() };
         match text.parse::<toml::Table>() {
@@ -189,6 +189,16 @@ impl Config {
                 }
                 config.quality.format = crate::tools::parse(&table, "format", &mut config.problems);
                 config.quality.lint = crate::tools::parse(&table, "lint", &mut config.problems);
+                for (key, slot) in [("ai_completion", &mut config.quality.ai_completion), ("ai_model", &mut config.quality.ai_model)] {
+                    match table.get(key) {
+                        Some(toml::Value::String(s)) => *slot = s.clone(),
+                        None => {}
+                        Some(other) => config.problems.push(format!("{key} = {other}: use a quoted name")),
+                    }
+                }
+                if !matches!(config.quality.ai_completion.as_str(), "" | "off" | "claude") {
+                    config.problems.push(format!("ai_completion = {:?}: use \"off\" or \"claude\"", config.quality.ai_completion));
+                }
                 match table.get("theme").and_then(|v| v.as_str()) {
                     Some(t) if t == "auto" || crate::theme::named(t).is_some() => config.theme = t.into(),
                     None => {}

@@ -19,6 +19,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("semantic_highlighting", "Semantic highlighting"),
     ("test_lens", "Test lenses"),
     ("icons", "File icons"),
+    ("ai_completion", "AI inline completion"),
 ];
 
 impl App {
@@ -39,6 +40,7 @@ impl App {
             "semantic_highlighting" => on(self.lsp.semantic_on),
             "test_lens" => on(self.test_lens),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
+            "ai_completion" => if self.ai.setting.is_empty() { "off".into() } else { self.ai.setting.clone() },
             _ => String::new(),
         }
     }
@@ -70,6 +72,7 @@ impl App {
     pub fn next_setting(&mut self, key: &'static str) {
         let toggle = |v: &str| if v == "true" { "false" } else { "true" };
         let now = self.setting_value(key);
+        let mut problem: Option<String> = None;
         let next = match key {
             // auto, then each theme in turn, then auto again.
             "theme" => {
@@ -82,6 +85,7 @@ impl App {
             }
             "mode" => if now == "vim" { "default" } else { "vim" },
             "icons" => if now == "none" { "nerd" } else { "none" },
+            "ai_completion" => if now == "claude" { "off" } else { "claude" },
             _ => toggle(&now),
         };
         match key {
@@ -107,6 +111,16 @@ impl App {
             "wrap" => self.run(crate::keymap::Action::ToggleWrap),
             "inlay_hints" => self.run(crate::keymap::Action::ToggleInlayHints),
             "icons" => self.icons = if next == "none" { crate::icons::Icons::None } else { crate::icons::Icons::Nerd },
+            "ai_completion" => {
+                self.ai.setting = next.to_string();
+                match crate::ai::provider(next, &self.ai.model) {
+                    Ok(p) => self.ai.provider = p,
+                    Err(e) => {
+                        self.ai.provider = None;
+                        problem = Some(e);
+                    }
+                }
+            }
             _ => {}
         }
         let literal = if matches!(next, "true" | "false") { next.to_string() } else { format!("\"{next}\"") };
@@ -119,6 +133,9 @@ impl App {
             Ok(()) => format!("{label}: {next} (saved)"),
             Err(e) => format!("{label}: {next}, but config.toml could not be saved: {e}"),
         });
+        if let Some(p) = problem {
+            self.message = Some(format!("{label}: {next} (saved), but {p}"));
+        }
         // The list shows the new value, on the same row.
         let selected = self.palette.as_ref().map_or(0, |p| p.selected);
         let input = self.palette.as_ref().map(|p| p.input.clone()).unwrap_or_default();

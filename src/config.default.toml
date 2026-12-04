@@ -51,6 +51,16 @@
 # true: line numbers count up and down from the cursor's line, as vim's relativenumber.
 # relative_numbers = false
 
+# AI inline completion, as copilot does it: after a short pause in typing (Insert mode), a
+# model suggests the text that continues at the cursor, shown dim after it. Tab takes it
+# all, Alt+Right (or Ctrl+Right) one word, Esc or any other key drops it.
+# "off": nothing is ever sent. "claude": the Anthropic API, with the key in the
+# ANTHROPIC_API_KEY environment variable; the file's text around the cursor is sent.
+# ai_completion = "off"
+
+# The model for ai_completion = "claude".
+# ai_model = "claude-haiku-5-5"
+
 # true: the scope the top line is in (function, impl, class) stays pinned at the top of the
 # editor while you scroll through it.
 # sticky_scroll = true

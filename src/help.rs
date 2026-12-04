@@ -109,6 +109,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "Esc  ⌃[  ⌃C", "Back to Normal mode");
     row(rows, "Insert: ⌃H ⌃W ⌃U", "Delete the character, word, or line start before the cursor");
     row(rows, "Insert: ⌃R reg  ⌃O", "Put in a register; run one Normal command");
+    row(rows, "Insert: Tab  ⌥→ (⌃→)", "Take the AI suggestion / its next word (ai_completion in config.toml)");
     row(rows, ":", "Go to Line (type a number)");
 
     heading(rows, "Vim: Moving");

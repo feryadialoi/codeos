@@ -121,6 +121,11 @@ highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Docum
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 
+**AI inline completion:** with `ai_completion = "claude"` in config.toml (and
+`ANTHROPIC_API_KEY` set), a pause in typing asks Claude (`ai_model`, the newest Haiku by
+default) for the text that continues at the cursor, shown dim as in copilot: `Tab` takes it,
+`Alt+Right` / `Ctrl+Right` one word, `Esc` or typing drops it. Off by default: nothing is sent.
+
 **Formatters:** Format Document and format on save run the language's own formatter when it
 is installed, as conform.nvim does: Go `goimports` then `gofumpt` (else `gofmt`), Rust
 `rustfmt` (the crate's edition), Python `ruff format`, JS/TS/JSON/CSS/HTML/Markdown/YAML
@@ -292,6 +297,7 @@ there).
 | `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
 | `⇧⌥F`, vim `Space =` | Format Document (the language's formatter when installed, else the language server's) |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
+| `Tab`, `⌥→` / `⌃→` while a dim AI suggestion shows | Take it, or its next word (`ai_completion` in config.toml) |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
 | `⌃⌥Q`, vim `Space m` | Doc comments: reading mode / editing mode |
 | `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |

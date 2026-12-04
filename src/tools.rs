@@ -16,6 +16,9 @@ pub struct Quality {
     pub format: HashMap<String, Spec>,
     /// `[lint.<language>]` tables, replacing the built-in linters.
     pub lint: HashMap<String, Spec>,
+    /// `ai_completion = "off" | "claude"` and `ai_model`: inline AI suggestions (ai.rs).
+    pub ai_completion: String,
+    pub ai_model: String,
 }
 
 /// The tools for one language: commands tried in order.

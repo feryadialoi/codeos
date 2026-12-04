@@ -108,6 +108,8 @@ pub struct App {
     pub formatters: std::collections::HashMap<String, crate::tools::Spec>,
     /// Linters run on open and save (lint.rs).
     pub linter: crate::lint::Linter,
+    /// AI inline completion (ai.rs).
+    pub ai: crate::ai::Ai,
     /// The theme setting as config.toml writes it: auto, dark or light.
     pub theme_setting: String,
     /// Bundled themes leave the background to the terminal.
@@ -233,6 +235,7 @@ impl App {
             format_on_save: config.format_on_save,
             formatters: config.quality.format.clone(),
             linter: crate::lint::Linter::new(config.quality.lint.clone()),
+            ai: crate::ai::Ai::new(None),
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
@@ -275,7 +278,13 @@ impl App {
             resizing_explorer: false,
             script: crate::script::Script::new(),
         };
-        let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
+        let mut problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
+        app.ai.setting = config.quality.ai_completion.clone();
+        app.ai.model = config.quality.ai_model.clone();
+        match crate::ai::provider(&config.quality.ai_completion, &config.quality.ai_model) {
+            Ok(p) => app.ai.provider = p,
+            Err(e) => problems.push(e),
+        }
         if !problems.is_empty() {
             app.message = Some(format!("Settings: {}", problems.join("; ")));
         }
@@ -1759,6 +1768,10 @@ impl App {
             return;
         }
         if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
+        // An AI suggestion takes Tab and Alt+Right (only with no completion list open).
+        if self.palette.is_none() && self.focus == Focus::Editor && self.ai_key(chord) {
             return;
         }
         if self.snippet_key(chord) {
