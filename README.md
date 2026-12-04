@@ -110,7 +110,9 @@ registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:n
 
 **Navigation:** Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Go to Open
 Editor, Open Recent, Find in File, Find and Replace in Project, a jump list across files,
-pickers with a preview and their own Normal mode.
+pickers with a preview and their own Normal mode. A quickfix list as in vim, filled by
+`:grep`, `:vimgrep`, `:cdiag` or `⌃Q` in a picker, shown by `:copen`, stepped with `]q` `[q`,
+and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
 TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
@@ -240,6 +242,9 @@ there).
 | `:d :m :t :y :j :> :< :norm :sort :e` | Line commands on a range (`N . $ % 'a '<,'> /pat/ +N`), e.g. `:'<,'>m0`, `:%norm A;`, `:sort u` |
 | `:g/pat/cmd`, `:v/pat/cmd` | Run a command on the lines that match (or don't), e.g. `:g/TODO/d`; one undo step |
 | `:source`, `:lua <code>` | Reload init.lua, run a line of Lua |
+| `:grep pat`, `:vimgrep /pat/`, `:cdiag` | Fill the quickfix list with the project's matching lines, or every diagnostic (`⌃Q` in a picker sends its places too) |
+| `:copen` `:cclose` `:cn` `:cp` `:cfirst` `:clast` `:cc N` | Show or hide the quickfix list, step through it (`]q` `[q` too) |
+| `:cdo cmd`, `:cfdo cmd` | Run an ex command at each entry (`:cdo s/old/new/`, `:cdo norm A;`) or once per file; one undo step per file |
 
 ### Default keys
 

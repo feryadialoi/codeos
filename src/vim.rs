@@ -2175,6 +2175,10 @@ impl App {
                 if k == 'c' {
                     self.jump_hunk(dir == ']', n.max(1));
                 }
+                // ]q [q: the next / previous quickfix entry.
+                if k == 'q' {
+                    self.quickfix_step(dir == ']', n.max(1));
+                }
                 if k == dir {
                     self.vim_section(dir == ']', n.max(1), pos);
                 }

@@ -14,9 +14,9 @@ use crate::keymap::Action;
 use crate::palette::Mode;
 use crate::syntax;
 
-const DIM: Color = Color::DarkGray;
+pub(crate) const DIM: Color = Color::DarkGray;
 
-fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
+pub(crate) fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if focused { theme().accent } else { DIM }))
@@ -73,6 +73,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             } else {
                 draw_test_results(frame, app, panel);
             }
+            top
+        } else {
+            editor
+        };
+        // :copen's quickfix list, under the editors.
+        app.layout.quickfix = Rect::default();
+        let editor = if app.quickfix.open && editor.height > 8 {
+            let size = (app.quickfix.entries.len() as u16 + 2).clamp(3, 12).min(editor.height / 2);
+            let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
+            crate::quickfix::draw(frame, app, panel);
             top
         } else {
             editor

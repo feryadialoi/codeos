@@ -164,6 +164,15 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "/  Space f", "Find in file");
     row(rows, "n  N", "Next / previous match");
     row(rows, "*  #", "Find the word under the cursor, forward / back");
+
+    heading(rows, "Vim: Quickfix List");
+    row(rows, ":grep pat  :vimgrep /pat/", "Fill it with the project's matching lines");
+    row(rows, "⌃Q in a picker", "Fill it with the picker's places (Find in Project, References, Problems)");
+    row(rows, ":cdiag", "Fill it with every diagnostic");
+    row(rows, ":copen  :cclose", "Show / hide the list under the editors (Enter opens, q closes)");
+    row(rows, "]q  [q  :cn  :cp", "Next / previous entry (a count steps that many)");
+    row(rows, ":cfirst  :clast  :cc N", "First, last, or entry N");
+    row(rows, ":cdo cmd  :cfdo cmd", "Run an ex command (s/a/b/, normal ...) at each entry / once per file");
 }
 
 /// Moves the sections whose heading starts with one of `first` to the top, in that order.

@@ -15,7 +15,7 @@ pub struct ExState {
     nav: Option<Nav>,
     /// The last pattern used by `:s` or `:g`, for an empty one (`:g/x/s//y/`).
     pub pattern: Option<String>,
-    in_global: bool,
+    pub(crate) in_global: bool,
 }
 
 /// Where Up and Down are in the history, what was typed first, and what is shown now.
@@ -337,6 +337,10 @@ impl App {
         if is(first, "e", "dit") {
             self.ex_edit(after);
             return true;
+        }
+        // The quickfix commands (:grep, :copen, :cnext, :cdo ...) work with no file open too.
+        if let Some(done) = self.quickfix_ex(cmd) {
+            return done;
         }
         let visual = self.vim_visual_lines();
         let Some(e) = self.current() else { return false };

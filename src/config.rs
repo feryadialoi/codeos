@@ -152,6 +152,15 @@ impl Config {
         }
     }
 
+    /// Every setting at its default, vim keys and no icons, for tests: a new setting needs no
+    /// change in them.
+    #[cfg(test)]
+    pub fn for_tests() -> Config {
+        let mut c = Config::from_text("", "");
+        c.icons = Icons::None;
+        c
+    }
+
     /// The settings in `text`, a config.toml read from `path` (named in problems).
     fn from_text(text: &str, path: &str) -> Config {
         let mut config =

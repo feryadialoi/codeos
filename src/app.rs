@@ -23,6 +23,8 @@ pub enum Focus {
     Explorer,
     Terminal,
     SourceControl,
+    /// The quickfix panel under the editors (src/quickfix.rs).
+    Quickfix,
 }
 
 /// The narrowest the side panel can be dragged.
@@ -57,6 +59,8 @@ pub struct Layout {
     pub terminal_tabs: Vec<(Rect, Option<usize>)>,
     /// The Debug panel's call stack rows.
     pub frames: Vec<(Rect, usize)>,
+    /// The quickfix panel's rows.
+    pub quickfix: Rect,
 }
 
 pub struct App {
@@ -184,6 +188,8 @@ pub struct App {
     resizing_explorer: bool,
     /// init.lua: its Lua state, mappings, commands and event handlers.
     pub script: crate::script::Script,
+    /// The quickfix list and its panel (src/quickfix.rs).
+    pub quickfix: crate::quickfix::Quickfix,
 }
 
 impl App {
@@ -268,6 +274,7 @@ impl App {
             explorer_width: None,
             resizing_explorer: false,
             script: crate::script::Script::new(),
+            quickfix: Default::default(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -1258,6 +1265,11 @@ impl App {
         // Telescope's moves, in every list: ⌃j and ⌃n down, ⌃k and ⌃p up.
         if mode.has_list() && chord.mods == CTRL {
             match chord.key {
+                // Telescope's ⌃Q: the listed places become the quickfix list.
+                KeyCode::Char('q') => {
+                    self.quickfix_from_picker();
+                    return;
+                }
                 KeyCode::Char('j' | 'n') => {
                     p.down();
                     self.palette_preview();
@@ -1454,6 +1466,12 @@ impl App {
             Action::NextProblem => self.jump_diagnostic(true, 1, false),
             Action::PreviousProblem => self.jump_diagnostic(false, 1, false),
             Action::ShowLineDiagnostics => self.show_line_diagnostics(),
+            Action::ShowQuickfix => {
+                self.quickfix_ex("copen");
+            }
+            Action::NextQuickfix => self.quickfix_step(true, 1),
+            Action::PreviousQuickfix => self.quickfix_step(false, 1),
+            Action::ProblemsToQuickfix => self.quickfix_from_diagnostics(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::PickTheme => self.open_palette(Mode::Themes),
@@ -1869,6 +1887,10 @@ impl App {
             self.stage_hunk();
             return;
         }
+        if self.focus == Focus::Quickfix && self.quickfix_key(chord) {
+            self.confirm = None;
+            return;
+        }
         if self.focus == Focus::SourceControl && self.scm_key(chord) {
             self.confirm = None;
             return;
@@ -2106,6 +2128,9 @@ impl App {
                 }
                 if self.layout.terminal.contains(at) {
                     self.focus = Focus::Terminal;
+                    return;
+                }
+                if self.layout.quickfix.contains(at) && self.quickfix_click(ev.row) {
                     return;
                 }
                 // The side panel's border (or the column next to it) starts a resize.

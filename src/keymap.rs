@@ -108,6 +108,10 @@ actions! {
     NextProblem = "go.nextProblem", "Go to Next Problem";
     PreviousProblem = "go.previousProblem", "Go to Previous Problem";
     ShowLineDiagnostics = "editor.lineDiagnostics", "Show Line Diagnostics";
+    ShowQuickfix = "quickfix.open", "View: Quickfix List";
+    NextQuickfix = "quickfix.next", "Go to Next Quickfix Entry";
+    PreviousQuickfix = "quickfix.previous", "Go to Previous Quickfix Entry";
+    ProblemsToQuickfix = "quickfix.fromProblems", "Quickfix: Fill with Problems";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";
