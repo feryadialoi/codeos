@@ -4,18 +4,22 @@
 //! line under the cursor (kept here until the review is sent), `S` sends the review: a
 //! comment, an approval or a change request, with a summary and those comments.
 //!
+//! Every gh call runs on a thread of its own (`App::spawn_git`): the editor keeps taking keys
+//! while GitHub answers, and opening another pull request meanwhile drops the first answer.
+//!
 //! Where pull requests come from is a `Source`: GitHub through the gh command today; another
 //! host (Bitbucket) is one more implementation of the same few calls.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
 use crate::app::App;
-use crate::gitview::{Entry, Side, View, diff_location, hunk_starts};
+use crate::gitview::{Done as GitDone, Entry, Side, View, diff_location, hunk_starts};
 use crate::palette::{Item, Mode, Palette, Target};
 
 /// One open pull request, as the list shows it.
@@ -98,8 +102,8 @@ pub struct Review {
     pub comments: Vec<Note>,
 }
 
-/// Where pull requests come from.
-pub trait Source {
+/// Where pull requests come from. Its calls run on other threads.
+pub trait Source: Send + Sync {
     fn list(&self) -> Result<Vec<PullRequest>, String>;
     fn detail(&self, number: u64) -> Result<Detail, String>;
     /// Sends a review on `commit` of pull request `number`.
@@ -412,7 +416,7 @@ pub fn render(d: &Detail, pending: &[Note]) -> String {
 #[derive(Default)]
 pub struct State {
     /// None: GitHub, made for the repository when first needed.
-    pub source: Option<Box<dyn Source>>,
+    pub source: Option<Arc<dyn Source>>,
     pub open: HashMap<u64, Detail>,
     pub pending: HashMap<u64, Vec<Note>>,
     /// The line a comment is being written for.
@@ -423,10 +427,24 @@ pub struct State {
     checking_out: bool,
 }
 
+/// What a gh call brings back.
+pub enum Done {
+    List(bool, Result<Vec<PullRequest>, String>),
+    Detail(u64, Result<Box<Detail>, String>),
+    /// The review sent, and how many of the waiting comments went with it.
+    Submitted(u64, Verdict, usize, Result<(), String>),
+    CheckedOut(u64, Result<(), String>),
+}
+
+/// The last line of gh's error, which says what went wrong.
+fn last_line(e: &str) -> &str {
+    e.lines().last().unwrap_or("")
+}
+
 impl App {
-    fn pr_source(&mut self) -> Option<&dyn Source> {
+    fn pr_source(&mut self) -> Option<Arc<dyn Source>> {
         let top = self.git.top.clone()?;
-        Some(&**self.gitv.pr.source.get_or_insert_with(|| Box::new(GitHub { dir: top })))
+        Some(self.gitv.pr.source.get_or_insert_with(|| Arc::new(GitHub { dir: top })).clone())
     }
 
     /// Git: Pull Requests (or, to check one out, Git: Check Out Pull Request).
@@ -440,28 +458,51 @@ impl App {
             self.message = Some("Not a Git repository".into());
             return;
         };
-        let list = match source.list() {
-            Ok(l) => l,
-            Err(e) => {
-                self.message = Some(format!("Can't list pull requests: {}", e.lines().last().unwrap_or("")));
-                return;
+        self.spawn_git("view", Some("Loading pull requests…".into()), move || GitDone::Pr(Done::List(checkout, source.list())));
+    }
+
+    /// A gh call's answer arrived.
+    pub(crate) fn apply_pr_done(&mut self, d: Done) {
+        match d {
+            Done::List(_, Err(e)) => self.message = Some(format!("Can't list pull requests: {}", last_line(&e))),
+            Done::List(_, Ok(list)) if list.is_empty() => self.message = Some("No open pull requests".into()),
+            Done::List(checkout, Ok(list)) => {
+                let items = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let state = if p.draft { "draft".to_string() } else if p.review.is_empty() { "no review".into() } else { p.review.clone() };
+                        Item { label: format!("#{} {}", p.number, p.title), detail: format!("{} · {state}", p.author), target: Target::Git(i) }
+                    })
+                    .collect();
+                self.gitv.entries = list.into_iter().map(Entry::Pr).collect();
+                self.gitv.forget_preview();
+                self.gitv.pr.checking_out = checkout;
+                self.palette = Some(Palette::new(Mode::PullRequests, items, String::new()));
             }
-        };
-        if list.is_empty() {
-            self.message = Some("No open pull requests".into());
-            return;
+            Done::Detail(number, Err(e)) => self.message = Some(format!("Can't read #{number}: {}", last_line(&e))),
+            Done::Detail(number, Ok(d)) => {
+                self.gitv.pr.open.insert(number, *d);
+                self.show_pr(number);
+            }
+            Done::Submitted(number, verdict, sent, result) => match result {
+                Ok(()) => {
+                    // Comments written while it was on its way still wait.
+                    if let Some(list) = self.gitv.pr.pending.get_mut(&number) {
+                        list.drain(..sent.min(list.len()));
+                    }
+                    self.open_pr(number, true);
+                    self.message = Some(format!("Review sent to #{number}: {} with {sent} comments", verdict.label()));
+                }
+                Err(e) => self.message = Some(format!("Review not sent (your comments are kept): {}", last_line(&e))),
+            },
+            Done::CheckedOut(number, Ok(())) => {
+                self.after_checkout();
+                let branch = self.branch.clone().unwrap_or_default();
+                self.tell(format!("Checked out #{number} on {branch}"));
+            }
+            Done::CheckedOut(_, Err(e)) => self.message = Some(crate::branches::refusal(&e, "checked out")),
         }
-        let items = list
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let state = if p.draft { "draft".to_string() } else if p.review.is_empty() { "no review".into() } else { p.review.clone() };
-                Item { label: format!("#{} {}", p.number, p.title), detail: format!("{} · {state}", p.author), target: Target::Git(i) }
-            })
-            .collect();
-        self.gitv.entries = list.into_iter().map(Entry::Pr).collect();
-        self.gitv.pr.checking_out = checkout;
-        self.palette = Some(Palette::new(Mode::PullRequests, items, String::new()));
     }
 
     /// Enter in the pull request list: opens it, or checks it out.
@@ -475,20 +516,18 @@ impl App {
         }
     }
 
-    /// Reads a pull request (again) and shows it in its tab.
+    /// Reads a pull request (again, when `fetch`) and shows it in its tab.
     pub fn open_pr(&mut self, number: u64, fetch: bool) {
-        if fetch || !self.gitv.pr.open.contains_key(&number) {
-            let Some(source) = self.pr_source() else { return };
-            match source.detail(number) {
-                Ok(d) => {
-                    self.gitv.pr.open.insert(number, d);
-                }
-                Err(e) => {
-                    self.message = Some(format!("Can't read #{number}: {}", e.lines().last().unwrap_or("")));
-                    return;
-                }
-            }
+        if !fetch && self.gitv.pr.open.contains_key(&number) {
+            self.show_pr(number);
+            return;
         }
+        let Some(source) = self.pr_source() else { return };
+        self.spawn_git("view", Some(format!("Loading #{number}…")), move || GitDone::Pr(Done::Detail(number, source.detail(number).map(Box::new))));
+    }
+
+    /// The tab of a pull request already read.
+    fn show_pr(&mut self, number: u64) {
         let Some(d) = self.gitv.pr.open.get(&number) else { return };
         let pending = self.gitv.pr.pending.get(&number).cloned().unwrap_or_default();
         let text = render(d, &pending);
@@ -521,7 +560,7 @@ impl App {
         let list = self.gitv.pr.pending.entry(number).or_default();
         list.push(note);
         let n = list.len();
-        self.open_pr(number, false);
+        self.show_pr(number);
         self.message = Some(format!("Comment on {at} kept; S sends it with your review ({n} waiting)"));
     }
 
@@ -534,6 +573,7 @@ impl App {
             .map(|(i, v)| Item { label: v.label().to_string(), detail: if waiting > 0 { format!("with {waiting} comments") } else { String::new() }, target: Target::Git(i) })
             .collect();
         self.gitv.entries = Verdict::ALL.iter().map(|v| Entry::Verdict(number, *v)).collect();
+        self.gitv.forget_preview();
         self.palette = Some(Palette::new(Mode::PrVerdict, items, String::new()));
     }
 
@@ -547,6 +587,10 @@ impl App {
     /// Enter on the summary: the review goes to the pull request with the waiting comments.
     pub fn pr_submit(&mut self, body: &str) {
         let Some((number, verdict)) = self.gitv.pr.reviewing.take() else { return };
+        if self.gitv.running("submit") {
+            self.message = Some("A review is still on its way: try again when it is sent".into());
+            return;
+        }
         let comments = self.gitv.pr.pending.get(&number).cloned().unwrap_or_default();
         let body = body.trim().to_string();
         // GitHub wants a summary with a comment or a change request; an approval may be bare.
@@ -555,42 +599,34 @@ impl App {
             return;
         }
         let Some(commit) = self.gitv.pr.open.get(&number).map(|d| d.head_oid.clone()) else { return };
-        let review = Review { verdict, body, comments };
         let Some(source) = self.pr_source() else { return };
-        match source.submit(number, &commit, &review) {
-            Ok(()) => {
-                self.gitv.pr.pending.remove(&number);
-                self.open_pr(number, true);
-                self.message = Some(format!("Review sent to #{number}: {} with {} comments", verdict.label(), review.comments.len()));
-            }
-            Err(e) => self.message = Some(format!("Review not sent (your comments are kept): {}", e.lines().last().unwrap_or(""))),
-        }
+        let sent = comments.len();
+        let review = Review { verdict, body, comments };
+        self.spawn_git("submit", Some(format!("Sending your review to #{number}…")), move || {
+            GitDone::Pr(Done::Submitted(number, verdict, sent, source.submit(number, &commit, &review)))
+        });
     }
 
     /// Git: Check Out Pull Request: its branch in the working tree, refused like a branch
     /// switch when changes would be overwritten.
     pub fn pr_checkout(&mut self, number: u64) {
+        if self.gitv.running("checkout") {
+            self.message = Some("A checkout is still running".into());
+            return;
+        }
         if !self.unsaved_guard("checking out a pull request") {
             return;
         }
         let Some(source) = self.pr_source() else { return };
-        match source.checkout(number) {
-            Ok(()) => {
-                self.after_checkout();
-                let branch = self.branch.clone().unwrap_or_default();
-                self.tell(format!("Checked out #{number} on {branch}"));
-            }
-            Err(e) => self.message = Some(crate::branches::refusal(&e, "checked out")),
-        }
+        self.spawn_git("checkout", Some(format!("Checking out #{number}…")), move || GitDone::Pr(Done::CheckedOut(number, source.checkout(number))));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitview::tests::{app_in, keys, repo, text};
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use crate::gitview::tests::{app_in, keys, repo, settle, text};
+    use std::sync::{Arc, Mutex};
 
     const DIFF: &str = "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -3,3 +3,4 @@\n c\n-d\n+D\n+E\n e\ndiff --git a/b.rs b/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+b\n";
 
@@ -639,8 +675,8 @@ mod tests {
 
     /// A source with one pull request that keeps what is sent to it: nothing reaches GitHub.
     struct Fake {
-        sent: Rc<RefCell<Vec<(u64, String, Review)>>>,
-        checked_out: Rc<RefCell<Vec<u64>>>,
+        sent: Arc<Mutex<Vec<(u64, String, Review)>>>,
+        checked_out: Arc<Mutex<Vec<u64>>>,
     }
 
     impl Source for Fake {
@@ -648,16 +684,19 @@ mod tests {
             Ok(vec![PullRequest { number: 7, title: "Fix it".into(), author: "ana".into(), review: "review required".into(), draft: false, branch: "fix".into() }])
         }
         fn detail(&self, number: u64) -> Result<Detail, String> {
+            if number == 1 {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
             let notes = vec![Note { path: "a.rs".into(), side: Side::New, line: Some(5), body: "why E?".into(), author: "bo".into() }];
-            let notes = if self.sent.borrow().is_empty() { notes } else { Vec::new() };
+            let notes = if self.sent.lock().unwrap().is_empty() { notes } else { Vec::new() };
             Ok(Detail { number, title: "Fix it".into(), author: "ana".into(), state: "OPEN".into(), base: "main".into(), head: "fix".into(), head_oid: "abc123".into(), diff: DIFF.into(), notes, ..Default::default() })
         }
         fn submit(&self, number: u64, commit: &str, review: &Review) -> Result<(), String> {
-            self.sent.borrow_mut().push((number, commit.to_string(), review.clone()));
+            self.sent.lock().unwrap().push((number, commit.to_string(), review.clone()));
             Ok(())
         }
         fn checkout(&self, number: u64) -> Result<(), String> {
-            self.checked_out.borrow_mut().push(number);
+            self.checked_out.lock().unwrap().push(number);
             Ok(())
         }
     }
@@ -666,10 +705,11 @@ mod tests {
     fn a_review_with_line_comments_is_sent_through_the_source() {
         let dir = repo();
         let mut a = app_in(&dir, "a.txt");
-        let sent = Rc::new(RefCell::new(Vec::new()));
-        let checked_out = Rc::new(RefCell::new(Vec::new()));
-        a.gitv.pr.source = Some(Box::new(Fake { sent: sent.clone(), checked_out: checked_out.clone() }));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let checked_out = Arc::new(Mutex::new(Vec::new()));
+        a.gitv.pr.source = Some(Arc::new(Fake { sent: sent.clone(), checked_out: checked_out.clone() }));
         a.run(crate::keymap::Action::PullRequests);
+        settle(&mut a);
         let p = a.palette.as_ref().unwrap();
         assert_eq!(p.items[0].label, "#7 Fix it");
         assert_eq!(p.items[0].detail, "ana · review required");
@@ -683,7 +723,7 @@ mod tests {
         assert_eq!(a.palette.as_ref().unwrap().mode, Mode::PrComment);
         keys(&mut a, "keep d<cr>");
         assert!(text(&a).contains("-d\n# ▸ you (pending): keep d\n"), "{}", text(&a));
-        assert!(sent.borrow().is_empty());
+        assert!(sent.lock().unwrap().is_empty());
         // S: request changes, with a summary.
         keys(&mut a, "S");
         assert_eq!(a.palette.as_ref().unwrap().mode, Mode::PrVerdict);
@@ -692,9 +732,9 @@ mod tests {
         assert_eq!(a.palette.as_ref().unwrap().mode, Mode::PrReviewBody);
         keys(&mut a, "<cr>");
         assert!(a.message.as_deref().unwrap().contains("needs a summary"), "{:?}", a.message);
-        assert!(sent.borrow().is_empty());
+        assert!(sent.lock().unwrap().is_empty());
         keys(&mut a, "S<c-n><c-n><cr>Almost there<cr>");
-        let sent_now = sent.borrow().clone();
+        let sent_now = sent.lock().unwrap().clone();
         assert_eq!(sent_now.len(), 1);
         let (n, commit, review) = &sent_now[0];
         assert_eq!((*n, commit.as_str()), (7, "abc123"));
@@ -705,7 +745,36 @@ mod tests {
         assert!(!text(&a).contains("pending"), "{}", text(&a));
         // Checking out from the tab takes this pull request.
         a.run(crate::keymap::Action::CheckoutPullRequest);
-        assert_eq!(*checked_out.borrow(), vec![7]);
+        settle(&mut a);
+        assert_eq!(*checked_out.lock().unwrap(), vec![7]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn gh_calls_do_not_hold_up_the_editor_and_a_newer_request_wins() {
+        let dir = repo();
+        let mut a = app_in(&dir, "a.txt");
+        let fake = Fake { sent: Arc::new(Mutex::new(Vec::new())), checked_out: Arc::new(Mutex::new(Vec::new())) };
+        a.gitv.pr.source = Some(Arc::new(fake));
+        let started = std::time::Instant::now();
+        a.open_pr(1, true);
+        // #1 takes 400 ms; the call returned at once, saying what it waits for.
+        assert!(started.elapsed() < std::time::Duration::from_millis(200));
+        assert_eq!(a.message.as_deref(), Some("Loading #1…"));
+        // Keys still work meanwhile, and the status comes back after them.
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        a.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        a.message = None;
+        a.git_jobs_poll();
+        assert_eq!(a.message.as_deref(), Some("Loading #1…"));
+        // Opening #7 meanwhile: #1's answer is dropped when it comes.
+        a.open_pr(7, true);
+        settle(&mut a);
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        a.git_jobs_poll();
+        assert_eq!(a.current().unwrap().file.title.as_deref(), Some("PR #7"));
+        assert!(!a.tabs.iter().any(|e| e.file.title.as_deref() == Some("PR #1")));
+        assert!(!a.gitv.pr.open.contains_key(&1));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

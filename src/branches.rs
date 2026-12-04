@@ -334,7 +334,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gitview::tests::{app_in, keys, repo, text};
+    use crate::gitview::tests::{app_in, keys, preview, repo, settle, text};
     use std::process::Command;
 
     fn run(dir: &std::path::Path, args: &[&str]) -> String {
@@ -422,17 +422,18 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
         std::fs::write(dir.join("new.txt"), "new\n").unwrap();
         a.run(crate::keymap::Action::StashChanges);
+        settle(&mut a);
         keys(&mut a, "first wip<cr>");
         assert!(a.message.as_deref().unwrap().starts_with("Stashed"), "{:?}", a.message);
         assert!(!dir.join("new.txt").exists());
         std::fs::write(dir.join("b.txt"), "B\n").unwrap();
         a.stash_push("second");
+        settle(&mut a);
         a.run(crate::keymap::Action::StashList);
         let p = a.palette.as_ref().unwrap();
         assert_eq!(p.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), vec!["On main: second", "On main: first wip"]);
         keys(&mut a, "j");
-        let (_, lines) = a.git_preview().unwrap();
-        let shown: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let (_, shown) = preview(&mut a);
         assert!(shown.contains(&"+changed".to_string()) && shown.contains(&"+new".to_string()), "{shown:?}");
         // dd asks, dd again drops the selected one (first wip).
         keys(&mut a, "dd");
