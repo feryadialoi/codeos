@@ -41,6 +41,8 @@ pub enum Language {
     Tsv,
     /// A diff or patch: lines colored by their first character.
     Diff,
+    /// HTTP requests (.http, .rest) and the response view, colored by `http::spans`.
+    Http,
     /// A language only a server in config.toml knows: an index into `lsp::user().languages`.
     Other(u8),
 }
@@ -94,6 +96,7 @@ impl Language {
             "diff" | "patch" => Language::Diff,
             "csv" => Language::Csv,
             "tsv" => Language::Tsv,
+            "http" | "rest" => Language::Http,
             _ => return None,
         })
     }
@@ -126,6 +129,7 @@ impl Language {
             Language::Diff => "Diff",
             Language::Csv => "CSV",
             Language::Tsv => "TSV",
+            Language::Http => "HTTP",
             Language::Other(i) => crate::lsp::user().languages.get(i as usize).map_or("Other", |l| l.name),
         }
     }
@@ -151,6 +155,7 @@ impl Language {
             | Language::Yaml
             | Language::Dockerfile
             | Language::Makefile
+            | Language::Http
             | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
             Language::Markdown | Language::Html | Language::Css | Language::Diff | Language::Csv | Language::Tsv | Language::Other(_) => None,
@@ -225,9 +230,14 @@ pub fn highlight_id(name: &str) -> Option<u16> {
     NAMES.iter().position(|n| *n == name).map(|i| i as u16)
 }
 
+/// The highlight name of a `Span`'s index.
+pub fn name_of(highlight: u16) -> &'static str {
+    NAMES.get(highlight as usize).copied().unwrap_or("")
+}
+
 /// The color of a highlight name, from the terminal's own palette so it follows its theme.
 pub fn style(highlight: u16) -> Style {
-    let name = NAMES.get(highlight as usize).copied().unwrap_or("");
+    let name = name_of(highlight);
     let fg = |c| Style::default().fg(c);
     // A bundled theme's own syntax colors.
     if let Some(s) = &crate::theme::theme().syntax {
@@ -577,6 +587,9 @@ pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
     }
     if language == Language::GoWork {
         return Some(crate::gowork::spans(source));
+    }
+    if language == Language::Http {
+        return Some(crate::http::spans(source));
     }
     let config = config(language)?;
     HIGHLIGHTER.with_borrow_mut(|highlighter| {

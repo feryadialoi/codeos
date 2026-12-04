@@ -174,6 +174,25 @@ cell marked. Moving works as in the text; `i` or any edit shows the text again.
 **Makefiles:** syntax colors, targets in Go to Symbol, and `▶ Run` on each target, which runs
 `make <target>` in the Test Results panel (`Space t` on a target does the same).
 
+**REST client:** `.http` and `.rest` files (the JetBrains / VS Code REST Client format) get
+colors and a `▶ Send` on each request; `Space t` sends the one under the cursor on a background
+thread and the response opens beside the file: status, time and size, headers, and the body
+pretty-printed and colored as JSON, HTML or XML. `@var = value`, `{{var}}`, `{{$uuid}}`,
+`{{$timestamp}}`, `{{$randomInt}}`, environments from `http-client.env.json` (HTTP: Select
+Environment), and `# @name login` then `{{login.response.body.$.token}}`.
+
+**Database client:** connections from `[db.<name>] url = ...` in config.toml and the project's
+`.env` `DATABASE_URL` (PostgreSQL, MySQL, SQLite, through `psql`, `mysql` and `sqlite3`). Each
+statement of a `.sql` file has a `▶ Run`; `Space t` runs the one under the cursor (or the
+selection) and the result opens beside it as a table with its row count and time. Database:
+Browse lists a connection's tables: Enter shows the first 100 rows, `d` the columns and indexes.
+
+**Tasks:** `Space .` lists the project's tasks: package.json scripts (run with npm, pnpm, bun or
+yarn by the lockfile), cargo build, test, run, clippy and each `[[bin]]`, Go build, test and
+`go run` of each main package, Makefile targets, justfile recipes, Taskfile tasks, and your own
+`[[task]] name, cmd, cwd` in config.toml. Enter runs one in a new terminal tab named after it;
+the status bar shows it running, then its exit code and time. Task: Rerun Last runs it again.
+
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
 (lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).
@@ -184,6 +203,11 @@ Review Agent Work.
 
 **Everywhere else:** a terminal panel with tabs, Split Editor, file icons (Nerd Fonts),
 color themes with a live preview, remappable keys, and Lua config in `init.lua`.
+
+**Zen and maximize:** `Space Z` shows the file alone (no Explorer, tabs, status bar, line
+numbers or breadcrumbs) with its text centered at `zen_width = 100` columns; opening a panel
+ends it. `⌃W m` (View: Maximize Split) lets the focused split fill the editor area, and again
+brings the other splits back as they were.
 
 ## 🤖 For AI agents
 

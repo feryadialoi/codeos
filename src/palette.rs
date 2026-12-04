@@ -78,6 +78,8 @@ pub enum Mode {
     Crumbs,
     /// Find: TODO Comments, every TODO, FIXME, NOTE ... in the project (src/todo.rs).
     Todos,
+    /// A list of the Tools: tasks, databases, HTTP environments (src/toolbox.rs).
+    Tool(crate::toolbox::Picker),
 }
 
 impl Mode {
@@ -128,6 +130,7 @@ impl Mode {
             Mode::Pins => "Pinned Files",
             Mode::Crumbs => "Breadcrumbs",
             Mode::Todos => "TODO Comments",
+            Mode::Tool(p) => p.title(),
         }
     }
 
@@ -173,6 +176,7 @@ impl Mode {
             Mode::Pins => "J/K move · dd remove",
             Mode::Crumbs => "Go to a file or symbol beside this one",
             Mode::Todos => "Filter   (a kind, fixme todo hack warn perf note test, shows only those)",
+            Mode::Tool(p) => p.placeholder(),
         }
     }
 
@@ -218,6 +222,7 @@ impl Mode {
                 | Mode::Pins
                 | Mode::Crumbs
                 | Mode::Todos
+                | Mode::Tool(_)
         )
     }
 
@@ -266,6 +271,8 @@ pub enum Target {
     Ex(String),
     /// A folder whose entries to list next (the breadcrumbs' picker).
     Folder(PathBuf),
+    /// An item of a Tools list: a task, connection, table or environment, by name.
+    Tool(String),
 }
 
 #[derive(Clone)]

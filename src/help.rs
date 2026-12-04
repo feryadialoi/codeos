@@ -64,6 +64,7 @@ fn section(action: Action) -> &'static str {
         "selection" => "Selection and Multiple Cursors",
         "cursor" => "Moving the Cursor",
         "select" => "Selecting",
+        "http" | "db" | "task" => "Tools",
         _ => "View and Tabs",
     }
 }
@@ -77,6 +78,7 @@ const SECTIONS: &[&str] = &[
     "Moving the Cursor",
     "Selecting",
     "View and Tabs",
+    "Tools",
 ];
 
 fn vim_rows(rows: &mut Vec<Row>) {
@@ -102,6 +104,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "⌃W v  ⌃W s", "Split the editor");
     row(rows, "⌃W q  ⌃W c", "Close the split (the editor when there is one)");
     row(rows, "⌃W o", "Close the other splits");
+    row(rows, "⌃W m", "Maximize the split; again restores the others");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");
@@ -288,6 +291,14 @@ fn all_rows(app: &App) -> Vec<Row> {
         row(&mut rows, "why", "Space commands need no ⌘, which Rex and iTerm2 keep for themselves");
         vim_rows(&mut rows);
     }
+
+    heading(&mut rows, "Tools: REST Client, Database, Tasks");
+    row(&mut rows, "Space t  ▶ Send", "In a .http / .rest file: send the request under the cursor; the response opens beside it");
+    row(&mut rows, "{{var}}  @var = v", "Variables, http-client.env.json environments, {{$uuid}} {{$timestamp}} {{$randomInt}}");
+    row(&mut rows, "# @name x  {{x.response.body.$.id}}", "Use a value from an earlier named request's response");
+    row(&mut rows, "Space t  ▶ Run", "In a .sql file: run the statement under the cursor (or the selection); the result opens beside it as a table");
+    row(&mut rows, "Space .", "Tasks: package.json scripts, cargo, go, make, just, Taskfile, [[task]] in config.toml; Enter runs one in a terminal tab");
+    row(&mut rows, "palette: Database: Browse", "Connections, then tables: Enter shows the first 100 rows, d (or Tab) the columns and indexes");
 
     heading(&mut rows, "This Help");
     row(&mut rows, "type", "Filter");

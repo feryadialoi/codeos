@@ -16,6 +16,7 @@ mod comments;
 mod config;
 mod daemon;
 mod dap;
+mod db;
 mod debug;
 mod docs;
 mod editor;
@@ -45,11 +46,13 @@ mod gitview;
 mod branches;
 mod lazygit;
 mod pr;
+mod http;
 mod markdown;
 mod mv;
 mod uninstall;
 mod update;
 mod watch;
+mod zen;
 mod theme;
 mod tools;
 mod format;
@@ -71,6 +74,8 @@ mod query;
 mod syntax;
 mod testcli;
 mod testrun;
+mod tasks;
+mod toolbox;
 mod ui;
 mod verify;
 mod vim;
@@ -235,7 +240,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() | app.lint_poll() | app.ai_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() || app.git_jobs_poll() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() || app.git_jobs_poll() || app.tools_poll() {
                 dirty = true;
             }
             if !dirty {

@@ -550,6 +550,8 @@ pub const LEADER: &[(char, Action)] = &[
     ('\'', Action::ShowPins),
     ('E', Action::ToggleOutline),
     ('Y', Action::ShowTodos),
+    ('.', Action::RunTask),
+    ('Z', Action::ToggleZen),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -598,6 +600,7 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("q", "Close split (or the editor)"),
                 ("c", "Close split (or the editor)"),
                 ("o", "Close the other splits"),
+                ("m", "Maximize the split (again: restore)"),
             ]),
         )),
         "z" => Some((
@@ -1772,6 +1775,7 @@ impl App {
                 }
             }
             'o' | '\u{f}' => self.close_other_splits(),
+            'm' => self.run(Action::ToggleMaximize),
             _ => self.message = Some(format!("Ctrl+W {k} is not bound. Press ? for all keys")),
         }
     }

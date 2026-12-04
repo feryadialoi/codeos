@@ -23,6 +23,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("ai_completion", "AI inline completion"),
     ("color_swatches", "Color swatches"),
     ("rainbow_brackets", "Rainbow brackets"),
+    ("zen_width", "Zen mode width"),
 ];
 
 impl App {
@@ -47,6 +48,7 @@ impl App {
             "color_swatches" => on(self.look.swatches),
             "rainbow_brackets" => on(self.look.rainbow),
             "ai_completion" => if self.ai.setting.is_empty() { "off".into() } else { self.ai.setting.clone() },
+            "zen_width" => self.zen_width.to_string(),
             _ => String::new(),
         }
     }
@@ -92,6 +94,10 @@ impl App {
             "mode" => if now == "vim" { "default" } else { "vim" },
             "icons" => if now == "none" { "nerd" } else { "none" },
             "ai_completion" => if now == "claude" { "off" } else { "claude" },
+            "zen_width" => {
+                let w = crate::zen::WIDTHS;
+                w.iter().position(|x| *x == now).map_or(w[1], |i| w[(i + 1) % w.len()])
+            }
             _ => toggle(&now),
         };
         match key {
@@ -130,9 +136,10 @@ impl App {
                     }
                 }
             }
+            "zen_width" => self.zen_width = next.parse().unwrap_or(100),
             _ => {}
         }
-        let literal = if matches!(next, "true" | "false") { next.to_string() } else { format!("\"{next}\"") };
+        let literal = if matches!(next, "true" | "false") || next.parse::<u16>().is_ok() { next.to_string() } else { format!("\"{next}\"") };
         let saved = if cfg!(test) || key == "mode" { Ok(()) } else { crate::config::save_setting(key, &literal) };
         let label = SETTINGS.iter().find(|s| s.0 == key).map_or(key, |s| s.1);
         self.message = Some(match saved {

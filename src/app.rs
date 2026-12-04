@@ -217,6 +217,17 @@ pub struct App {
     pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
     /// The path and the symbols around the cursor over the text (`breadcrumbs`).
     pub breadcrumbs: bool,
+    /// The REST client's environment, named responses and requests in flight.
+    pub http: crate::http::State,
+    /// The database client's chosen connection, statement results and queries in flight.
+    pub db: crate::db::State,
+    /// The task runner's list and its last task.
+    pub tasks: crate::tasks::State,
+    /// Zen mode (Space Z): the file alone, centered at `zen_width` columns.
+    pub zen: bool,
+    pub zen_width: u16,
+    /// Maximize Split (⌃W m): only the focused split is drawn; the others are kept.
+    pub maximized: bool,
 }
 
 impl App {
@@ -313,6 +324,12 @@ impl App {
             symbols: Default::default(),
             symbols_asked: Default::default(),
             breadcrumbs: true,
+            http: Default::default(),
+            db: Default::default(),
+            tasks: Default::default(),
+            zen: false,
+            zen_width: crate::toolbox::user_config().zen_width,
+            maximized: false,
         };
         let mut problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         app.ai.setting = config.quality.ai_completion.clone();
@@ -853,7 +870,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } | Mode::Todos => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } | Mode::Todos | Mode::Tool(_) => Vec::new(),
             // The git pickers are opened by their commands, which list what they show.
             Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
             Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
@@ -1241,7 +1258,8 @@ impl App {
             | Mode::History
             | Mode::Pins
             | Mode::Crumbs
-            | Mode::Todos => {
+            | Mode::Todos
+            | Mode::Tool(_) => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1257,6 +1275,7 @@ impl App {
                     Target::Register(c) => Target::Register(*c),
                     Target::Ex(cmd) => Target::Ex(cmd.clone()),
                     Target::Folder(p) => Target::Folder(p.clone()),
+                    Target::Tool(v) => Target::Tool(v.clone()),
                 });
                 self.remember_picker();
                 match target {
@@ -1292,6 +1311,11 @@ impl App {
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
+                    Some(Target::Tool(value)) => {
+                        if let Mode::Tool(picker) = mode {
+                            self.tool_accept(picker, value);
+                        }
+                    }
                     Some(Target::Register(c)) => self.paste_register(c),
                     Some(Target::Folder(p)) => self.open_crumbs_folder(&p),
                     Some(Target::Ex(cmd)) => {
@@ -1358,7 +1382,7 @@ impl App {
         if self.git_palette_key(chord, ev) {
             return;
         }
-        if self.call_hierarchy_key(chord, ev) || self.picker_key(chord, ev) || self.pins_key(chord, ev) {
+        if self.call_hierarchy_key(chord, ev) || self.picker_key(chord, ev) || self.pins_key(chord, ev) || self.tool_palette_key(chord, ev) {
             return;
         }
         // Up and Down in the `:` prompt walk the command history.
@@ -1503,6 +1527,9 @@ impl App {
 
     pub fn run(&mut self, action: Action) {
         let confirmed = self.confirm.take() == Some(action);
+        if self.zen_before(action) {
+            return;
+        }
         if action.is_editing() && (self.focus != Focus::Editor || self.tabs.is_empty()) {
             return;
         }
@@ -1541,6 +1568,15 @@ impl App {
             Action::RunFileTests => self.run_test(crate::testrun::Scope::File),
             Action::RerunTest => self.rerun_test(),
             Action::CloseTestResults => self.test = None,
+            Action::SendRequest => self.send_request(),
+            Action::PickHttpEnvironment => self.pick_http_env(),
+            Action::RunStatement => self.run_statement(),
+            Action::PickDatabase => self.pick_connection(crate::toolbox::Picker::DbConnection),
+            Action::BrowseDatabase => self.browse_database(),
+            Action::RunTask => self.pick_task(),
+            Action::RerunTask => self.rerun_task(),
+            Action::ToggleZen => self.toggle_zen(),
+            Action::ToggleMaximize => self.toggle_maximize(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),
             Action::StepOver => self.step("next"),
