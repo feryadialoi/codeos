@@ -121,6 +121,8 @@ pub struct App {
     /// Review Agent Work: the sources last listed, and each opened review's state.
     pub review_sources: Vec<crate::review::Source>,
     pub reviews: std::collections::HashMap<String, crate::review::State>,
+    /// File History, Git Log, branches, stashes and their view tabs (src/gitview.rs).
+    pub gitv: crate::gitview::State,
     /// The review and hunk a comment is being typed for.
     pub(crate) review_commenting: Option<(String, crate::review::Pick)>,
     /// The theme setting when Color Theme opened, put back by Esc.
@@ -237,6 +239,7 @@ impl App {
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
+            gitv: Default::default(),
             review_commenting: None,
             theme_before: None,
             ex: Default::default(),
@@ -800,6 +803,8 @@ impl App {
                 return;
             }
             Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
+            // The git pickers are opened by their commands, which list what they show.
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs => return,
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1130,6 +1135,10 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs => {
+                let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
+                self.git_picker_accept(mode, target);
+            }
             Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
@@ -1142,6 +1151,7 @@ impl App {
                     Target::Tab(i, p) => Target::Tab(*i, p.clone()),
                     Target::Review(i) => Target::Review(*i),
                     Target::Theme(t) => Target::Theme(t),
+                    Target::Git(i) => Target::Git(*i),
                 });
                 self.palette = None;
                 match target {
@@ -1177,7 +1187,7 @@ impl App {
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
-                    None => {}
+                    Some(Target::Git(_)) | None => {}
                 }
             }
         }
@@ -1464,6 +1474,9 @@ impl App {
                     self.open_palette(Mode::Review);
                 }
             }
+            Action::FileHistory => self.file_history(),
+            Action::GitLog => self.git_log(),
+            Action::CompareWithBranch => self.compare_picker(),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);
@@ -1857,6 +1870,19 @@ impl App {
             && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
             && let KeyCode::Char(c) = ev.code
             && self.review_key(c)
+        {
+            return;
+        }
+        // A history, commit or compare tab: Enter follows a file row or a diff line, r reads it again.
+        if self.focus == Focus::Editor
+            && chord.mods & (CMD | CTRL | ALT) == 0
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+            && let Some(c) = match ev.code {
+                KeyCode::Enter => Some('\n'),
+                KeyCode::Char(c) => Some(c),
+                _ => None,
+            }
+            && self.git_view_key(c)
         {
             return;
         }

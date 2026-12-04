@@ -309,6 +309,8 @@ there).
 | `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |
 | `F7` / `⇧F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
+| vim `Space L`, "Git: File History", "Git: Log" | The file's commits (following renames), or the repository's, in a picker whose preview is the selected commit's diff; Enter opens the whole commit in a tab: its message, the files it changed (Enter on one jumps to its diff) and every diff (Enter on a line opens the file there) |
+| "Git: Compare with Branch..." | The working tree (new files too) against a branch: the changed files, then their diffs; `r` reads it again |
 
 ### Windows, files and settings
 

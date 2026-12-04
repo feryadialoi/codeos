@@ -246,6 +246,10 @@ fn all_rows(app: &App) -> Vec<Row> {
         row(&mut rows, &key.to_string(), &what);
     }
 
+    heading(&mut rows, "Git: History, Branches, Stash, Pull Requests");
+    row(&mut rows, "Space L", "File History: the file's commits; moving shows each one's diff, Enter the whole commit");
+    row(&mut rows, "Enter  r  ]c [c", "In a commit or compare tab: a file row jumps to its diff, a diff line opens the file; read again; hunks");
+
     heading(&mut rows, "Mouse");
     row(&mut rows, "click", "Place the cursor, pick a file or tab");
     row(&mut rows, "⇧click  drag", "Select");

@@ -1248,7 +1248,9 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     }
 
     // Wide terminals draw a preview of the selected item's file beside the list.
-    let wide = p.mode.has_preview() && frame.area().width >= PREVIEW_MIN_WIDTH;
+    // A git picker always shows its diff: beside the list, or under it on a narrow screen.
+    let stacked = p.mode.git_preview() && frame.area().width < PREVIEW_MIN_WIDTH;
+    let wide = p.mode.has_preview() && (frame.area().width >= PREVIEW_MIN_WIDTH || stacked);
     let width = if wide { (main.width * 9 / 10).max(20) } else { 72.min(main.width.saturating_sub(4)).max(20) };
     let rows = if p.mode.has_list() { p.matches.len().clamp(1, 14) as u16 } else { 0 };
     let height = if wide { (main.height * 7 / 10).max(8).min(main.height) } else { (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height) };
@@ -1264,14 +1266,21 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     let rule = Rect { y: inner.y + 1, height: 1, ..inner };
     frame.render_widget(Paragraph::new("─".repeat(rule.width as usize)).style(Style::default().fg(DIM)), rule);
     let body = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
-    let (list, preview) = if wide {
+    let (list, preview) = if stacked {
+        let [l, r] = Layout::vertical([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(body);
+        (l, Some(r))
+    } else if wide {
         let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
         (l, Some(r))
     } else {
         (body, None)
     };
     app.layout.palette_list = list;
-    if let Some(area) = preview {
+    if let Some(area) = preview
+        && p.mode.git_preview()
+    {
+        draw_git_preview(frame, app, area);
+    } else if let Some(area) = preview {
         // The selected item's file, read through the cache; the editor is borrowed by field.
         let current = app.tabs.get(app.active);
         let shown = p
@@ -1432,6 +1441,37 @@ fn draw_preview(
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// A diff line in the colors a diff tab gives it.
+pub(crate) fn diff_line(l: &str) -> Line<'static> {
+    let style = if l.starts_with("+++") || l.starts_with("---") || l.starts_with("diff ") || l.starts_with("index ") {
+        Style::default().fg(DIM).add_modifier(Modifier::BOLD)
+    } else if l.starts_with('+') {
+        Style::default().fg(Color::Green)
+    } else if l.starts_with('-') {
+        Style::default().fg(Color::Red)
+    } else if l.starts_with("@@") {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    };
+    Line::styled(l.to_string(), style)
+}
+
+/// A git picker's preview: the selected commit's, branch's or stash's diff (src/gitview.rs).
+fn draw_git_preview(frame: &mut Frame, app: &mut App, area: Rect) {
+    let shown = app.git_preview();
+    let title = shown.as_ref().map_or(" Preview ".to_string(), |(t, _)| t.to_string());
+    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::default().fg(DIM)).title(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    match shown {
+        Some((_, lines)) if !lines.is_empty() => {
+            frame.render_widget(Paragraph::new(lines.iter().take(inner.height as usize).cloned().collect::<Vec<_>>()), inner)
+        }
+        _ => frame.render_widget(Paragraph::new(Span::styled(" No changes", Style::default().fg(DIM))), inner),
+    }
 }
 
 fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect, normal: bool) {
