@@ -84,7 +84,8 @@ code or from Claude Code's own diff view. Status says what was decided.
 What LazyVim and AstroNvim commonly ship that CodeOS lacked on 2026-12-04 (checked by
 searching the source). CodeOS already had folds, format on save, Find/Replace in Project,
 surround, auto pairs, the jump list, marks, macros, multiple cursors, Expand Selection,
-sticky scroll, Problems, blame and hunks. Status: Building (asked for all of them).
+sticky scroll, Problems, blame and hunks. Status: Built, every one, on 2026-12-04 (branch
+feat/shape, not released yet). The keys are in the README's Features section.
 
 ## Editing
 
