@@ -18,6 +18,9 @@ pub struct Explorer {
     pub scroll: usize,
     /// The folders shown, the root and the open ones: what the file watcher watches.
     pub shown: HashSet<PathBuf>,
+    /// The selected row and view height `reveal_selected` last kept in view. Until either
+    /// changes the view is left where the mouse wheel put it.
+    revealed: Option<(usize, usize)>,
 }
 
 /// Names never worth showing.
@@ -27,7 +30,7 @@ fn hidden(name: &str) -> bool {
 
 impl Explorer {
     pub fn new(root: PathBuf) -> Explorer {
-        let mut e = Explorer { root, expanded: HashSet::new(), rows: Vec::new(), selected: 0, scroll: 0, shown: HashSet::new() };
+        let mut e = Explorer { root, expanded: HashSet::new(), rows: Vec::new(), selected: 0, scroll: 0, shown: HashSet::new(), revealed: None };
         e.refresh();
         e
     }
@@ -136,8 +139,13 @@ impl Explorer {
         }
     }
 
-    /// Keeps the selected row inside a view of `height` rows.
+    /// Keeps the selected row inside a view of `height` rows, when the selection moved (or
+    /// the view changed size) since the last call: a wheel scroll away from it stays.
     pub fn reveal_selected(&mut self, height: usize) {
+        if self.revealed == Some((self.selected, height)) {
+            return;
+        }
+        self.revealed = Some((self.selected, height));
         if self.selected < self.scroll {
             self.scroll = self.selected;
         } else if height > 0 && self.selected >= self.scroll + height {

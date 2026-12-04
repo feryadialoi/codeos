@@ -256,6 +256,13 @@ fn main() -> io::Result<()> {
                 // Wait for a key, a little at a time, so language server replies show up.
                 if event::poll(std::time::Duration::from_millis(50))? {
                     app.handle(event::read()?);
+                    // Take every event already waiting before drawing again: a fast wheel or
+                    // trackpad sends more scroll events than frames can be drawn, and drawing
+                    // after each one left a queue that kept scrolling after the wheel stopped.
+                    let start = std::time::Instant::now();
+                    while start.elapsed() < std::time::Duration::from_millis(30) && event::poll(std::time::Duration::ZERO)? {
+                        app.handle(event::read()?);
+                    }
                     dirty = true;
                 }
                 continue;
