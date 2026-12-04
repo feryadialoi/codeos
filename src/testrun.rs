@@ -305,6 +305,10 @@ impl TestRun {
 
 impl App {
     pub fn run_test(&mut self, scope: Scope) {
+        // In an .http or .sql file, Space t sends the request or runs the statement.
+        if scope == Scope::Here && self.tool_run_here() {
+            return;
+        }
         let Some(e) = self.current() else { return };
         let Some(path) = e.file.path.clone() else {
             self.message = Some("Save the file first to run its tests".into());

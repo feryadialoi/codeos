@@ -184,6 +184,8 @@ pub struct App {
     resizing_explorer: bool,
     /// init.lua: its Lua state, mappings, commands and event handlers.
     pub script: crate::script::Script,
+    /// The REST client's environment, named responses and requests in flight.
+    pub http: crate::http::State,
 }
 
 impl App {
@@ -268,6 +270,7 @@ impl App {
             explorer_width: None,
             resizing_explorer: false,
             script: crate::script::Script::new(),
+            http: Default::default(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -799,7 +802,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } | Mode::Tool(_) => Vec::new(),
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1130,7 +1133,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } | Mode::Tool(_) => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1142,6 +1145,7 @@ impl App {
                     Target::Tab(i, p) => Target::Tab(*i, p.clone()),
                     Target::Review(i) => Target::Review(*i),
                     Target::Theme(t) => Target::Theme(t),
+                    Target::Tool(v) => Target::Tool(v.clone()),
                 });
                 self.palette = None;
                 match target {
@@ -1177,6 +1181,11 @@ impl App {
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
+                    Some(Target::Tool(value)) => {
+                        if let Mode::Tool(picker) = mode {
+                            self.tool_accept(picker, value);
+                        }
+                    }
                     None => {}
                 }
             }
@@ -1411,6 +1420,8 @@ impl App {
             Action::RunFileTests => self.run_test(crate::testrun::Scope::File),
             Action::RerunTest => self.rerun_test(),
             Action::CloseTestResults => self.test = None,
+            Action::SendRequest => self.send_request(),
+            Action::PickHttpEnvironment => self.pick_http_env(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),
             Action::StepOver => self.step("next"),

@@ -134,6 +134,13 @@ cell marked. Moving works as in the text; `i` or any edit shows the text again.
 **Makefiles:** syntax colors, targets in Go to Symbol, and `▶ Run` on each target, which runs
 `make <target>` in the Test Results panel (`Space t` on a target does the same).
 
+**REST client:** `.http` and `.rest` files (the JetBrains / VS Code REST Client format) get
+colors and a `▶ Send` on each request; `Space t` sends the one under the cursor on a background
+thread and the response opens beside the file: status, time and size, headers, and the body
+pretty-printed and colored as JSON, HTML or XML. `@var = value`, `{{var}}`, `{{$uuid}}`,
+`{{$timestamp}}`, `{{$randomInt}}`, environments from `http-client.env.json` (HTTP: Select
+Environment), and `# @name login` then `{{login.response.body.$.token}}`.
+
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
 (lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).

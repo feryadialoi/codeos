@@ -64,6 +64,7 @@ fn section(action: Action) -> &'static str {
         "selection" => "Selection and Multiple Cursors",
         "cursor" => "Moving the Cursor",
         "select" => "Selecting",
+        "http" | "db" | "task" => "Tools",
         _ => "View and Tabs",
     }
 }
@@ -77,6 +78,7 @@ const SECTIONS: &[&str] = &[
     "Moving the Cursor",
     "Selecting",
     "View and Tabs",
+    "Tools",
 ];
 
 fn vim_rows(rows: &mut Vec<Row>) {
@@ -258,6 +260,11 @@ fn all_rows(app: &App) -> Vec<Row> {
         row(&mut rows, "why", "Space commands need no ⌘, which Rex and iTerm2 keep for themselves");
         vim_rows(&mut rows);
     }
+
+    heading(&mut rows, "Tools: REST Client, Database, Tasks");
+    row(&mut rows, "Space t  ▶ Send", "In a .http / .rest file: send the request under the cursor; the response opens beside it");
+    row(&mut rows, "{{var}}  @var = v", "Variables, http-client.env.json environments, {{$uuid}} {{$timestamp}} {{$randomInt}}");
+    row(&mut rows, "# @name x  {{x.response.body.$.id}}", "Use a value from an earlier named request's response");
 
     heading(&mut rows, "This Help");
     row(&mut rows, "type", "Filter");

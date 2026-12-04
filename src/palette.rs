@@ -39,6 +39,8 @@ pub enum Mode {
     Themes,
     /// Show Call Hierarchy: a tree of callers (or callees) of a function (src/calls.rs).
     CallHierarchy { outgoing: bool },
+    /// A list of the Tools: tasks, databases, HTTP environments (src/tools.rs).
+    Tool(crate::tools::Picker),
 }
 
 impl Mode {
@@ -67,6 +69,7 @@ impl Mode {
             Mode::Themes => "Color Theme",
             Mode::CallHierarchy { outgoing: false } => "Call Hierarchy: Incoming Calls (who calls it)",
             Mode::CallHierarchy { outgoing: true } => "Call Hierarchy: Outgoing Calls (what it calls)",
+            Mode::Tool(p) => p.title(),
         }
     }
 
@@ -94,6 +97,7 @@ impl Mode {
             Mode::Review => "Review a worktree or branch",
             Mode::Themes => "Pick a theme: moving shows it, Enter keeps it, Esc goes back",
             Mode::CallHierarchy { .. } => "l/→ expand · h/← collapse · Tab incoming/outgoing · o jump",
+            Mode::Tool(p) => p.placeholder(),
         }
     }
 
@@ -123,6 +127,7 @@ impl Mode {
                 | Mode::Review
                 | Mode::Themes
                 | Mode::CallHierarchy { .. }
+                | Mode::Tool(_)
         )
     }
 
@@ -156,6 +161,8 @@ pub enum Target {
     Review(usize),
     /// A color theme by its config.toml name (or "auto").
     Theme(&'static str),
+    /// An item of a Tools list: a task, connection, table or environment, by name.
+    Tool(String),
 }
 
 pub struct Item {

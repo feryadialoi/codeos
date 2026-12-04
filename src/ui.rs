@@ -562,7 +562,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let inline_on = app.inline_diagnostics;
     let sticky_on = app.sticky_scroll;
     let lens_marks = app.lens_marks(tab);
-    let lens_status: Vec<Option<crate::testrun::Status>> = lens_marks.iter().map(|m| app.lens_status(tab, &m.name)).collect();
+    let mut lens_pieces: Vec<Vec<crate::lens::Piece>> = lens_marks.iter().map(|m| app.lens_pieces(tab, m)).collect();
     let mut lens_hits: Vec<(Rect, usize, crate::lens::Click)> = Vec::new();
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
@@ -722,7 +722,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 && folded.is_none()
                 && let Some(i) = lens_marks.iter().position(|m| m.lens_line == line)
             {
-                let pieces = crate::lens::pieces(lens_status[i], editor.file.language != Some(crate::syntax::Language::Makefile));
+                let pieces = std::mem::take(&mut lens_pieces[i]);
                 let total: usize = pieces.iter().map(|p| crate::editor::text_width(&p.text)).sum();
                 if total <= w.saturating_sub(shown.width()) {
                     let mut x = text.x + shown.width() as u16;

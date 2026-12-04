@@ -132,6 +132,8 @@ actions! {
     RunFileTests = "test.runFile", "Test: Run Tests in File";
     RerunTest = "test.rerun", "Test: Rerun Last Run";
     CloseTestResults = "test.close", "Test: Close Test Results";
+    SendRequest = "http.send", "HTTP: Send Request";
+    PickHttpEnvironment = "http.environment", "HTTP: Select Environment...";
     ToggleReadDocs = "view.toggleReadDocs", "View: Toggle Reading Mode for Doc Comments";
     StartDebugging = "debug.start", "Debug: Start or Continue";
     StopDebugging = "debug.stop", "Debug: Stop";
