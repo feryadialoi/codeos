@@ -265,6 +265,8 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Space t  ▶ Send", "In a .http / .rest file: send the request under the cursor; the response opens beside it");
     row(&mut rows, "{{var}}  @var = v", "Variables, http-client.env.json environments, {{$uuid}} {{$timestamp}} {{$randomInt}}");
     row(&mut rows, "# @name x  {{x.response.body.$.id}}", "Use a value from an earlier named request's response");
+    row(&mut rows, "Space t  ▶ Run", "In a .sql file: run the statement under the cursor (or the selection); the result opens beside it as a table");
+    row(&mut rows, "palette: Database: Browse", "Connections, then tables: Enter shows the first 100 rows, d (or Tab) the columns and indexes");
 
     heading(&mut rows, "This Help");
     row(&mut rows, "type", "Filter");

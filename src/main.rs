@@ -12,6 +12,7 @@ mod comments;
 mod config;
 mod daemon;
 mod dap;
+mod db;
 mod debug;
 mod docs;
 mod editor;

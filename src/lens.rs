@@ -69,6 +69,10 @@ pub fn test_marks(language: Language, lines: &[&str]) -> Vec<TestMark> {
             .map(|r| TestMark { lens_line: r.line, decl_line: r.line, name: r.name.unwrap_or_else(|| format!("{} {}", r.method, r.url)) })
             .collect();
     }
+    if language == Language::Sql {
+        let list = crate::db::statements(&lines.join("\n"));
+        return list.into_iter().map(|s| TestMark { lens_line: s.first, decl_line: s.first, name: s.text }).collect();
+    }
     if language == Language::Makefile {
         let text = lines.join("\n");
         let rules = crate::syntax::make_rules(&text);
@@ -159,31 +163,45 @@ impl App {
         (Some(path) == e.file.path.as_ref() && *revision == e.file.revision() && run.label == name).then_some(run.status)
     }
 
-    /// The pieces of a mark's lens: ▶ Send and the status in a .http file, else the test's
-    /// Run (and Debug) and its last result.
+    /// The pieces of a mark's lens: in a .http file ▶ Send and the status, in a .sql file
+    /// ▶ Run and the row count, else the test's Run (and Debug) and its last result.
     pub fn lens_pieces(&self, tab: usize, mark: &TestMark) -> Vec<Piece> {
         let e = self.tabs.get(tab);
         let language = e.and_then(|e| e.file.language);
-        if language == Some(Language::Http) {
-            let plain = |t: &str, click| Piece { text: t.to_string(), click, color: None };
-            let mut out = vec![plain("  ", None), plain("▶ Send", Some(Click::Run))];
-            let outcome = e
-                .and_then(|e| Some((e.file.path.clone()?, e.file.revision())))
-                .and_then(|(p, rev)| self.http.outcomes.get(&(p, mark.decl_line)).filter(|(r, _)| *r == rev))
-                .map(|(_, o)| o.clone());
-            let result = match outcome {
-                Some(crate::http::Outcome::Sending) => Some(("… sending".to_string(), Color::Yellow)),
-                Some(crate::http::Outcome::Status(code)) => Some((format!("{} {code}", if code < 400 { "✓" } else { "✗" }), if code < 400 { Color::Green } else { Color::Red })),
-                Some(crate::http::Outcome::Failed) => Some(("✗ failed".to_string(), Color::Red)),
-                None => None,
-            };
-            if let Some((text, color)) = result {
-                out.push(plain("  ", None));
-                out.push(Piece { text, click: None, color: Some(color) });
+        // A Tool's result for this line, while the file is as it was run.
+        let here = e.and_then(|e| Some((e.file.path.clone()?, mark.decl_line, e.file.revision())));
+        let (label, result) = match language {
+            Some(Language::Http) => {
+                use crate::http::Outcome;
+                let outcome = here.and_then(|(p, l, rev)| self.http.outcomes.get(&(p, l)).filter(|(r, _)| *r == rev).map(|(_, o)| o.clone()));
+                let result = outcome.map(|o| match o {
+                    Outcome::Sending => ("… sending".to_string(), Color::Yellow),
+                    Outcome::Status(code) if code < 400 => (format!("✓ {code}"), Color::Green),
+                    Outcome::Status(code) => (format!("✗ {code}"), Color::Red),
+                    Outcome::Failed => ("✗ failed".to_string(), Color::Red),
+                });
+                ("▶ Send", result)
             }
-            return out;
+            Some(Language::Sql) => {
+                use crate::db::Outcome;
+                let outcome = here.and_then(|(p, l, rev)| self.db.outcomes.get(&(p, l)).filter(|(r, _)| *r == rev).map(|(_, o)| o.clone()));
+                let result = outcome.map(|o| match o {
+                    Outcome::Running => ("… running".to_string(), Color::Yellow),
+                    Outcome::Rows(1) => ("✓ 1 row".to_string(), Color::Green),
+                    Outcome::Rows(n) => (format!("✓ {n} rows"), Color::Green),
+                    Outcome::Failed => ("✗ error".to_string(), Color::Red),
+                });
+                ("▶ Run", result)
+            }
+            _ => return pieces(self.lens_status(tab, &mark.name), language != Some(Language::Makefile)),
+        };
+        let plain = |t: &str, click| Piece { text: t.to_string(), click, color: None };
+        let mut out = vec![plain("  ", None), plain(label, Some(Click::Run))];
+        if let Some((text, color)) = result {
+            out.push(plain("  ", None));
+            out.push(Piece { text, click: None, color: Some(color) });
         }
-        pieces(self.lens_status(tab, &mark.name), language != Some(Language::Makefile))
+        out
     }
 
     /// A click on a lens: the cursor goes to the test, then it runs or is debugged.

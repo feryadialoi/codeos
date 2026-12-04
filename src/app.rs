@@ -186,6 +186,8 @@ pub struct App {
     pub script: crate::script::Script,
     /// The REST client's environment, named responses and requests in flight.
     pub http: crate::http::State,
+    /// The database client's chosen connection, statement results and queries in flight.
+    pub db: crate::db::State,
 }
 
 impl App {
@@ -271,6 +273,7 @@ impl App {
             resizing_explorer: false,
             script: crate::script::Script::new(),
             http: Default::default(),
+            db: Default::default(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -1242,7 +1245,7 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
-        if self.call_hierarchy_key(chord, ev) {
+        if self.call_hierarchy_key(chord, ev) || self.tool_palette_key(chord, ev) {
             return;
         }
         // Up and Down in the `:` prompt walk the command history.
@@ -1422,6 +1425,9 @@ impl App {
             Action::CloseTestResults => self.test = None,
             Action::SendRequest => self.send_request(),
             Action::PickHttpEnvironment => self.pick_http_env(),
+            Action::RunStatement => self.run_statement(),
+            Action::PickDatabase => self.pick_connection(crate::tools::Picker::DbConnection),
+            Action::BrowseDatabase => self.browse_database(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),
             Action::StepOver => self.step("next"),

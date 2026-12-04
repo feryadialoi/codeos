@@ -88,3 +88,16 @@
 # command = ["elixir-ls"]
 # files = ["ex", "exs"]
 # install = "brew install elixir-ls"
+
+
+# ---- Tools -----------------------------------------------------------------------------
+
+# Databases for .sql files (Space t runs the statement under the cursor) and Database:
+# Browse. PostgreSQL runs through psql, MySQL through mysql, SQLite through sqlite3. A
+# project's .env DATABASE_URL is offered too.
+#
+# [db.local]
+# url = "postgres://me@localhost:5432/app"
+#
+# [db.notes]
+# url = "sqlite:notes.db"

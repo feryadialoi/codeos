@@ -1,27 +1,83 @@
 //! What the Tools share: the pickers they open in the Command Palette, the split a result
 //! opens in beside the file, and their settings in config.toml.
 
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
 use crate::app::App;
 use crate::file::File;
+use crate::keymap::{ALT, CMD, CTRL, Chord};
 use crate::palette::{Item, Mode, Palette};
+
+/// The Tools' settings in config.toml.
+#[derive(Debug, Default, PartialEq)]
+pub struct UserConfig {
+    /// `[db.<name>] url = "postgres://..."`, in the file's order.
+    pub dbs: Vec<(String, String)>,
+}
+
+/// The Tools' settings in a config.toml's text, and what is wrong in them.
+pub fn read_config(text: &str) -> (UserConfig, Vec<String>) {
+    let mut config = UserConfig::default();
+    let mut problems = Vec::new();
+    let Ok(table) = text.parse::<toml::Table>() else { return (config, problems) };
+    match table.get("db") {
+        None => {}
+        Some(toml::Value::Table(dbs)) => {
+            for (name, db) in dbs {
+                match db.get("url").and_then(|u| u.as_str()) {
+                    Some(url) => config.dbs.push((name.clone(), url.to_string())),
+                    None => problems.push(format!("[db.{name}] needs url = \"postgres://...\" (or mysql://, sqlite:)")),
+                }
+            }
+        }
+        Some(_) => problems.push("db must be tables: [db.<name>] url = \"...\"".into()),
+    }
+    (config, problems)
+}
+
+/// Problems in the Tools' settings, for config.toml's check.
+pub fn check(text: &str, problems: &mut Vec<String>) {
+    problems.extend(read_config(text).1);
+}
+
+/// The Tools' settings, read from config.toml when asked so an edit applies at once. Tests
+/// never read the user's file.
+pub fn user_config() -> UserConfig {
+    if cfg!(test) {
+        return UserConfig::default();
+    }
+    std::fs::read_to_string(crate::config::dir().join("config.toml")).map(|t| read_config(&t).0).unwrap_or_default()
+}
 
 /// A Tools list in the Command Palette; Enter hands the chosen item's value to `tool_accept`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Picker {
     /// HTTP: Select Environment.
     HttpEnv,
+    /// Database: Choose Connection, for .sql files.
+    DbConnection,
+    /// Database: Browse, its first step: the connections.
+    DbBrowse,
+    /// Database: Browse, a connection's tables.
+    DbTables,
 }
 
 impl Picker {
     pub fn title(self) -> &'static str {
         match self {
             Picker::HttpEnv => "HTTP: Environment",
+            Picker::DbConnection => "Database: Connection for .sql files",
+            Picker::DbBrowse => "Database: Browse",
+            Picker::DbTables => "Database: Tables",
         }
     }
 
     pub fn placeholder(self) -> &'static str {
         match self {
             Picker::HttpEnv => "Pick the environment {{variables}} come from (http-client.env.json)",
+            Picker::DbConnection => "Pick the database .sql files run against",
+            Picker::DbBrowse => "Pick a connection to list its tables",
+            Picker::DbTables => "Enter: first 100 rows · d (Esc first) or Tab: columns and indexes",
         }
     }
 }
@@ -38,6 +94,9 @@ impl App {
                 self.message = Some(format!("HTTP environment: {value}"));
                 self.http.env = Some(value);
             }
+            Picker::DbConnection => self.choose_connection(value),
+            Picker::DbBrowse => self.browse_tables(value),
+            Picker::DbTables => self.open_table(&value, false),
         }
     }
 
@@ -48,13 +107,38 @@ impl App {
                 self.send_request();
                 true
             }
+            Some(crate::syntax::Language::Sql) => {
+                self.run_statement();
+                true
+            }
             _ => false,
         }
     }
 
     /// Background work the Tools are waiting on; true when something arrived.
     pub fn tools_poll(&mut self) -> bool {
-        self.http_poll()
+        // Both, so neither waits for the other's turn.
+        let http = self.http_poll();
+        self.db_poll() || http
+    }
+
+    /// The Tools pickers' own keys; true when the key was one. In the tables list, `d` (in
+    /// the list's Normal mode) or Tab shows the selected table's columns and indexes.
+    pub fn tool_palette_key(&mut self, chord: Chord, ev: &KeyEvent) -> bool {
+        let Some(p) = self.palette.as_ref() else { return false };
+        if p.mode != Mode::Tool(Picker::DbTables) || chord.mods & (CMD | CTRL | ALT) != 0 {
+            return false;
+        }
+        let columns = matches!(ev.code, KeyCode::Tab) || (p.normal && ev.code == KeyCode::Char('d'));
+        if !columns {
+            return false;
+        }
+        if let Some(crate::palette::Target::Tool(value)) = p.selected_item().map(|i| &i.target) {
+            let value = value.clone();
+            self.palette = None;
+            self.open_table(&value, true);
+        }
+        true
     }
 
     /// Shows `file` in a split beside the current one, replacing the tab whose title starts
@@ -86,5 +170,19 @@ impl App {
         self.active = source_tab;
         self.pane = source_pane;
         self.panes[source_pane] = source_tab;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn databases_come_from_config_toml() {
+        let (config, problems) = read_config("theme = \"dark\"\n[db.local]\nurl = \"postgres://me@h/app\"\n[db.broken]\nhost = \"x\"\n");
+        assert_eq!(config.dbs, [("local".to_string(), "postgres://me@h/app".to_string())]);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("[db.broken]"));
+        assert_eq!(read_config("").0, UserConfig::default());
     }
 }

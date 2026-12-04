@@ -141,6 +141,12 @@ pretty-printed and colored as JSON, HTML or XML. `@var = value`, `{{var}}`, `{{$
 `{{$timestamp}}`, `{{$randomInt}}`, environments from `http-client.env.json` (HTTP: Select
 Environment), and `# @name login` then `{{login.response.body.$.token}}`.
 
+**Database client:** connections from `[db.<name>] url = ...` in config.toml and the project's
+`.env` `DATABASE_URL` (PostgreSQL, MySQL, SQLite, through `psql`, `mysql` and `sqlite3`). Each
+statement of a `.sql` file has a `▶ Run`; `Space t` runs the one under the cursor (or the
+selection) and the result opens beside it as a table with its row count and time. Database:
+Browse lists a connection's tables: Enter shows the first 100 rows, `d` the columns and indexes.
+
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
 (lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).

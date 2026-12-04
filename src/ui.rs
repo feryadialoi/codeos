@@ -505,7 +505,8 @@ fn draw_table(frame: &mut Frame, editor: &mut Editor, area: Rect, follow: bool) 
     thread_local! {
         static TABLE: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
     }
-    let key = (editor.file.path.clone(), editor.file.revision());
+    // A view (a query's result) has no path: its title, which numbers each run, stands in.
+    let key = (editor.file.path.clone().or_else(|| editor.file.title.clone().map(std::path::PathBuf::from)), editor.file.revision());
     let table = TABLE.with_borrow_mut(|cache| match cache {
         Some((p, r, t)) if *p == key.0 && *r == key.1 => t.clone(),
         _ => {
@@ -595,9 +596,10 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     frame.render_widget(block, area);
 
     // A CSV file in table view (Space m) until an edit or Insert mode.
-    let table_view = app.csv_table.as_ref().is_some_and(|(p, rev)| {
+    let table_view = (app.csv_table.as_ref().is_some_and(|(p, rev)| {
         Some(p) == tab_path.as_ref() && app.tabs.get(tab).is_some_and(|e| e.file.revision() == *rev)
-    }) && app.vim.as_ref().is_none_or(|v| v.mode != crate::vim::Mode::Insert);
+    }) || app.tabs.get(tab).is_some_and(crate::db::is_result_table))
+        && app.vim.as_ref().is_none_or(|v| v.mode != crate::vim::Mode::Insert);
     if table_view && let Some(editor) = app.tabs.get_mut(tab) {
         draw_table(frame, editor, inner, follow);
         return;
