@@ -881,6 +881,19 @@ initialize), and the `move` MCP tool runs it in process, since it prints nothing
 Later for the debugger: expanding nested variables, watch expressions, conditional
 breakpoints, breakpoints that follow inserted lines, attach to a running process.
 
+### Python environment (`src/python.rs`, `src/pyenv.rs`)
+
+One place answers "which Python runs in this project": `python::project_env(root)`. Order:
+`[python] interpreter` in config.toml (applied at start by `config::apply_python`, for the
+editor and every CLI command), the interpreter picked with Python: Select Interpreter (kept
+per project in state.json under `python`), `$VIRTUAL_ENV`, `.venv`, `venv`, `python3`. A uv
+project runs through `uv run` unless an interpreter was chosen. Tests, the debugger, the
+language server, formatters, linters and the terminal ask it instead of guessing. The status
+bar shows `Python 3.12.4 (.venv)`, or `Python (uv)` before `.venv` exists. The version is
+asked from the interpreter once per path and cached in `App`, and the text is rebuilt at most
+every 2 seconds, so drawing never runs a process. Choosing an interpreter stops the Python
+language server (`restart_language_server`); `lsp_sync` starts it again and reopens its files.
+
 ### Later
 - Split Editor: below as well as right, own cursor per split on the same tab
 - Kitty panes: image and SVG preview, markdown preview

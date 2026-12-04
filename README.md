@@ -187,6 +187,15 @@ pretty-printed and colored as JSON, HTML or XML. `@var = value`, `{{var}}`, `{{$
 `{{$timestamp}}`, `{{$randomInt}}`, environments from `http-client.env.json` (HTTP: Select
 Environment), and `# @name login` then `{{login.response.body.$.token}}`.
 
+**Python:** a project's Python is found in this order: `[python] interpreter` in config.toml (a
+path, or a venv folder), the one picked with Python: Select Interpreter, `$VIRTUAL_ENV`, the
+project's `.venv` or `venv`, then `python3` on PATH. A uv project (`uv.lock` or `[tool.uv]`) runs
+through `uv run`, which creates `.venv` on first use. Tests, the debugger, the language server,
+ruff, black, mypy and the terminal all use that one Python. The status bar names it in a Python
+file (`Python 3.12.4 (.venv)`). Python: Select Interpreter lists the project's environments and
+the Pythons found, marks the current one, and remembers your pick per project; Automatic goes
+back to finding one. The language server restarts to use it.
+
 **Database client:** connections from `[db.<name>] url = ...` in config.toml and the project's
 `.env` `DATABASE_URL` (PostgreSQL, MySQL, SQLite, through `psql`, `mysql` and `sqlite3`). Each
 statement of a `.sql` file has a `▶ Run`; `Space t` runs the one under the cursor (or the

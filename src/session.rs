@@ -26,6 +26,8 @@ pub struct State {
     pub explorer_width: Option<u16>,
     /// Each project's pinned files (src/pins.rs), pin 1 first.
     pub pins: HashMap<PathBuf, Vec<PathBuf>>,
+    /// The interpreter picked for each project (Python: Select Interpreter).
+    pub python: HashMap<PathBuf, PathBuf>,
 }
 
 fn path() -> PathBuf {
@@ -66,6 +68,13 @@ impl State {
                 state.pins.insert(PathBuf::from(root), list);
             }
         }
+        if let Some(python) = v["python"].as_object() {
+            for (root, p) in python {
+                if let Some(p) = p.as_str() {
+                    state.python.insert(PathBuf::from(root), PathBuf::from(p));
+                }
+            }
+        }
         state
     }
 
@@ -94,6 +103,11 @@ impl State {
                 .collect();
             v["pins"] = Value::Object(pins);
         }
+        if !self.python.is_empty() {
+            let python: serde_json::Map<String, Value> =
+                self.python.iter().map(|(root, p)| (root.to_string_lossy().into_owned(), json!(p.to_string_lossy()))).collect();
+            v["python"] = Value::Object(python);
+        }
         serde_json::to_string_pretty(&v).unwrap_or_default()
     }
 
@@ -120,6 +134,9 @@ impl App {
         self.recent = state.recent.clone();
         self.explorer_width = state.explorer_width;
         self.pins.list = state.pins.get(&self.session_root()).cloned().unwrap_or_default();
+        if let Some(p) = state.python.get(&self.session_root()) {
+            self.set_python(Some(p.clone()));
+        }
         let Some((tabs, active)) = state.projects.get(&self.session_root()) else { return };
         let before = self.tabs.len();
         for t in tabs {
@@ -164,6 +181,10 @@ impl App {
         } else {
             state.pins.insert(self.session_root(), self.pins.list.clone());
         }
+        match &self.pyenv.chosen {
+            Some(p) => state.python.insert(self.session_root(), p.clone()),
+            None => state.python.remove(&self.session_root()),
+        };
         let _ = std::fs::create_dir_all(crate::config::dir());
         let _ = std::fs::write(path(), state.to_json());
     }
@@ -181,6 +202,7 @@ mod tests {
         State::touch(&mut s.recent, Path::new("/q/b.rs"));
         State::touch(&mut s.recent, Path::new("/p/a.rs"));
         s.pins.insert(PathBuf::from("/p"), vec![PathBuf::from("/p/b.rs"), PathBuf::from("/p/a.rs")]);
+        s.python.insert(PathBuf::from("/p"), PathBuf::from("/p/.venv/bin/python"));
         assert_eq!(s.recent, vec![PathBuf::from("/p/a.rs"), PathBuf::from("/q/b.rs")]);
         assert_eq!(State::parse(&s.to_json()), s);
         assert_eq!(State::parse("not json"), State::default());

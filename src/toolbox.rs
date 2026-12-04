@@ -99,6 +99,8 @@ pub enum Picker {
     DbTables,
     /// Task: Run Task.
     Tasks,
+    /// Python: Select Interpreter.
+    PythonInterpreter,
 }
 
 impl Picker {
@@ -109,6 +111,7 @@ impl Picker {
             Picker::DbBrowse => "Database: Browse",
             Picker::DbTables => "Database: Tables",
             Picker::Tasks => "Task: Run Task",
+            Picker::PythonInterpreter => "Python: Select Interpreter",
         }
     }
 
@@ -119,6 +122,7 @@ impl Picker {
             Picker::DbBrowse => "Pick a connection to list its tables",
             Picker::DbTables => "Enter: first 100 rows · d (Esc first) or Tab: columns and indexes",
             Picker::Tasks => "Run a task in a new terminal tab",
+            Picker::PythonInterpreter => "Pick the Python this project's tests, debugger, language server and terminal use",
         }
     }
 }
@@ -139,6 +143,7 @@ impl App {
             Picker::DbBrowse => self.browse_tables(value),
             Picker::DbTables => self.open_table(&value, false),
             Picker::Tasks => self.choose_task(&value),
+            Picker::PythonInterpreter => self.choose_python(&value),
         }
     }
 

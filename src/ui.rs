@@ -1326,7 +1326,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             (Some(p), Some(lang)) => {
                 let icon = app.icons.file(p);
                 right.push(Span::styled(icon.glyph, Style::default().fg(icon.color)));
-                right.push(Span::styled(format!(" {} ", lang.name()), Style::default().fg(Color::Gray)));
+                // Python shows its environment: "Python 3.12.4 (.venv)".
+                let name = app.python_status().unwrap_or_else(|| lang.name().to_string());
+                right.push(Span::styled(format!(" {name} "), Style::default().fg(Color::Gray)));
             }
             _ => right.push(Span::styled("Plain Text ", dim)),
         }
