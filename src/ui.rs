@@ -69,7 +69,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         main
     };
     if app.tabs.is_empty() {
-        draw_welcome(frame, app, main);
+        draw_welcome(frame, main);
     } else {
         let [tabs, editor] = if zen { [Rect::default(), main] } else { Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main) };
         if !zen {
@@ -1207,7 +1207,7 @@ const LOGO_COLORS: [Color; 6] = [
     Color::Rgb(160, 106, 228),
 ];
 
-fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_welcome(frame: &mut Frame, area: Rect) {
     let block = card(Line::from(" Welcome "), false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -1222,8 +1222,6 @@ fn draw_welcome(frame: &mut Frame, app: &App, area: Rect) {
                 Action::NewFile => "New File",
                 Action::FocusExplorer => "Focus Explorer",
                 Action::ToggleExplorer => "Toggle Explorer",
-                Action::ToggleVimMode if app.vim_enabled() => "Vim Mode: Turn Off",
-                Action::ToggleVimMode => "Vim Mode: Turn On",
                 _ => "Quit",
             };
             (label, *c)

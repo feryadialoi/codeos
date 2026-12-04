@@ -2714,7 +2714,6 @@ pub const LETTERS: &[(char, Action)] = &[
     ('n', Action::NewFile),
     ('e', Action::FocusExplorer),
     ('b', Action::ToggleExplorer),
-    ('v', Action::ToggleVimMode),
     ('q', Action::Quit),
 ];
 

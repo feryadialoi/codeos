@@ -118,7 +118,7 @@ mode, confusing when vim keys were expected.)
 Where nothing is typed, plain letters are commands:
 
 - Welcome screen and Explorer: `p` Go to File, `c` Command Palette, `n` New File,
-  `e` Explorer, `b` toggle Explorer, `v` vim mode, `q` Quit (welcome screen only), `?` keys.
+  `e` Explorer, `b` toggle Explorer, `q` Quit (welcome screen only), `?` keys.
 - Explorer moves with arrows or `h j k l` (`l` opens a file), `g` and `G` for first and last.
 - Vim Normal mode: `Space` then a letter. After `Space` (and `g`, `z`) a small window at
   the bottom lists the keys that can follow, which-key style.

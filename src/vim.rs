@@ -544,7 +544,6 @@ pub const LEADER: &[(char, Action)] = &[
     (']', Action::NextTab),
     ('[', Action::PreviousTab),
     ('?', Action::ShowShortcuts),
-    ('v', Action::ToggleVimMode),
     ('r', Action::RenameSymbol),
     ('a', Action::CodeActions),
     ('\\', Action::SplitEditor),
@@ -598,10 +597,7 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
             LEADER
                 .iter()
                 .filter(|(k, _)| !matches!(k, 'f' | 's'))
-                .map(|(k, a)| {
-                    let what = if *a == Action::ToggleVimMode { "Vim mode off".to_string() } else { short(*a) };
-                    (if *k == ' ' { "Space".into() } else { k.to_string() }, what)
-                })
+                .map(|(k, a)| (if *k == ' ' { "Space".into() } else { k.to_string() }, short(*a)))
                 .collect(),
         )),
         "g" => Some((
@@ -1249,10 +1245,10 @@ impl App {
                 e.display_cursor = None;
                 e.end_group();
             }
-            self.message = Some("Vim mode off".into());
+            self.message = Some("Vim mode off. To turn it on again: F1, then Vim Mode: Turn On".into());
         } else {
             self.vim = Some(Vim::new());
-            self.message = Some("Vim mode on: Space for commands, i to type, Esc to stop".into());
+            self.message = Some("Vim mode on: Space for commands, i to type, Esc to stop. To turn it off: F1, then Vim Mode: Turn Off".into());
         }
         // Remembered for the next start.
         if !cfg!(test)
