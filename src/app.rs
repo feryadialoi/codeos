@@ -192,6 +192,8 @@ pub struct App {
     pub quickfix: crate::quickfix::Quickfix,
     /// The picker closed last, with its query and selection, for Resume Last Picker.
     pub last_picker: Option<Palette>,
+    /// Pinned files, per project (src/pins.rs).
+    pub pins: crate::pins::Pins,
 }
 
 impl App {
@@ -278,6 +280,7 @@ impl App {
             script: crate::script::Script::new(),
             quickfix: Default::default(),
             last_picker: None,
+            pins: Default::default(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -816,6 +819,7 @@ impl App {
             Mode::Marks => self.mark_items(),
             Mode::Jumps => self.jump_items(),
             Mode::History => self.history_items(),
+            Mode::Pins => self.pin_items(),
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1162,7 +1166,8 @@ impl App {
             | Mode::Registers
             | Mode::Marks
             | Mode::Jumps
-            | Mode::History => {
+            | Mode::History
+            | Mode::Pins => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1272,7 +1277,7 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
-        if self.call_hierarchy_key(chord, ev) || self.picker_key(chord, ev) {
+        if self.call_hierarchy_key(chord, ev) || self.picker_key(chord, ev) || self.pins_key(chord, ev) {
             return;
         }
         // Up and Down in the `:` prompt walk the command history.
@@ -1511,6 +1516,8 @@ impl App {
             Action::ShowJumps => self.open_picker(Mode::Jumps),
             Action::ShowCommandHistory => self.open_picker(Mode::History),
             Action::ResumePicker => self.resume_picker(),
+            Action::PinFile => self.toggle_pin(),
+            Action::ShowPins => self.show_pins(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::PickTheme => self.open_palette(Mode::Themes),
@@ -1860,6 +1867,8 @@ impl App {
                     let c = if chord.mods & SHIFT != 0 { c.to_ascii_uppercase() } else { c };
                     match vim::leader_action(c) {
                         Some(a) => self.run(a),
+                        // Space 1 to Space 9: the pinned files.
+                        None if matches!(c, '1'..='9') => self.open_pin(c as usize - '0' as usize),
                         None => self.message = Some(format!("Space {c} is not bound. Press ? for all keys")),
                     }
                 }

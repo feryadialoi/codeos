@@ -24,6 +24,8 @@ pub struct State {
     pub recent: Vec<PathBuf>,
     /// The side panel's width, once the user changed it.
     pub explorer_width: Option<u16>,
+    /// Each project's pinned files (src/pins.rs), pin 1 first.
+    pub pins: HashMap<PathBuf, Vec<PathBuf>>,
 }
 
 fn path() -> PathBuf {
@@ -58,6 +60,12 @@ impl State {
             state.recent = r.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
         }
         state.explorer_width = v["explorer_width"].as_u64().map(|w| w as u16);
+        if let Some(pins) = v["pins"].as_object() {
+            for (root, list) in pins {
+                let list: Vec<PathBuf> = list.as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
+                state.pins.insert(PathBuf::from(root), list);
+            }
+        }
         state
     }
 
@@ -77,6 +85,14 @@ impl State {
         let mut v = json!({ "projects": projects, "recent": recent });
         if let Some(w) = self.explorer_width {
             v["explorer_width"] = json!(w);
+        }
+        if !self.pins.is_empty() {
+            let pins: serde_json::Map<String, Value> = self
+                .pins
+                .iter()
+                .map(|(root, list)| (root.to_string_lossy().into_owned(), json!(list.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>())))
+                .collect();
+            v["pins"] = Value::Object(pins);
         }
         serde_json::to_string_pretty(&v).unwrap_or_default()
     }
@@ -103,6 +119,7 @@ impl App {
         let state = State::load();
         self.recent = state.recent.clone();
         self.explorer_width = state.explorer_width;
+        self.pins.list = state.pins.get(&self.session_root()).cloned().unwrap_or_default();
         let Some((tabs, active)) = state.projects.get(&self.session_root()) else { return };
         let before = self.tabs.len();
         for t in tabs {
@@ -142,6 +159,11 @@ impl App {
         if self.explorer_width.is_some() {
             state.explorer_width = self.explorer_width;
         }
+        if self.pins.list.is_empty() {
+            state.pins.remove(&self.session_root());
+        } else {
+            state.pins.insert(self.session_root(), self.pins.list.clone());
+        }
         let _ = std::fs::create_dir_all(crate::config::dir());
         let _ = std::fs::write(path(), state.to_json());
     }
@@ -158,6 +180,7 @@ mod tests {
         State::touch(&mut s.recent, Path::new("/p/a.rs"));
         State::touch(&mut s.recent, Path::new("/q/b.rs"));
         State::touch(&mut s.recent, Path::new("/p/a.rs"));
+        s.pins.insert(PathBuf::from("/p"), vec![PathBuf::from("/p/b.rs"), PathBuf::from("/p/a.rs")]);
         assert_eq!(s.recent, vec![PathBuf::from("/p/a.rs"), PathBuf::from("/q/b.rs")]);
         assert_eq!(State::parse(&s.to_json()), s);
         assert_eq!(State::parse("not json"), State::default());

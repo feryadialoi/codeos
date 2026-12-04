@@ -112,7 +112,9 @@ registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:n
 Editor, Open Recent, Find in File, Find and Replace in Project, a jump list across files,
 pickers with a preview and their own Normal mode: workspace Diagnostics (`Space X`, Tab filters
 by severity), Keymaps (`Space K`, Enter runs one), Registers (`Space y`, Enter pastes), Marks,
-the Jump List and Command History, and `Space ;` to resume the last picker. A quickfix list as in vim, filled by
+the Jump List and Command History, and `Space ;` to resume the last picker. Pinned files as in harpoon: `Space M` pins the
+file, `Space 1` to `Space 9` open the pins, `Space '` lists them (`J` `K` reorder, `dd`
+removes); each project keeps its own. A quickfix list as in vim, filled by
 `:grep`, `:vimgrep`, `:cdiag` or `⌃Q` in a picker, shown by `:copen`, stepped with `]q` `[q`,
 and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 

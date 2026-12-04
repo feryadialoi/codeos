@@ -4,6 +4,7 @@ mod app;
 mod calls;
 mod quickfix;
 mod pickers;
+mod pins;
 mod impact;
 mod symedit;
 mod cli;

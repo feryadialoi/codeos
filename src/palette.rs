@@ -52,6 +52,8 @@ pub enum Mode {
     Jumps,
     /// The `:` commands run before; Enter runs one again.
     History,
+    /// The pinned files (src/pins.rs): J / K reorder, dd removes.
+    Pins,
 }
 
 impl Mode {
@@ -89,6 +91,7 @@ impl Mode {
             Mode::Marks => "Marks",
             Mode::Jumps => "Jump List",
             Mode::History => "Command History",
+            Mode::Pins => "Pinned Files",
         }
     }
 
@@ -122,6 +125,7 @@ impl Mode {
             Mode::Marks => "Search marks",
             Mode::Jumps => "Search the jump list",
             Mode::History => "Search : commands (Enter runs one again)",
+            Mode::Pins => "J/K move · dd remove",
         }
     }
 
@@ -157,12 +161,13 @@ impl Mode {
                 | Mode::Marks
                 | Mode::Jumps
                 | Mode::History
+                | Mode::Pins
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps)
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps | Mode::Pins)
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).

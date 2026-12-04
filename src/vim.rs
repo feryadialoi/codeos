@@ -543,6 +543,8 @@ pub const LEADER: &[(char, Action)] = &[
     ('K', Action::ShowKeymaps),
     ('y', Action::ShowRegisters),
     (';', Action::ResumePicker),
+    ('M', Action::PinFile),
+    ('\'', Action::ShowPins),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -2157,6 +2159,8 @@ impl App {
             Kind::Leader(k) => {
                 match leader_action(k) {
                     Some(a) => self.run(a),
+                    // Space 1 to Space 9: the pinned files.
+                    None if matches!(k, '1'..='9') => self.open_pin(k as usize - '0' as usize),
                     None => self.message = Some(format!("Space {k} is not bound. Press ? for all keys")),
                 }
                 false

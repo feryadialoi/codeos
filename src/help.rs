@@ -85,6 +85,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
         let key = if *key == ' ' { "Space".to_string() } else { key.to_string() };
         row(rows, &format!("Space {key}"), action.title());
     }
+    row(rows, "Space 1 … Space 9", "Open pinned file 1 to 9 (Space M pins, Space ' lists: J/K move, dd removes)");
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
     row(rows, "gl", "Show this line's diagnostics");
