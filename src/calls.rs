@@ -659,6 +659,8 @@ mod tests {
             semantic_highlighting: true,
             sticky_scroll: true,
             test_lens: true,
+            spell: crate::spell::Scope::Markdown,
+            persistent_undo: true,
         };
         let mut a = App::new(dir, Some(path), crate::keymap::Keymap::defaults(), Vec::new(), config);
         a.lsp.enabled = false;

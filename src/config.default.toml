@@ -54,6 +54,15 @@
 # editor while you scroll through it.
 # sticky_scroll = true
 
+# Spell check: "markdown" checks Markdown and git commit messages, "comments" also the
+# comments and strings in code, "off" nothing. ]s [s move between misspelled words, z=
+# suggests, zg adds a word to spell.txt next to this file, zw marks one wrong.
+# spell = "markdown"
+
+# true: undo history is saved (in undo/ next to this file) when a file is saved or closed,
+# and comes back when it opens again with the same text.
+# persistent_undo = true
+
 
 # ---- Language servers ------------------------------------------------------------------
 

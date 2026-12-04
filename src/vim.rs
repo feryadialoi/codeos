@@ -627,6 +627,9 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("o", "Unfold"),
                 ("M", "Fold all"),
                 ("R", "Unfold all"),
+                ("=", "Spelling suggestions"),
+                ("g", "Add the word to spell.txt"),
+                ("w", "Mark the word wrong"),
             ]),
         )),
         _ => None,
@@ -2298,6 +2301,10 @@ impl App {
                 }
                 false
             }
+            Kind::Bracket(dir, 's') => {
+                self.spell_jump(dir == ']', n);
+                false
+            }
             Kind::Bracket(dir, k) => {
                 if k == 'x' && !self.jump_conflict(dir == ']') {
                     self.message = Some("No merge conflicts in this file".into());
@@ -2364,6 +2371,15 @@ impl App {
             }
             Kind::Window(k) => {
                 self.vim_window(k);
+                false
+            }
+            // Spell check: z= suggestions, zg a good word, zw a wrong one.
+            Kind::Z('=') => {
+                self.spell_suggest();
+                false
+            }
+            Kind::Z(k @ ('g' | 'w')) => {
+                self.spell_mark(k == 'g');
                 false
             }
             Kind::Z(k) => {
@@ -3244,7 +3260,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -3421,6 +3437,32 @@ mod tests {
         let mut b = app("f(a)\n", 2);
         keys(&mut b, "ds(");
         assert_eq!(text(&b), "fa\n");
+    }
+
+    #[test]
+    fn spell_keys_jump_suggest_and_add_words() {
+        let mut a = app("// This is a tset of qick words.\nfn main() {}\n", 0);
+        a.spell = crate::spell::Spell::with_words(crate::spell::Scope::Comments, &["this", "is", "a", "test", "of", "quick", "word", "fn"]);
+        a.editor().unwrap().file.update_highlights();
+        keys(&mut a, "]s");
+        assert_eq!(cursor(&a), 13);
+        keys(&mut a, "]s");
+        assert_eq!(cursor(&a), 21);
+        keys(&mut a, "]s");
+        assert_eq!(cursor(&a), 13, "wraps around");
+        keys(&mut a, "z=");
+        assert_eq!(a.spell.popup.as_ref().unwrap().items[0], "test");
+        keys(&mut a, "1");
+        assert_eq!(text(&a), "// This is a test of qick words.\nfn main() {}\n");
+        assert!(a.spell.popup.is_none());
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "// This is a tset of qick words.\nfn main() {}\n");
+        keys(&mut a, "[s");
+        assert_eq!(cursor(&a), 21);
+        keys(&mut a, "zg]s");
+        assert_eq!(cursor(&a), 13, "qick is a word now");
+        keys(&mut a, "2[s");
+        assert_eq!(cursor(&a), 13);
     }
 
     #[test]
@@ -4316,7 +4358,7 @@ mod tests {
         run(&["add", "a.rs"]);
         run(&["commit", "-q", "-m", "base"]);
         std::fs::write(dir.join("a.rs"), now).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true };
         let mut app = App::new(dir.clone(), Some(dir.join("a.rs")), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         (app, dir)

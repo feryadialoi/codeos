@@ -107,6 +107,10 @@ snippets with tabstops (`Tab` / `⇧Tab`, from the language server or your own T
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
 registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:norm`,
 `:sort`, ranges).
+Spell check underlines misspelled words in Markdown and git commit messages (`spell =
+"comments"` adds comments and strings in code, never the code itself): `]s` `[s` move between
+them, `z=` suggests, `zg` adds a word to `spell.txt`, `zw` marks one wrong. Names used in the
+file count as words, and only the lines on screen are checked.
 `.editorconfig` is followed when a file opens and on save: indent style and size (over the
 detected indent), line endings, the final line break and trailing whitespace.
 
@@ -408,6 +412,7 @@ inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
 semantic_highlighting = false   # no language server colors over the syntax colors (on by default)
 test_lens = false    # no Run / Debug lenses after test headers
+spell = "comments"   # spell check comments and strings too ("markdown", the default: Markdown and commit messages; "off")
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).

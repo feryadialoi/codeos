@@ -72,6 +72,8 @@ pub struct Editor {
     expansions: Vec<(usize, Option<usize>)>,
     /// The inserted snippet whose tabstops Tab walks, moved by every edit.
     pub snippet: Option<crate::snippet::Session>,
+    /// Misspelled words on the lines on screen, set as the view draws (spell.rs).
+    pub misspelled: Vec<(usize, usize)>,
 }
 
 /// The on-screen width of a character at screen column `col`.
@@ -128,6 +130,7 @@ impl Editor {
             tracked: Vec::new(),
             expansions: Vec::new(),
             snippet: None,
+            misspelled: Vec::new(),
         }
     }
 

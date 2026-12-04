@@ -35,6 +35,7 @@ mod settings;
 mod snapshot;
 mod sticky;
 mod snippet;
+mod spell;
 mod terminal;
 mod mcp;
 mod csv;

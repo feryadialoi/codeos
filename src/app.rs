@@ -184,6 +184,10 @@ pub struct App {
     resizing_explorer: bool,
     /// init.lua: its Lua state, mappings, commands and event handlers.
     pub script: crate::script::Script,
+    /// Spell check: its word lists and the z= popup.
+    pub spell: crate::spell::Spell,
+    /// Undo history is saved per file and loaded again (persistent_undo).
+    pub persistent_undo: bool,
 }
 
 impl App {
@@ -233,6 +237,8 @@ impl App {
             inline_diagnostics: config.inline_diagnostics,
             sticky_scroll: config.sticky_scroll,
             test_lens: config.test_lens,
+            spell: crate::spell::Spell::new(config.spell),
+            persistent_undo: config.persistent_undo,
             lens_cache: Default::default(),
             last_substitute: None,
             review_sources: Vec::new(),
@@ -1408,6 +1414,7 @@ impl App {
                 self.help = Some(Help::new(context));
             }
             Action::ToggleVimMode => self.toggle_vim(),
+            Action::SpellNext | Action::SpellPrevious | Action::SpellSuggest | Action::SpellAddWord | Action::SpellMarkWrong => self.run_spell(action),
             Action::SplitEditor => self.split_editor(),
             Action::FocusNextEditor => self.focus_pane((self.pane + 1) % self.panes.len().max(1)),
             Action::FocusPreviousEditor => {
@@ -1741,6 +1748,10 @@ impl App {
         }
         if self.help.is_some() {
             self.help_key(chord, &ev);
+            return;
+        }
+        // Spelling suggestions (z=) take the keys while they show.
+        if self.palette.is_none() && self.spell_popup_key(ev) {
             return;
         }
         // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.

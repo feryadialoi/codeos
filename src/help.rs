@@ -93,6 +93,8 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
     row(rows, "]]  [[", "Next / previous function or type");
     row(rows, "g;  g,", "Previous / next change");
+    row(rows, "]s  [s", "Next / previous misspelled word (spell setting: Markdown, commit messages, comments)");
+    row(rows, "z=  zg  zw", "Spelling suggestions (1-9 or Enter picks); add the word to spell.txt; mark it wrong");
 
     heading(rows, "Vim: Windows (⌃W)");
     row(rows, "⌃W h  ⌃W l", "Focus left / right (Explorer, splits)");

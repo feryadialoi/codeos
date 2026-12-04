@@ -99,6 +99,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.completion.is_some() && app.palette.is_none() {
         draw_completion(frame, app, main);
     }
+    if app.spell.popup.is_some() && app.palette.is_none() {
+        draw_spell(frame, app, main);
+    }
     if let Some((key, keys)) = crate::script::follow_ups(app) {
         draw_follow_ups(frame, &key, &keys, main);
     }
@@ -606,6 +609,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     // Jump labels (s) show in the split with focus.
     let flash: Vec<(usize, usize, String)> =
         if is_focused_pane { app.vim.as_ref().and_then(|v| v.flash.as_ref()).map(|f| f.matches.clone()).unwrap_or_default() } else { Vec::new() };
+    let spell = &mut app.spell;
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
     let digits = editor.line_count().to_string().len().max(3) as u16;
@@ -616,6 +620,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         editor.reveal_cursor(text.height as usize, text.width as usize);
     }
     let pinned = if sticky_on { pinned_headers(editor, text.height as usize, text.width as usize, follow) } else { Vec::new() };
+    let shown_lines = editor.view_lines(text.height as usize);
+    editor.misspelled = spell.marks(editor, &shown_lines);
     let editor = &*editor;
     // Vim's Visual mode draws its cursor on the last selected character.
     let shown_cursor = editor.display_cursor.unwrap_or(editor.cursor);
@@ -1023,6 +1029,10 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
                     style = style.add_modifier(Modifier::UNDERLINED);
                 }
             }
+        }
+        // A misspelled word: a quiet underline, which a diagnostic's replaces.
+        if editor.misspelled.iter().any(|m| pos >= m.0 && pos < m.1) {
+            style = style.add_modifier(Modifier::UNDERLINED).underline_color(DIM);
         }
         if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
             style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
@@ -1565,6 +1575,32 @@ fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area
 }
 
 /// The completion list under the cursor (above it near the bottom).
+/// z=: the suggestions for a misspelled word, numbered, under the cursor.
+fn draw_spell(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = &app.spell.popup else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let width = (p.items.iter().map(|i| i.width()).max().unwrap_or(0) + 7).max(p.word.width() + 6).min(area.width as usize) as u16;
+    let height = p.items.len() as u16 + 2;
+    let below = area.bottom().saturating_sub(at.y + 1);
+    let y = if below >= height { at.y + 1 } else { at.y.saturating_sub(height) };
+    let x = at.x.min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(format!(" {} ", p.word)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let lines: Vec<Line> = p
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let line = Line::from(vec![Span::styled(format!(" {} ", i + 1), Style::default().fg(theme().accent)), Span::styled(item.clone(), Style::default().fg(theme().strong))]);
+            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
 fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
     use crate::completion::Completion;
     let Some(list) = &app.completion else { return };

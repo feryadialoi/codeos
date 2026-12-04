@@ -34,6 +34,10 @@ pub struct Config {
     pub semantic_highlighting: bool,
     /// `sticky_scroll = false`: no scope headers pinned at the top of an editor.
     pub sticky_scroll: bool,
+    /// `spell = "off" | "markdown" | "comments"`: where words are spell checked.
+    pub spell: crate::spell::Scope,
+    /// `persistent_undo = false`: undo history is not kept after a file is closed.
+    pub persistent_undo: bool,
 }
 
 /// config.toml as CodeOS ships it: every setting, commented out at its default, with what it
@@ -155,7 +159,7 @@ impl Config {
     /// The settings in `text`, a config.toml read from `path` (named in problems).
     fn from_text(text: &str, path: &str) -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true };
         match text.parse::<toml::Table>() {
             Ok(table) => {
                 match table.get("icons").and_then(|v| v.as_str()) {
@@ -198,12 +202,17 @@ impl Config {
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
-                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("semantic_highlighting", &mut config.semantic_highlighting), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens)] {
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("semantic_highlighting", &mut config.semantic_highlighting), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens), ("persistent_undo", &mut config.persistent_undo)] {
                     match table.get(key) {
                         Some(toml::Value::Boolean(b)) => *slot = *b,
                         None => {}
                         Some(other) => config.problems.push(format!("{key} = {other}: use true or false")),
                     }
+                }
+                match table.get("spell").map(|v| v.as_str().and_then(crate::spell::Scope::parse)) {
+                    Some(Some(scope)) => config.spell = scope,
+                    None => {}
+                    Some(None) => config.problems.push("spell: use \"off\", \"markdown\" or \"comments\"".into()),
                 }
                 match table.get("mode").and_then(|v| v.as_str()) {
                     // Vim keys unless config.toml asks for the default (VS Code style) ones.
@@ -315,8 +324,8 @@ mod default_tests {
         // As written, all commented: the same as no file.
         assert!(Config::from_text(DEFAULT, "config.toml").problems.is_empty());
         let values = |c: &Config| {
-            let flags = [c.icons == crate::icons::Icons::Nerd, c.vim, c.format_on_save, c.wrap, c.inlay_hints, c.test_lens, c.transparent, c.relative_numbers, c.inline_diagnostics, c.highlight_references, c.semantic_highlighting, c.sticky_scroll];
-            (flags, c.theme.clone())
+            let flags = [c.icons == crate::icons::Icons::Nerd, c.vim, c.format_on_save, c.wrap, c.inlay_hints, c.test_lens, c.transparent, c.relative_numbers, c.inline_diagnostics, c.highlight_references, c.semantic_highlighting, c.sticky_scroll, c.persistent_undo];
+            (flags, c.theme.clone(), c.spell)
         };
         assert_eq!(values(&shipped), values(&code));
     }
