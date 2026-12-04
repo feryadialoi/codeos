@@ -44,6 +44,7 @@ waits until it has loaded the project, and asks it one question. The server is t
 | Swift | sourcekit-lsp |
 | TOML, JSON | taplo, vscode-json-language-server |
 | Markdown | marksman (links, headings, broken-link warnings) |
+| SQL | postgres-language-server (syntax errors; with a database in postgres-language-server.jsonc, completion and hover of tables and columns) |
 
 Any other server can be added in config.toml with `[lsp.<name>]`, `command` and `files`
 (see the README); `codeos lsp status` lists it with the built-in ones.

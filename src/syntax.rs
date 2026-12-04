@@ -191,6 +191,7 @@ impl Language {
             Language::Makefile => 11,
             Language::Markdown => 12,
             Language::GoMod => 13,
+            Language::Sql => 14,
             _ => return None,
         })
     }
@@ -307,8 +308,8 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 14] = [const { OnceLock::new() }; 14];
-static TAGS: [OnceLock<Option<Query>>; 14] = [const { OnceLock::new() }; 14];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 15] = [const { OnceLock::new() }; 15];
+static TAGS: [OnceLock<Option<Query>>; 15] = [const { OnceLock::new() }; 15];
 
 /// go.mod colors: the grammar's own query colors only keywords, versions and comments, so
 /// module paths, file paths and the newer `tool` and `godebug` directives are added here.
@@ -370,6 +371,7 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Makefile => tree_sitter_make::LANGUAGE.into(),
         Language::Markdown => tree_sitter_md::LANGUAGE.into(),
         Language::GoMod => tree_sitter_gomod_orchard::LANGUAGE.into(),
+        Language::Sql => tree_sitter_sequel::LANGUAGE.into(),
         _ => return None,
     })
 }
@@ -403,6 +405,7 @@ fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
         "bash" | "shell" | "console" => Language::Shell,
         "make" | "makefile" => Language::Makefile,
         "gomod" | "go.mod" => Language::GoMod,
+        "sql" | "postgresql" | "postgres" | "pgsql" | "mysql" | "sqlite" => Language::Sql,
         "gowork" | "go.work" => Language::GoWork,
         "markdown" => Language::Markdown,
         ext => Language::detect_builtin(Path::new(&format!("x.{ext}")))?,
@@ -420,6 +423,11 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 tree_sitter_javascript::HIGHLIGHT_QUERY
             );
             let md_block = tree_sitter_md::HIGHLIGHT_QUERY_BLOCK.replacen("  (fenced_code_block)\n", "", 1);
+            // `(comment) @comment @spell`: the last name wins, and @spell has no color. The
+            // grammar's older names become the ones colored here.
+            let sql_query = [(" @spell", ""), ("@float", "@number"), ("@conditional", "@keyword"), ("@storageclass", "@keyword"), ("@field", "@property"), ("@parameter", "@variable.parameter")]
+                .iter()
+                .fold(tree_sitter_sequel::HIGHLIGHTS_QUERY.to_string(), |q, (from, to)| q.replace(from, to));
             let query: &str = match language {
                 Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
                 Language::Go => tree_sitter_go::HIGHLIGHTS_QUERY,
@@ -433,6 +441,7 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::Bend => tree_sitter_bend::HIGHLIGHTS_QUERY,
                 Language::Makefile => tree_sitter_make::HIGHLIGHTS_QUERY,
                 Language::GoMod => GOMOD_HIGHLIGHTS,
+                Language::Sql => &sql_query,
                 // Without the whole fence as literal: its `@none` reset on the content does not
                 // apply here, so the fenced code would stay green under its own colors.
                 Language::Markdown => &md_block,
@@ -645,6 +654,7 @@ mod tests {
             Language::Makefile,
             Language::Markdown,
             Language::GoMod,
+            Language::Sql,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
         }
@@ -671,6 +681,18 @@ mod tests {
         }
         assert_eq!(Language::detect(Path::new("/p/go.mod")), Some(Language::GoMod));
         assert_eq!(Language::detect(Path::new("/p/go.work")), Some(Language::GoWork));
+    }
+
+    #[test]
+    fn sql_colors_keywords_strings_numbers_and_comments() {
+        let src = "-- paid orders\nSELECT o.id, count(*) AS n, CASE WHEN o.total > 5.50 THEN 1 END FROM orders o\nWHERE o.status = 'paid' AND o.total > 100\nGROUP BY o.id;\n";
+        let spans = highlight(Language::Sql, src.as_bytes()).unwrap();
+        let colored: Vec<(&str, &str)> = spans.iter().map(|s| (&src[s.start..s.end], NAMES[s.highlight as usize])).collect();
+        for want in [("-- paid orders", "comment"), ("SELECT", "keyword"), ("FROM", "keyword"), ("WHERE", "keyword"), ("'paid'", "string"), ("100", "number"), ("5.50", "number"), ("CASE", "keyword"), ("WHEN", "keyword")] {
+            assert!(colored.contains(&want), "{want:?} not in {colored:?}");
+        }
+        // A ```sql fence in Markdown is colored too.
+        assert!(injected("sql").is_some() && injected("postgresql").is_some());
     }
 
     #[test]

@@ -103,6 +103,15 @@ pub const SPECS: &[Spec] = &[
         languages: &[Language::Markdown],
         install: "brew install marksman",
     },
+    Spec {
+        name: "sql",
+        // PostgreSQL's server (Supabase): syntax errors always; with a database in the
+        // project's postgres-language-server.jsonc also type checks, completion of tables and
+        // columns, and hovers. `postgrestools` is its name before 0.21.
+        commands: &[&["postgres-language-server", "lsp-proxy"], &["postgrestools", "lsp-proxy"]],
+        languages: &[Language::Sql],
+        install: "brew install postgres-language-server || npm install -g @postgres-language-server/cli",
+    },
 ];
 
 // ---- servers added in config.toml --------------------------------------------------------
@@ -353,6 +362,7 @@ pub fn language_id(language: Language) -> &'static str {
         Language::Yaml => "yaml",
         Language::Toml => "toml",
         Language::Markdown => "markdown",
+        Language::Sql => "sql",
         Language::Other(i) => user().languages.get(i as usize).map_or("plaintext", |l| l.name),
         _ => "plaintext",
     }

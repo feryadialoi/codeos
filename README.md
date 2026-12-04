@@ -25,7 +25,7 @@ the final say on what they change.
 | Capability | What you get |
 |---|---|
 | 🎹 **Vim first, but approachable** | Full vim (operators, text objects, macros, registers, ex commands) with `Space` and a letter for every command, so no terminal steals a key. `mode = "default"` gives VS Code keys instead |
-| 🧠 **Language servers** | Completion, diagnostics, hover, go to definition, references, call hierarchy, rename, quick fix, inlay hints and semantic colors for Rust, Go, Python, TypeScript, Java, Swift, HTML, Markdown and any server you add |
+| 🧠 **Language servers** | Completion, diagnostics, hover, go to definition, references, call hierarchy, rename, quick fix, inlay hints and semantic colors for Rust, Go, Python, TypeScript, Java, Swift, HTML, Markdown, SQL and any server you add |
 | 🧪 **Run and debug tests** | `▶ Run` and `⏵ Debug` on every test, results in a panel, breakpoints, stepping and variables (cargo, go, pytest, jest, vitest, bun) |
 | 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
 | 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
@@ -125,8 +125,8 @@ removes); each project keeps its own. A quickfix list as in vim, filled by
 and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
-TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
-JavaScript/TypeScript, HTML, Java, Swift and Bend: completion, diagnostics inline and in
+TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL), and language servers for Rust, Go, Python,
+JavaScript/TypeScript, HTML, Java, Swift, Bend and SQL (PostgreSQL): completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Call
 Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,
 highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. Sticky
@@ -192,6 +192,10 @@ Environment), and `# @name login` then `{{login.response.body.$.token}}`.
 statement of a `.sql` file has a `▶ Run`; `Space t` runs the one under the cursor (or the
 selection) and the result opens beside it as a table with its row count and time. Database:
 Browse lists a connection's tables: Enter shows the first 100 rows, `d` the columns and indexes.
+SQL files get their own colors, and PostgreSQL's language server (`codeos lsp install sql`)
+shows syntax errors as you type. With your database in the project's
+`postgres-language-server.jsonc` (`postgres-language-server init` makes one), it also
+completes tables and columns and shows a table's columns on hover.
 
 **MongoDB:** a `mongodb://` or `mongodb+srv://` connection (`[db.<name>]`, or `MONGODB_URI` in
 `.env`) runs through `mongosh`. A `.mongodb.js` (or `.mongodb`) file is a playground, as in VS

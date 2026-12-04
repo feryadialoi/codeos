@@ -529,6 +529,8 @@ pub struct Sessions {
 impl Sessions {
     /// The session for `path` (a full path), started if there is none yet.
     pub fn for_path(&mut self, path: &Path) -> Result<&mut Session, String> {
+        // A server that stopped (crashed, or was stopped from outside) starts again.
+        self.list.retain_mut(|s| s.server.exited().is_none());
         let i = match self.list.iter().position(|s| s.serves(path)) {
             Some(i) => i,
             None => {
