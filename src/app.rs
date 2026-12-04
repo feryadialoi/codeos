@@ -624,6 +624,14 @@ impl App {
     }
 
     fn close_editor(&mut self, confirmed: bool) {
+        // A file shown in another split too: only this split closes, as vim's :q closes the
+        // window and keeps the buffer.
+        self.sync_panes();
+        let shown_elsewhere = self.panes.iter().enumerate().any(|(i, &t)| i != self.pane && t == self.active);
+        if shown_elsewhere {
+            self.close_split();
+            return;
+        }
         let Some(editor) = self.tabs.get(self.active) else { return };
         if editor.file.is_dirty() && !confirmed && self.vim_enabled() {
             // As nvim: refuse, and :w saves or :q! throws the changes away.
@@ -647,16 +655,21 @@ impl App {
         if let Some(path) = closed.file.path {
             self.lsp_closed(&path);
         }
-        // Splits showing later tabs move down one; a split that showed this tab shows a neighbor.
+        // The split that showed this tab closes with it; the only split shows a neighbor.
+        // Splits showing later tabs move down one.
         let last = self.tabs.len().saturating_sub(1);
+        if self.panes.len() > 1 {
+            self.panes.remove(self.pane);
+            self.pane = self.pane.min(self.panes.len() - 1);
+        } else {
+            self.panes[0] = removed.min(last);
+        }
         for p in self.panes.iter_mut() {
             if *p > removed {
                 *p -= 1;
-            } else if *p == removed {
-                *p = removed.min(last);
             }
         }
-        self.active = self.active.min(last);
+        self.active = self.panes[self.pane].min(last);
         if self.tabs.is_empty() {
             self.focus = Focus::Explorer;
         }
@@ -672,7 +685,7 @@ impl App {
         }
         // :q on the last tab quits, as in vim.
         let close = |a: &mut App, force: bool| {
-            if a.tabs.len() <= 1 { a.quit(force) } else { a.close_editor(force) }
+            if a.tabs.len() <= 1 && a.panes.len() <= 1 { a.quit(force) } else { a.close_editor(force) }
         };
         match cmd {
             "q" | "quit" => close(self, false),
