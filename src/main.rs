@@ -43,6 +43,8 @@ mod uninstall;
 mod update;
 mod watch;
 mod theme;
+mod tools;
+mod format;
 mod themefile;
 mod file;
 mod help;

@@ -13,6 +13,8 @@ pub struct Config {
     pub problems: Vec<String>,
     /// `format_on_save = true`: Save formats with the language server first.
     pub format_on_save: bool,
+    /// Formatters, linters, AI completion and code colors (tools.rs).
+    pub quality: crate::tools::Quality,
     /// `theme = "auto" | "dark" | "light"`: the UI's colors; auto follows the terminal.
     pub theme: String,
     /// `wrap = true`: long lines wrap.
@@ -155,7 +157,7 @@ impl Config {
     /// The settings in `text`, a config.toml read from `path` (named in problems).
     fn from_text(text: &str, path: &str) -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default() };
         match text.parse::<toml::Table>() {
             Ok(table) => {
                 match table.get("icons").and_then(|v| v.as_str()) {
@@ -185,6 +187,7 @@ impl Config {
                         }
                     }
                 }
+                config.quality.format = crate::tools::parse(&table, "format", &mut config.problems);
                 match table.get("theme").and_then(|v| v.as_str()) {
                     Some(t) if t == "auto" || crate::theme::named(t).is_some() => config.theme = t.into(),
                     None => {}

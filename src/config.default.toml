@@ -41,7 +41,8 @@
 
 # ---- Editing ---------------------------------------------------------------------------
 
-# true: Save formats the file with its language server first.
+# true: Save formats the file first: with the language's formatter when it is installed
+# (see [format.<language>] below), else with its language server.
 # format_on_save = false
 
 # true: long lines wrap at the edge of the editor instead of scrolling sideways.
@@ -88,3 +89,20 @@
 # command = ["elixir-ls"]
 # files = ["ex", "exs"]
 # install = "brew install elixir-ls"
+
+
+# ---- Formatters ------------------------------------------------------------------------
+
+# Format Document (Space =) and format_on_save run a language's formatter, a command that
+# reads the file on stdin and prints it formatted; the first one installed runs. Built in:
+#   go: goimports then gofumpt (both, in turn), else gofmt     rust: rustfmt
+#   python: ruff format    toml: taplo fmt    shell: shfmt
+#   javascript, typescript, tsx, json, css, html, markdown, yaml: prettier
+# With none installed the language server formats. {path} is the file, {dir} its folder,
+# {edition} the Rust edition from Cargo.toml. chain = true runs every installed one in turn.
+#
+# [format.go]
+# commands = [["gofumpt"], ["gofmt"]]
+#
+# [format.python]
+# commands = [["black", "-q", "-"]]

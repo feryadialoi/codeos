@@ -121,6 +121,14 @@ highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Docum
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 
+**Formatters:** Format Document and format on save run the language's own formatter when it
+is installed, as conform.nvim does: Go `goimports` then `gofumpt` (else `gofmt`), Rust
+`rustfmt` (the crate's edition), Python `ruff format`, JS/TS/JSON/CSS/HTML/Markdown/YAML
+`prettier` (the project's node_modules first), TOML `taplo`, shell `shfmt`; otherwise the
+language server formats. Only changed lines are replaced, as one undo step; a formatter's
+error leaves the text as it was. `[format.go] commands = [["gofumpt"]]` in config.toml
+picks your own.
+
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
 `Space m` (`⌃⌥Q`) reads it rendered: headings without `#`, bullets and task boxes, links as
@@ -276,7 +284,7 @@ there).
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
 | `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
-| `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
+| `⇧⌥F`, vim `Space =` | Format Document (the language's formatter when installed, else the language server's) |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
 | `⌃⌥Q`, vim `Space m` | Doc comments: reading mode / editing mode |
@@ -393,7 +401,7 @@ Preferences: Settings changes a setting while running and writes its line for yo
 ```toml
 icons = "none"   # when your terminal font has no Nerd Font glyphs
 mode = "default"   # VS Code style keys; "vim" (the default) is vim keys with Space for commands
-format_on_save = true   # Save formats with the language server first
+format_on_save = true   # Save formats first (the language's formatter, else the language server)
 theme = "one-dark"   # a bundled theme or a theme file's name; "auto" (the default) follows the terminal
 transparent = true   # bundled themes leave the background to a transparent terminal
 wrap = true          # long lines wrap

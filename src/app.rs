@@ -104,6 +104,8 @@ pub struct App {
     pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
     /// Format on save is on (config.toml).
     pub format_on_save: bool,
+    /// External formatters from config.toml's [format.<language>] tables (format.rs).
+    pub formatters: std::collections::HashMap<String, crate::tools::Spec>,
     /// The theme setting as config.toml writes it: auto, dark or light.
     pub theme_setting: String,
     /// Bundled themes leave the background to the terminal.
@@ -227,6 +229,7 @@ impl App {
             keymap,
             icons: config.icons,
             format_on_save: config.format_on_save,
+            formatters: config.quality.format.clone(),
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
