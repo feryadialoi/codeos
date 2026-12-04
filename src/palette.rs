@@ -45,6 +45,12 @@ pub enum Mode {
     GitLog,
     /// Git: Compare with Branch...: the branch to compare the working tree with.
     GitRefs,
+    /// Git: Branches (Space V): switch, create (⌃N) or delete (⌃D).
+    Branches,
+    /// Git: Stash List: Enter applies, p pops, dd drops.
+    Stashes,
+    /// Git: Stash Changes: the stash's message.
+    StashMessage,
 }
 
 impl Mode {
@@ -76,6 +82,9 @@ impl Mode {
             Mode::GitHistory => "File History",
             Mode::GitLog => "Git Log",
             Mode::GitRefs => "Compare with Branch",
+            Mode::Branches => "Branches",
+            Mode::Stashes => "Stash List",
+            Mode::StashMessage => "Stash Changes",
         }
     }
 
@@ -105,6 +114,9 @@ impl Mode {
             Mode::CallHierarchy { .. } => "l/→ expand · h/← collapse · Tab incoming/outgoing · o jump",
             Mode::GitHistory | Mode::GitLog => "Filter commits   (moving shows the diff, Enter opens the whole commit)",
             Mode::GitRefs => "Compare the working tree with a branch",
+            Mode::Branches => "Switch branch   (⌃N new branch of the typed name · ⌃D delete)",
+            Mode::Stashes => "Enter apply · p pop · dd drop · j/k move · Esc close",
+            Mode::StashMessage => "Stash message (Enter stashes every change, new files too)",
         }
     }
 
@@ -137,6 +149,8 @@ impl Mode {
                 | Mode::GitHistory
                 | Mode::GitLog
                 | Mode::GitRefs
+                | Mode::Branches
+                | Mode::Stashes
         )
     }
 
@@ -148,7 +162,7 @@ impl Mode {
 
     /// Whether the preview is a git diff (src/gitview.rs) rather than a file.
     pub fn git_preview(self) -> bool {
-        matches!(self, Mode::GitHistory | Mode::GitLog | Mode::GitRefs)
+        matches!(self, Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes)
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).

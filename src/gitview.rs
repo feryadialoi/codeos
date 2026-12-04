@@ -46,6 +46,7 @@ pub struct Branch {
 pub enum Entry {
     Commit(Commit),
     Ref(Branch),
+    Stash(crate::branches::Stash),
 }
 
 /// A view tab: what it shows, so r can read it again.
@@ -62,6 +63,17 @@ pub struct State {
     preview: Option<(String, String, Vec<Line<'static>>)>,
     /// View tabs by their title.
     pub views: HashMap<String, View>,
+    /// What the next press of the same key confirms (deleting a branch, dropping a stash).
+    pub armed: Option<String>,
+    /// A first d of dd.
+    pub pending_d: bool,
+}
+
+impl State {
+    /// The entries changed: the preview is made again.
+    pub fn forget_preview(&mut self) {
+        self.preview = None;
+    }
 }
 
 /// Runs git in `dir`: its output, or its whole error text (git explains over several lines).
@@ -323,7 +335,10 @@ impl App {
     /// Enter in one of these pickers.
     pub fn git_picker_accept(&mut self, mode: Mode, target: Option<usize>) {
         let Some(entry) = target.and_then(|i| self.gitv.entries.get(i).cloned()) else { return };
-        self.palette = None;
+        // A refused switch keeps the picker, with the reason in the status bar.
+        if mode != Mode::Branches {
+            self.palette = None;
+        }
         match (mode, entry) {
             (Mode::GitHistory, Entry::Commit(c)) => {
                 self.open_commit(&c.hash);
@@ -337,6 +352,7 @@ impl App {
             }
             (Mode::GitLog, Entry::Commit(c)) => self.open_commit(&c.hash),
             (Mode::GitRefs, Entry::Ref(b)) => self.open_compare(&b.name),
+            (Mode::Branches, Entry::Ref(b)) => self.switch_branch(&b),
             _ => {}
         }
     }
@@ -484,6 +500,12 @@ fn preview_of(top: &Path, mode: Mode, entry: &Entry) -> Option<(String, String)>
             let text = git(top, &["show", "--no-color", "--no-ext-diff", "--stat", "-p", "-M", "--diff-merges=first-parent", "--format=%h %s%n%an, %ad%n", &c.hash]).ok()?;
             Some((format!(" {} ", c.short), text))
         }
+        Entry::Stash(s) => {
+            let text = git(top, &["stash", "show", "--no-color", "-p", "--include-untracked", &s.name])
+                .or_else(|_| git(top, &["stash", "show", "--no-color", "-p", &s.name]))
+                .ok()?;
+            Some((format!(" {} ", s.name), text))
+        }
         Entry::Ref(b) => {
             let text = git(top, &["log", "--no-color", "-n", "40", "--format=%h %as %an  %s", &b.name]).ok()?;
             Some((format!(" {} ", b.name), text))
@@ -492,7 +514,7 @@ fn preview_of(top: &Path, mode: Mode, entry: &Entry) -> Option<(String, String)>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]

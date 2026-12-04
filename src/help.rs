@@ -249,6 +249,8 @@ fn all_rows(app: &App) -> Vec<Row> {
     heading(&mut rows, "Git: History, Branches, Stash, Pull Requests");
     row(&mut rows, "Space L", "File History: the file's commits; moving shows each one's diff, Enter the whole commit");
     row(&mut rows, "Enter  r  ]c [c", "In a commit or compare tab: a file row jumps to its diff, a diff line opens the file; read again; hunks");
+    row(&mut rows, "Space V", "Branches: Enter switches (refused if changes would be overwritten), ⌃N new from the typed name, ⌃D or dd deletes after asking");
+    row(&mut rows, "Enter  p  dd", "In Git: Stash List: apply, pop, drop (asks first)");
 
     heading(&mut rows, "Mouse");
     row(&mut rows, "click", "Place the cursor, pick a file or tab");

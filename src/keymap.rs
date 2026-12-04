@@ -97,6 +97,9 @@ actions! {
     FileHistory = "git.fileHistory", "Git: File History";
     GitLog = "git.log", "Git: Log";
     CompareWithBranch = "git.compareWithBranch", "Git: Compare with Branch...";
+    Branches = "git.branches", "Git: Branches...";
+    StashChanges = "git.stash", "Git: Stash Changes...";
+    StashList = "git.stashList", "Git: Stash List...";
     PickTheme = "preferences.colorTheme", "Preferences: Color Theme...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";

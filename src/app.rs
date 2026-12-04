@@ -804,7 +804,7 @@ impl App {
             }
             Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
             // The git pickers are opened by their commands, which list what they show.
-            Mode::GitHistory | Mode::GitLog | Mode::GitRefs => return,
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1135,7 +1135,12 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::GitHistory | Mode::GitLog | Mode::GitRefs => {
+            Mode::StashMessage => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.stash_push(&input);
+            }
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes => {
                 let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
                 self.git_picker_accept(mode, target);
             }
@@ -1243,6 +1248,10 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        // The branch and stash pickers' own keys (src/branches.rs).
+        if self.git_palette_key(chord, ev) {
+            return;
+        }
         if self.call_hierarchy_key(chord, ev) {
             return;
         }
@@ -1477,6 +1486,9 @@ impl App {
             Action::FileHistory => self.file_history(),
             Action::GitLog => self.git_log(),
             Action::CompareWithBranch => self.compare_picker(),
+            Action::Branches => self.branch_picker(),
+            Action::StashChanges => self.stash_prompt(),
+            Action::StashList => self.stash_list(),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);

@@ -38,6 +38,7 @@ mod mcp;
 mod csv;
 mod gowork;
 mod gitview;
+mod branches;
 mod markdown;
 mod mv;
 mod uninstall;
