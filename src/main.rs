@@ -47,6 +47,8 @@ mod tools;
 mod format;
 mod lint;
 mod ai;
+mod todo;
+mod decorate;
 mod themefile;
 mod file;
 mod help;

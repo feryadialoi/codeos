@@ -814,7 +814,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } | Mode::Todos => Vec::new(),
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1145,7 +1145,7 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
+            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } | Mode::Todos => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1467,6 +1467,9 @@ impl App {
             Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
             Action::NextProblem => self.jump_diagnostic(true, 1, false),
+            Action::ShowTodos => self.show_todos(),
+            Action::NextTodo => self.jump_todo(true, 1),
+            Action::PreviousTodo => self.jump_todo(false, 1),
             Action::PreviousProblem => self.jump_diagnostic(false, 1, false),
             Action::ShowLineDiagnostics => self.show_line_diagnostics(),
             Action::GoToFile => self.open_palette(Mode::Files),

@@ -72,6 +72,8 @@ pub struct Editor {
     expansions: Vec<(usize, Option<usize>)>,
     /// The inserted snippet whose tabstops Tab walks, moved by every edit.
     pub snippet: Option<crate::snippet::Session>,
+    /// Colors over the syntax colors (TODO comments ...), for the current revision.
+    pub deco: crate::decorate::Cache,
 }
 
 /// The on-screen width of a character at screen column `col`.
@@ -128,6 +130,7 @@ impl Editor {
             tracked: Vec::new(),
             expansions: Vec::new(),
             snippet: None,
+            deco: Default::default(),
         }
     }
 

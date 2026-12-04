@@ -534,6 +534,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('i', Action::PreviewHunk),
     ('S', Action::StageHunk),
     ('U', Action::ResetHunk),
+    ('Y', Action::ShowTodos),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -2174,6 +2175,10 @@ impl App {
                 }
                 if k == 'c' {
                     self.jump_hunk(dir == ']', n.max(1));
+                }
+                // ]t [t: TODO comments (todo.rs).
+                if k == 't' {
+                    self.jump_todo(dir == ']', n.max(1));
                 }
                 if k == dir {
                     self.vim_section(dir == ']', n.max(1), pos);

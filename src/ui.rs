@@ -610,6 +610,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
 
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
+    editor.update_decorations();
     let digits = editor.line_count().to_string().len().max(3) as u16;
     let gutter = digits + 2;
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
@@ -956,6 +957,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     };
 
     let mut byte = text.char_to_byte(start);
+    let decos = editor.deco.within(byte, text.char_to_byte(end) + 1);
     let mut si = spans.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut sem_i = semantic.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut col = 0;
@@ -1024,6 +1026,9 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
                     style = style.add_modifier(Modifier::UNDERLINED);
                 }
             }
+        }
+        for d in decos.iter().filter(|d| byte >= d.start && byte < d.end) {
+            style = d.patch.apply(style);
         }
         if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
             style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));

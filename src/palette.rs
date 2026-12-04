@@ -39,6 +39,8 @@ pub enum Mode {
     Themes,
     /// Show Call Hierarchy: a tree of callers (or callees) of a function (src/calls.rs).
     CallHierarchy { outgoing: bool },
+    /// Find: TODO Comments, every TODO, FIXME, NOTE ... in the project (src/todo.rs).
+    Todos,
 }
 
 impl Mode {
@@ -67,6 +69,7 @@ impl Mode {
             Mode::Themes => "Color Theme",
             Mode::CallHierarchy { outgoing: false } => "Call Hierarchy: Incoming Calls (who calls it)",
             Mode::CallHierarchy { outgoing: true } => "Call Hierarchy: Outgoing Calls (what it calls)",
+            Mode::Todos => "TODO Comments",
         }
     }
 
@@ -94,6 +97,7 @@ impl Mode {
             Mode::Review => "Review a worktree or branch",
             Mode::Themes => "Pick a theme: moving shows it, Enter keeps it, Esc goes back",
             Mode::CallHierarchy { .. } => "l/→ expand · h/← collapse · Tab incoming/outgoing · o jump",
+            Mode::Todos => "Filter   (a kind, fixme todo hack warn perf note test, shows only those)",
         }
     }
 
@@ -123,12 +127,13 @@ impl Mode {
                 | Mode::Review
                 | Mode::Themes
                 | Mode::CallHierarchy { .. }
+                | Mode::Todos
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. })
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Todos)
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).
@@ -229,6 +234,20 @@ impl Palette {
             Some(p) => self.input.strip_prefix(p).unwrap_or(&self.input),
             None => &self.input,
         };
+        // TODO comments: a kind's name keeps only that kind; the rest of the input matches.
+        if self.mode == Mode::Todos {
+            let (kinds, rest) = crate::todo::split_filter(query);
+            let mut scored: Vec<(i32, Match)> = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| kinds.is_empty() || kinds.iter().any(|k| item.label.starts_with(k)))
+                .filter_map(|(i, item)| fuzzy(&rest, &item.label).map(|(score, hits)| (score, Match { item: i, hits })))
+                .collect();
+            scored.sort_by_key(|s| std::cmp::Reverse(s.0));
+            self.matches = scored.into_iter().map(|(_, m)| m).collect();
+            return;
+        }
         // A tree keeps its order: the filter only hides rows.
         if let Mode::CallHierarchy { .. } = self.mode {
             self.matches = (0..self.items.len()).filter_map(|i| fuzzy(query, &self.items[i].label).map(|(_, hits)| Match { item: i, hits })).collect();

@@ -121,6 +121,12 @@ highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Docum
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 
+**TODO comments:** as todo-comments.nvim marks them, `TODO:`, `FIXME:`, `HACK:`, `WARN:`,
+`PERF:`, `NOTE:` and `TEST:` (or `TODO(name):`) inside a comment show their keyword in its own
+color and the rest of the comment tinted to match. `Space Y` lists every one in the project
+(files git does not ignore) in a picker with a preview; type a kind (`fixme`, `note`) to see
+only those. `]t` / `[t` move to the next / previous one in the file.
+
 **AI inline completion:** with `ai_completion = "claude"` in config.toml (and
 `ANTHROPIC_API_KEY` set), a pause in typing asks Claude (`ai_model`, the newest Haiku by
 default) for the text that continues at the cursor, shown dim as in copilot: `Tab` takes it,
@@ -244,6 +250,7 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | Insert: `⌃W`, `⌃U`, `⌃H`, `⌃R {reg}`, `⌃O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
 | `⌃W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
+| `]t [t`, `Space Y` | Next / previous TODO comment; every TODO, FIXME, HACK, WARN, PERF, NOTE and TEST in the project |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
 | `⌃j ⌃k` (`⌃n ⌃p`) in a picker, then `Esc` | Move while typing; `Esc` gives the picker a Normal mode: `j k gg G`, `Enter` opens, `i` types, `Esc` or `q` closes |
 

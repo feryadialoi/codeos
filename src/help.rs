@@ -87,6 +87,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     }
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
+    row(rows, "]t  [t", "Next / previous TODO comment (TODO FIXME HACK WARN PERF NOTE TEST)");
     row(rows, "gl", "Show this line's diagnostics");
     row(rows, "⌃H  ⌃L", "Focus left / right: Explorer | split | split");
     row(rows, "Space o", "Toggle focus between the Explorer and the open file");

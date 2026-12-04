@@ -105,6 +105,9 @@ actions! {
     RenameSymbol = "refactor.rename", "Rename Symbol";
     CodeActions = "refactor.actions", "Refactor / Quick Fix...";
     ShowProblems = "view.problems", "View: Problems";
+    ShowTodos = "search.todos", "Find: TODO Comments";
+    NextTodo = "go.nextTodo", "Go to Next TODO Comment";
+    PreviousTodo = "go.previousTodo", "Go to Previous TODO Comment";
     NextProblem = "go.nextProblem", "Go to Next Problem";
     PreviousProblem = "go.previousProblem", "Go to Previous Problem";
     ShowLineDiagnostics = "editor.lineDiagnostics", "Show Line Diagnostics";
