@@ -85,6 +85,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
         let key = if *key == ' ' { "Space".to_string() } else { key.to_string() };
         row(rows, &format!("Space {key}"), action.title());
     }
+    row(rows, "Space 1 … Space 9", "Open pinned file 1 to 9 (Space M pins, Space ' lists: J/K move, dd removes)");
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
     row(rows, "gl", "Show this line's diagnostics");
@@ -164,6 +165,22 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "/  Space f", "Find in file");
     row(rows, "n  N", "Next / previous match");
     row(rows, "*  #", "Find the word under the cursor, forward / back");
+
+    heading(rows, "Vim: Quickfix List");
+    row(rows, ":grep pat  :vimgrep /pat/", "Fill it with the project's matching lines");
+    row(rows, "⌃Q in a picker", "Fill it with the picker's places (Find in Project, References, Problems)");
+    row(rows, ":cdiag", "Fill it with every diagnostic");
+    row(rows, ":copen  :cclose", "Show / hide the list under the editors (Enter opens, q closes)");
+    row(rows, "]q  [q  :cn  :cp", "Next / previous entry (a count steps that many)");
+    row(rows, ":cfirst  :clast  :cc N", "First, last, or entry N");
+    row(rows, ":cdo cmd  :cfdo cmd", "Run an ex command (s/a/b/, normal ...) at each entry / once per file");
+
+    heading(rows, "Vim: Outline (Space E)");
+    row(rows, "j  k  g  G", "Move through the file's symbols (the one at the cursor is marked)");
+    row(rows, "Enter  click", "Go to the symbol");
+    row(rows, "za  h  l", "Fold / unfold a symbol's children (h on a child goes up to its parent)");
+    row(rows, "Esc  q", "Back to the file / hide the Outline");
+    row(rows, "Breadcrumb click", "List what is beside that part: the folder's files, or the sibling symbols");
 }
 
 /// Moves the sections whose heading starts with one of `first` to the top, in that order.
@@ -232,6 +249,9 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, ": number", "In Go to File: go to line (12 or 12:5 for a column)");
     row(&mut rows, "Enter  ⇧Enter", "In Find: next / previous match");
     row(&mut rows, "Esc", "Close (Go to Symbol puts the cursor back)");
+    row(&mut rows, "⌃Q", "Send the listed places to the quickfix list");
+    row(&mut rows, "Tab  ⇧Tab", "In Workspace Diagnostics: all, errors, warnings, information");
+    row(&mut rows, "Space ;", "Resume Last Picker: its query and selection as you left them");
 
     heading(&mut rows, "Explorer and Welcome Screen");
     row(&mut rows, "↑ ↓  j k", "Move");

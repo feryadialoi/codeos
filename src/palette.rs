@@ -59,6 +59,23 @@ pub enum Mode {
     PrVerdict,
     /// The review's summary.
     PrReviewBody,
+    /// Every file's diagnostics, grouped by file; Tab steps the severity shown: 0 all,
+    /// 1 errors, 2 warnings, 3 information and hints.
+    Diagnostics { severity: u8 },
+    /// Every key with what it does; Enter runs it.
+    Keymaps,
+    /// The registers and the clipboard; Enter pastes one.
+    Registers,
+    /// Vim marks in the open files.
+    Marks,
+    /// Vim's jump list (⌃o ⌃i), newest first.
+    Jumps,
+    /// The `:` commands run before; Enter runs one again.
+    History,
+    /// The pinned files (src/pins.rs): J / K reorder, dd removes.
+    Pins,
+    /// A breadcrumb's siblings: a folder's entries, or the symbols beside one (src/outline.rs).
+    Crumbs,
 }
 
 impl Mode {
@@ -97,6 +114,17 @@ impl Mode {
             Mode::PrComment => "Comment on this line",
             Mode::PrVerdict => "Submit Review",
             Mode::PrReviewBody => "Review Summary",
+            Mode::Diagnostics { severity: 1 } => "Workspace Diagnostics: Errors",
+            Mode::Diagnostics { severity: 2 } => "Workspace Diagnostics: Warnings",
+            Mode::Diagnostics { severity: 3 } => "Workspace Diagnostics: Information and Hints",
+            Mode::Diagnostics { .. } => "Workspace Diagnostics",
+            Mode::Keymaps => "Keymaps",
+            Mode::Registers => "Registers",
+            Mode::Marks => "Marks",
+            Mode::Jumps => "Jump List",
+            Mode::History => "Command History",
+            Mode::Pins => "Pinned Files",
+            Mode::Crumbs => "Breadcrumbs",
         }
     }
 
@@ -133,6 +161,14 @@ impl Mode {
             Mode::PrComment => "Your comment (Enter keeps it for the review; S sends the review)",
             Mode::PrVerdict => "Comment, approve, or request changes",
             Mode::PrReviewBody => "Summary (Enter sends the review with your comments)",
+            Mode::Diagnostics { .. } => "Filter diagnostics   (Tab: all, errors, warnings, info · ⌃Q to quickfix)",
+            Mode::Keymaps => "Search keys and actions (Enter runs one)",
+            Mode::Registers => "Search registers (Enter pastes one)",
+            Mode::Marks => "Search marks",
+            Mode::Jumps => "Search the jump list",
+            Mode::History => "Search : commands (Enter runs one again)",
+            Mode::Pins => "J/K move · dd remove",
+            Mode::Crumbs => "Go to a file or symbol beside this one",
         }
     }
 
@@ -169,12 +205,20 @@ impl Mode {
                 | Mode::Stashes
                 | Mode::PullRequests
                 | Mode::PrVerdict
+                | Mode::Diagnostics { .. }
+                | Mode::Keymaps
+                | Mode::Registers
+                | Mode::Marks
+                | Mode::Jumps
+                | Mode::History
+                | Mode::Pins
+                | Mode::Crumbs
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. })
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps | Mode::Pins | Mode::Crumbs)
             || self.git_preview()
     }
 
@@ -189,6 +233,7 @@ impl Mode {
     }
 }
 
+#[derive(Clone)]
 pub enum Target {
     Action(Action),
     File(PathBuf),
@@ -210,20 +255,29 @@ pub enum Target {
     Theme(&'static str),
     /// A row of a git picker, by its index in `App.gitv.entries` (src/gitview.rs).
     Git(usize),
+    /// A register to paste, by its name (`+` the clipboard).
+    Register(char),
+    /// A `:` command to run again.
+    Ex(String),
+    /// A folder whose entries to list next (the breadcrumbs' picker).
+    Folder(PathBuf),
 }
 
+#[derive(Clone)]
 pub struct Item {
     pub label: String,
     pub detail: String,
     pub target: Target,
 }
 
+#[derive(Clone)]
 pub struct Match {
     pub item: usize,
     /// Character positions of `label` that matched, to draw them bold.
     pub hits: Vec<usize>,
 }
 
+#[derive(Clone)]
 pub struct Palette {
     pub mode: Mode,
     pub input: String,
@@ -283,6 +337,24 @@ impl Palette {
             Some(p) => self.input.strip_prefix(p).unwrap_or(&self.input),
             None => &self.input,
         };
+        // Diagnostics keep their order under their file's heading, shown while any match.
+        if let Mode::Diagnostics { .. } = self.mode {
+            let mut group = None;
+            let mut out = Vec::new();
+            for (i, item) in self.items.iter().enumerate() {
+                if let Target::Group(_) = item.target {
+                    group = Some(i);
+                } else if let Some((_, hits)) = fuzzy(query, &item.label) {
+                    if let Some(g) = group.take() {
+                        out.push(Match { item: g, hits: Vec::new() });
+                    }
+                    out.push(Match { item: i, hits });
+                }
+            }
+            self.matches = out;
+            self.skip_group();
+            return;
+        }
         // A tree keeps its order: the filter only hides rows.
         if let Mode::CallHierarchy { .. } = self.mode {
             self.matches = (0..self.items.len()).filter_map(|i| fuzzy(query, &self.items[i].label).map(|(_, hits)| Match { item: i, hits })).collect();

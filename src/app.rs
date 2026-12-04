@@ -23,6 +23,10 @@ pub enum Focus {
     Explorer,
     Terminal,
     SourceControl,
+    /// The quickfix panel under the editors (src/quickfix.rs).
+    Quickfix,
+    /// The Outline panel beside the editors (src/outline.rs).
+    Outline,
 }
 
 /// The narrowest the side panel can be dragged.
@@ -57,6 +61,12 @@ pub struct Layout {
     pub terminal_tabs: Vec<(Rect, Option<usize>)>,
     /// The Debug panel's call stack rows.
     pub frames: Vec<(Rect, usize)>,
+    /// The quickfix panel's rows.
+    pub quickfix: Rect,
+    /// The Outline panel's rows.
+    pub outline: Rect,
+    /// Each breadcrumb drawn: where, the tab whose bar it is in, and what it names.
+    pub crumbs: Vec<(Rect, usize, crate::outline::Crumb)>,
 }
 
 pub struct App {
@@ -176,7 +186,7 @@ pub struct App {
     /// Changed files and lines, from git.
     pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
-    palette_origin: Option<(usize, Option<usize>, usize)>,
+    pub(crate) palette_origin: Option<(usize, Option<usize>, usize)>,
     /// The file the picker's preview pane shows, read once.
     pub preview: palette::PreviewCache,
     dragging: bool,
@@ -186,6 +196,19 @@ pub struct App {
     resizing_explorer: bool,
     /// init.lua: its Lua state, mappings, commands and event handlers.
     pub script: crate::script::Script,
+    /// The quickfix list and its panel (src/quickfix.rs).
+    pub quickfix: crate::quickfix::Quickfix,
+    /// The picker closed last, with its query and selection, for Resume Last Picker.
+    pub last_picker: Option<Palette>,
+    /// Pinned files, per project (src/pins.rs).
+    pub pins: crate::pins::Pins,
+    /// The Outline panel (src/outline.rs), and the symbols of the files on screen, with when
+    /// the language server was last asked for each.
+    pub outline: crate::outline::Outline,
+    pub symbols: std::collections::HashMap<PathBuf, crate::outline::FileSymbols>,
+    pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
+    /// The path and the symbols around the cursor over the text (`breadcrumbs`).
+    pub breadcrumbs: bool,
 }
 
 impl App {
@@ -271,6 +294,13 @@ impl App {
             explorer_width: None,
             resizing_explorer: false,
             script: crate::script::Script::new(),
+            quickfix: Default::default(),
+            last_picker: None,
+            pins: Default::default(),
+            outline: Default::default(),
+            symbols: Default::default(),
+            symbols_asked: Default::default(),
+            breadcrumbs: true,
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -696,6 +726,8 @@ impl App {
         self.sync_panes();
         match self.focus {
             Focus::Explorer | Focus::SourceControl => {}
+            // From the Outline to the split beside it.
+            Focus::Outline => self.focus_pane(self.panes.len().saturating_sub(1)),
             _ if self.pane > 0 => self.focus_pane(self.pane - 1),
             _ => self.run(Action::FocusExplorer),
         }
@@ -707,6 +739,7 @@ impl App {
         match self.focus {
             Focus::Explorer | Focus::SourceControl => self.run(Action::FocusEditor),
             _ if self.pane + 1 < self.panes.len() => self.focus_pane(self.pane + 1),
+            Focus::Editor if self.outline.open => self.focus = Focus::Outline,
             _ => {}
         }
     }
@@ -806,6 +839,15 @@ impl App {
             // The git pickers are opened by their commands, which list what they show.
             Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
             Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
+            Mode::Diagnostics { severity } => self.diagnostic_items(severity),
+            Mode::Keymaps => self.keymap_items(),
+            Mode::Registers => self.register_items(),
+            Mode::Marks => self.mark_items(),
+            Mode::Jumps => self.jump_items(),
+            Mode::History => self.history_items(),
+            Mode::Pins => self.pin_items(),
+            // Opened by a click on a breadcrumb, which knows what to list.
+            Mode::Crumbs => return,
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -941,7 +983,7 @@ impl App {
     }
 
     /// Esc in Go to Symbol puts the cursor back where it was.
-    fn palette_cancel(&mut self) {
+    pub(crate) fn palette_cancel(&mut self) {
         let mode = self.palette.as_ref().map(|p| p.mode);
         // Esc in Color Theme puts the theme back.
         if mode == Some(Mode::Themes)
@@ -949,7 +991,7 @@ impl App {
         {
             crate::theme::set(&before);
         }
-        self.palette = None;
+        self.remember_picker();
         self.replacing_project = false;
         self.project_replace_armed = None;
         if mode == Some(Mode::Symbols)
@@ -1066,7 +1108,7 @@ impl App {
         }
     }
 
-    fn palette_accept(&mut self, shift: bool) {
+    pub(crate) fn palette_accept(&mut self, shift: bool) {
         let Some(palette) = self.palette.as_ref() else { return };
         let mode = palette.mode;
         match palette.mode {
@@ -1162,7 +1204,25 @@ impl App {
                 let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
                 self.git_picker_accept(mode, target);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
+            Mode::Commands
+            | Mode::Files
+            | Mode::Buffers
+            | Mode::Review
+            | Mode::Themes
+            | Mode::Symbols
+            | Mode::References
+            | Mode::Problems
+            | Mode::CodeActions
+            | Mode::Search
+            | Mode::CallHierarchy { .. }
+            | Mode::Diagnostics { .. }
+            | Mode::Keymaps
+            | Mode::Registers
+            | Mode::Marks
+            | Mode::Jumps
+            | Mode::History
+            | Mode::Pins
+            | Mode::Crumbs => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1175,8 +1235,11 @@ impl App {
                     Target::Review(i) => Target::Review(*i),
                     Target::Theme(t) => Target::Theme(t),
                     Target::Git(i) => Target::Git(*i),
+                    Target::Register(c) => Target::Register(*c),
+                    Target::Ex(cmd) => Target::Ex(cmd.clone()),
+                    Target::Folder(p) => Target::Folder(p.clone()),
                 });
-                self.palette = None;
+                self.remember_picker();
                 match target {
                     Some(Target::Action(a)) => self.run(a),
                     Some(Target::File(p)) => self.open(&p),
@@ -1210,6 +1273,12 @@ impl App {
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
+                    Some(Target::Register(c)) => self.paste_register(c),
+                    Some(Target::Folder(p)) => self.open_crumbs_folder(&p),
+                    Some(Target::Ex(cmd)) => {
+                        self.open_ex_prompt(&format!(":{cmd}"));
+                        self.palette_accept(false);
+                    }
                     Some(Target::Git(_)) | None => {}
                 }
             }
@@ -1270,7 +1339,7 @@ impl App {
         if self.git_palette_key(chord, ev) {
             return;
         }
-        if self.call_hierarchy_key(chord, ev) {
+        if self.call_hierarchy_key(chord, ev) || self.picker_key(chord, ev) || self.pins_key(chord, ev) {
             return;
         }
         // Up and Down in the `:` prompt walk the command history.
@@ -1295,6 +1364,11 @@ impl App {
         // Telescope's moves, in every list: ⌃j and ⌃n down, ⌃k and ⌃p up.
         if mode.has_list() && chord.mods == CTRL {
             match chord.key {
+                // Telescope's ⌃Q: the listed places become the quickfix list.
+                KeyCode::Char('q') => {
+                    self.quickfix_from_picker();
+                    return;
+                }
                 KeyCode::Char('j' | 'n') => {
                     p.down();
                     self.palette_preview();
@@ -1491,6 +1565,22 @@ impl App {
             Action::NextProblem => self.jump_diagnostic(true, 1, false),
             Action::PreviousProblem => self.jump_diagnostic(false, 1, false),
             Action::ShowLineDiagnostics => self.show_line_diagnostics(),
+            Action::ShowQuickfix => {
+                self.quickfix_ex("copen");
+            }
+            Action::NextQuickfix => self.quickfix_step(true, 1),
+            Action::PreviousQuickfix => self.quickfix_step(false, 1),
+            Action::ProblemsToQuickfix => self.quickfix_from_diagnostics(),
+            Action::ShowDiagnostics => self.open_picker(Mode::Diagnostics { severity: 0 }),
+            Action::ShowKeymaps => self.open_picker(Mode::Keymaps),
+            Action::ShowRegisters => self.open_picker(Mode::Registers),
+            Action::ShowMarks => self.open_picker(Mode::Marks),
+            Action::ShowJumps => self.open_picker(Mode::Jumps),
+            Action::ShowCommandHistory => self.open_picker(Mode::History),
+            Action::ResumePicker => self.resume_picker(),
+            Action::PinFile => self.toggle_pin(),
+            Action::ShowPins => self.show_pins(),
+            Action::ToggleOutline => self.toggle_outline(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::PickTheme => self.open_palette(Mode::Themes),
@@ -1858,6 +1948,8 @@ impl App {
                     let c = if chord.mods & SHIFT != 0 { c.to_ascii_uppercase() } else { c };
                     match vim::leader_action(c) {
                         Some(a) => self.run(a),
+                        // Space 1 to Space 9: the pinned files.
+                        None if matches!(c, '1'..='9') => self.open_pin(c as usize - '0' as usize),
                         None => self.message = Some(format!("Space {c} is not bound. Press ? for all keys")),
                     }
                 }
@@ -1935,6 +2027,14 @@ impl App {
             && self.current().is_some_and(|e| e.file.diff_of.is_some())
         {
             self.stage_hunk();
+            return;
+        }
+        if self.focus == Focus::Outline && self.outline_key(chord) {
+            self.confirm = None;
+            return;
+        }
+        if self.focus == Focus::Quickfix && self.quickfix_key(chord) {
+            self.confirm = None;
             return;
         }
         if self.focus == Focus::SourceControl && self.scm_key(chord) {
@@ -2180,6 +2280,9 @@ impl App {
                     self.focus = Focus::Terminal;
                     return;
                 }
+                if self.layout.quickfix.contains(at) && self.quickfix_click(ev.row) {
+                    return;
+                }
                 // The side panel's border (or the column next to it) starts a resize.
                 let edge = self.layout.explorer_edge;
                 if edge.width > 0 && (ev.column == edge.x || ev.column == edge.x + 1) && ev.row >= edge.y && ev.row < edge.bottom() {
@@ -2225,6 +2328,11 @@ impl App {
                     self.flash_at(Rect::new(r.x, r.y, r.width, 1));
                     // A click in another split focuses it; the next click places the cursor.
                     self.focus_pane(k);
+                } else if let Some((_, tab, crumb)) = self.layout.crumbs.iter().find(|(r, _, _)| r.contains(at)).cloned() {
+                    // A breadcrumb lists what is beside it.
+                    self.crumb_picker(tab, &crumb);
+                } else if self.layout.outline.contains(at) {
+                    self.outline_click(ev.row);
                 } else if self.layout.sticky.contains(at) {
                     // A click on a pinned scope header jumps to it.
                     if let Some(&(line, _)) = self.layout.rows.get((at.y - self.layout.sticky.y) as usize) {

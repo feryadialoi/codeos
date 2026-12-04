@@ -14,9 +14,9 @@ use crate::keymap::Action;
 use crate::palette::Mode;
 use crate::syntax;
 
-const DIM: Color = Color::DarkGray;
+pub(crate) const DIM: Color = Color::DarkGray;
 
-fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
+pub(crate) fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if focused { theme().accent } else { DIM }))
@@ -34,6 +34,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.palette_list = Rect::default();
     app.layout.cursor = None;
     app.layout.lens.clear();
+    app.layout.crumbs.clear();
+    app.layout.outline = Rect::default();
 
     let main = if app.show_explorer && body.width > 40 {
         // Dragged or set wider by the user, it still leaves the editor 20 columns.
@@ -74,6 +76,25 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 draw_test_results(frame, app, panel);
             }
             top
+        } else {
+            editor
+        };
+        // :copen's quickfix list, under the editors.
+        app.layout.quickfix = Rect::default();
+        let editor = if app.quickfix.open && editor.height > 8 {
+            let size = (app.quickfix.entries.len() as u16 + 2).clamp(3, 12).min(editor.height / 2);
+            let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
+            crate::quickfix::draw(frame, app, panel);
+            top
+        } else {
+            editor
+        };
+        // Space E's Outline, beside the editors.
+        let editor = if app.outline.open && editor.width > 60 {
+            let size = (editor.width / 4).clamp(24, 40);
+            let [left, panel] = Layout::horizontal([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
+            crate::outline::draw(frame, app, panel);
+            left
         } else {
             editor
         };
@@ -581,6 +602,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         None => app.tabs.get(tab).map(|e| e.file.name()).unwrap_or_default(),
     };
     let mut title = vec![Span::raw(" ")];
+    // With breadcrumbs on, the bar under the title shows the path, so the title is the name.
+    let crumbs = if app.breadcrumbs { crumbs.rsplit('/').next().unwrap_or_default().to_string() } else { crumbs };
     let parts: Vec<&str> = crumbs.split('/').collect();
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
@@ -596,6 +619,13 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let block = card(Line::from(title), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    // Breadcrumbs take the first row; the text (and sticky scroll's headers) start under it.
+    let inner = if app.breadcrumbs && inner.height > 3 {
+        crate::outline::draw_bar(frame, app, Rect { height: 1, ..inner }, tab);
+        Rect { y: inner.y + 1, height: inner.height - 1, ..inner }
+    } else {
+        inner
+    };
 
     // A CSV file in table view (Space m) until an edit or Insert mode.
     let table_view = app.csv_table.as_ref().is_some_and(|(p, rev)| {

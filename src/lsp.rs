@@ -540,6 +540,8 @@ pub enum Pending {
     CallHierarchy(crate::calls::Ask),
     /// workspace/willRenameFiles before Rename / Move moves `from` to `to` (src/mv.rs).
     WillRename { from: PathBuf, to: PathBuf, input: String },
+    /// textDocument/documentSymbol for the Outline and the breadcrumbs (src/outline.rs).
+    DocumentSymbol { path: PathBuf, revision: u64 },
 }
 
 pub struct Server {

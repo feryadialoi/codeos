@@ -104,6 +104,11 @@ impl Vim {
         }
     }
 
+    /// The places jumped from (⌃o's list), oldest first: file and character index.
+    pub fn jump_list(&self) -> &[(Option<std::path::PathBuf>, usize)] {
+        &self.jumps
+    }
+
     /// No command half typed and no register or mark letter awaited.
     pub fn idle(&self) -> bool {
         self.pending.is_empty() && self.wait.is_none()
@@ -537,6 +542,13 @@ pub const LEADER: &[(char, Action)] = &[
     ('L', Action::FileHistory),
     ('V', Action::Branches),
     ('J', Action::Lazygit),
+    ('X', Action::ShowDiagnostics),
+    ('K', Action::ShowKeymaps),
+    ('y', Action::ShowRegisters),
+    (';', Action::ResumePicker),
+    ('M', Action::PinFile),
+    ('\'', Action::ShowPins),
+    ('E', Action::ToggleOutline),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -2151,6 +2163,8 @@ impl App {
             Kind::Leader(k) => {
                 match leader_action(k) {
                     Some(a) => self.run(a),
+                    // Space 1 to Space 9: the pinned files.
+                    None if matches!(k, '1'..='9') => self.open_pin(k as usize - '0' as usize),
                     None => self.message = Some(format!("Space {k} is not bound. Press ? for all keys")),
                 }
                 false
@@ -2177,6 +2191,10 @@ impl App {
                 }
                 if k == 'c' {
                     self.jump_hunk(dir == ']', n.max(1));
+                }
+                // ]q [q: the next / previous quickfix entry.
+                if k == 'q' {
+                    self.quickfix_step(dir == ']', n.max(1));
                 }
                 if k == dir {
                     self.vim_section(dir == ']', n.max(1), pos);

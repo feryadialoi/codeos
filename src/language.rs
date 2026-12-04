@@ -347,6 +347,7 @@ impl App {
                             }
                         }
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
+                        Pending::DocumentSymbol { path, revision } => self.on_document_symbols(result, utf8, &path, revision),
                         Pending::Diagnostic { path } => {
                             // "unchanged" keeps the last list.
                             if result["kind"].as_str() == Some("full")

@@ -117,6 +117,20 @@ actions! {
     NextProblem = "go.nextProblem", "Go to Next Problem";
     PreviousProblem = "go.previousProblem", "Go to Previous Problem";
     ShowLineDiagnostics = "editor.lineDiagnostics", "Show Line Diagnostics";
+    ShowQuickfix = "quickfix.open", "View: Quickfix List";
+    NextQuickfix = "quickfix.next", "Go to Next Quickfix Entry";
+    PreviousQuickfix = "quickfix.previous", "Go to Previous Quickfix Entry";
+    ProblemsToQuickfix = "quickfix.fromProblems", "Quickfix: Fill with Problems";
+    ShowDiagnostics = "palette.diagnostics", "Go to Diagnostic in Workspace...";
+    ShowKeymaps = "palette.keymaps", "Help: Keymaps...";
+    ShowRegisters = "palette.registers", "Paste from Register...";
+    ShowMarks = "palette.marks", "Go to Mark...";
+    ShowJumps = "palette.jumps", "Go to Jump List...";
+    ShowCommandHistory = "palette.commandHistory", "Command History...";
+    ResumePicker = "palette.resume", "Resume Last Picker";
+    PinFile = "go.pinFile", "Go: Pin or Unpin File";
+    ShowPins = "go.pinnedFiles", "Go: Pinned Files...";
+    ToggleOutline = "view.toggleOutline", "View: Outline";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";
@@ -561,6 +575,11 @@ impl Keymap {
             Err(e) => problems.push(format!("{}: {}", path.display(), e.message())),
         }
         (keymap, problems)
+    }
+
+    /// Every key and its action, for the Keymaps picker.
+    pub fn bindings(&self) -> impl Iterator<Item = (Chord, Action)> + '_ {
+        self.bindings.iter().map(|(c, a)| (*c, *a))
     }
 
     pub fn get(&self, chord: &Chord) -> Option<Action> {

@@ -2,6 +2,10 @@
 
 mod app;
 mod calls;
+mod quickfix;
+mod pickers;
+mod pins;
+mod outline;
 mod impact;
 mod symedit;
 mod cli;
@@ -199,6 +203,7 @@ fn main() -> io::Result<()> {
 
     let arg = open.clone();
     let mut app = App::new(root, open, keymap, problems, config);
+    app.breadcrumbs = config::flag("breadcrumbs", true);
     app.script_init(&config::dir().join("init.lua"));
     // Last time's tabs, then the file asked for in front.
     app.restore_session();
@@ -220,6 +225,7 @@ fn main() -> io::Result<()> {
             app.highlight_sync();
             app.semantic_sync();
             app.diagnostic_sync();
+            app.symbols_sync();
             if app.lsp_poll() {
                 dirty = true;
             }

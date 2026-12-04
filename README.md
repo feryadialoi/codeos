@@ -110,7 +110,13 @@ registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:n
 
 **Navigation:** Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Go to Open
 Editor, Open Recent, Find in File, Find and Replace in Project, a jump list across files,
-pickers with a preview and their own Normal mode.
+pickers with a preview and their own Normal mode: workspace Diagnostics (`Space X`, Tab filters
+by severity), Keymaps (`Space K`, Enter runs one), Registers (`Space y`, Enter pastes), Marks,
+the Jump List and Command History, and `Space ;` to resume the last picker. Pinned files as in harpoon: `Space M` pins the
+file, `Space 1` to `Space 9` open the pins, `Space '` lists them (`J` `K` reorder, `dd`
+removes); each project keeps its own. A quickfix list as in vim, filled by
+`:grep`, `:vimgrep`, `:cdiag` or `⌃Q` in a picker, shown by `:copen`, stepped with `]q` `[q`,
+and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
 TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
@@ -120,6 +126,10 @@ Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, in
 highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. Sticky
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
+`Space E` shows an Outline of the file's symbols beside the editor, as aerial: it follows the
+cursor, Enter or a click jumps, `za` `h` `l` fold. Breadcrumbs over the text show the path and
+the symbols around the cursor (`api › api.go › Handler › POST /tasks`, closures given to a
+call named by its string); a click on a part lists the files or symbols beside it.
 
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
@@ -240,6 +250,9 @@ there).
 | `:d :m :t :y :j :> :< :norm :sort :e` | Line commands on a range (`N . $ % 'a '<,'> /pat/ +N`), e.g. `:'<,'>m0`, `:%norm A;`, `:sort u` |
 | `:g/pat/cmd`, `:v/pat/cmd` | Run a command on the lines that match (or don't), e.g. `:g/TODO/d`; one undo step |
 | `:source`, `:lua <code>` | Reload init.lua, run a line of Lua |
+| `:grep pat`, `:vimgrep /pat/`, `:cdiag` | Fill the quickfix list with the project's matching lines, or every diagnostic (`⌃Q` in a picker sends its places too) |
+| `:copen` `:cclose` `:cn` `:cp` `:cfirst` `:clast` `:cc N` | Show or hide the quickfix list, step through it (`]q` `[q` too) |
+| `:cdo cmd`, `:cfdo cmd` | Run an ex command at each entry (`:cdo s/old/new/`, `:cdo norm A;`) or once per file; one undo step per file |
 
 ### Default keys
 
@@ -405,6 +418,7 @@ transparent = true   # bundled themes leave the background to a transparent term
 wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
 sticky_scroll = false   # no scope headers pinned at the top of the editor (on by default)
+breadcrumbs = false   # no path and symbol bar over the text (on by default)
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
