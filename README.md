@@ -107,6 +107,8 @@ snippets with tabstops (`Tab` / `⇧Tab`, from the language server or your own T
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
 registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:norm`,
 `:sort`, ranges).
+`.editorconfig` is followed when a file opens and on save: indent style and size (over the
+detected indent), line endings, the final line break and trailing whitespace.
 
 **Navigation:** Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Go to Open
 Editor, Open Recent, Find in File, Find and Replace in Project, a jump list across files,

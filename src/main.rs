@@ -15,6 +15,7 @@ mod dap;
 mod debug;
 mod docs;
 mod editor;
+mod editorconfig;
 mod ex;
 mod explorer;
 mod files;

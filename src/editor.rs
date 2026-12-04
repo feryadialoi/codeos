@@ -793,6 +793,27 @@ impl Editor {
         Ok(())
     }
 
+    /// Before a save: the text as .editorconfig asks (trailing blanks, line breaks, the final
+    /// line break), as one undo step. Only the part that differs is replaced, and the cursor
+    /// keeps its line and column where it can.
+    pub fn fix_for_save(&mut self) {
+        if self.file.editorconfig.is_empty() {
+            return;
+        }
+        let old = self.file.text.to_string();
+        let Some(new) = crate::editorconfig::fix(&old, &self.file.editorconfig) else { return };
+        let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+        let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        let suffix = a[prefix..].iter().rev().zip(b[prefix..].iter().rev()).take_while(|(x, y)| x == y).count();
+        let (line, col) = (self.line_of(self.cursor), self.cursor - self.line_start(self.line_of(self.cursor)));
+        let middle: String = b[prefix..b.len() - suffix].iter().collect();
+        self.replace_range(prefix, a.len() - suffix, &middle);
+        let line = line.min(self.line_count().saturating_sub(1));
+        let pos = (self.line_start(line) + col).min(self.line_end(line));
+        self.set_cursor(pos);
+        self.last_change = Change::None;
+    }
+
     pub fn replace_range(&mut self, start: usize, end: usize, text: &str) {
         self.begin(Change::Other);
         self.replace(start, end.min(self.len()), text);

@@ -42,6 +42,7 @@ tree-sitter-make = "1.1.1"
 tree-sitter-md = "0.5.4"
 notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 tree-sitter-gomod-orchard = "0.5.8"
+ec4rs = "1"
 
 [profile.release]
 lto = "thin"

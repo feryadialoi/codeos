@@ -71,6 +71,8 @@ pub struct File {
     pub diff_of: Option<(String, bool)>,
     /// A review tab's source (Review Agent Work), by its label.
     pub review_of: Option<String>,
+    /// What the nearest .editorconfig files say about this path.
+    pub editorconfig: crate::editorconfig::Rules,
 }
 
 /// A file's modification time and size on disk.
@@ -90,6 +92,7 @@ impl File {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a UTF-8 text file"))?;
         let mut file = File::with_text(Some(path.to_path_buf()), Rope::from_str(&text));
         file.disk = stamp(path);
+        file.read_editorconfig();
         Ok(file)
     }
 
@@ -125,6 +128,16 @@ impl File {
             title: None,
             diff_of: None,
             review_of: None,
+            editorconfig: Default::default(),
+        }
+    }
+
+    /// Reads .editorconfig for the file's path; its indent wins over the one detected.
+    fn read_editorconfig(&mut self) {
+        let Some(path) = &self.path else { return };
+        self.editorconfig = crate::editorconfig::rules(path);
+        if let Some(indent) = self.editorconfig.indent {
+            self.indent = indent;
         }
     }
 
@@ -169,6 +182,7 @@ impl File {
             self.indent = detect_indent(&self.text, self.language);
         }
         self.path = Some(path);
+        self.read_editorconfig();
         self.highlights = None;
         self.tree = None;
         self.semantic = None;

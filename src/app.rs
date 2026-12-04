@@ -341,10 +341,15 @@ impl App {
         let Some(editor) = self.tabs.get_mut(self.active) else { return };
         let name = editor.file.name();
         let path = editor.file.path.clone();
+        editor.fix_for_save();
+        let charset = editor.file.editorconfig.other_charset.clone();
         match editor.file.save() {
             Ok(()) => {
                 self.git.saved();
-                self.message = Some(format!("Saved {name}"));
+                self.message = Some(match charset {
+                    Some(c) => format!("Saved {name} as UTF-8 (.editorconfig asks for {c}, which CodeOS does not write)"),
+                    None => format!("Saved {name}"),
+                });
                 if let Some(path) = path {
                     self.lsp_saved(&path);
                     self.script_event("save", Some(&path));
@@ -359,6 +364,9 @@ impl App {
     pub fn save_all(&mut self) {
         let mut saved = Vec::new();
         for e in self.tabs.iter_mut().filter(|e| e.file.is_dirty()) {
+            if e.file.path.is_some() {
+                e.fix_for_save();
+            }
             if let Some(path) = e.file.path.clone()
                 && e.file.save().is_ok()
             {
