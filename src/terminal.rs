@@ -411,6 +411,21 @@ pub fn color(c: vt100::Color) -> ratatui::style::Color {
     }
 }
 
+/// The line that activates a Python environment in the user's shell: the activate script
+/// for fish, csh or the POSIX shells. None without an environment or a script.
+fn activate_line(env: &crate::python::Env) -> Option<String> {
+    let bin = env.bin()?;
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let script = match shell.rsplit('/').next().unwrap_or("") {
+        "fish" => "activate.fish",
+        "csh" | "tcsh" => "activate.csh",
+        "nu" | "nushell" => return None,
+        _ => "activate",
+    };
+    let path = bin.join(script);
+    path.is_file().then(|| format!(" source '{}'\n", path.display().to_string().replace('\'', "'\\''")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,19 +470,4 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
-}
-
-/// The line that activates a Python environment in the user's shell: the activate script
-/// for fish, csh or the POSIX shells. None without an environment or a script.
-fn activate_line(env: &crate::python::Env) -> Option<String> {
-    let bin = env.bin()?;
-    let shell = std::env::var("SHELL").unwrap_or_default();
-    let script = match shell.rsplit('/').next().unwrap_or("") {
-        "fish" => "activate.fish",
-        "csh" | "tcsh" => "activate.csh",
-        "nu" | "nushell" => return None,
-        _ => "activate",
-    };
-    let path = bin.join(script);
-    path.is_file().then(|| format!(" source '{}'\n", path.display().to_string().replace('\'', "'\\''")))
 }
