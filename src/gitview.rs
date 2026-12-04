@@ -2,6 +2,10 @@
 //! picker whose preview is the selected commit's diff, a whole commit in a tab (its files
 //! listed over their diffs), and the working tree compared with a branch.
 //!
+//! git and gh run on threads of their own (`spawn_git`), so a long history or a slow network
+//! never holds up typing; a request replaces an earlier one of the same kind still running,
+//! whose answer is then dropped.
+//!
 //! Views open as read-only diff tabs, known by their title. In one, Enter on a file row
 //! jumps to its diff, Enter on a diff line opens the file at that line, ]c [c move between
 //! hunks, and r reads it again.
@@ -9,6 +13,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use ratatui::text::Line;
 use ropey::Rope;
@@ -76,13 +81,45 @@ pub struct State {
     pub float: Option<crate::terminal::Terminal>,
     /// Pull requests (src/pr.rs).
     pub pr: crate::pr::State,
+    /// git and gh calls running on their own threads.
+    jobs: Vec<Job>,
+    /// The preview last asked for, by its key.
+    asked_preview: Option<String>,
+    /// Counts the times the picker's entries changed, so a preview made for old entries is
+    /// not taken for the new ones.
+    generation: u64,
 }
 
 impl State {
     /// The entries changed: the preview is made again.
     pub fn forget_preview(&mut self) {
         self.preview = None;
+        self.generation += 1;
     }
+
+    /// Whether a call of this kind is running.
+    pub fn running(&self, key: &str) -> bool {
+        self.jobs.iter().any(|j| j.key == key)
+    }
+}
+
+/// A call running on its own thread: its kind (a newer one of the same kind replaces it),
+/// what the status bar says meanwhile, and where its answer comes.
+struct Job {
+    key: &'static str,
+    status: Option<String>,
+    rx: Receiver<Done>,
+}
+
+/// What a call brings back, applied when it arrives.
+pub enum Done {
+    /// A commit picker's commits, or what to say when there are none.
+    Commits(Mode, Vec<Commit>, String),
+    /// A view tab's text; `follow` names files whose diff the cursor goes to.
+    View { title: String, view: View, text: Result<String, String>, line: Option<usize>, follow: Vec<String> },
+    /// A picker preview: its key, title and text.
+    Preview(String, String, String),
+    Pr(crate::pr::Done),
 }
 
 /// Runs git in `dir`: its output, or its whole error text (git explains over several lines).
@@ -290,6 +327,79 @@ impl App {
         self.follow_cursor = true;
     }
 
+    /// Runs `work` on a thread of its own; its answer is applied by `git_jobs_poll`. A call of
+    /// the same `key` still running is forgotten. `status` shows in the status bar meanwhile.
+    pub(crate) fn spawn_git(&mut self, key: &'static str, status: Option<String>, work: impl FnOnce() -> Done + Send + 'static) {
+        self.gitv.jobs.retain(|j| j.key != key);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+        if let Some(s) = &status {
+            self.message = Some(s.clone());
+        }
+        self.gitv.jobs.push(Job { key, status, rx });
+    }
+
+    /// Applies the answers that arrived; the running calls' status stays in the status bar.
+    /// Returns whether anything changed.
+    pub fn git_jobs_poll(&mut self) -> bool {
+        if self.gitv.jobs.is_empty() {
+            return false;
+        }
+        let mut done = Vec::new();
+        self.gitv.jobs.retain(|j| match j.rx.try_recv() {
+            Ok(d) => {
+                done.push((j.status.clone(), d));
+                false
+            }
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) => false,
+        });
+        let changed = !done.is_empty();
+        for (status, d) in done {
+            if status.is_some() && self.message == status {
+                self.message = None;
+            }
+            self.apply_done(d);
+        }
+        if self.message.is_none()
+            && let Some(s) = self.gitv.jobs.iter().find_map(|j| j.status.clone())
+        {
+            self.message = Some(s);
+            return true;
+        }
+        changed
+    }
+
+    fn apply_done(&mut self, d: Done) {
+        match d {
+            Done::Commits(mode, commits, none) => {
+                if commits.is_empty() {
+                    self.message = Some(none);
+                } else {
+                    self.open_commit_picker(mode, commits);
+                }
+            }
+            Done::View { title, view, text, line, follow } => match text {
+                Err(e) => self.message = Some(e),
+                Ok(text) => {
+                    self.show_view(&title, &text, view, line);
+                    if let Some(l) = follow.iter().rev().find_map(|p| diff_start(&text, p))
+                        && let Some(e) = self.editor()
+                    {
+                        e.go_to_line(l, 0);
+                    }
+                }
+            },
+            Done::Preview(key, title, text) => {
+                let lines = text.lines().take(2000).map(|l| crate::ui::diff_line(&l.replace('\t', "    "))).collect();
+                self.gitv.preview = Some((key, title, lines));
+            }
+            Done::Pr(d) => self.apply_pr_done(d),
+        }
+    }
+
     /// Git: File History (Space L): the current file's commits, following renames.
     pub fn file_history(&mut self) {
         let Some(top) = self.git_top_or_say() else { return };
@@ -299,25 +409,20 @@ impl App {
         };
         let Ok(rel) = path.strip_prefix(&top) else { return };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        let out = git(&top, &["log", "--follow", "--no-color", "--name-status", LOG_FORMAT, "--", &rel]).unwrap_or_default();
-        let commits = parse_log(&out);
-        if commits.is_empty() {
-            self.message = Some(format!("No commit has {rel} yet"));
-            return;
-        }
-        self.open_commit_picker(Mode::GitHistory, commits);
+        let status = format!("Reading the history of {rel}…");
+        self.spawn_git("view", Some(status), move || {
+            let out = git(&top, &["log", "--follow", "--no-color", "--name-status", LOG_FORMAT, "--", &rel]).unwrap_or_default();
+            Done::Commits(Mode::GitHistory, parse_log(&out), format!("No commit has {rel} yet"))
+        });
     }
 
     /// Git: Log: the repository's commits, newest first.
     pub fn git_log(&mut self) {
         let Some(top) = self.git_top_or_say() else { return };
-        let out = git(&top, &["log", "--no-color", "-n", "2000", LOG_FORMAT]).unwrap_or_default();
-        let commits = parse_log(&out);
-        if commits.is_empty() {
-            self.message = Some("No commits yet".into());
-            return;
-        }
-        self.open_commit_picker(Mode::GitLog, commits);
+        self.spawn_git("view", Some("Reading the log…".into()), move || {
+            let out = git(&top, &["log", "--no-color", "-n", "2000", LOG_FORMAT]).unwrap_or_default();
+            Done::Commits(Mode::GitLog, parse_log(&out), "No commits yet".into())
+        });
     }
 
     fn open_commit_picker(&mut self, mode: Mode, commits: Vec<Commit>) {
@@ -327,7 +432,7 @@ impl App {
             .map(|(i, c)| Item { label: c.subject.clone(), detail: format!("{} · {} · {}", c.short, c.date, c.author), target: Target::Git(i) })
             .collect();
         self.gitv.entries = commits.into_iter().map(Entry::Commit).collect();
-        self.gitv.preview = None;
+        self.gitv.forget_preview();
         self.palette = Some(Palette::new(mode, items, String::new()));
     }
 
@@ -337,7 +442,7 @@ impl App {
         let list = branches(&top);
         let items = list.iter().enumerate().map(|(i, b)| Item { label: b.name.clone(), detail: branch_detail(b), target: Target::Git(i) }).collect();
         self.gitv.entries = list.into_iter().map(Entry::Ref).collect();
-        self.gitv.preview = None;
+        self.gitv.forget_preview();
         self.palette = Some(Palette::new(Mode::GitRefs, items, String::new()));
     }
 
@@ -349,17 +454,9 @@ impl App {
             self.palette = None;
         }
         match (mode, entry) {
-            (Mode::GitHistory, Entry::Commit(c)) => {
-                self.open_commit(&c.hash);
-                // On the file whose history it was.
-                let text = self.current().map(|e| e.file.text.to_string()).unwrap_or_default();
-                if let Some(l) = c.paths.iter().rev().find_map(|p| diff_start(&text, p))
-                    && let Some(e) = self.editor()
-                {
-                    e.go_to_line(l, 0);
-                }
-            }
-            (Mode::GitLog, Entry::Commit(c)) => self.open_commit(&c.hash),
+            // On the file whose history it was.
+            (Mode::GitHistory, Entry::Commit(c)) => self.open_commit(&c.hash, Some(0), c.paths),
+            (Mode::GitLog, Entry::Commit(c)) => self.open_commit(&c.hash, Some(0), Vec::new()),
             (Mode::GitRefs, Entry::Ref(b)) => self.open_compare(&b.name),
             (Mode::Branches, Entry::Ref(b)) => self.switch_branch(&b),
             _ => {}
@@ -367,51 +464,29 @@ impl App {
     }
 
     /// A whole commit in a tab: its message, the files it changed, and each file's diff.
-    pub fn open_commit(&mut self, hash: &str) {
+    pub fn open_commit(&mut self, hash: &str, line: Option<usize>, follow: Vec<String>) {
         let Some(top) = self.git_top_or_say() else { return };
-        let head = git(&top, &["show", "--no-color", "-s", "--format=%h%x1f%s%x1f%an <%ae>%x1f%ad%x1f%b", hash]).unwrap_or_default();
-        let f: Vec<&str> = head.trim_end().splitn(5, '\x1f').collect();
-        if f.len() < 4 {
-            self.message = Some(format!("Can't read commit {hash}"));
-            return;
-        }
-        let mut heading = vec![format!("Commit {}: {}", f[0], f[1]), format!("{}, {}", f[2], f[3])];
-        if let Some(body) = f.get(4).filter(|b| !b.trim().is_empty()) {
-            heading.push(String::new());
-            heading.extend(body.trim_end().lines().map(|l| format!("  {l}")));
-        }
-        let args = ["show", "--no-color", "--no-ext-diff", "--format=", "-M", "--diff-merges=first-parent"];
-        let names = git(&top, &[&args[..], &["--name-status", hash]].concat()).unwrap_or_default();
-        let diff = git(&top, &[&args[..], &[hash]].concat()).unwrap_or_default();
-        let text = view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · ]c [c hunks");
-        let title = format!("Commit {}", f[0]);
-        self.show_view(&title, &text, View::Commit(hash.to_string()), Some(0));
+        let hash = hash.to_string();
+        let short = hash[..hash.len().min(7)].to_string();
+        self.spawn_git("view", Some(format!("Reading commit {short}…")), move || {
+            let (title, text) = match commit_view(&top, &hash) {
+                Ok((t, text)) => (t, Ok(text)),
+                Err(e) => (String::new(), Err(e)),
+            };
+            Done::View { title, view: View::Commit(hash), text, line, follow }
+        });
     }
 
     /// The working tree (untracked files too) compared with `reference`, in a tab.
     pub fn open_compare(&mut self, reference: &str) {
         let Some(top) = self.git_top_or_say() else { return };
-        let args = ["diff", "--no-color", "--no-ext-diff", "-M"];
-        let mut names = match git(&top, &[&args[..], &["--name-status", reference]].concat()) {
-            Ok(n) => n,
-            Err(e) => {
-                self.message = Some(format!("Can't compare with {reference}: {}", e.lines().last().unwrap_or("")));
-                return;
-            }
-        };
-        let mut diff = git(&top, &[&args[..], &[reference]].concat()).unwrap_or_default();
-        let untracked = git(&top, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
-        for rel in untracked.split('\0').filter(|r| !r.is_empty()) {
-            if let Ok(bytes) = std::fs::read(top.join(rel)) {
-                names.push_str(&format!("A\t{rel}\n"));
-                diff.push_str(&crate::review::new_file_patch(rel, &bytes));
-            }
-        }
-        let heading = vec![format!("Working tree compared with {reference}")];
-        let text = view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · ]c [c hunks · r refresh");
         let title = format!("Compare {reference}");
         let keep = self.tabs.iter().any(|e| e.file.title.as_deref() == Some(&title));
-        self.show_view(&title, &text, View::Compare(reference.to_string()), if keep { None } else { Some(0) });
+        let reference = reference.to_string();
+        self.spawn_git("view", Some(format!("Comparing with {reference}…")), move || {
+            let text = compare_view(&top, &reference);
+            Done::View { title, view: View::Compare(reference), text, line: if keep { None } else { Some(0) }, follow: Vec::new() }
+        });
     }
 
     /// Keys in a view tab: Enter follows a file row or a diff line, r reads it again. True
@@ -422,11 +497,10 @@ impl App {
             ('\n', _) => self.git_view_enter(),
             ('r', view) => {
                 match view {
-                    View::Commit(hash) => self.open_commit(&hash),
+                    View::Commit(hash) => self.open_commit(&hash, None, Vec::new()),
                     View::Compare(reference) => self.open_compare(&reference),
                     View::Pr(n) => self.open_pr(n, true),
                 }
-                self.message = Some("Read again".into());
             }
             ('c', View::Pr(n)) => self.pr_comment_prompt(n),
             ('S', View::Pr(n)) => self.pr_verdict_picker(n),
@@ -471,21 +545,62 @@ impl App {
     }
 
     /// The picker's preview of the selected entry: its title and diff lines, made once per
-    /// entry and kept while it stays selected.
+    /// entry on a thread of its own and kept while it stays selected; "Loading" until then.
     pub fn git_preview(&mut self) -> Option<(&str, &[Line<'static>])> {
         let p = self.palette.as_ref()?;
         let mode = p.mode;
         let Target::Git(i) = p.selected_item()?.target else { return None };
         let entry = self.gitv.entries.get(i)?.clone();
         let top = self.git.top.clone()?;
-        let key = format!("{mode:?} {i}");
+        let key = format!("{} {mode:?} {i}", self.gitv.generation);
         if self.gitv.preview.as_ref().is_none_or(|(k, _, _)| *k != key) {
-            let (title, text) = preview_of(&top, mode, &entry).unwrap_or_default();
-            let lines = text.lines().take(2000).map(|l| crate::ui::diff_line(&l.replace('\t', "    "))).collect();
-            self.gitv.preview = Some((key, title, lines));
+            if self.gitv.asked_preview.as_deref() != Some(key.as_str()) || !self.gitv.running("preview") {
+                self.gitv.asked_preview = Some(key.clone());
+                self.spawn_git("preview", None, move || {
+                    let (title, text) = preview_of(&top, mode, &entry).unwrap_or_default();
+                    Done::Preview(key, title, text)
+                });
+            }
+            return Some((" Loading… ", &[]));
         }
         self.gitv.preview.as_ref().map(|(_, t, l)| (t.as_str(), l.as_slice()))
     }
+}
+
+/// A whole commit as a view: its title and text.
+fn commit_view(top: &Path, hash: &str) -> Result<(String, String), String> {
+    let head = git(top, &["show", "--no-color", "-s", "--format=%h%x1f%s%x1f%an <%ae>%x1f%ad%x1f%b", hash]).unwrap_or_default();
+    let f: Vec<&str> = head.trim_end().splitn(5, '\x1f').collect();
+    if f.len() < 4 {
+        return Err(format!("Can't read commit {hash}"));
+    }
+    let mut heading = vec![format!("Commit {}: {}", f[0], f[1]), format!("{}, {}", f[2], f[3])];
+    if let Some(body) = f.get(4).filter(|b| !b.trim().is_empty()) {
+        heading.push(String::new());
+        heading.extend(body.trim_end().lines().map(|l| format!("  {l}")));
+    }
+    let args = ["show", "--no-color", "--no-ext-diff", "--format=", "-M", "--diff-merges=first-parent"];
+    let names = git(top, &[&args[..], &["--name-status", hash]].concat()).unwrap_or_default();
+    let diff = git(top, &[&args[..], &[hash]].concat()).unwrap_or_default();
+    let text = view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · ]c [c hunks");
+    Ok((format!("Commit {}", f[0]), text))
+}
+
+/// The working tree (untracked files too) against `reference`, as a view's text.
+fn compare_view(top: &Path, reference: &str) -> Result<String, String> {
+    let args = ["diff", "--no-color", "--no-ext-diff", "-M"];
+    let mut names = git(top, &[&args[..], &["--name-status", reference]].concat())
+        .map_err(|e| format!("Can't compare with {reference}: {}", e.lines().last().unwrap_or("")))?;
+    let mut diff = git(top, &[&args[..], &[reference]].concat()).unwrap_or_default();
+    let untracked = git(top, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+    for rel in untracked.split('\0').filter(|r| !r.is_empty()) {
+        if let Ok(bytes) = std::fs::read(top.join(rel)) {
+            names.push_str(&format!("A\t{rel}\n"));
+            diff.push_str(&crate::review::new_file_patch(rel, &bytes));
+        }
+    }
+    let heading = vec![format!("Working tree compared with {reference}")];
+    Ok(view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · ]c [c hunks · r refresh"))
 }
 
 /// "current · 3 days ago · subject" for a branch row.
@@ -634,8 +749,27 @@ pub(crate) mod tests {
                 (KeyEvent::new(KeyCode::Char(c), m), c.len_utf8())
             };
             app.key(ev);
+            settle(app);
             rest = &rest[n..];
         }
+    }
+
+    /// Waits for the git and gh calls running on their threads, and applies their answers.
+    pub(crate) fn settle(app: &mut App) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.gitv.jobs.is_empty() {
+            app.git_jobs_poll();
+            assert!(std::time::Instant::now() < deadline, "a git call did not end");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The picker's preview once it is made: its title and lines.
+    pub(crate) fn preview(app: &mut App) -> (String, Vec<String>) {
+        app.git_preview();
+        settle(app);
+        let (title, lines) = app.git_preview().unwrap();
+        (title.to_string(), lines.iter().map(|l| l.to_string()).collect())
     }
 
     pub(crate) fn text(app: &App) -> String {
@@ -654,13 +788,12 @@ pub(crate) mod tests {
         assert!(p.items[0].detail.ends_with("· Ana"), "{}", p.items[0].detail);
         // Moving shows that commit's diff of the file only.
         keys(&mut a, "<c-n>");
-        let (title, lines) = a.git_preview().unwrap();
+        let (title, shown) = preview(&mut a);
         assert!(title.contains("a.txt"), "{title}");
-        let shown: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
         assert!(shown.contains(&"+TWO".to_string()), "{shown:?}");
         // The oldest commit, before the rename, still shows its file.
         keys(&mut a, "<c-n>");
-        let shown: Vec<String> = a.git_preview().unwrap().1.iter().map(|l| l.to_string()).collect();
+        let (_, shown) = preview(&mut a);
         assert!(shown.contains(&"+one".to_string()), "{shown:?}");
         // Enter: the whole commit, on the file's diff.
         a.palette.as_mut().unwrap().top();
@@ -691,13 +824,15 @@ pub(crate) mod tests {
         let dir = repo();
         let mut a = app_in(&dir, "a.txt");
         a.run(crate::keymap::Action::GitLog);
+        settle(&mut a);
         assert_eq!(a.palette.as_ref().unwrap().items.len(), 3);
-        let (_, lines) = a.git_preview().unwrap();
-        assert!(lines.iter().any(|l| l.to_string().contains("b.txt")));
+        let (_, lines) = preview(&mut a);
+        assert!(lines.iter().any(|l| l.contains("b.txt")));
         keys(&mut a, "<esc><esc>");
         // The working tree against main~2: the rename, the change, a new untracked file.
         std::fs::write(dir.join("new.txt"), "n\n").unwrap();
         a.open_compare("main~2");
+        settle(&mut a);
         let t = text(&a);
         assert!(t.starts_with("# Working tree compared with main~2\n"), "{t}");
         assert!(t.contains("#   R  old.txt → a.txt\n") && t.contains("#   A  new.txt\n"), "{t}");
@@ -708,6 +843,7 @@ pub(crate) mod tests {
         assert!(text(&a).contains("+changed\n"));
         // The compare picker lists the branches.
         a.run(crate::keymap::Action::CompareWithBranch);
+        settle(&mut a);
         assert_eq!(a.palette.as_ref().unwrap().items[0].label, "main");
         std::fs::remove_dir_all(&dir).ok();
     }

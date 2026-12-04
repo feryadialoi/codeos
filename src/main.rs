@@ -223,7 +223,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() || app.git_jobs_poll() {
                 dirty = true;
             }
             if !dirty {
