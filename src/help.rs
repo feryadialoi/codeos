@@ -241,6 +241,9 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, ": number", "In Go to File: go to line (12 or 12:5 for a column)");
     row(&mut rows, "Enter  ⇧Enter", "In Find: next / previous match");
     row(&mut rows, "Esc", "Close (Go to Symbol puts the cursor back)");
+    row(&mut rows, "⌃Q", "Send the listed places to the quickfix list");
+    row(&mut rows, "Tab  ⇧Tab", "In Workspace Diagnostics: all, errors, warnings, information");
+    row(&mut rows, "Space ;", "Resume Last Picker: its query and selection as you left them");
 
     heading(&mut rows, "Explorer and Welcome Screen");
     row(&mut rows, "↑ ↓  j k", "Move");

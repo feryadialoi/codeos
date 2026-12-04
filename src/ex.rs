@@ -28,6 +28,11 @@ struct Nav {
 const HISTORY: usize = 100;
 
 impl ExState {
+    /// The commands run, oldest first.
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
     /// Keeps a command that was run: never the same twice in a row, 100 at most.
     pub fn remember(&mut self, cmd: &str) {
         self.nav = None;

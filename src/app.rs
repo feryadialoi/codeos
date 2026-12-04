@@ -178,7 +178,7 @@ pub struct App {
     /// Changed files and lines, from git.
     pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
-    palette_origin: Option<(usize, Option<usize>, usize)>,
+    pub(crate) palette_origin: Option<(usize, Option<usize>, usize)>,
     /// The file the picker's preview pane shows, read once.
     pub preview: palette::PreviewCache,
     dragging: bool,
@@ -190,6 +190,8 @@ pub struct App {
     pub script: crate::script::Script,
     /// The quickfix list and its panel (src/quickfix.rs).
     pub quickfix: crate::quickfix::Quickfix,
+    /// The picker closed last, with its query and selection, for Resume Last Picker.
+    pub last_picker: Option<Palette>,
 }
 
 impl App {
@@ -275,6 +277,7 @@ impl App {
             resizing_explorer: false,
             script: crate::script::Script::new(),
             quickfix: Default::default(),
+            last_picker: None,
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -807,6 +810,12 @@ impl App {
                 return;
             }
             Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
+            Mode::Diagnostics { severity } => self.diagnostic_items(severity),
+            Mode::Keymaps => self.keymap_items(),
+            Mode::Registers => self.register_items(),
+            Mode::Marks => self.mark_items(),
+            Mode::Jumps => self.jump_items(),
+            Mode::History => self.history_items(),
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -942,7 +951,7 @@ impl App {
     }
 
     /// Esc in Go to Symbol puts the cursor back where it was.
-    fn palette_cancel(&mut self) {
+    pub(crate) fn palette_cancel(&mut self) {
         let mode = self.palette.as_ref().map(|p| p.mode);
         // Esc in Color Theme puts the theme back.
         if mode == Some(Mode::Themes)
@@ -950,7 +959,7 @@ impl App {
         {
             crate::theme::set(&before);
         }
-        self.palette = None;
+        self.remember_picker();
         self.replacing_project = false;
         self.project_replace_armed = None;
         if mode == Some(Mode::Symbols)
@@ -1067,7 +1076,7 @@ impl App {
         }
     }
 
-    fn palette_accept(&mut self, shift: bool) {
+    pub(crate) fn palette_accept(&mut self, shift: bool) {
         let Some(palette) = self.palette.as_ref() else { return };
         let mode = palette.mode;
         match palette.mode {
@@ -1137,7 +1146,23 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
+            Mode::Commands
+            | Mode::Files
+            | Mode::Buffers
+            | Mode::Review
+            | Mode::Themes
+            | Mode::Symbols
+            | Mode::References
+            | Mode::Problems
+            | Mode::CodeActions
+            | Mode::Search
+            | Mode::CallHierarchy { .. }
+            | Mode::Diagnostics { .. }
+            | Mode::Keymaps
+            | Mode::Registers
+            | Mode::Marks
+            | Mode::Jumps
+            | Mode::History => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1149,8 +1174,10 @@ impl App {
                     Target::Tab(i, p) => Target::Tab(*i, p.clone()),
                     Target::Review(i) => Target::Review(*i),
                     Target::Theme(t) => Target::Theme(t),
+                    Target::Register(c) => Target::Register(*c),
+                    Target::Ex(cmd) => Target::Ex(cmd.clone()),
                 });
-                self.palette = None;
+                self.remember_picker();
                 match target {
                     Some(Target::Action(a)) => self.run(a),
                     Some(Target::File(p)) => self.open(&p),
@@ -1184,6 +1211,11 @@ impl App {
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
+                    Some(Target::Register(c)) => self.paste_register(c),
+                    Some(Target::Ex(cmd)) => {
+                        self.open_ex_prompt(&format!(":{cmd}"));
+                        self.palette_accept(false);
+                    }
                     None => {}
                 }
             }
@@ -1240,7 +1272,7 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
-        if self.call_hierarchy_key(chord, ev) {
+        if self.call_hierarchy_key(chord, ev) || self.picker_key(chord, ev) {
             return;
         }
         // Up and Down in the `:` prompt walk the command history.
@@ -1472,6 +1504,13 @@ impl App {
             Action::NextQuickfix => self.quickfix_step(true, 1),
             Action::PreviousQuickfix => self.quickfix_step(false, 1),
             Action::ProblemsToQuickfix => self.quickfix_from_diagnostics(),
+            Action::ShowDiagnostics => self.open_picker(Mode::Diagnostics { severity: 0 }),
+            Action::ShowKeymaps => self.open_picker(Mode::Keymaps),
+            Action::ShowRegisters => self.open_picker(Mode::Registers),
+            Action::ShowMarks => self.open_picker(Mode::Marks),
+            Action::ShowJumps => self.open_picker(Mode::Jumps),
+            Action::ShowCommandHistory => self.open_picker(Mode::History),
+            Action::ResumePicker => self.resume_picker(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::PickTheme => self.open_palette(Mode::Themes),

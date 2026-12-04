@@ -104,6 +104,11 @@ impl Vim {
         }
     }
 
+    /// The places jumped from (⌃o's list), oldest first: file and character index.
+    pub fn jump_list(&self) -> &[(Option<std::path::PathBuf>, usize)] {
+        &self.jumps
+    }
+
     /// No command half typed and no register or mark letter awaited.
     pub fn idle(&self) -> bool {
         self.pending.is_empty() && self.wait.is_none()
@@ -534,6 +539,10 @@ pub const LEADER: &[(char, Action)] = &[
     ('i', Action::PreviewHunk),
     ('S', Action::StageHunk),
     ('U', Action::ResetHunk),
+    ('X', Action::ShowDiagnostics),
+    ('K', Action::ShowKeymaps),
+    ('y', Action::ShowRegisters),
+    (';', Action::ResumePicker),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.

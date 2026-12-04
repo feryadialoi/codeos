@@ -3,6 +3,7 @@
 mod app;
 mod calls;
 mod quickfix;
+mod pickers;
 mod impact;
 mod symedit;
 mod cli;

@@ -110,7 +110,9 @@ registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:n
 
 **Navigation:** Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Go to Open
 Editor, Open Recent, Find in File, Find and Replace in Project, a jump list across files,
-pickers with a preview and their own Normal mode. A quickfix list as in vim, filled by
+pickers with a preview and their own Normal mode: workspace Diagnostics (`Space X`, Tab filters
+by severity), Keymaps (`Space K`, Enter runs one), Registers (`Space y`, Enter pastes), Marks,
+the Jump List and Command History, and `Space ;` to resume the last picker. A quickfix list as in vim, filled by
 `:grep`, `:vimgrep`, `:cdiag` or `⌃Q` in a picker, shown by `:copen`, stepped with `]q` `[q`,
 and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 

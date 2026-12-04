@@ -39,6 +39,19 @@ pub enum Mode {
     Themes,
     /// Show Call Hierarchy: a tree of callers (or callees) of a function (src/calls.rs).
     CallHierarchy { outgoing: bool },
+    /// Every file's diagnostics, grouped by file; Tab steps the severity shown: 0 all,
+    /// 1 errors, 2 warnings, 3 information and hints.
+    Diagnostics { severity: u8 },
+    /// Every key with what it does; Enter runs it.
+    Keymaps,
+    /// The registers and the clipboard; Enter pastes one.
+    Registers,
+    /// Vim marks in the open files.
+    Marks,
+    /// Vim's jump list (⌃o ⌃i), newest first.
+    Jumps,
+    /// The `:` commands run before; Enter runs one again.
+    History,
 }
 
 impl Mode {
@@ -67,6 +80,15 @@ impl Mode {
             Mode::Themes => "Color Theme",
             Mode::CallHierarchy { outgoing: false } => "Call Hierarchy: Incoming Calls (who calls it)",
             Mode::CallHierarchy { outgoing: true } => "Call Hierarchy: Outgoing Calls (what it calls)",
+            Mode::Diagnostics { severity: 1 } => "Workspace Diagnostics: Errors",
+            Mode::Diagnostics { severity: 2 } => "Workspace Diagnostics: Warnings",
+            Mode::Diagnostics { severity: 3 } => "Workspace Diagnostics: Information and Hints",
+            Mode::Diagnostics { .. } => "Workspace Diagnostics",
+            Mode::Keymaps => "Keymaps",
+            Mode::Registers => "Registers",
+            Mode::Marks => "Marks",
+            Mode::Jumps => "Jump List",
+            Mode::History => "Command History",
         }
     }
 
@@ -94,6 +116,12 @@ impl Mode {
             Mode::Review => "Review a worktree or branch",
             Mode::Themes => "Pick a theme: moving shows it, Enter keeps it, Esc goes back",
             Mode::CallHierarchy { .. } => "l/→ expand · h/← collapse · Tab incoming/outgoing · o jump",
+            Mode::Diagnostics { .. } => "Filter diagnostics   (Tab: all, errors, warnings, info · ⌃Q to quickfix)",
+            Mode::Keymaps => "Search keys and actions (Enter runs one)",
+            Mode::Registers => "Search registers (Enter pastes one)",
+            Mode::Marks => "Search marks",
+            Mode::Jumps => "Search the jump list",
+            Mode::History => "Search : commands (Enter runs one again)",
         }
     }
 
@@ -123,12 +151,18 @@ impl Mode {
                 | Mode::Review
                 | Mode::Themes
                 | Mode::CallHierarchy { .. }
+                | Mode::Diagnostics { .. }
+                | Mode::Keymaps
+                | Mode::Registers
+                | Mode::Marks
+                | Mode::Jumps
+                | Mode::History
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. })
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps)
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).
@@ -137,6 +171,7 @@ impl Mode {
     }
 }
 
+#[derive(Clone)]
 pub enum Target {
     Action(Action),
     File(PathBuf),
@@ -156,20 +191,27 @@ pub enum Target {
     Review(usize),
     /// A color theme by its config.toml name (or "auto").
     Theme(&'static str),
+    /// A register to paste, by its name (`+` the clipboard).
+    Register(char),
+    /// A `:` command to run again.
+    Ex(String),
 }
 
+#[derive(Clone)]
 pub struct Item {
     pub label: String,
     pub detail: String,
     pub target: Target,
 }
 
+#[derive(Clone)]
 pub struct Match {
     pub item: usize,
     /// Character positions of `label` that matched, to draw them bold.
     pub hits: Vec<usize>,
 }
 
+#[derive(Clone)]
 pub struct Palette {
     pub mode: Mode,
     pub input: String,
@@ -229,6 +271,24 @@ impl Palette {
             Some(p) => self.input.strip_prefix(p).unwrap_or(&self.input),
             None => &self.input,
         };
+        // Diagnostics keep their order under their file's heading, shown while any match.
+        if let Mode::Diagnostics { .. } = self.mode {
+            let mut group = None;
+            let mut out = Vec::new();
+            for (i, item) in self.items.iter().enumerate() {
+                if let Target::Group(_) = item.target {
+                    group = Some(i);
+                } else if let Some((_, hits)) = fuzzy(query, &item.label) {
+                    if let Some(g) = group.take() {
+                        out.push(Match { item: g, hits: Vec::new() });
+                    }
+                    out.push(Match { item: i, hits });
+                }
+            }
+            self.matches = out;
+            self.skip_group();
+            return;
+        }
         // A tree keeps its order: the filter only hides rows.
         if let Mode::CallHierarchy { .. } = self.mode {
             self.matches = (0..self.items.len()).filter_map(|i| fuzzy(query, &self.items[i].label).map(|(_, hits)| Match { item: i, hits })).collect();
