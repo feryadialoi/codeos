@@ -190,6 +190,11 @@ pub struct App {
     pub db: crate::db::State,
     /// The task runner's list and its last task.
     pub tasks: crate::tasks::State,
+    /// Zen mode (Space Z): the file alone, centered at `zen_width` columns.
+    pub zen: bool,
+    pub zen_width: u16,
+    /// Maximize Split (⌃W m): only the focused split is drawn; the others are kept.
+    pub maximized: bool,
 }
 
 impl App {
@@ -277,6 +282,9 @@ impl App {
             http: Default::default(),
             db: Default::default(),
             tasks: Default::default(),
+            zen: false,
+            zen_width: crate::tools::user_config().zen_width,
+            maximized: false,
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -1388,6 +1396,9 @@ impl App {
 
     pub fn run(&mut self, action: Action) {
         let confirmed = self.confirm.take() == Some(action);
+        if self.zen_before(action) {
+            return;
+        }
         if action.is_editing() && (self.focus != Focus::Editor || self.tabs.is_empty()) {
             return;
         }
@@ -1433,6 +1444,8 @@ impl App {
             Action::BrowseDatabase => self.browse_database(),
             Action::RunTask => self.pick_task(),
             Action::RerunTask => self.rerun_task(),
+            Action::ToggleZen => self.toggle_zen(),
+            Action::ToggleMaximize => self.toggle_maximize(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),
             Action::StepOver => self.step("next"),

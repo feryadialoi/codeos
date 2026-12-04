@@ -31,6 +31,9 @@
 # as boxes or question marks.
 # icons = "nerd"
 
+# Zen mode (Space Z) shows the file alone with its text centered at this many columns.
+# zen_width = 100
+
 
 # ---- Keys ------------------------------------------------------------------------------
 

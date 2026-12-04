@@ -9,12 +9,20 @@ use crate::keymap::{ALT, CMD, CTRL, Chord};
 use crate::palette::{Item, Mode, Palette};
 
 /// The Tools' settings in config.toml.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct UserConfig {
+    /// `zen_width = 100`: the text's width in zen mode.
+    pub zen_width: u16,
     /// `[db.<name>] url = "postgres://..."`, in the file's order.
     pub dbs: Vec<(String, String)>,
     /// `[[task]] name = "...", cmd = "...", cwd = "..."` for the tasks list.
     pub tasks: Vec<UserTask>,
+}
+
+impl Default for UserConfig {
+    fn default() -> UserConfig {
+        UserConfig { zen_width: 100, dbs: Vec::new(), tasks: Vec::new() }
+    }
 }
 
 /// A task of the user's own, from config.toml.
@@ -31,6 +39,11 @@ pub fn read_config(text: &str) -> (UserConfig, Vec<String>) {
     let mut config = UserConfig::default();
     let mut problems = Vec::new();
     let Ok(table) = text.parse::<toml::Table>() else { return (config, problems) };
+    match table.get("zen_width") {
+        None => {}
+        Some(toml::Value::Integer(n)) if (40..=400).contains(n) => config.zen_width = *n as u16,
+        Some(other) => problems.push(format!("zen_width = {other}: use a number of columns from 40 to 400")),
+    }
     match table.get("db") {
         None => {}
         Some(toml::Value::Table(dbs)) => {
@@ -213,6 +226,8 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("[db.broken]"));
         assert_eq!(read_config("").0, UserConfig::default());
+        assert_eq!(read_config("zen_width = 88\n").0.zen_width, 88);
+        assert_eq!(read_config("zen_width = 2\n").1.len(), 1);
         let (config, problems) = read_config("[[task]]\nname = \"serve\"\ncmd = \"./serve\"\ncwd = \"web\"\n[[task]]\nname = \"half\"\n");
         assert_eq!(config.tasks, [UserTask { name: "serve".into(), cmd: "./serve".into(), cwd: Some("web".into()) }]);
         assert!(problems[0].contains("number 2"), "{problems:?}");

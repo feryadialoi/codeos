@@ -19,6 +19,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("semantic_highlighting", "Semantic highlighting"),
     ("test_lens", "Test lenses"),
     ("icons", "File icons"),
+    ("zen_width", "Zen mode width"),
 ];
 
 impl App {
@@ -39,6 +40,7 @@ impl App {
             "semantic_highlighting" => on(self.lsp.semantic_on),
             "test_lens" => on(self.test_lens),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
+            "zen_width" => self.zen_width.to_string(),
             _ => String::new(),
         }
     }
@@ -82,6 +84,10 @@ impl App {
             }
             "mode" => if now == "vim" { "default" } else { "vim" },
             "icons" => if now == "none" { "nerd" } else { "none" },
+            "zen_width" => {
+                let w = crate::zen::WIDTHS;
+                w.iter().position(|x| *x == now).map_or(w[1], |i| w[(i + 1) % w.len()])
+            }
             _ => toggle(&now),
         };
         match key {
@@ -107,9 +113,10 @@ impl App {
             "wrap" => self.run(crate::keymap::Action::ToggleWrap),
             "inlay_hints" => self.run(crate::keymap::Action::ToggleInlayHints),
             "icons" => self.icons = if next == "none" { crate::icons::Icons::None } else { crate::icons::Icons::Nerd },
+            "zen_width" => self.zen_width = next.parse().unwrap_or(100),
             _ => {}
         }
-        let literal = if matches!(next, "true" | "false") { next.to_string() } else { format!("\"{next}\"") };
+        let literal = if matches!(next, "true" | "false") || next.parse::<u16>().is_ok() { next.to_string() } else { format!("\"{next}\"") };
         let saved = if cfg!(test) || key == "mode" { Ok(()) } else { crate::config::save_setting(key, &literal) };
         let label = SETTINGS.iter().find(|s| s.0 == key).map_or(key, |s| s.1);
         self.message = Some(match saved {

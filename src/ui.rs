@@ -24,7 +24,10 @@ fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let [body, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+    app.zen_check();
+    // Zen mode: no status bar, Explorer or tabs.
+    let zen = app.zen;
+    let [body, status] = if zen { [frame.area(), Rect::default()] } else { Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area()) };
     app.layout.tabs.clear();
     app.layout.tab_close.clear();
     app.layout.explorer = Rect::default();
@@ -35,7 +38,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.cursor = None;
     app.layout.lens.clear();
 
-    let main = if app.show_explorer && body.width > 40 {
+    let main = if app.show_explorer && body.width > 40 && !zen {
         // Dragged or set wider by the user, it still leaves the editor 20 columns.
         let width = app.explorer_width.unwrap_or((body.width / 4).clamp(24, 40)).clamp(crate::app::EXPLORER_MIN, body.width - 20);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
@@ -62,8 +65,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.tabs.is_empty() {
         draw_welcome(frame, app, main);
     } else {
-        let [tabs, editor] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
-        draw_tabs(frame, app, tabs);
+        let [tabs, editor] = if zen { [Rect::default(), main] } else { Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main) };
+        if !zen {
+            draw_tabs(frame, app, tabs);
+        }
         app.layout.frames.clear();
         let editor = if (app.test.is_some() || app.debug.is_some()) && editor.height > 12 {
             let size = (editor.height * 2 / 5).clamp(6, 16);
@@ -79,7 +84,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         };
         draw_editors(frame, app, editor);
     }
-    draw_status(frame, app, status);
+    if !zen {
+        draw_status(frame, app, status);
+    }
     // Click feedback: what was clicked lights up briefly.
     if let Some((rect, at)) = app.flash
         && at.elapsed() < FLASH
@@ -482,11 +489,14 @@ pub const FLASH: std::time::Duration = std::time::Duration::from_millis(160);
 /// The Editors side by side, one per split.
 fn draw_editors(frame: &mut Frame, app: &mut App, area: Rect) {
     app.sync_panes();
-    let panes = app.panes.clone();
-    let constraints = vec![Constraint::Ratio(1, panes.len() as u32); panes.len()];
+    // Maximized or in zen, only the focused split; the others are kept for later.
+    let shown = app.shown_panes();
+    let area = if app.zen { crate::zen::centered(area, app.zen_width, if app.relative_numbers { 6 } else { 0 }) } else { area };
+    let constraints = vec![Constraint::Ratio(1, shown.len() as u32); shown.len()];
     let areas = Layout::horizontal(constraints).split(area);
     app.layout.panes.clear();
-    for (k, (&tab, &rect)) in panes.iter().zip(areas.iter()).enumerate() {
+    for (&k, &rect) in shown.iter().zip(areas.iter()) {
+        let tab = app.panes[k];
         app.layout.panes.push((rect, k));
         draw_editor(frame, app, rect, tab, k);
     }
@@ -591,7 +601,12 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         ));
     }
     title.push(Span::raw(" "));
-    let block = card(Line::from(title), focused);
+    if app.maximized && app.panes.len() > 1 {
+        title.push(Span::styled(format!("maximized, {} of {} splits ", pane + 1, app.panes.len()), Style::default().fg(DIM)));
+    }
+    // Zen: no border and no breadcrumbs.
+    let zen = app.zen;
+    let block = if zen { Block::default() } else { card(Line::from(title), focused) };
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -608,7 +623,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
     let digits = editor.line_count().to_string().len().max(3) as u16;
-    let gutter = digits + 2;
+    // Zen keeps line numbers only when they are relative.
+    let gutter = if zen && !app.relative_numbers { 0 } else { digits + 2 };
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
     editor.wrap_width = wrap.then_some(text.width as usize);
     if follow {
@@ -791,7 +807,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
 
-    if editor.line_count() > height {
+    if editor.line_count() > height && !zen {
         let mut state = ScrollbarState::new(editor.line_count().saturating_sub(height))
             .position(editor.scroll_line)
             .viewport_content_length(height);

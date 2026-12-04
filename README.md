@@ -164,6 +164,11 @@ Review Agent Work.
 **Everywhere else:** a terminal panel with tabs, Split Editor, file icons (Nerd Fonts),
 color themes with a live preview, remappable keys, and Lua config in `init.lua`.
 
+**Zen and maximize:** `Space Z` shows the file alone (no Explorer, tabs, status bar, line
+numbers or breadcrumbs) with its text centered at `zen_width = 100` columns; opening a panel
+ends it. `⌃W m` (View: Maximize Split) lets the focused split fill the editor area, and again
+brings the other splits back as they were.
+
 ## 🤖 For AI agents
 
 Agents get what the compiler and the debugger know instead of what grep finds, and you keep

@@ -44,6 +44,7 @@ mod mv;
 mod uninstall;
 mod update;
 mod watch;
+mod zen;
 mod theme;
 mod themefile;
 mod file;

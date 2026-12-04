@@ -139,6 +139,8 @@ actions! {
     BrowseDatabase = "db.browse", "Database: Browse";
     RunTask = "task.run", "Task: Run Task...";
     RerunTask = "task.rerun", "Task: Rerun Last";
+    ToggleZen = "view.zen", "View: Zen Mode";
+    ToggleMaximize = "view.maximizeSplit", "View: Maximize Split";
     ToggleReadDocs = "view.toggleReadDocs", "View: Toggle Reading Mode for Doc Comments";
     StartDebugging = "debug.start", "Debug: Start or Continue";
     StopDebugging = "debug.stop", "Debug: Stop";

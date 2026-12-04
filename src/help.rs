@@ -102,6 +102,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "⌃W v  ⌃W s", "Split the editor");
     row(rows, "⌃W q  ⌃W c", "Close the split (the editor when there is one)");
     row(rows, "⌃W o", "Close the other splits");
+    row(rows, "⌃W m", "Maximize the split; again restores the others");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");
