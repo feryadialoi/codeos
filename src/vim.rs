@@ -1898,11 +1898,24 @@ impl App {
     }
 
     /// ⌃W then `k`.
-    fn vim_window(&mut self, k: char) {
+    pub(crate) fn vim_window(&mut self, k: char) {
         match k {
             'h' | '\u{8}' => self.run(Action::FocusLeft),
             'l' | '\u{c}' => self.run(Action::FocusRight),
             'w' | WINDOW => self.focus_cycle(),
+            // Down to the panel under the editors, and back up.
+            'j' | '\n' => {
+                if self.test.is_some() && self.debug.is_none() {
+                    self.focus = crate::app::Focus::TestResults;
+                } else if self.quickfix.open {
+                    self.focus = crate::app::Focus::Quickfix;
+                }
+            }
+            'k' | '\u{b}' => {
+                if matches!(self.focus, crate::app::Focus::TestResults | crate::app::Focus::Quickfix) {
+                    self.focus = crate::app::Focus::Editor;
+                }
+            }
             // One split direction, so both split.
             'v' | 's' | '\u{16}' | '\u{13}' => self.run(Action::SplitEditor),
             'q' | 'c' | '\u{11}' => {
@@ -3667,6 +3680,55 @@ mod tests {
         assert_eq!(a.help.as_ref().unwrap().scroll, 6);
         wheel(&mut a, false, area);
         assert_eq!(a.help.as_ref().unwrap().scroll, 3);
+    }
+
+    #[test]
+    fn test_results_scroll_with_the_wheel_and_with_keys_when_focused() {
+        use crate::app::Focus;
+        use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut a = app("x\n", 0);
+        let mut run = crate::testrun::TestRun::start("t".into(), "true".into(), a.root.clone());
+        run.lines = (0..100).map(|i| format!("line {i}")).collect();
+        a.test = Some(run);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        fn draw(a: &mut App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>) {
+            term.draw(|f| crate::ui::draw(f, a)).unwrap();
+        }
+        draw(&mut a, &mut term);
+        let area = a.layout.test;
+        assert!(area.height > 0);
+        let height = area.height as usize;
+        let mouse = |a: &mut App, kind| a.handle(Event::Mouse(MouseEvent { kind, column: area.x + 2, row: area.y + 1, modifiers: KeyModifiers::NONE }));
+        // The wheel scrolls it without focus, up to the first line and no further.
+        for _ in 0..50 {
+            mouse(&mut a, MouseEventKind::ScrollUp);
+        }
+        assert_eq!(a.test.as_ref().unwrap().scroll, 100 - height);
+        draw(&mut a, &mut term);
+        let shown: String = (area.x..area.right()).map(|x| term.backend().buffer()[(x, area.y)].symbol().to_string()).collect();
+        assert_eq!(shown.trim(), "line 0");
+        mouse(&mut a, MouseEventKind::ScrollDown);
+        assert_eq!(a.test.as_ref().unwrap().scroll, 100 - height - 3);
+        // A click focuses it; then keys scroll, Esc goes back to the editor with the panel open.
+        mouse(&mut a, MouseEventKind::Down(MouseButton::Left));
+        assert_eq!(a.focus, Focus::TestResults);
+        keys(&mut a, "G");
+        assert_eq!(a.test.as_ref().unwrap().scroll, 0);
+        keys(&mut a, "kk");
+        assert_eq!(a.test.as_ref().unwrap().scroll, 2);
+        keys(&mut a, "g");
+        assert_eq!(a.test.as_ref().unwrap().scroll, 100 - height);
+        keys(&mut a, "<esc>");
+        assert_eq!(a.focus, Focus::Editor);
+        assert!(a.test.is_some());
+        // Ctrl+W j goes down to it, Ctrl+W k back up; q closes it.
+        keys(&mut a, "<c-w>j");
+        assert_eq!(a.focus, Focus::TestResults);
+        keys(&mut a, "<c-w>k");
+        assert_eq!(a.focus, Focus::Editor);
+        keys(&mut a, "<c-w>jq");
+        assert!(a.test.is_none());
+        assert_eq!(a.focus, Focus::Editor);
     }
 
     #[test]

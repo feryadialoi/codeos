@@ -30,6 +30,9 @@ impl Help {
         if app.palette.is_some() {
             return &["Command Palette", "Find"];
         }
+        if app.focus == Focus::TestResults {
+            return &["Test Results Panel"];
+        }
         if app.focus == Focus::Explorer {
             return &["Explorer", "View and Tabs", "Files"];
         }
@@ -195,6 +198,14 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "za  h  l", "Fold / unfold a symbol's children (h on a child goes up to its parent)");
     row(rows, "Esc  q", "Back to the file / hide the Outline");
     row(rows, "Breadcrumb click", "List what is beside that part: the folder's files, or the sibling symbols");
+
+    heading(rows, "Test Results Panel");
+    row(rows, "Mouse wheel", "Scroll the output (the panel does not need focus)");
+    row(rows, "Click  Ctrl+W j", "Focus the panel");
+    row(rows, "j  k  Ctrl+D  Ctrl+U", "Scroll a line / half a page");
+    row(rows, "g  G", "Top / bottom of the output");
+    row(rows, "Esc  Ctrl+W k", "Back to the editor (the panel stays)");
+    row(rows, "q", "Close the panel");
 }
 
 /// Moves the sections whose heading starts with one of `first` to the top, in that order.
