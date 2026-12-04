@@ -174,6 +174,13 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "]q  [q  :cn  :cp", "Next / previous entry (a count steps that many)");
     row(rows, ":cfirst  :clast  :cc N", "First, last, or entry N");
     row(rows, ":cdo cmd  :cfdo cmd", "Run an ex command (s/a/b/, normal ...) at each entry / once per file");
+
+    heading(rows, "Vim: Outline (Space E)");
+    row(rows, "j  k  g  G", "Move through the file's symbols (the one at the cursor is marked)");
+    row(rows, "Enter  click", "Go to the symbol");
+    row(rows, "za  h  l", "Fold / unfold a symbol's children (h on a child goes up to its parent)");
+    row(rows, "Esc  q", "Back to the file / hide the Outline");
+    row(rows, "Breadcrumb click", "List what is beside that part: the folder's files, or the sibling symbols");
 }
 
 /// Moves the sections whose heading starts with one of `first` to the top, in that order.

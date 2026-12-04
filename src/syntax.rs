@@ -477,6 +477,33 @@ pub struct Symbol {
     pub byte: usize,
 }
 
+/// The definitions in a parsed file with the bytes each covers, for the outline when no
+/// language server answers: name, kind, the definition's byte range, the name's first byte.
+pub fn definitions(language: Language, tree: &Tree, source: &[u8]) -> Vec<(String, String, std::ops::Range<usize>, usize)> {
+    let Some(query) = tags(language) else { return Vec::new() };
+    let names = query.capture_names();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(query, tree.root_node(), source);
+    let mut out: Vec<(String, String, std::ops::Range<usize>, usize)> = Vec::new();
+    while let Some(m) = matches.next() {
+        let (mut name, mut def) = (None, None);
+        for capture in m.captures() {
+            let capture_name = names[capture.index as usize];
+            if capture_name == "name" {
+                name = Some(capture.node);
+            } else if let Some(k) = capture_name.strip_prefix("definition.") {
+                def = Some((k, capture.node));
+            }
+        }
+        if let (Some(n), Some((kind, node))) = (name, def)
+            && !out.iter().any(|d| d.3 == n.start_byte())
+        {
+            out.push((String::from_utf8_lossy(&source[n.byte_range()]).into_owned(), kind.to_string(), node.byte_range(), n.start_byte()));
+        }
+    }
+    out
+}
+
 /// The definitions in a parsed file, in file order.
 pub fn symbols(language: Language, tree: &Tree, source: &[u8]) -> Vec<Symbol> {
     let Some(query) = tags(language) else { return Vec::new() };

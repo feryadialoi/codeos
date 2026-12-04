@@ -25,6 +25,8 @@ pub enum Focus {
     SourceControl,
     /// The quickfix panel under the editors (src/quickfix.rs).
     Quickfix,
+    /// The Outline panel beside the editors (src/outline.rs).
+    Outline,
 }
 
 /// The narrowest the side panel can be dragged.
@@ -61,6 +63,10 @@ pub struct Layout {
     pub frames: Vec<(Rect, usize)>,
     /// The quickfix panel's rows.
     pub quickfix: Rect,
+    /// The Outline panel's rows.
+    pub outline: Rect,
+    /// Each breadcrumb drawn: where, the tab whose bar it is in, and what it names.
+    pub crumbs: Vec<(Rect, usize, crate::outline::Crumb)>,
 }
 
 pub struct App {
@@ -194,6 +200,13 @@ pub struct App {
     pub last_picker: Option<Palette>,
     /// Pinned files, per project (src/pins.rs).
     pub pins: crate::pins::Pins,
+    /// The Outline panel (src/outline.rs), and the symbols of the files on screen, with when
+    /// the language server was last asked for each.
+    pub outline: crate::outline::Outline,
+    pub symbols: std::collections::HashMap<PathBuf, crate::outline::FileSymbols>,
+    pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
+    /// The path and the symbols around the cursor over the text (`breadcrumbs`).
+    pub breadcrumbs: bool,
 }
 
 impl App {
@@ -281,6 +294,10 @@ impl App {
             quickfix: Default::default(),
             last_picker: None,
             pins: Default::default(),
+            outline: Default::default(),
+            symbols: Default::default(),
+            symbols_asked: Default::default(),
+            breadcrumbs: true,
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -706,6 +723,8 @@ impl App {
         self.sync_panes();
         match self.focus {
             Focus::Explorer | Focus::SourceControl => {}
+            // From the Outline to the split beside it.
+            Focus::Outline => self.focus_pane(self.panes.len().saturating_sub(1)),
             _ if self.pane > 0 => self.focus_pane(self.pane - 1),
             _ => self.run(Action::FocusExplorer),
         }
@@ -717,6 +736,7 @@ impl App {
         match self.focus {
             Focus::Explorer | Focus::SourceControl => self.run(Action::FocusEditor),
             _ if self.pane + 1 < self.panes.len() => self.focus_pane(self.pane + 1),
+            Focus::Editor if self.outline.open => self.focus = Focus::Outline,
             _ => {}
         }
     }
@@ -820,6 +840,8 @@ impl App {
             Mode::Jumps => self.jump_items(),
             Mode::History => self.history_items(),
             Mode::Pins => self.pin_items(),
+            // Opened by a click on a breadcrumb, which knows what to list.
+            Mode::Crumbs => return,
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1167,7 +1189,8 @@ impl App {
             | Mode::Marks
             | Mode::Jumps
             | Mode::History
-            | Mode::Pins => {
+            | Mode::Pins
+            | Mode::Crumbs => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1181,6 +1204,7 @@ impl App {
                     Target::Theme(t) => Target::Theme(t),
                     Target::Register(c) => Target::Register(*c),
                     Target::Ex(cmd) => Target::Ex(cmd.clone()),
+                    Target::Folder(p) => Target::Folder(p.clone()),
                 });
                 self.remember_picker();
                 match target {
@@ -1217,6 +1241,7 @@ impl App {
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
                     Some(Target::Register(c)) => self.paste_register(c),
+                    Some(Target::Folder(p)) => self.open_crumbs_folder(&p),
                     Some(Target::Ex(cmd)) => {
                         self.open_ex_prompt(&format!(":{cmd}"));
                         self.palette_accept(false);
@@ -1518,6 +1543,7 @@ impl App {
             Action::ResumePicker => self.resume_picker(),
             Action::PinFile => self.toggle_pin(),
             Action::ShowPins => self.show_pins(),
+            Action::ToggleOutline => self.toggle_outline(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::PickTheme => self.open_palette(Mode::Themes),
@@ -1935,6 +1961,10 @@ impl App {
             self.stage_hunk();
             return;
         }
+        if self.focus == Focus::Outline && self.outline_key(chord) {
+            self.confirm = None;
+            return;
+        }
         if self.focus == Focus::Quickfix && self.quickfix_key(chord) {
             self.confirm = None;
             return;
@@ -2226,6 +2256,11 @@ impl App {
                     self.flash_at(Rect::new(r.x, r.y, r.width, 1));
                     // A click in another split focuses it; the next click places the cursor.
                     self.focus_pane(k);
+                } else if let Some((_, tab, crumb)) = self.layout.crumbs.iter().find(|(r, _, _)| r.contains(at)).cloned() {
+                    // A breadcrumb lists what is beside it.
+                    self.crumb_picker(tab, &crumb);
+                } else if self.layout.outline.contains(at) {
+                    self.outline_click(ev.row);
                 } else if self.layout.sticky.contains(at) {
                     // A click on a pinned scope header jumps to it.
                     if let Some(&(line, _)) = self.layout.rows.get((at.y - self.layout.sticky.y) as usize) {

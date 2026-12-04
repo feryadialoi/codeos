@@ -54,6 +54,10 @@
 # editor while you scroll through it.
 # sticky_scroll = true
 
+# true: a bar over the text shows the file's path and the symbols around the cursor
+# (folder › file › function › closure); a click on a part lists what is beside it.
+# breadcrumbs = true
+
 
 # ---- Language servers ------------------------------------------------------------------
 

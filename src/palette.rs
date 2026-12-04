@@ -54,6 +54,8 @@ pub enum Mode {
     History,
     /// The pinned files (src/pins.rs): J / K reorder, dd removes.
     Pins,
+    /// A breadcrumb's siblings: a folder's entries, or the symbols beside one (src/outline.rs).
+    Crumbs,
 }
 
 impl Mode {
@@ -92,6 +94,7 @@ impl Mode {
             Mode::Jumps => "Jump List",
             Mode::History => "Command History",
             Mode::Pins => "Pinned Files",
+            Mode::Crumbs => "Breadcrumbs",
         }
     }
 
@@ -126,6 +129,7 @@ impl Mode {
             Mode::Jumps => "Search the jump list",
             Mode::History => "Search : commands (Enter runs one again)",
             Mode::Pins => "J/K move · dd remove",
+            Mode::Crumbs => "Go to a file or symbol beside this one",
         }
     }
 
@@ -162,12 +166,13 @@ impl Mode {
                 | Mode::Jumps
                 | Mode::History
                 | Mode::Pins
+                | Mode::Crumbs
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps | Mode::Pins)
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps | Mode::Pins | Mode::Crumbs)
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).
@@ -200,6 +205,8 @@ pub enum Target {
     Register(char),
     /// A `:` command to run again.
     Ex(String),
+    /// A folder whose entries to list next (the breadcrumbs' picker).
+    Folder(PathBuf),
 }
 
 #[derive(Clone)]

@@ -126,6 +126,10 @@ Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, in
 highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. Sticky
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
+`Space E` shows an Outline of the file's symbols beside the editor, as aerial: it follows the
+cursor, Enter or a click jumps, `za` `h` `l` fold. Breadcrumbs over the text show the path and
+the symbols around the cursor (`api › api.go › Handler › POST /tasks`, closures given to a
+call named by its string); a click on a part lists the files or symbols beside it.
 
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
@@ -408,6 +412,7 @@ transparent = true   # bundled themes leave the background to a transparent term
 wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
 sticky_scroll = false   # no scope headers pinned at the top of the editor (on by default)
+breadcrumbs = false   # no path and symbol bar over the text (on by default)
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor

@@ -121,6 +121,7 @@ actions! {
     ResumePicker = "palette.resume", "Resume Last Picker";
     PinFile = "go.pinFile", "Go: Pin or Unpin File";
     ShowPins = "go.pinnedFiles", "Go: Pinned Files...";
+    ToggleOutline = "view.toggleOutline", "View: Outline";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";

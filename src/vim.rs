@@ -545,6 +545,7 @@ pub const LEADER: &[(char, Action)] = &[
     (';', Action::ResumePicker),
     ('M', Action::PinFile),
     ('\'', Action::ShowPins),
+    ('E', Action::ToggleOutline),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.

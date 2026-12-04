@@ -232,6 +232,17 @@ impl Config {
     }
 }
 
+/// A true/false setting of config.toml read on its own (`breadcrumbs`), `default` when it is
+/// missing or not a boolean, so a new switch needs no field in every Config a test builds.
+pub fn flag(key: &str, default: bool) -> bool {
+    let text = std::fs::read_to_string(dir().join("config.toml")).unwrap_or_default();
+    flag_in(&text, key, default)
+}
+
+fn flag_in(text: &str, key: &str, default: bool) -> bool {
+    text.parse::<toml::Table>().ok().and_then(|t| t.get(key).and_then(|v| v.as_bool())).unwrap_or(default)
+}
+
 /// Sets one top-level setting in config.toml to `literal` (`true`, `"dark"`), keeping the
 /// rest of the file as it is.
 pub fn save_setting(key: &str, literal: &str) -> std::io::Result<()> {
@@ -328,6 +339,13 @@ mod default_tests {
             (flags, c.theme.clone())
         };
         assert_eq!(values(&shipped), values(&code));
+    }
+
+    #[test]
+    fn flags_read_on_their_own_fall_back_to_the_default() {
+        assert!(!flag_in("breadcrumbs = false\n", "breadcrumbs", true));
+        assert!(flag_in("breadcrumbs = 1\n", "breadcrumbs", true));
+        assert!(flag_in(&uncommented(), "breadcrumbs", true));
     }
 
     #[test]
