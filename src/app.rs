@@ -27,6 +27,8 @@ pub enum Focus {
     Quickfix,
     /// The Outline panel beside the editors (src/outline.rs).
     Outline,
+    /// The Test Results panel under the editors: its output scrolls.
+    TestResults,
 }
 
 /// The narrowest the side panel can be dragged.
@@ -63,6 +65,8 @@ pub struct Layout {
     pub frames: Vec<(Rect, usize)>,
     /// The quickfix panel's rows.
     pub quickfix: Rect,
+    /// The Test Results panel's output.
+    pub test: Rect,
     /// The Outline panel's rows.
     pub outline: Rect,
     /// Each breadcrumb drawn: where, the tab whose bar it is in, and what it names.
@@ -2054,6 +2058,12 @@ impl App {
             return;
         }
         // Esc closes Test Results when the Editor has nothing of its own to clear.
+        if self.focus == Focus::TestResults && self.test.is_none() {
+            self.focus = Focus::Editor;
+        }
+        if self.focus == Focus::TestResults && self.palette.is_none() && self.test_results_key(chord) {
+            return;
+        }
         if chord.mods == 0 && chord.key == KeyCode::Esc && self.test.is_some() && self.palette.is_none() {
             let plain = self.current().is_none_or(|e| e.extra.is_empty() && e.selection().is_none());
             let vim_idle = self.vim.as_ref().is_none_or(|v| v.mode == vim::Mode::Normal);
@@ -2419,6 +2429,10 @@ impl App {
                 if self.layout.quickfix.contains(at) && self.quickfix_click(ev.row) {
                     return;
                 }
+                if self.layout.test.contains(at) && self.test.is_some() {
+                    self.focus = Focus::TestResults;
+                    return;
+                }
                 // The side panel's border (or the column next to it) starts a resize.
                 let edge = self.layout.explorer_edge;
                 if edge.width > 0 && (ev.column == edge.x || ev.column == edge.x + 1) && ev.row >= edge.y && ev.row < edge.bottom() {
@@ -2543,6 +2557,8 @@ impl App {
                     if let Some(t) = self.terminal() {
                         t.scroll(-lines);
                     }
+                } else if self.layout.test.contains(at) && self.test.is_some() {
+                    self.scroll_test_results(-lines);
                 } else if self.layout.explorer.contains(at) {
                     // The last row can come up to the bottom of the view, not to its top.
                     let max = self.explorer.rows.len().saturating_sub(self.layout.explorer.height as usize) as isize;
@@ -2555,6 +2571,59 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Scrolls the Test Results output: up (positive) shows older lines. Its `scroll` counts
+    /// lines up from the bottom, and stops where the first line reaches the top.
+    fn scroll_test_results(&mut self, lines: isize) {
+        let height = self.layout.test.height as usize;
+        if let Some(run) = self.test.as_mut() {
+            let max = run.lines.len().saturating_sub(height) as isize;
+            run.scroll = (run.scroll as isize + lines).clamp(0, max) as usize;
+        }
+    }
+
+    /// Keys while the Test Results panel has focus: j k and the page keys scroll, g G go to
+    /// the top and bottom, Esc goes back to the editor and q closes the panel.
+    fn test_results_key(&mut self, chord: Chord) -> bool {
+        let page = (self.layout.test.height as isize).max(1);
+        let shift = chord.mods == SHIFT;
+        let ctrl = chord.mods == CTRL;
+        if chord.mods != 0 && !shift && !ctrl {
+            return false;
+        }
+        // Ctrl+W then a window key (k back up to the editor, h, l, w), as in the editor.
+        if let Some(v) = self.vim.as_mut() {
+            if v.pending.ends_with(vim::WINDOW) {
+                v.pending.clear();
+                if let KeyCode::Char(k) = chord.key {
+                    self.vim_window(k);
+                }
+                return true;
+            }
+            if ctrl && chord.key == KeyCode::Char('w') {
+                v.pending.push(vim::WINDOW);
+                return true;
+            }
+        }
+        match chord.key {
+            KeyCode::Char('j') | KeyCode::Down if chord.mods == 0 => self.scroll_test_results(-1),
+            KeyCode::Char('k') | KeyCode::Up if chord.mods == 0 => self.scroll_test_results(1),
+            KeyCode::Char('d') if ctrl => self.scroll_test_results(-page / 2),
+            KeyCode::Char('u') if ctrl => self.scroll_test_results(page / 2),
+            KeyCode::PageDown if chord.mods == 0 => self.scroll_test_results(-page),
+            KeyCode::PageUp if chord.mods == 0 => self.scroll_test_results(page),
+            KeyCode::Char('g') if shift => self.scroll_test_results(isize::MIN / 2),
+            KeyCode::End if chord.mods == 0 => self.scroll_test_results(isize::MIN / 2),
+            KeyCode::Char('g') | KeyCode::Home if chord.mods == 0 => self.scroll_test_results(isize::MAX / 2),
+            KeyCode::Esc if chord.mods == 0 => self.focus = Focus::Editor,
+            KeyCode::Char('q') if chord.mods == 0 => {
+                self.test = None;
+                self.focus = Focus::Editor;
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn scroll(&mut self, lines: isize) {

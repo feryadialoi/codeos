@@ -76,6 +76,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             draw_tabs(frame, app, tabs);
         }
         app.layout.frames.clear();
+        app.layout.test = Rect::default();
         let editor = if (app.test.is_some() || app.debug.is_some()) && editor.height > 12 {
             let size = (editor.height * 2 / 5).clamp(6, 16);
             let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
@@ -1928,8 +1929,9 @@ fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect
 }
 
 /// The Test Results panel: the run's output, newest at the bottom, and how it ended.
-fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_test_results(frame: &mut Frame, app: &mut App, area: Rect) {
     use crate::testrun::Status;
+    let focused = app.focus == Focus::TestResults && app.palette.is_none();
     let Some(run) = &app.test else { return };
     let (badge, color) = match run.status {
         Status::Running => ("running".to_string(), Color::Yellow),
@@ -1942,11 +1944,14 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
         Span::styled(format!(" {badge} "), Style::default().fg(Color::Black).bg(color).bold()),
         Span::raw(" "),
     ]);
-    let block = card(title, false).title(Line::from(" Esc close · F7 run · Ctrl+F7 rerun ").right_aligned().fg(DIM));
+    let hint = if focused { " j k scroll · g G top, bottom · Esc editor · q close " } else { " Esc close · F7 run · Ctrl+F7 rerun · click or Ctrl+W j to scroll " };
+    let block = card(title, focused).title(Line::from(hint).right_aligned().fg(DIM));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let height = inner.height as usize;
-    let end = run.lines.len().saturating_sub(run.scroll);
+    // Lines can arrive or the panel shrink since the last scroll: keep the top line in range.
+    let scroll = run.scroll.min(run.lines.len().saturating_sub(height));
+    let end = run.lines.len().saturating_sub(scroll);
     let start = end.saturating_sub(height);
     let lines: Vec<Line> = run.lines[start..end]
         .iter()
@@ -1964,7 +1969,7 @@ fn draw_test_results(frame: &mut Frame, app: &App, area: Rect) {
             Line::styled(format!(" {l}"), style)
         })
         .collect();
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines), inner);    app.layout.test = inner;
 }
 
 /// The Debug panel: state, call stack, variables and the program's output.
