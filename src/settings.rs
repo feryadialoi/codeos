@@ -19,6 +19,8 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("highlight_references", "Highlight references"),
     ("semantic_highlighting", "Semantic highlighting"),
     ("test_lens", "Test lenses"),
+    ("spell", "Spell check"),
+    ("persistent_undo", "Persistent undo"),
     ("icons", "File icons"),
     ("ai_completion", "AI inline completion"),
     ("color_swatches", "Color swatches"),
@@ -44,6 +46,8 @@ impl App {
             "highlight_references" => on(self.lsp.refs.on),
             "semantic_highlighting" => on(self.lsp.semantic_on),
             "test_lens" => on(self.test_lens),
+            "spell" => self.spell.scope.name().into(),
+            "persistent_undo" => on(self.persistent_undo),
             "icons" => if self.icons == crate::icons::Icons::None { "none" } else { "nerd" }.into(),
             "color_swatches" => on(self.look.swatches),
             "rainbow_brackets" => on(self.look.rainbow),
@@ -98,6 +102,11 @@ impl App {
                 let w = crate::zen::WIDTHS;
                 w.iter().position(|x| *x == now).map_or(w[1], |i| w[(i + 1) % w.len()])
             }
+            "spell" => match now.as_str() {
+                "off" => "markdown",
+                "markdown" => "comments",
+                _ => "off",
+            },
             _ => toggle(&now),
         };
         match key {
@@ -117,6 +126,8 @@ impl App {
             "sticky_scroll" => self.sticky_scroll = next == "true",
             "breadcrumbs" => self.breadcrumbs = next == "true",
             "test_lens" => self.test_lens = next == "true",
+            "spell" => self.spell.set_scope(crate::spell::Scope::parse(next).unwrap_or(crate::spell::Scope::Off)),
+            "persistent_undo" => self.persistent_undo = next == "true",
             "transparent" => {
                 self.transparent = next == "true";
                 crate::theme::set_transparent(self.transparent);

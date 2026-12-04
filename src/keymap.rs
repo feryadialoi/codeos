@@ -139,6 +139,14 @@ actions! {
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";
     ExpandSelection = "selection.expand", "Selection: Expand Selection";
     ShrinkSelection = "selection.shrink", "Selection: Shrink Selection";
+    ShowUndoTree = "view.undoTree", "View: Undo Tree";
+    UndoOlder = "edit.undoOlder", "Edit: Go to the Older Text State (g-)";
+    UndoNewer = "edit.undoNewer", "Edit: Go to the Newer Text State (g+)";
+    SpellNext = "spell.next", "Spell: Next Misspelled Word";
+    SpellPrevious = "spell.previous", "Spell: Previous Misspelled Word";
+    SpellSuggest = "spell.suggest", "Spell: Suggestions for the Word";
+    SpellAddWord = "spell.addWord", "Spell: Add the Word to spell.txt";
+    SpellMarkWrong = "spell.markWrong", "Spell: Mark the Word Wrong";
     CommandPalette = "palette.open", "Show All Commands";
     ShowShortcuts = "help.shortcuts", "Help: Keyboard Shortcuts";
     ToggleVimMode = "vim.toggle", "Vim Mode: Toggle";

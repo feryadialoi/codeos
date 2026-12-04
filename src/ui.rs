@@ -131,6 +131,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.completion.is_some() && app.palette.is_none() {
         draw_completion(frame, app, main);
     }
+    if app.spell.popup.is_some() && app.palette.is_none() {
+        draw_spell(frame, app, main);
+    }
+    if app.undo_tree.is_some() {
+        draw_undo_tree(frame, app, main);
+    }
     if let Some((key, keys)) = crate::script::follow_ups(app) {
         draw_follow_ups(frame, &key, &keys, main);
     }
@@ -659,6 +665,10 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         return;
     }
 
+    // Jump labels (s) show in the split with focus.
+    let flash: Vec<(usize, usize, String)> =
+        if is_focused_pane { app.vim.as_ref().and_then(|v| v.flash.as_ref()).map(|f| f.matches.clone()).unwrap_or_default() } else { Vec::new() };
+    let spell = &mut app.spell;
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
     editor.update_decorations(look);
@@ -671,6 +681,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         editor.reveal_cursor(text.height as usize, text.width as usize);
     }
     let pinned = if sticky_on { pinned_headers(editor, text.height as usize, text.width as usize, follow) } else { Vec::new() };
+    let shown_lines = editor.view_lines(text.height as usize);
+    editor.misspelled = spell.marks(editor, &shown_lines);
     let editor = &*editor;
     // Vim's Visual mode draws its cursor on the last selected character.
     let shown_cursor = editor.display_cursor.unwrap_or(editor.cursor);
@@ -859,6 +871,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
+    draw_flash(frame, editor, &flash, &rows, text);
 
     if editor.line_count() > height && !zen {
         let mut state = ScrollbarState::new(editor.line_count().saturating_sub(height))
@@ -892,6 +905,26 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
                 app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
             }
+        }
+    }
+}
+
+/// Jump labels (s): each match lit up, and its label drawn over its first characters.
+/// `rows` is each screen row's line and first column, as the text was drawn.
+fn draw_flash(frame: &mut Frame, editor: &Editor, matches: &[(usize, usize, String)], rows: &[(usize, usize)], text: Rect) {
+    let w = text.width as usize;
+    for (a, b, label) in matches {
+        let line = editor.line_of(*a);
+        let (from, to) = (editor.screen_col(*a), editor.screen_col(*b).max(editor.screen_col(*a) + 1));
+        let Some(r) = rows.iter().position(|&(l, left)| l == line && left <= from && from < left + w) else { continue };
+        let (y, x) = (text.y + r as u16, text.x + (from - rows[r].1) as u16);
+        let width = (to - from).min(w - (from - rows[r].1)) as u16;
+        let buf = frame.buffer_mut();
+        buf.set_style(Rect::new(x, y, width, 1), Style::default().bg(theme().selection));
+        if !label.is_empty() {
+            let room = (text.right() - x) as usize;
+            let shown: String = label.chars().take(room).collect();
+            buf.set_string(x, y, shown, Style::default().fg(Color::Black).bg(Color::Magenta).add_modifier(Modifier::BOLD));
         }
     }
 }
@@ -1081,6 +1114,10 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
         }
         for d in decos.iter().filter(|d| byte >= d.start && byte < d.end) {
             style = d.patch.apply(style);
+        }
+        // A misspelled word: a quiet underline, which a diagnostic's replaces.
+        if editor.misspelled.iter().any(|m| pos >= m.0 && pos < m.1) {
+            style = style.add_modifier(Modifier::UNDERLINED).underline_color(DIM);
         }
         if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
             style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
@@ -1669,6 +1706,65 @@ fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area
 }
 
 /// The completion list under the cursor (above it near the bottom).
+/// The Undo Tree panel on the right: a row per state, branches stepped in, the current
+/// state filled.
+fn draw_undo_tree(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = &app.undo_tree else { return };
+    let width = 52.min(area.width / 2).max(24);
+    let rect = Rect::new(area.right() - width, area.y, width, area.height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(" Undo Tree "), true).title_bottom(Line::from(" j k  Enter keep  Esc back ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let height = inner.height as usize;
+    let first = p.selected.saturating_sub(height.saturating_sub(1));
+    let lines: Vec<Line> = p
+        .rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(height)
+        .map(|(i, r)| {
+            let marker = if r.current { "●" } else { "○" };
+            let line = Line::from(vec![
+                Span::styled("│ ".repeat(r.depth), Style::default().fg(DIM)),
+                Span::styled(format!("{marker} "), Style::default().fg(if r.current { theme().accent } else { DIM })),
+                Span::styled(format!("{:>3} ", r.seq), Style::default().fg(DIM)),
+                Span::styled(format!("{:>7}  ", r.age), Style::default().fg(Color::Gray)),
+                Span::styled(r.summary.clone(), Style::default().fg(theme().strong)),
+            ]);
+            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// z=: the suggestions for a misspelled word, numbered, under the cursor.
+fn draw_spell(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = &app.spell.popup else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let width = (p.items.iter().map(|i| i.width()).max().unwrap_or(0) + 7).max(p.word.width() + 6).min(area.width as usize) as u16;
+    let height = p.items.len() as u16 + 2;
+    let below = area.bottom().saturating_sub(at.y + 1);
+    let y = if below >= height { at.y + 1 } else { at.y.saturating_sub(height) };
+    let x = at.x.min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(format!(" {} ", p.word)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let lines: Vec<Line> = p
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let line = Line::from(vec![Span::styled(format!(" {} ", i + 1), Style::default().fg(theme().accent)), Span::styled(item.clone(), Style::default().fg(theme().strong))]);
+            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
 fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
     use crate::completion::Completion;
     let Some(list) = &app.completion else { return };

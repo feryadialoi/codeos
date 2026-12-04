@@ -660,6 +660,8 @@ mod tests {
             sticky_scroll: true,
             test_lens: true,
             quality: Default::default(),
+            spell: crate::spell::Scope::Markdown,
+            persistent_undo: true,
         };
         let mut a = App::new(dir, Some(path), crate::keymap::Keymap::defaults(), Vec::new(), config);
         a.lsp.enabled = false;

@@ -97,6 +97,8 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
     row(rows, "]]  [[", "Next / previous function or type");
     row(rows, "g;  g,", "Previous / next change");
+    row(rows, "]s  [s", "Next / previous misspelled word (spell setting: Markdown, commit messages, comments)");
+    row(rows, "z=  zg  zw", "Spelling suggestions (1-9 or Enter picks); add the word to spell.txt; mark it wrong");
 
     heading(rows, "Vim: Windows (⌃W)");
     row(rows, "⌃W h  ⌃W l", "Focus left / right (Explorer, splits)");
@@ -127,6 +129,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "%", "Matching bracket");
     row(rows, "f t F T + char", "To (or before) a character on the line");
     row(rows, ";  ,", "Repeat the last f t F T, forward / back");
+    row(rows, "s + chars + label", "Jump to a match on screen by its label (also after d c > <, and in Visual; Enter: the nearest)");
     row(rows, "Enter  +", "First character of the next line");
     row(rows, "⌃D  ⌃U", "Half a page down / up");
     row(rows, "zz  zt  zb", "Scroll the line to the middle / top / bottom");
@@ -142,12 +145,14 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "dd cc yy >> << gcc", "The operator on the whole line (3dd: three lines)");
     row(rows, "x  X", "Delete the character under / before the cursor");
     row(rows, "D  C  Y", "Delete / change to line end, copy the line");
-    row(rows, "s  S", "Change one character / the whole line");
+    row(rows, "cl  S", "Change one character (s is jump labels) / the whole line");
     row(rows, "r + char", "Replace the character under the cursor");
     row(rows, "J", "Join the next line onto this one");
     row(rows, "~", "Switch upper / lower case");
     row(rows, "p  P", "Paste after / before (lines go below / above)");
     row(rows, "u  ⌃R", "Undo, redo");
+    row(rows, "g-  g+", "Older / newer text state, across undo branches");
+    row(rows, "Space u", "Undo Tree: j k preview a state, Enter keeps it, Esc goes back");
     row(rows, ".", "Repeat the last change");
 
     heading(rows, "Vim: Text Objects (after d c y, or in Visual)");
@@ -156,6 +161,9 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "i(  i[  i{  i<", "Inside brackets (ib = i(, iB = i{)");
     row(rows, "a(  a[  a{  a<", "Brackets included");
     row(rows, "ip  ap", "A paragraph");
+    row(rows, "af  if", "A function or method / its body (2af: the one around it)");
+    row(rows, "ac  ic", "A class, struct, impl, interface or type / its body");
+    row(rows, "aa  ia", "An argument or parameter, with / without its comma");
 
     heading(rows, "Vim: Visual Mode");
     row(rows, "any move", "Grow the selection");

@@ -20,9 +20,11 @@ mod db;
 mod debug;
 mod docs;
 mod editor;
+mod editorconfig;
 mod ex;
 mod explorer;
 mod files;
+mod flash;
 mod git;
 mod hunk;
 mod conflict;
@@ -38,6 +40,7 @@ mod settings;
 mod snapshot;
 mod sticky;
 mod snippet;
+mod spell;
 mod terminal;
 mod mcp;
 mod csv;
@@ -50,6 +53,8 @@ mod http;
 mod markdown;
 mod mv;
 mod uninstall;
+mod undo;
+mod undotree;
 mod update;
 mod watch;
 mod zen;
@@ -76,6 +81,7 @@ mod testcli;
 mod testrun;
 mod tasks;
 mod toolbox;
+mod textobj;
 mod ui;
 mod verify;
 mod vim;
@@ -264,6 +270,7 @@ fn main() -> io::Result<()> {
     })();
 
     app.save_session();
+    app.save_undo_all();
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }

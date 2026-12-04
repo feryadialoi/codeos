@@ -107,6 +107,12 @@ snippets with tabstops (`Tab` / `⇧Tab`, from the language server or your own T
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
 registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:norm`,
 `:sort`, ranges).
+Spell check underlines misspelled words in Markdown and git commit messages (`spell =
+"comments"` adds comments and strings in code, never the code itself): `]s` `[s` move between
+them, `z=` suggests, `zg` adds a word to `spell.txt`, `zw` marks one wrong. Names used in the
+file count as words, and only the lines on screen are checked.
+`.editorconfig` is followed when a file opens and on save: indent style and size (over the
+detected indent), line endings, the final line break and trailing whitespace.
 
 **Navigation:** Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Go to Open
 Editor, Open Recent, Find in File, Find and Replace in Project, a jump list across files,
@@ -274,11 +280,14 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
 | `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
+| `s` + characters + label | Jump labels (as flash.nvim): every match on screen gets a one or two letter label, type it to jump; works after `d c > < gc g~` (`ds ab` then the label deletes to there) and in Visual; `Enter` takes the nearest, `Esc` stops. `cl` changes one character |
 | `⌃d ⌃u ⌃f ⌃e ⌃y`, `zz zt zb` | Scroll (`⌃b` stays Show/Hide Explorer) |
 | `⌃o ⌃i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
-| `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a`); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
-| `x D C s S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
+| `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
+| `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a` in `ys` and `S`; after `ds` and `cs` a letter starts jump labels); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
+| `x D C S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
+| `g- g+`, `Space u` | Undo is a tree: an edit after undo keeps the old branch. `g-` `g+` walk the states by time across branches; the Undo Tree panel lists them with their age and change, `j k` preview, `Enter` keeps, `Esc` goes back. With `persistent_undo` (on by default) the history is saved on save and close and comes back when the file opens with the same text |
 | `g~ gu gU` + move (`gUiw`, `guu`), `⌃a ⌃x` | Change case; add to or take from the number at the cursor |
 | `"a` before `y d c p` (`"ayy`, `"ap`, `"A` appends) | Named registers; without one, the system clipboard |
 | `gv`, `ZZ`, `ZQ`, `&` | Reselect, write and close, close without saving, repeat the last `:s` |
@@ -482,6 +491,8 @@ semantic_highlighting = false   # no language server colors over the syntax colo
 test_lens = false    # no Run / Debug lenses after test headers
 rainbow_brackets = true   # brackets colored by depth (off by default)
 color_swatches = false    # no color values on their own color (on by default)
+persistent_undo = false   # no undo history kept after a file is closed
+spell = "comments"   # spell check comments and strings too ("markdown", the default: Markdown and commit messages; "off")
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).
