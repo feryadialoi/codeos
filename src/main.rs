@@ -213,6 +213,7 @@ fn main() -> io::Result<()> {
     theme::choose(&config.theme);
     theme::set_transparent(config.transparent);
     let mut term = ratatui::init();
+    save_panics();
     let mut out = io::stdout();
     // ⌘ keys reach a terminal app only through the kitty keyboard protocol.
     let enhanced = tty::supports_keyboard_enhancement().unwrap_or(false);
@@ -288,4 +289,29 @@ fn main() -> io::Result<()> {
     let _ = out.flush();
     ratatui::restore();
     result
+}
+
+/// Where a crash's message is kept: the screen it was printed on is gone after the restart.
+pub fn panic_log() -> std::path::PathBuf {
+    daemon::dir().with_file_name("panic.log")
+}
+
+/// On a panic, writes what panicked, where, and a backtrace to `panic_log()` before ratatui's
+/// own hook gives the terminal back, then says where the file is.
+fn save_panics() {
+    let restore = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let path = panic_log();
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let text = format!(
+            "--- codeos {VERSION} panicked (unix time {when})\n{info}\n{}\n",
+            std::backtrace::Backtrace::force_capture()
+        );
+        let saved = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+            && std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).is_ok();
+        restore(info);
+        if saved {
+            eprintln!("\nCodeOS crashed. The details are saved in {}", path.display());
+        }
+    }));
 }

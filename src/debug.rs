@@ -40,6 +40,8 @@ pub struct Debug {
     /// Name, value and type of the selected frame's locals.
     pub variables: Vec<(String, String, String)>,
     pub output: Vec<String>,
+    /// How far the call stack and variables are scrolled down, and the output up from its end.
+    pub scroll: [usize; 3],
     adapter: &'static Adapter,
     launch: Value,
     /// The project of what is debugged: where the adapter starts.
@@ -257,6 +259,7 @@ impl App {
             frame: 0,
             variables: Vec::new(),
             output: Vec::new(),
+            scroll: [0; 3],
             adapter,
             launch: plan.launch,
             root: root.clone(),
@@ -264,6 +267,13 @@ impl App {
             tx,
             rx,
         };
+        // Said up front: without debug info the run never stops at a breakpoint.
+        if language == Language::Rust
+            && let Some(why) = dap::rust_debug_info_off(&root)
+        {
+            d.output.push(why.clone());
+            self.message = Some(why);
+        }
         match plan.build {
             Some((cmd, test, target)) => {
                 d.state = State::Building;

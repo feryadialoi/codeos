@@ -51,6 +51,8 @@ pub struct Outline {
     /// The selected row, as an index into the symbols, and the first row on screen.
     pub selected: Option<usize>,
     pub scroll: usize,
+    /// The marked row and height the view last followed (`ui::follow`).
+    pub shown: Option<(usize, usize)>,
     /// Folded symbols, by their name path (`Store/Create`), so a fold outlives edits.
     pub folded: HashSet<String>,
     /// A `z` typed in the panel, waiting for `a`.
@@ -588,11 +590,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let height = inner.height as usize;
     let o = &mut app.outline;
     if let Some(r) = row {
-        if r < o.scroll {
-            o.scroll = r;
-        } else if height > 0 && r >= o.scroll + height {
-            o.scroll = r + 1 - height;
-        }
+        crate::ui::follow(&mut o.scroll, &mut o.shown, r, height);
     }
     o.scroll = o.scroll.min(rows.len().saturating_sub(1));
     let lines: Vec<Line> = rows

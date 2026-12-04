@@ -29,6 +29,8 @@ pub struct Entry {
 
 #[derive(Default)]
 pub struct Quickfix {
+    /// The selected row and height the view last followed (`ui::follow`).
+    pub shown: Option<(usize, usize)>,
     pub entries: Vec<Entry>,
     /// The current entry, which :cnext moves from.
     pub index: usize,
@@ -439,11 +441,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let height = inner.height as usize;
     let qf = &mut app.quickfix;
     qf.selected = qf.selected.min(n.saturating_sub(1));
-    if qf.selected < qf.scroll {
-        qf.scroll = qf.selected;
-    } else if height > 0 && qf.selected >= qf.scroll + height {
-        qf.scroll = qf.selected + 1 - height;
-    }
+    crate::ui::follow(&mut qf.scroll, &mut qf.shown, qf.selected, height);
     if n == 0 {
         frame.render_widget(Paragraph::new(Span::styled("  The list is empty: :grep, :cdiag, or Ctrl+Q in Find in Project", Style::default().fg(crate::ui::DIM))), inner);
         return;

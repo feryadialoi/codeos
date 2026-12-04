@@ -22,6 +22,8 @@ pub enum Row {
 
 #[derive(Default)]
 pub struct Scm {
+    /// The selected row and height the view last followed (`ui::follow`).
+    pub shown: Option<(usize, usize)>,
     pub rows: Vec<Row>,
     pub selected: usize,
     pub scroll: usize,

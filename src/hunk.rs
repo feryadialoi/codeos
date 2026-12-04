@@ -100,7 +100,7 @@ impl App {
         let Some((h, hunk, i, total)) = self.current_hunk() else { return };
         let mut text = format!("{}\n", hunk.header());
         text.push_str(&hunk_lines(&h.base, &h.text, &hunk).concat().replace("\n\\ No newline at end of file", ""));
-        self.popup = Some(Popup { title: format!("Hunk {i} of {total}"), text, diff: true });
+        self.popup = Some(Popup { title: format!("Hunk {i} of {total}"), text, diff: true, scroll: 0 });
     }
 
     /// Git: Stage Hunk, from the editor: the hunk goes to the index; the file is not touched.
