@@ -46,6 +46,34 @@ pub struct Config {
 /// does. Written on the first start when there is no config.toml.
 pub const DEFAULT: &str = include_str!("config.default.toml");
 
+/// `[python] interpreter = "..."`: a path (absolute, or relative to the project) or an
+/// environment folder, for every project. Problems are added for anything else.
+fn python_table(table: &toml::Table, problems: &mut Vec<String>) -> Option<PathBuf> {
+    match table.get("python") {
+        None => None,
+        Some(toml::Value::Table(t)) => match t.get("interpreter") {
+            Some(toml::Value::String(s)) if !s.trim().is_empty() => Some(PathBuf::from(s.trim())),
+            None => None,
+            Some(other) => {
+                problems.push(format!("[python] interpreter = {other}: use a quoted path to an interpreter or a venv folder"));
+                None
+            }
+        },
+        Some(_) => {
+            problems.push("python must be a table: [python] interpreter = \"...\"".into());
+            None
+        }
+    }
+}
+
+/// Tells crate::python about config.toml's `[python] interpreter`. Called once at start, for
+/// the editor and every CLI command, so they all run the same Python.
+pub fn apply_python() {
+    let text = std::fs::read_to_string(dir().join("config.toml")).unwrap_or_default();
+    let interpreter = text.parse::<toml::Table>().ok().and_then(|t| python_table(&t, &mut Vec::new()));
+    crate::python::set_configured(interpreter);
+}
+
 /// On start: writes the commented default config.toml when there is none, and upgrades one
 /// that is old (see `is_old`) as `codeos config update` does, keeping its settings and the old
 /// file as config.toml.bak. A file already in the shipped form is never touched, so comments a
@@ -237,6 +265,7 @@ impl Config {
                     None => {}
                     Some(None) => config.problems.push("spell: use \"off\", \"markdown\" or \"comments\"".into()),
                 }
+                python_table(&table, &mut config.problems);
                 match table.get("mode").and_then(|v| v.as_str()) {
                     // Vim keys unless config.toml asks for the default (VS Code style) ones.
                     Some("vim") | None => {}
@@ -363,6 +392,15 @@ mod default_tests {
             (flags, c.theme.clone(), c.spell)
         };
         assert_eq!(values(&shipped), values(&code));
+    }
+
+    #[test]
+    fn the_python_interpreter_is_checked() {
+        assert!(Config::from_text("[python]\ninterpreter = \".venv\"\n", "config.toml").problems.is_empty());
+        assert!(Config::from_text("[python]\ninterpreter = 3\n", "config.toml").problems.iter().any(|p| p.contains("[python] interpreter")));
+        assert!(Config::from_text("python = 1\n", "config.toml").problems.iter().any(|p| p.contains("python must be a table")));
+        let table = "[python]\ninterpreter = \"venv\"\n".parse::<toml::Table>().unwrap();
+        assert_eq!(python_table(&table, &mut Vec::new()), Some(PathBuf::from("venv")));
     }
 
     #[test]

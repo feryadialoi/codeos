@@ -223,6 +223,8 @@ pub struct App {
     pub db: crate::db::State,
     /// The task runner's list and its last task.
     pub tasks: crate::tasks::State,
+    /// The Python environment: this project's chosen interpreter and the status bar's text.
+    pub pyenv: crate::pyenv::State,
     /// Zen mode (Space Z): the file alone, centered at `zen_width` columns.
     pub zen: bool,
     pub zen_width: u16,
@@ -336,6 +338,7 @@ impl App {
             http: Default::default(),
             db: Default::default(),
             tasks: Default::default(),
+            pyenv: Default::default(),
             zen: false,
             zen_width: crate::toolbox::user_config().zen_width,
             maximized: false,
@@ -1632,6 +1635,7 @@ impl App {
             Action::SendRequest => self.send_request(),
             Action::PickHttpEnvironment => self.pick_http_env(),
             Action::RunStatement => self.run_statement(),
+            Action::SelectPythonInterpreter => self.pick_python(),
             Action::PickDatabase => self.pick_connection(crate::toolbox::Picker::DbConnection),
             Action::BrowseDatabase => self.browse_database(),
             Action::RunTask => self.pick_task(),

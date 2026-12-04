@@ -223,6 +223,15 @@ impl App {
         }
     }
 
+    /// Stops the server of a language so `lsp_sync` starts it again (and opens its files),
+    /// for a change it reads at start, such as the Python interpreter.
+    pub fn restart_language_server(&mut self, language: crate::syntax::Language) {
+        if let Some(spec) = lsp::spec_for(language) {
+            self.lsp.servers.remove(spec.name);
+            self.lsp.tried.remove(spec.name);
+        }
+    }
+
     pub fn lsp_saved(&mut self, path: &Path) {
         let uri = lsp::path_to_uri(path);
         for server in self.lsp.servers.values_mut() {
