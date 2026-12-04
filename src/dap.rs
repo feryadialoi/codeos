@@ -68,6 +68,20 @@ pub fn command(adapter: &Adapter, root: &std::path::Path) -> Option<(Vec<String>
 
 /// How to install an adapter that `command` did not find: for debugpy, into the project's
 /// own environment.
+/// Why breakpoints cannot be placed in a Rust project whose Cargo.toml builds without debug
+/// information (`debug = false`, `0` or `"none"` in [profile.dev], not turned back on in
+/// [profile.test]): the debugger has no lines to stop at. None when debug info is built.
+pub fn rust_debug_info_off(root: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
+    let doc: toml::Table = text.parse().ok()?;
+    let debug = |profile: &str| doc.get("profile")?.get(profile)?.get("debug").cloned();
+    let off = |v: &toml::Value| matches!(v, toml::Value::Boolean(false)) || v.as_integer() == Some(0) || v.as_str() == Some("none");
+    let setting = debug("test").or_else(|| debug("dev"))?;
+    off(&setting).then(|| {
+        "Cargo.toml builds without debug info ([profile.dev] debug = false), so breakpoints cannot be placed: set debug = true, or \"line-tables-only\" to stop on lines".to_string()
+    })
+}
+
 pub fn install_hint(adapter: &Adapter, root: &std::path::Path) -> String {
     if adapter.name == "debugpy" {
         crate::python::project_env(root).install_hint("debugpy")
@@ -225,6 +239,23 @@ pub fn cargo_executable(json_lines: &str, test: bool, test_target: Option<&str>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_debug_info_off_reads_the_dev_and_test_profiles() {
+        let dir = std::env::temp_dir().join(format!("codeos-dbginfo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let with = |toml: &str| {
+            std::fs::write(dir.join("Cargo.toml"), format!("[package]\nname = \"x\"\n{toml}")).unwrap();
+            rust_debug_info_off(&dir).is_some()
+        };
+        assert!(!with(""), "the default builds debug info");
+        assert!(with("[profile.dev]\ndebug = false\n"));
+        assert!(with("[profile.dev]\ndebug = 0\n"));
+        assert!(with("[profile.dev]\ndebug = \"none\"\n"));
+        assert!(!with("[profile.dev]\ndebug = \"line-tables-only\"\n"));
+        assert!(!with("[profile.dev]\ndebug = false\n[profile.test]\ndebug = true\n"), "tests turn it back on");
+        assert!(!with("[profile.release]\ndebug = false\n"));
+    }
 
     #[test]
     fn picks_the_cargo_executable() {

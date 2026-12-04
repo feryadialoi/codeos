@@ -319,7 +319,8 @@ pub fn run(o: &Options) -> Result<Report, String> {
                             for (asked, got) in lines.iter().zip(body["breakpoints"].as_array().into_iter().flatten()) {
                                 let at = got["line"].as_u64().map(|l| l as usize);
                                 if got["verified"] == false {
-                                    let why = got["message"].as_str().unwrap_or("no code there yet, or not in the program run");
+                                    let off = if language == Language::Rust { crate::dap::rust_debug_info_off(&root) } else { None };
+                                    let why = off.as_deref().or(got["message"].as_str()).unwrap_or("no code there yet, or not in the program run");
                                     report.notes.push(format!("{shown}:{asked}: not placed yet ({why})"));
                                 } else if let Some(at) = at.filter(|a| a != asked) {
                                     report.notes.push(format!("{shown}:{asked}: placed on line {at}, the next line with code"));

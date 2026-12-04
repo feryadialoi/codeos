@@ -267,6 +267,13 @@ impl App {
             tx,
             rx,
         };
+        // Said up front: without debug info the run never stops at a breakpoint.
+        if language == Language::Rust
+            && let Some(why) = dap::rust_debug_info_off(&root)
+        {
+            d.output.push(why.clone());
+            self.message = Some(why);
+        }
         match plan.build {
             Some((cmd, test, target)) => {
                 d.state = State::Building;
