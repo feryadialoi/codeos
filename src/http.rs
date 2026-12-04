@@ -878,7 +878,7 @@ impl App {
                 target: crate::palette::Target::Tool(name.clone()),
             })
             .collect();
-        self.open_tool_picker(crate::tools::Picker::HttpEnv, items);
+        self.open_tool_picker(crate::toolbox::Picker::HttpEnv, items);
     }
 }
 

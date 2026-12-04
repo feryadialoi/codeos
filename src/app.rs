@@ -283,7 +283,7 @@ impl App {
             db: Default::default(),
             tasks: Default::default(),
             zen: false,
-            zen_width: crate::tools::user_config().zen_width,
+            zen_width: crate::toolbox::user_config().zen_width,
             maximized: false,
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
@@ -1440,7 +1440,7 @@ impl App {
             Action::SendRequest => self.send_request(),
             Action::PickHttpEnvironment => self.pick_http_env(),
             Action::RunStatement => self.run_statement(),
-            Action::PickDatabase => self.pick_connection(crate::tools::Picker::DbConnection),
+            Action::PickDatabase => self.pick_connection(crate::toolbox::Picker::DbConnection),
             Action::BrowseDatabase => self.browse_database(),
             Action::RunTask => self.pick_task(),
             Action::RerunTask => self.rerun_task(),

@@ -76,7 +76,7 @@ pub fn dotenv_url(text: &str) -> Option<String> {
 
 /// The connections: config.toml's, then the project's .env DATABASE_URL.
 pub fn connections(root: &Path) -> Vec<Conn> {
-    let mut out: Vec<Conn> = crate::tools::user_config().dbs.into_iter().map(|(name, url)| Conn { name, url }).collect();
+    let mut out: Vec<Conn> = crate::toolbox::user_config().dbs.into_iter().map(|(name, url)| Conn { name, url }).collect();
     if let Some(url) = std::fs::read_to_string(root.join(".env")).ok().and_then(|t| dotenv_url(&t))
         && !out.iter().any(|c| c.url == url)
     {
@@ -406,13 +406,13 @@ impl App {
             }
             (None, _) => {
                 self.db.waiting = Some((sql, lens));
-                self.pick_connection(crate::tools::Picker::DbConnection);
+                self.pick_connection(crate::toolbox::Picker::DbConnection);
             }
         }
     }
 
     /// Database: Choose Connection (and Browse's first step): the connections to pick from.
-    pub fn pick_connection(&mut self, picker: crate::tools::Picker) {
+    pub fn pick_connection(&mut self, picker: crate::toolbox::Picker) {
         let conns = connections(&self.root);
         if conns.is_empty() {
             self.message = Some("No database: add [db.<name>] url = \"postgres://...\" to config.toml, or DATABASE_URL to .env".into());
@@ -515,7 +515,7 @@ impl App {
 
     /// Database: Browse: the connections, then the chosen one's tables.
     pub fn browse_database(&mut self) {
-        self.pick_connection(crate::tools::Picker::DbBrowse);
+        self.pick_connection(crate::toolbox::Picker::DbBrowse);
     }
 
     /// Lists a connection's tables (when they arrive, in `show_tables`).
@@ -553,7 +553,7 @@ impl App {
             return;
         }
         self.message = Some(format!("{conn}: {} tables · Enter: first 100 rows · d (or Tab): columns and indexes", items.len()));
-        self.open_tool_picker(crate::tools::Picker::DbTables, items);
+        self.open_tool_picker(crate::toolbox::Picker::DbTables, items);
     }
 
     /// Enter on a table (its first 100 rows) or `d` (its columns and indexes).

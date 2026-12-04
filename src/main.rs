@@ -61,7 +61,7 @@ mod syntax;
 mod testcli;
 mod testrun;
 mod tasks;
-mod tools;
+mod toolbox;
 mod ui;
 mod verify;
 mod vim;

@@ -39,8 +39,8 @@ pub enum Mode {
     Themes,
     /// Show Call Hierarchy: a tree of callers (or callees) of a function (src/calls.rs).
     CallHierarchy { outgoing: bool },
-    /// A list of the Tools: tasks, databases, HTTP environments (src/tools.rs).
-    Tool(crate::tools::Picker),
+    /// A list of the Tools: tasks, databases, HTTP environments (src/toolbox.rs).
+    Tool(crate::toolbox::Picker),
 }
 
 impl Mode {

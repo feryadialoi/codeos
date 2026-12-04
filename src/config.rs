@@ -214,7 +214,7 @@ impl Config {
             }
             Err(e) => config.problems.push(format!("{path}: {}", e.message())),
         }
-        crate::tools::check(text, &mut config.problems);
+        crate::toolbox::check(text, &mut config.problems);
         config
     }
 

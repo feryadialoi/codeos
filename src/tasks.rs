@@ -188,7 +188,7 @@ fn go_tasks(root: &Path) -> Vec<Task> {
 }
 
 /// Every task of the project at `root`: config.toml's first, then those its files define.
-pub fn discover(root: &Path, user: &[crate::tools::UserTask]) -> Vec<Task> {
+pub fn discover(root: &Path, user: &[crate::toolbox::UserTask]) -> Vec<Task> {
     let mut out: Vec<Task> = user
         .iter()
         .map(|u| Task {
@@ -218,7 +218,7 @@ pub struct State {
 impl App {
     /// Space .: the project's tasks.
     pub fn pick_task(&mut self) {
-        let tasks = discover(&self.root, &crate::tools::user_config().tasks);
+        let tasks = discover(&self.root, &crate::toolbox::user_config().tasks);
         if tasks.is_empty() {
             self.message = Some("No tasks here: no package.json, Cargo.toml, go.mod, Makefile, justfile or Taskfile, and no [[task]] in config.toml".into());
             return;
@@ -232,7 +232,7 @@ impl App {
             })
             .collect();
         self.tasks.listed = tasks;
-        self.open_tool_picker(crate::tools::Picker::Tasks, items);
+        self.open_tool_picker(crate::toolbox::Picker::Tasks, items);
     }
 
     /// Enter in the tasks list.
@@ -308,7 +308,7 @@ mod tests {
         std::fs::create_dir_all(d.join("cmd/worker")).unwrap();
         std::fs::write(d.join("cmd/worker/main.go"), "package main\n").unwrap();
         std::fs::write(d.join("Makefile"), ".PHONY: lint\nlint:\n\t./lint\n").unwrap();
-        let user = [crate::tools::UserTask { name: "serve".into(), cmd: "./serve".into(), cwd: Some("web".into()) }];
+        let user = [crate::toolbox::UserTask { name: "serve".into(), cmd: "./serve".into(), cwd: Some("web".into()) }];
         let tasks = discover(&d, &user);
         assert_eq!(
             names(&tasks),
