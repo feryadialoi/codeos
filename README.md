@@ -101,9 +101,9 @@ which are there.
 
 ## 🧰 Features
 
-**Editing:** multi-cursor (`⌘D`, add cursor above and below), syntax-aware Expand
+**Editing:** multi-cursor (`Cmd+D`, add cursor above and below), syntax-aware Expand
 Selection, Move, Duplicate and Delete Line, Toggle Comment, auto-indent, folding, word wrap,
-snippets with tabstops (`Tab` / `⇧Tab`, from the language server or your own TOML files),
+snippets with tabstops (`Tab` / `Shift+Tab`, from the language server or your own TOML files),
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
 registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:norm`,
 `:sort`, ranges).
@@ -121,7 +121,7 @@ by severity), Keymaps (`Space K`, Enter runs one), Registers (`Space y`, Enter p
 the Jump List and Command History, and `Space ;` to resume the last picker. Pinned files as in harpoon: `Space M` pins the
 file, `Space 1` to `Space 9` open the pins, `Space '` lists them (`J` `K` reorder, `dd`
 removes); each project keeps its own. A quickfix list as in vim, filled by
-`:grep`, `:vimgrep`, `:cdiag` or `⌃Q` in a picker, shown by `:copen`, stepped with `]q` `[q`,
+`:grep`, `:vimgrep`, `:cdiag` or `Ctrl+Q` in a picker, shown by `:copen`, stepped with `]q` `[q`,
 and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
@@ -169,11 +169,11 @@ in config.toml picks your own.
 
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
-`Space m` (`⌃⌥Q`) reads it rendered: headings without `#`, bullets and task boxes, links as
+`Space m` (`Ctrl+Alt+Q`) reads it rendered: headings without `#`, bullets and task boxes, links as
 their text without the URL, quotes, rules and aligned tables. Each line stays one line and
 the cursor's line shows raw, so editing works as usual.
 
-**CSV and TSV:** each column in its own color, and `Space m` (`⌃⌥Q`) shows the file as a
+**CSV and TSV:** each column in its own color, and `Space m` (`Ctrl+Alt+Q`) shows the file as a
 table: columns aligned, numbers to the right, the header row pinned, the cursor's row and
 cell marked. Moving works as in the text; `i` or any edit shows the text again.
 
@@ -234,7 +234,7 @@ color themes with a live preview, remappable keys, and Lua config in `init.lua`.
 
 **Zen and maximize:** `Space Z` shows the file alone (no Explorer, tabs, status bar, line
 numbers or breadcrumbs) with its text centered at `zen_width = 100` columns; opening a panel
-ends it. `⌃W m` (View: Maximize Split) lets the focused split fill the editor area, and again
+ends it. `Ctrl+W m` (View: Maximize Split) lets the focused split fill the editor area, and again
 brings the other splits back as they were.
 
 ## 🤖 For AI agents
@@ -284,45 +284,45 @@ answers take about 0.05 s. The full guide, with every command, the MCP tools and
 
 ## 🎹 Keys
 
-`⌘` keys need a terminal that passes them on through the kitty keyboard protocol (kitty,
-Ghostty, WezTerm). Every `⌘` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...), and the
-Command Palette shows the keys that work in your terminal. Rex and iTerm2 keep `⌘` for
+`Cmd` keys need a terminal that passes them on through the kitty keyboard protocol (kitty,
+Ghostty, WezTerm). Every `Cmd` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...), and the
+Command Palette shows the keys that work in your terminal. Rex and iTerm2 keep `Cmd` for
 themselves, which is why vim mode puts every command on `Space`.
 
 ### Vim mode
 
 Vim mode is the default. Turn it off with `mode = "default"` in `config.toml`, Keys in
 Settings, or **Vim Mode: Toggle** in the Command Palette. Insert mode is the ordinary
-editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
+editor, so `Cmd+C`, `Cmd+V` and `Cmd+D` keep working there.
 
 | Key | Action |
 |---|---|
 | `Space p`, `Space Space`, `Space s`, `Space ,` or `Space b` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
 | `Space /`, `Space e`, `Space o`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Show/Hide Explorer, Focus Explorer or back to the file, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
-| `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
-| `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
+| `i a I A o O`, `v V Ctrl+v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
+| `Ctrl+v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
 | `s` + characters + label | Jump labels (as flash.nvim): every match on screen gets a one or two letter label, type it to jump; works after `d c > < gc g~` (`ds ab` then the label deletes to there) and in Visual; `Enter` takes the nearest, `Esc` stops. `cl` changes one character |
-| `⌃d ⌃u ⌃f ⌃e ⌃y`, `zz zt zb` | Scroll (`⌃b` stays Show/Hide Explorer) |
-| `⌃o ⌃i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
+| `Ctrl+d Ctrl+u Ctrl+f Ctrl+e Ctrl+y`, `zz zt zb` | Scroll (`Ctrl+b` stays Show/Hide Explorer) |
+| `Ctrl+o Ctrl+i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
 | `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
 | `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a` in `ys` and `S`; after `ds` and `cs` a letter starts jump labels); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
-| `x D C S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
+| `x D C S r R J gJ ~ p P gp gP u Ctrl+R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
 | `g- g+`, `Space u` | Undo is a tree: an edit after undo keeps the old branch. `g-` `g+` walk the states by time across branches; the Undo Tree panel lists them with their age and change, `j k` preview, `Enter` keeps, `Esc` goes back. With `persistent_undo` (on by default) the history is saved on save and close and comes back when the file opens with the same text |
-| `g~ gu gU` + move (`gUiw`, `guu`), `⌃a ⌃x` | Change case; add to or take from the number at the cursor |
+| `g~ gu gU` + move (`gUiw`, `guu`), `Ctrl+a Ctrl+x` | Change case; add to or take from the number at the cursor |
 | `"a` before `y d c p` (`"ayy`, `"ap`, `"A` appends) | Named registers; without one, the system clipboard |
 | `gv`, `ZZ`, `ZQ`, `&` | Reselect, write and close, close without saving, repeat the last `:s` |
 | `qa` … `q`, `@a`, `@@`, `3@a` | Record a macro into a register, play it (with a count) |
 | `ma`, `'a`, `` `a `` | Set a mark; jump to its line or its exact spot |
 | `/ n N * #`, `:` | Find, the `:` prompt (Up and Down walk its history; Visual `:` starts with `:'<,'>`) |
 | `gf`, `gx`, `]]` `[[`, `g;` `g,` | Open the file under the cursor (`path:line` jumps to the line), open the URL, next / previous function or type, previous / next change |
-| Insert: `⌃W`, `⌃U`, `⌃H`, `⌃R {reg}`, `⌃O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
-| `⌃W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
+| Insert: `Ctrl+W`, `Ctrl+U`, `Ctrl+H`, `Ctrl+R {reg}`, `Ctrl+O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
+| `Ctrl+W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
 | `]t [t`, `Space Y` | Next / previous TODO comment; every TODO, FIXME, HACK, WARN, PERF, NOTE and TEST in the project |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
-| `⌃j ⌃k` (`⌃n ⌃p`) in a picker, then `Esc` | Move while typing; `Esc` gives the picker a Normal mode: `j k gg G`, `Enter` opens, `i` types, `Esc` or `q` closes |
+| `Ctrl+j Ctrl+k` (`Ctrl+n Ctrl+p`) in a picker, then `Esc` | Move while typing; `Esc` gives the picker a Normal mode: `j k gg G`, `Enter` opens, `i` types, `Esc` or `q` closes |
 
 `Space` works the same on the welcome screen and in the Explorer (`Enter` opens a file
 there).
@@ -336,7 +336,7 @@ there).
 | `:d :m :t :y :j :> :< :norm :sort :e` | Line commands on a range (`N . $ % 'a '<,'> /pat/ +N`), e.g. `:'<,'>m0`, `:%norm A;`, `:sort u` |
 | `:g/pat/cmd`, `:v/pat/cmd` | Run a command on the lines that match (or don't), e.g. `:g/TODO/d`; one undo step |
 | `:source`, `:lua <code>` | Reload init.lua, run a line of Lua |
-| `:grep pat`, `:vimgrep /pat/`, `:cdiag` | Fill the quickfix list with the project's matching lines, or every diagnostic (`⌃Q` in a picker sends its places too) |
+| `:grep pat`, `:vimgrep /pat/`, `:cdiag` | Fill the quickfix list with the project's matching lines, or every diagnostic (`Ctrl+Q` in a picker sends its places too) |
 | `:copen` `:cclose` `:cn` `:cp` `:cfirst` `:clast` `:cc N` | Show or hide the quickfix list, step through it (`]q` `[q` too) |
 | `:cdo cmd`, `:cfdo cmd` | Run an ex command at each entry (`:cdo s/old/new/`, `:cdo norm A;`) or once per file; one undo step per file |
 
@@ -344,73 +344,73 @@ there).
 
 | Key | Action |
 |---|---|
-| `⌘P` | Go to File |
-| `⌘⇧P` or `F1` | Command Palette |
-| `⌘F`, `⌘G`, `⌘⇧G` | Find in File, Find Next, Find Previous |
-| `⌃G` | Go to Line |
-| `⌘S`, `⌘⇧S` | Save, Save As |
-| `⌘N`, `⌘W` (`⌃W` in Rex), `⌘Q` | New File, Close Editor, Quit. The `×` on a tab closes it too |
-| `⌘C`, `⌘X`, `⌘V` | Copy, Cut, Paste; with nothing selected they take the whole line |
-| `⌘Z`, `⌘⇧Z` | Undo, Redo |
-| `⌥⇧↑`, `⌥⇧↓` | Move Line Up, Down |
-| `⌘⇧D`, `⌘⇧K` | Duplicate Line, Delete Line |
-| `⌘/` | Toggle Comment |
-| `⌘D` | Select the word, then add a cursor at the next match |
-| `⌘⌥↑`, `⌘⌥↓` (`⌃⌥↑`, `⌃⌥↓`) | Add Cursor Above, Below |
-| `⌥↑`, `⌥↓` | Expand, Shrink Selection by syntax |
-| `⌘⇧O`, or `@` in Go to File | Go to Symbol in File |
-| `⌘B`, `⌘⇧E` | Toggle Explorer, Focus Explorer |
-| `⌃H`, `⌃L` | Focus left / right: Explorer, then each split (not in the Terminal panel; in vim Insert `⌃H` deletes) |
-| `⌘1` to `⌘9`, `⌃PgDn`, `⌃PgUp` | Switch Tab |
+| `Cmd+P` | Go to File |
+| `Cmd+Shift+P` or `F1` | Command Palette |
+| `Cmd+F`, `Cmd+G`, `Cmd+Shift+G` | Find in File, Find Next, Find Previous |
+| `Ctrl+G` | Go to Line |
+| `Cmd+S`, `Cmd+Shift+S` | Save, Save As |
+| `Cmd+N`, `Cmd+W` (`Ctrl+W` in Rex), `Cmd+Q` | New File, Close Editor, Quit. The `×` on a tab closes it too |
+| `Cmd+C`, `Cmd+X`, `Cmd+V` | Copy, Cut, Paste; with nothing selected they take the whole line |
+| `Cmd+Z`, `Cmd+Shift+Z` | Undo, Redo |
+| `Alt+Shift+↑`, `Alt+Shift+↓` | Move Line Up, Down |
+| `Cmd+Shift+D`, `Cmd+Shift+K` | Duplicate Line, Delete Line |
+| `Cmd+/` | Toggle Comment |
+| `Cmd+D` | Select the word, then add a cursor at the next match |
+| `Cmd+Alt+↑`, `Cmd+Alt+↓` (`Ctrl+Alt+↑`, `Ctrl+Alt+↓`) | Add Cursor Above, Below |
+| `Alt+↑`, `Alt+↓` | Expand, Shrink Selection by syntax |
+| `Cmd+Shift+O`, or `@` in Go to File | Go to Symbol in File |
+| `Cmd+B`, `Cmd+Shift+E` | Toggle Explorer, Focus Explorer |
+| `Ctrl+H`, `Ctrl+L` | Focus left / right: Explorer, then each split (not in the Terminal panel; in vim Insert `Ctrl+H` deletes) |
+| `Cmd+1` to `Cmd+9`, `Ctrl+PgDn`, `Ctrl+PgUp` | Switch Tab |
 
 ### Code
 
 | Key | Action |
 |---|---|
 | `F12`, vim `gd` | Go to Definition |
-| `⌘F12` / `⌃F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
-| `⇧F12`, vim `gr` | Find All References |
-| `⇧⌥H`, vim `Space I` | Call Hierarchy: `l`/`→` expand, `h`/`←` collapse, `Tab` incoming or outgoing, `Enter`/`o` jump |
+| `Cmd+F12` / `Ctrl+F12`, vim `gi` | Go to Implementation; vim `gy` Go to Type Definition |
+| `Shift+F12`, vim `gr` | Find All References |
+| `Shift+Alt+H`, vim `Space I` | Call Hierarchy: `l`/`→` expand, `h`/`←` collapse, `Tab` incoming or outgoing, `Enter`/`o` jump |
 | `F9`, vim `K` | Hover |
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
-| `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
-| `⇧⌥F`, vim `Space =` | Format Document (the language's formatter when installed, else the language server's) |
-| typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
-| `Tab`, `⌥→` / `⌃→` while a dim AI suggestion shows | Take it, or its next word (`ai_completion` in config.toml) |
-| typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
-| `⌃⌥Q`, vim `Space m` | Doc comments: reading mode / editing mode |
-| `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
+| `Cmd+.`, `Alt+Enter`, vim `Space a` | Refactor / Quick Fix |
+| `Shift+Alt+F`, vim `Space =` | Format Document (the language's formatter when installed, else the language server's) |
+| typing, or `Ctrl+Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
+| `Tab`, `Alt+→` / `Ctrl+→` while a dim AI suggestion shows | Take it, or its next word (`ai_completion` in config.toml) |
+| typing `(` or `,`, `Shift+Ctrl+Space` | Parameter hints for the call the cursor is in |
+| `Ctrl+Alt+Q`, vim `Space m` | Doc comments: reading mode / editing mode |
+| `Alt+Cmd+[` / `Alt+Cmd+]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
 
 ### Run and debug
 
 | Key | Action |
 |---|---|
-| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, `bun test` in Bun projects), or the Makefile target; `⇧F7` (`Space T`) the file's tests, `⌃F7` rerun |
+| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, `bun test` in Bun projects), or the Makefile target; `Shift+F7` (`Space T`) the file's tests, `Ctrl+F7` rerun |
 | `F5`, vim `Space D` | Debug the test at the cursor or the program; `F5` again continues |
-| `⌃F8`, or a click on a line number | Set or clear a breakpoint |
-| `F10` / `F11` / `⇧F11`, `⇧F5` | Step over / into / out, stop |
+| `Ctrl+F8`, or a click on a line number | Set or clear a breakpoint |
+| `F10` / `F11` / `Shift+F11`, `Shift+F5` | Step over / into / out, stop |
 
 ### Find and replace
 
 | Key | Action |
 |---|---|
-| `⌥⌘F` / `⌃⌥F`, vim `Space R` | Replace: type what to find, Enter, the replacement; Enter replaces one, `⌥Enter` all |
-| `⇧⌘F` / `⌃⇧F`, vim `Space F` | Find in Project: matches grouped under each file (name, folder, count), with line numbers; Enter opens one |
-| `⇧⌘H` / `⌃⇧H`, vim `Space H` | Replace in Project: search, Enter, type the replacement; Enter shows the count, Enter again replaces |
+| `Alt+Cmd+F` / `Ctrl+Alt+F`, vim `Space R` | Replace: type what to find, Enter, the replacement; Enter replaces one, `Alt+Enter` all |
+| `Shift+Cmd+F` / `Ctrl+Shift+F`, vim `Space F` | Find in Project: matches grouped under each file (name, folder, count), with line numbers; Enter opens one |
+| `Shift+Cmd+H` / `Ctrl+Shift+H`, vim `Space H` | Replace in Project: search, Enter, type the replacement; Enter shows the count, Enter again replaces |
 
 ### Git
 
 | Key | Action |
 |---|---|
-| `⌃⇧G` / `⌘⇧G`, vim `Space G` | Source Control: ⏎ diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
+| `Ctrl+Shift+G` / `Cmd+Shift+G`, vim `Space G` | Source Control: Enter diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
 | `s`, `d` in a diff tab | Stage (or unstage) the hunk under the cursor; discard it (asks first, keeps a copy in the Trash) |
 | vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `c` comments on it for the agent, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
-| `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |
-| `F7` / `⇧F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
-| `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
+| `Alt+1` `Alt+2` `Alt+3` `Alt+0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `Alt+Enter` keeps the part the cursor is in |
+| `F7` / `Shift+F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
+| `Ctrl+Alt+B` / `Cmd+Alt+B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
 | vim `Space L`, "Git: File History", "Git: Log" | The file's commits (following renames), or the repository's, in a picker whose preview is the selected commit's diff; Enter opens the whole commit in a tab: its message, the files it changed (Enter on one jumps to its diff) and every diff (Enter on a line opens the file there) |
-| vim `Space V`, "Git: Branches..." | Branches, local then remote, the current one marked, with their last commit's age and a preview of their log: Enter switches (refused, naming the files, when uncommitted changes would be overwritten; nothing is stashed or discarded for you), `⌃N` makes a branch of the typed name, `⌃D` (or `dd` in Normal mode) deletes one after asking. Open files reload after a switch |
+| vim `Space V`, "Git: Branches..." | Branches, local then remote, the current one marked, with their last commit's age and a preview of their log: Enter switches (refused, naming the files, when uncommitted changes would be overwritten; nothing is stashed or discarded for you), `Ctrl+N` makes a branch of the typed name, `Ctrl+D` (or `dd` in Normal mode) deletes one after asking. Open files reload after a switch |
 | "Git: Stash Changes...", "Git: Stash List..." | Stash every change (new files too) with a message; the list previews each stash's diff: Enter applies, `p` pops, `dd` drops after asking |
 | vim `Space J`, "Git: Open lazygit" | lazygit in a large floating window over the editor, in the project's top folder; it takes every key, and when it quits the git state is read again and changed files reload. Needs `brew install lazygit` |
 | "Git: Pull Requests...", "Git: Check Out Pull Request..." | The repository's open pull requests through `gh` (number, title, author, review state); one opens in a tab with its description, checks, reviews and diff, review comments under their lines: `c` comments on the line under the cursor (kept until you send the review), `S` submits a review (comment, approve or request changes) with a summary, `r` reads it again. Checking one out uses `gh pr checkout`, refused like a branch switch when changes would be overwritten |
@@ -420,16 +420,17 @@ there).
 
 | Key | Action |
 |---|---|
-| `⌃\`, vim `Space \` | Split Editor; `F6` / `⇧F6` (vim `Space l` / `Space h`) move between splits; `⌃H` / `⌃L` move left / right across Explorer, split, split |
-| vim `⌃W` then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
-| `⌃`` / `⌘J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
-| `⌃⇧`` | New terminal in a new tab of the panel (also click `+`); `⌃PgDn`/`⌃PgUp` or a click switches; `exit` or Terminal: Kill closes one |
-| `⌃R`, vim `Space O` | Open Recent: files opened lately, from any project |
+| `Ctrl+\`, vim `Space \` | Split Editor; `F6` / `Shift+F6` (vim `Space l` / `Space h`) move between splits; `Ctrl+H` / `Ctrl+L` move left / right across Explorer, split, split |
+| vim `Ctrl+W` then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
+| vim `:vs file` (`:sp file`) | Split the editor and open the file in the new split (path from the project folder) |
+| ``Ctrl+` `` / `Cmd+J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
+| ``Ctrl+Shift+` `` | New terminal in a new tab of the panel (also click `+`); `Ctrl+PgDn`/`Ctrl+PgUp` or a click switches; `exit` or Terminal: Kill closes one |
+| `Ctrl+R`, vim `Space O` | Open Recent: files opened lately, from any project |
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move (updates Rust `mod` lines and TS/JS imports), Move to Trash (press `d` twice) |
 | Drag the Explorer's right border | Resize the Explorer (also "View: Widen Explorer" / "View: Narrow Explorer" in the palette, `explorer.widen` / `explorer.narrow` for keybindings.toml); the width is remembered |
-| `⌥Z`, vim `Space z` | Toggle word wrap |
+| `Alt+Z`, vim `Space z` | Toggle word wrap |
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
-| `⌘,` / `⌃,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |
+| `Cmd+,` / `Ctrl+,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |
 
 ## 🧠 Language servers
 
