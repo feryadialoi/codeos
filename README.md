@@ -125,7 +125,7 @@ removes); each project keeps its own. A quickfix list as in vim, filled by
 and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
-TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL), and language servers for Rust, Go, Python,
+TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL, pip requirements files), and language servers for Rust, Go, Python,
 JavaScript/TypeScript, HTML, Java, Swift, Bend and SQL (PostgreSQL): completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Call
 Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,

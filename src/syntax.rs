@@ -28,6 +28,8 @@ pub enum Language {
     Cpp,
     Java,
     Sql,
+    /// pip requirements files: requirements.txt, requirements-dev.txt, constraints.txt ...
+    Requirements,
     Dockerfile,
     Makefile,
     /// A Go module's go.mod.
@@ -69,6 +71,7 @@ impl Language {
             "Makefile" | "makefile" | "GNUmakefile" => return Some(Language::Makefile),
             "go.mod" => return Some(Language::GoMod),
             "go.work" => return Some(Language::GoWork),
+            _ if is_requirements(path, name) => return Some(Language::Requirements),
             _ if name.to_ascii_lowercase().ends_with(".mongodb.js") => return Some(Language::MongoDb),
             ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile" => {
                 return Some(Language::Shell);
@@ -125,6 +128,7 @@ impl Language {
             Language::Cpp => "C++",
             Language::Java => "Java",
             Language::Sql => "SQL",
+            Language::Requirements => "pip requirements",
             Language::Dockerfile => "Dockerfile",
             Language::Makefile => "Makefile",
             Language::GoMod => "go.mod",
@@ -165,6 +169,7 @@ impl Language {
             | Language::Http
             | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
+            Language::Requirements => Some("#"),
             Language::Markdown | Language::Html | Language::Css | Language::Diff | Language::Csv | Language::Tsv | Language::Other(_) => None,
         }
     }
@@ -192,6 +197,7 @@ impl Language {
             Language::Markdown => 12,
             Language::GoMod => 13,
             Language::Sql => 14,
+            Language::Requirements => 15,
             _ => return None,
         })
     }
@@ -232,6 +238,20 @@ const NAMES: &[&str] = &[
     "variable.builtin",
     "variable.parameter",
 ];
+
+/// A pip requirements file: requirements.txt and its variants (requirements-dev.txt,
+/// dev-requirements.txt, requirements.in), constraints.txt, or any .txt in a requirements/
+/// folder.
+fn is_requirements(path: &Path, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some((stem, ext)) = lower.rsplit_once('.') else { return false };
+    if ext != "txt" && ext != "in" {
+        return false;
+    }
+    stem.contains("requirements")
+        || stem.starts_with("constraints")
+        || path.parent().and_then(|p| p.file_name()).is_some_and(|d| d.eq_ignore_ascii_case("requirements"))
+}
 
 /// The index of a highlight name in `NAMES`, as a `Span` holds it.
 pub fn highlight_id(name: &str) -> Option<u16> {
@@ -308,8 +328,8 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 15] = [const { OnceLock::new() }; 15];
-static TAGS: [OnceLock<Option<Query>>; 15] = [const { OnceLock::new() }; 15];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 16] = [const { OnceLock::new() }; 16];
+static TAGS: [OnceLock<Option<Query>>; 16] = [const { OnceLock::new() }; 16];
 
 /// go.mod colors: the grammar's own query colors only keywords, versions and comments, so
 /// module paths, file paths and the newer `tool` and `godebug` directives are added here.
@@ -372,6 +392,7 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Markdown => tree_sitter_md::LANGUAGE.into(),
         Language::GoMod => tree_sitter_gomod_orchard::LANGUAGE.into(),
         Language::Sql => tree_sitter_sequel::LANGUAGE.into(),
+        Language::Requirements => tree_sitter_requirements::LANGUAGE.into(),
         _ => return None,
     })
 }
@@ -406,6 +427,7 @@ fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
         "make" | "makefile" => Language::Makefile,
         "gomod" | "go.mod" => Language::GoMod,
         "sql" | "postgresql" | "postgres" | "pgsql" | "mysql" | "sqlite" => Language::Sql,
+        "requirements" | "pip-requirements" => Language::Requirements,
         "gowork" | "go.work" => Language::GoWork,
         "markdown" => Language::Markdown,
         ext => Language::detect_builtin(Path::new(&format!("x.{ext}")))?,
@@ -428,6 +450,10 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
             let sql_query = [(" @spell", ""), ("@float", "@number"), ("@conditional", "@keyword"), ("@storageclass", "@keyword"), ("@field", "@property"), ("@parameter", "@variable.parameter")]
                 .iter()
                 .fold(tree_sitter_sequel::HIGHLIGHTS_QUERY.to_string(), |q, (from, to)| q.replace(from, to));
+            // Package names as types so they stand out; links as URIs.
+            let req_query = [("(package) @variable\n", "(package) @type\n"), ("@markup.link.url", "@text.uri"), ("@markup.link", "@text.uri")]
+                .iter()
+                .fold(tree_sitter_requirements::HIGHLIGHTS_QUERY.to_string(), |q, (from, to)| q.replace(from, to));
             let query: &str = match language {
                 Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
                 Language::Go => tree_sitter_go::HIGHLIGHTS_QUERY,
@@ -442,6 +468,7 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::Makefile => tree_sitter_make::HIGHLIGHTS_QUERY,
                 Language::GoMod => GOMOD_HIGHLIGHTS,
                 Language::Sql => &sql_query,
+                Language::Requirements => &req_query,
                 // Without the whole fence as literal: its `@none` reset on the content does not
                 // apply here, so the fenced code would stay green under its own colors.
                 Language::Markdown => &md_block,
@@ -655,6 +682,7 @@ mod tests {
             Language::Markdown,
             Language::GoMod,
             Language::Sql,
+            Language::Requirements,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
         }
@@ -681,6 +709,20 @@ mod tests {
         }
         assert_eq!(Language::detect(Path::new("/p/go.mod")), Some(Language::GoMod));
         assert_eq!(Language::detect(Path::new("/p/go.work")), Some(Language::GoWork));
+    }
+
+    #[test]
+    fn requirements_txt_colors_packages_versions_options_and_comments() {
+        let src = "# web\n-r base.txt\nrequests[socks]>=2.31,<3\nDjango==5.0.1 ; python_version >= \"3.10\"\ngit+https://github.com/x/y.git\n";
+        let spans = highlight(Language::Requirements, src.as_bytes()).unwrap();
+        let colored: Vec<(&str, &str)> = spans.iter().map(|s| (&src[s.start..s.end], NAMES[s.highlight as usize])).collect();
+        for want in [("# web", "comment"), ("-r", "function"), ("requests", "type"), ("socks", "variable.parameter"), (">=", "operator"), ("2.31", "number"), ("Django", "type"), ("==", "operator"), ("5.0.1", "number"), ("python_version", "attribute"), ("\"3.10\"", "string")] {
+            assert!(colored.contains(&want), "{want:?} not in {colored:?}");
+        }
+        for name in ["requirements.txt", "requirements-dev.txt", "dev-requirements.txt", "requirements.in", "constraints.txt", "requirements/prod.txt"] {
+            assert_eq!(Language::detect(Path::new(&format!("/p/{name}"))), Some(Language::Requirements), "{name}");
+        }
+        assert_eq!(Language::detect(Path::new("/p/notes.txt")), None);
     }
 
     #[test]
