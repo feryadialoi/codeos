@@ -129,6 +129,12 @@ language server formats. Only changed lines are replaced, as one undo step; a fo
 error leaves the text as it was. `[format.go] commands = [["gofumpt"]]` in config.toml
 picks your own.
 
+**Linters:** as nvim-lint does, a file is linted when it is opened or saved, in the
+background: Go `golangci-lint` (1.x and 2.x), Python `ruff check`, JS/TS `eslint` (the
+project's own, when it has an eslint config), shell `shellcheck`. What they find shows with
+the language server's diagnostics, named by the linter (`gl`, Problems). `[lint.<language>]`
+in config.toml picks your own.
+
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
 `Space m` (`⌃⌥Q`) reads it rendered: headings without `#`, bullets and task boxes, links as

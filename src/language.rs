@@ -76,6 +76,8 @@ pub struct Lsp {
     pub diag_asked: HashMap<PathBuf, (u64, std::time::Instant)>,
     pub pushed: HashMap<PathBuf, Vec<Diagnostic>>,
     pub pulled: HashMap<PathBuf, Vec<Diagnostic>>,
+    /// What linters (lint.rs) found, shown with the servers' diagnostics.
+    pub linted: HashMap<PathBuf, Vec<Diagnostic>>,
     /// Empty answers asked again (a server still indexing answers none): retries left.
     pub inlay_retries: HashMap<PathBuf, u8>,
     /// Inlay hints are drawn (View: Toggle Inlay Hints).
@@ -88,11 +90,11 @@ pub struct Lsp {
 }
 
 impl Lsp {
-    /// A file's diagnostics: what its server pushed and what it answered when asked, each
-    /// once (a server that does both reports some twice).
+    /// A file's diagnostics: what its server pushed, what it answered when asked and what
+    /// its linter found, each once (a server that does both reports some twice).
     pub fn merge_diagnostics(&mut self, path: &Path) {
         let mut all: Vec<Diagnostic> = Vec::new();
-        for d in self.pushed.get(path).into_iter().chain(self.pulled.get(path)).flatten() {
+        for d in self.pushed.get(path).into_iter().chain(self.pulled.get(path)).chain(self.linted.get(path)).flatten() {
             if !all.iter().any(|a| a.start == d.start && a.end == d.end && a.message == d.message) {
                 all.push(d.clone());
             }
@@ -119,6 +121,7 @@ impl Lsp {
             diag_asked: HashMap::new(),
             pushed: HashMap::new(),
             pulled: HashMap::new(),
+            linted: HashMap::new(),
             inlay_retries: HashMap::new(),
             inlay_on: true,
             semantic_on: true,

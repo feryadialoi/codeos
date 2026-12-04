@@ -188,6 +188,7 @@ impl Config {
                     }
                 }
                 config.quality.format = crate::tools::parse(&table, "format", &mut config.problems);
+                config.quality.lint = crate::tools::parse(&table, "lint", &mut config.problems);
                 match table.get("theme").and_then(|v| v.as_str()) {
                     Some(t) if t == "auto" || crate::theme::named(t).is_some() => config.theme = t.into(),
                     None => {}

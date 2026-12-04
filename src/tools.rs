@@ -14,6 +14,8 @@ use crate::syntax::Language;
 pub struct Quality {
     /// `[format.<language>]` tables, replacing the built-in formatters.
     pub format: HashMap<String, Spec>,
+    /// `[lint.<language>]` tables, replacing the built-in linters.
+    pub lint: HashMap<String, Spec>,
 }
 
 /// The tools for one language: commands tried in order.

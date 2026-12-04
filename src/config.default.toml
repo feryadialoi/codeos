@@ -106,3 +106,16 @@
 #
 # [format.python]
 # commands = [["black", "-q", "-"]]
+
+
+# ---- Linters ---------------------------------------------------------------------------
+
+# A file is linted when it is opened or saved, in the background; what the linter finds
+# shows with the language server's diagnostics. The first installed one runs. Built in:
+#   go: golangci-lint    python: ruff check    javascript, typescript, tsx: eslint (only
+#   with an eslint config in the project)    shell: shellcheck
+# Output is read by the program's name (golangci-lint, ruff, eslint, shellcheck as JSON);
+# any other linter should print lines like path:line:col: message.
+#
+# [lint.go]
+# commands = [["golangci-lint", "run", "--out-format", "json", "{dir}"]]

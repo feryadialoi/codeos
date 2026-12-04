@@ -106,6 +106,8 @@ pub struct App {
     pub format_on_save: bool,
     /// External formatters from config.toml's [format.<language>] tables (format.rs).
     pub formatters: std::collections::HashMap<String, crate::tools::Spec>,
+    /// Linters run on open and save (lint.rs).
+    pub linter: crate::lint::Linter,
     /// The theme setting as config.toml writes it: auto, dark or light.
     pub theme_setting: String,
     /// Bundled themes leave the background to the terminal.
@@ -230,6 +232,7 @@ impl App {
             icons: config.icons,
             format_on_save: config.format_on_save,
             formatters: config.quality.format.clone(),
+            linter: crate::lint::Linter::new(config.quality.lint.clone()),
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
