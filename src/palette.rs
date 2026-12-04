@@ -39,6 +39,26 @@ pub enum Mode {
     Themes,
     /// Show Call Hierarchy: a tree of callers (or callees) of a function (src/calls.rs).
     CallHierarchy { outgoing: bool },
+    /// Git: File History: the current file's commits, previewing each one's diff of it.
+    GitHistory,
+    /// Git: Log: the repository's commits.
+    GitLog,
+    /// Git: Compare with Branch...: the branch to compare the working tree with.
+    GitRefs,
+    /// Git: Branches (Space V): switch, create (⌃N) or delete (⌃D).
+    Branches,
+    /// Git: Stash List: Enter applies, p pops, dd drops.
+    Stashes,
+    /// Git: Stash Changes: the stash's message.
+    StashMessage,
+    /// Git: Pull Requests: the repository's open pull requests (src/pr.rs).
+    PullRequests,
+    /// A comment on a line of a pull request's diff.
+    PrComment,
+    /// What a review says: comment, approve or request changes.
+    PrVerdict,
+    /// The review's summary.
+    PrReviewBody,
 }
 
 impl Mode {
@@ -67,6 +87,16 @@ impl Mode {
             Mode::Themes => "Color Theme",
             Mode::CallHierarchy { outgoing: false } => "Call Hierarchy: Incoming Calls (who calls it)",
             Mode::CallHierarchy { outgoing: true } => "Call Hierarchy: Outgoing Calls (what it calls)",
+            Mode::GitHistory => "File History",
+            Mode::GitLog => "Git Log",
+            Mode::GitRefs => "Compare with Branch",
+            Mode::Branches => "Branches",
+            Mode::Stashes => "Stash List",
+            Mode::StashMessage => "Stash Changes",
+            Mode::PullRequests => "Pull Requests",
+            Mode::PrComment => "Comment on this line",
+            Mode::PrVerdict => "Submit Review",
+            Mode::PrReviewBody => "Review Summary",
         }
     }
 
@@ -94,6 +124,15 @@ impl Mode {
             Mode::Review => "Review a worktree or branch",
             Mode::Themes => "Pick a theme: moving shows it, Enter keeps it, Esc goes back",
             Mode::CallHierarchy { .. } => "l/→ expand · h/← collapse · Tab incoming/outgoing · o jump",
+            Mode::GitHistory | Mode::GitLog => "Filter commits   (moving shows the diff, Enter opens the whole commit)",
+            Mode::GitRefs => "Compare the working tree with a branch",
+            Mode::Branches => "Switch branch   (⌃N new branch of the typed name · ⌃D delete)",
+            Mode::Stashes => "Enter apply · p pop · dd drop · j/k move · Esc close",
+            Mode::StashMessage => "Stash message (Enter stashes every change, new files too)",
+            Mode::PullRequests => "Filter open pull requests",
+            Mode::PrComment => "Your comment (Enter keeps it for the review; S sends the review)",
+            Mode::PrVerdict => "Comment, approve, or request changes",
+            Mode::PrReviewBody => "Summary (Enter sends the review with your comments)",
         }
     }
 
@@ -123,12 +162,25 @@ impl Mode {
                 | Mode::Review
                 | Mode::Themes
                 | Mode::CallHierarchy { .. }
+                | Mode::GitHistory
+                | Mode::GitLog
+                | Mode::GitRefs
+                | Mode::Branches
+                | Mode::Stashes
+                | Mode::PullRequests
+                | Mode::PrVerdict
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
         matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. })
+            || self.git_preview()
+    }
+
+    /// Whether the preview is a git diff (src/gitview.rs) rather than a file.
+    pub fn git_preview(self) -> bool {
+        matches!(self, Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes)
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).
@@ -156,6 +208,8 @@ pub enum Target {
     Review(usize),
     /// A color theme by its config.toml name (or "auto").
     Theme(&'static str),
+    /// A row of a git picker, by its index in `App.gitv.entries` (src/gitview.rs).
+    Git(usize),
 }
 
 pub struct Item {

@@ -105,6 +105,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.help.is_some() {
         draw_help(frame, app, body);
     }
+    if app.gitv.float.is_some() {
+        draw_float(frame, app);
+    }
     // A bundled theme: the whole screen through its palette, as a terminal theme would.
     if let Some(p) = &theme().palette {
         for cell in frame.buffer_mut().content.iter_mut() {
@@ -1248,7 +1251,9 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     }
 
     // Wide terminals draw a preview of the selected item's file beside the list.
-    let wide = p.mode.has_preview() && frame.area().width >= PREVIEW_MIN_WIDTH;
+    // A git picker always shows its diff: beside the list, or under it on a narrow screen.
+    let stacked = p.mode.git_preview() && frame.area().width < PREVIEW_MIN_WIDTH;
+    let wide = p.mode.has_preview() && (frame.area().width >= PREVIEW_MIN_WIDTH || stacked);
     let width = if wide { (main.width * 9 / 10).max(20) } else { 72.min(main.width.saturating_sub(4)).max(20) };
     let rows = if p.mode.has_list() { p.matches.len().clamp(1, 14) as u16 } else { 0 };
     let height = if wide { (main.height * 7 / 10).max(8).min(main.height) } else { (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height) };
@@ -1264,14 +1269,21 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     let rule = Rect { y: inner.y + 1, height: 1, ..inner };
     frame.render_widget(Paragraph::new("─".repeat(rule.width as usize)).style(Style::default().fg(DIM)), rule);
     let body = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
-    let (list, preview) = if wide {
+    let (list, preview) = if stacked {
+        let [l, r] = Layout::vertical([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(body);
+        (l, Some(r))
+    } else if wide {
         let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
         (l, Some(r))
     } else {
         (body, None)
     };
     app.layout.palette_list = list;
-    if let Some(area) = preview {
+    if let Some(area) = preview
+        && p.mode.git_preview()
+    {
+        draw_git_preview(frame, app, area);
+    } else if let Some(area) = preview {
         // The selected item's file, read through the cache; the editor is borrowed by field.
         let current = app.tabs.get(app.active);
         let shown = p
@@ -1432,6 +1444,37 @@ fn draw_preview(
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// A diff line in the colors a diff tab gives it.
+pub(crate) fn diff_line(l: &str) -> Line<'static> {
+    let style = if l.starts_with("+++") || l.starts_with("---") || l.starts_with("diff ") || l.starts_with("index ") {
+        Style::default().fg(DIM).add_modifier(Modifier::BOLD)
+    } else if l.starts_with('+') {
+        Style::default().fg(Color::Green)
+    } else if l.starts_with('-') {
+        Style::default().fg(Color::Red)
+    } else if l.starts_with("@@") {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    };
+    Line::styled(l.to_string(), style)
+}
+
+/// A git picker's preview: the selected commit's, branch's or stash's diff (src/gitview.rs).
+fn draw_git_preview(frame: &mut Frame, app: &mut App, area: Rect) {
+    let shown = app.git_preview();
+    let title = shown.as_ref().map_or(" Preview ".to_string(), |(t, _)| t.to_string());
+    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::default().fg(DIM)).title(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    match shown {
+        Some((_, lines)) if !lines.is_empty() => {
+            frame.render_widget(Paragraph::new(lines.iter().take(inner.height as usize).cloned().collect::<Vec<_>>()), inner)
+        }
+        _ => frame.render_widget(Paragraph::new(Span::styled(" No changes", Style::default().fg(DIM))), inner),
+    }
 }
 
 fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect, normal: bool) {
@@ -1625,8 +1668,26 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(block, area);
     app.layout.terminal = inner;
     let Some(t) = app.terminals.get_mut(app.terminal_active) else { return };
+    if let Some(at) = draw_screen(frame, t, inner, focused) {
+        app.layout.cursor = Some(at);
+    }
+}
+
+/// lazygit's floating window over everything (src/lazygit.rs).
+fn draw_float(frame: &mut Frame, app: &mut App) {
+    let area = crate::lazygit::float_rect(frame.area());
+    let Some(t) = app.gitv.float.as_mut() else { return };
+    frame.render_widget(Clear, area);
+    let block = card(Line::from(" lazygit ").bold(), true).title(Line::from(" q quits and closes it ").right_aligned().fg(DIM));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    draw_screen(frame, t, inner, true);
+}
+
+/// A terminal's screen in `inner`, sized to it; the cursor's place when it is shown there.
+fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect, focused: bool) -> Option<Position> {
     t.resize(inner.height, inner.width);
-    let Ok(parser) = t.parser.lock() else { return };
+    let Ok(parser) = t.parser.lock() else { return None };
     let screen = parser.screen();
     let mut lines = Vec::with_capacity(inner.height as usize);
     for row in 0..inner.height {
@@ -1677,9 +1738,10 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
         let (r, c) = screen.cursor_position();
         if r < inner.height && c < inner.width {
             frame.set_cursor_position(Position::new(inner.x + c, inner.y + r));
-            app.layout.cursor = Some(Position::new(inner.x + c, inner.y + r));
+            return Some(Position::new(inner.x + c, inner.y + r));
         }
     }
+    None
 }
 
 /// The Test Results panel: the run's output, newest at the bottom, and how it ended.

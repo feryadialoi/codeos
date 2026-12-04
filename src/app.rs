@@ -121,6 +121,8 @@ pub struct App {
     /// Review Agent Work: the sources last listed, and each opened review's state.
     pub review_sources: Vec<crate::review::Source>,
     pub reviews: std::collections::HashMap<String, crate::review::State>,
+    /// File History, Git Log, branches, stashes and their view tabs (src/gitview.rs).
+    pub gitv: crate::gitview::State,
     /// The review and hunk a comment is being typed for.
     pub(crate) review_commenting: Option<(String, crate::review::Pick)>,
     /// The theme setting when Color Theme opened, put back by Esc.
@@ -237,6 +239,7 @@ impl App {
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
+            gitv: Default::default(),
             review_commenting: None,
             theme_before: None,
             ex: Default::default(),
@@ -800,6 +803,9 @@ impl App {
                 return;
             }
             Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
+            // The git pickers are opened by their commands, which list what they show.
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
+            Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1130,6 +1136,32 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
+            Mode::StashMessage => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.stash_push(&input);
+            }
+            Mode::PrComment | Mode::PrReviewBody => {
+                let input = palette.input.clone();
+                self.palette = None;
+                if mode == Mode::PrComment {
+                    self.pr_comment(&input);
+                } else {
+                    self.pr_submit(&input);
+                }
+            }
+            Mode::PullRequests | Mode::PrVerdict => {
+                let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
+                if mode == Mode::PullRequests {
+                    self.pr_list_accept(target);
+                } else {
+                    self.pr_verdict_accept(target);
+                }
+            }
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes => {
+                let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
+                self.git_picker_accept(mode, target);
+            }
             Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
@@ -1142,6 +1174,7 @@ impl App {
                     Target::Tab(i, p) => Target::Tab(*i, p.clone()),
                     Target::Review(i) => Target::Review(*i),
                     Target::Theme(t) => Target::Theme(t),
+                    Target::Git(i) => Target::Git(*i),
                 });
                 self.palette = None;
                 match target {
@@ -1177,7 +1210,7 @@ impl App {
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
-                    None => {}
+                    Some(Target::Git(_)) | None => {}
                 }
             }
         }
@@ -1233,6 +1266,10 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
+        // The branch and stash pickers' own keys (src/branches.rs).
+        if self.git_palette_key(chord, ev) {
+            return;
+        }
         if self.call_hierarchy_key(chord, ev) {
             return;
         }
@@ -1464,6 +1501,15 @@ impl App {
                     self.open_palette(Mode::Review);
                 }
             }
+            Action::FileHistory => self.file_history(),
+            Action::GitLog => self.git_log(),
+            Action::CompareWithBranch => self.compare_picker(),
+            Action::Branches => self.branch_picker(),
+            Action::StashChanges => self.stash_prompt(),
+            Action::StashList => self.stash_list(),
+            Action::Lazygit => self.open_lazygit(),
+            Action::PullRequests => self.pull_requests(false),
+            Action::CheckoutPullRequest => self.pull_requests(true),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);
@@ -1704,6 +1750,10 @@ impl App {
     }
 
     fn paste_text(&mut self, text: &str) {
+        if let Some(t) = self.gitv.float.as_mut() {
+            t.paste(text);
+            return;
+        }
         if self.palette.is_none()
             && self.focus == Focus::Terminal
             && let Some(t) = self.terminal()
@@ -1725,6 +1775,11 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, ev: KeyEvent) {
+        // lazygit's floating window takes every key until it quits.
+        if let Some(t) = self.gitv.float.as_mut() {
+            t.key(ev);
+            return;
+        }
         let chord = Chord::from_event(&ev);
         self.message = None;
         // A popup closes on any key; Esc does nothing else.
@@ -1857,6 +1912,19 @@ impl App {
             && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
             && let KeyCode::Char(c) = ev.code
             && self.review_key(c)
+        {
+            return;
+        }
+        // A history, commit or compare tab: Enter follows a file row or a diff line, r reads it again.
+        if self.focus == Focus::Editor
+            && chord.mods & (CMD | CTRL | ALT) == 0
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+            && let Some(c) = match ev.code {
+                KeyCode::Enter => Some('\n'),
+                KeyCode::Char(c) => Some(c),
+                _ => None,
+            }
+            && self.git_view_key(c)
         {
             return;
         }
@@ -2073,6 +2141,10 @@ impl App {
     }
 
     fn mouse(&mut self, ev: MouseEvent) {
+        // Nothing under lazygit's floating window is clicked through it.
+        if self.gitv.float.is_some() {
+            return;
+        }
         let at = Position::new(ev.column, ev.row);
         let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
         match ev.kind {

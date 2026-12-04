@@ -309,6 +309,12 @@ there).
 | `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |
 | `F7` / `⇧F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
+| vim `Space L`, "Git: File History", "Git: Log" | The file's commits (following renames), or the repository's, in a picker whose preview is the selected commit's diff; Enter opens the whole commit in a tab: its message, the files it changed (Enter on one jumps to its diff) and every diff (Enter on a line opens the file there) |
+| vim `Space V`, "Git: Branches..." | Branches, local then remote, the current one marked, with their last commit's age and a preview of their log: Enter switches (refused, naming the files, when uncommitted changes would be overwritten; nothing is stashed or discarded for you), `⌃N` makes a branch of the typed name, `⌃D` (or `dd` in Normal mode) deletes one after asking. Open files reload after a switch |
+| "Git: Stash Changes...", "Git: Stash List..." | Stash every change (new files too) with a message; the list previews each stash's diff: Enter applies, `p` pops, `dd` drops after asking |
+| vim `Space J`, "Git: Open lazygit" | lazygit in a large floating window over the editor, in the project's top folder; it takes every key, and when it quits the git state is read again and changed files reload. Needs `brew install lazygit` |
+| "Git: Pull Requests...", "Git: Check Out Pull Request..." | The repository's open pull requests through `gh` (number, title, author, review state); one opens in a tab with its description, checks, reviews and diff, review comments under their lines: `c` comments on the line under the cursor (kept until you send the review), `S` submits a review (comment, approve or request changes) with a summary, `r` reads it again. Checking one out uses `gh pr checkout`, refused like a branch switch when changes would be overwritten |
+| "Git: Compare with Branch..." | The working tree (new files too) against a branch: the changed files, then their diffs; `r` reads it again |
 
 ### Windows, files and settings
 

@@ -534,6 +534,9 @@ pub const LEADER: &[(char, Action)] = &[
     ('i', Action::PreviewHunk),
     ('S', Action::StageHunk),
     ('U', Action::ResetHunk),
+    ('L', Action::FileHistory),
+    ('V', Action::Branches),
+    ('J', Action::Lazygit),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
