@@ -53,6 +53,18 @@ fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// The project's Python as shell words (`uv run python` or its interpreter's path).
+fn python_words(root: &Path) -> String {
+    let word = |w: String| if w.chars().all(|c| c.is_alphanumeric() || "/._-+@:".contains(c)) { w } else { quote(&w) };
+    crate::python::project_env(root).run_python().into_iter().map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// For a failed pytest run whose output says pytest is missing: how to install it into the
+/// project's environment.
+pub(crate) fn missing_pytest(root: &Path, output: &str) -> Option<String> {
+    output.contains("No module named pytest").then(|| format!("pytest is not installed in this environment: {}", crate::python::project_env(root).install_hint("pytest")))
+}
+
 /// The name after `fn ` (Rust) or `func ` (Go), if the line declares one.
 pub(crate) fn declared(line: &str, keyword: &str) -> Option<String> {
     let at = line.find(&format!("{keyword} "))?;
@@ -187,9 +199,9 @@ pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: us
         Language::Python => match scope {
             Scope::Here => {
                 let name = python_test(&lines, line).ok_or_else(none_here)?;
-                Ok((format!("python3 -m pytest -q {}", quote(&format!("{file}::{name}"))), name))
+                Ok((format!("{} -m pytest -q {}", python_words(root), quote(&format!("{file}::{name}"))), name))
             }
-            Scope::File => Ok((format!("python3 -m pytest -q {}", quote(&file)), file)),
+            Scope::File => Ok((format!("{} -m pytest -q {}", python_words(root), quote(&file)), file)),
         },
         Language::JavaScript | Language::TypeScript | Language::Tsx => {
             // A Bun project (bun.lock, bun.lockb or bunfig.toml) runs bun's own test runner,
@@ -293,6 +305,11 @@ impl TestRun {
             if let Some(mut child) = self.child.take() {
                 let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
                 self.status = if code == 0 { Status::Passed } else { Status::Failed(code) };
+                if code != 0
+                    && let Some(hint) = missing_pytest(&self.root, &self.lines.join("\n"))
+                {
+                    self.lines.push(hint);
+                }
             }
         }
         // Keep the last 5000 lines.
@@ -394,7 +411,21 @@ mod tests {
 
         let py = "class TestMath:\n    def test_add(self):\n        assert 1\n";
         let (cmd, _) = command(Language::Python, root, Path::new("t/test_m.py"), py, 2, Scope::Here).unwrap();
-        assert_eq!(cmd, "python3 -m pytest -q 't/test_m.py::TestMath::test_add'");
+        assert!(cmd.ends_with(" -m pytest -q 't/test_m.py::TestMath::test_add'"), "{cmd}");
+
+        // A project with its own .venv runs pytest with that interpreter.
+        if std::env::var_os("VIRTUAL_ENV").is_none() {
+            let dir = std::env::temp_dir().join(format!("codeos-testrun-venv-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join(".venv/bin")).unwrap();
+            std::fs::write(dir.join(".venv/bin/python"), "").unwrap();
+            std::fs::write(dir.join(".venv/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+            let (cmd, _) = command(Language::Python, &dir, Path::new("t/test_m.py"), py, 2, Scope::File).unwrap();
+            assert_eq!(cmd, format!("{}/.venv/bin/python -m pytest -q 't/test_m.py'", dir.display()));
+            let hint = missing_pytest(&dir, "/x/python: No module named pytest").unwrap();
+            assert!(hint.starts_with("pytest is not installed in this environment: ") && hint.ends_with("-m pip install pytest"), "{hint}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
 
         let js = "describe(\"math\", () => {\n  it('adds two', () => {\n    expect(1).toBe(1)\n  })\n})\n";
         let (cmd, _) = command(Language::TypeScript, root, Path::new("a.test.ts"), js, 2, Scope::Here).unwrap();
