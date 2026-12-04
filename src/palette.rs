@@ -51,6 +51,14 @@ pub enum Mode {
     Stashes,
     /// Git: Stash Changes: the stash's message.
     StashMessage,
+    /// Git: Pull Requests: the repository's open pull requests (src/pr.rs).
+    PullRequests,
+    /// A comment on a line of a pull request's diff.
+    PrComment,
+    /// What a review says: comment, approve or request changes.
+    PrVerdict,
+    /// The review's summary.
+    PrReviewBody,
 }
 
 impl Mode {
@@ -85,6 +93,10 @@ impl Mode {
             Mode::Branches => "Branches",
             Mode::Stashes => "Stash List",
             Mode::StashMessage => "Stash Changes",
+            Mode::PullRequests => "Pull Requests",
+            Mode::PrComment => "Comment on this line",
+            Mode::PrVerdict => "Submit Review",
+            Mode::PrReviewBody => "Review Summary",
         }
     }
 
@@ -117,6 +129,10 @@ impl Mode {
             Mode::Branches => "Switch branch   (⌃N new branch of the typed name · ⌃D delete)",
             Mode::Stashes => "Enter apply · p pop · dd drop · j/k move · Esc close",
             Mode::StashMessage => "Stash message (Enter stashes every change, new files too)",
+            Mode::PullRequests => "Filter open pull requests",
+            Mode::PrComment => "Your comment (Enter keeps it for the review; S sends the review)",
+            Mode::PrVerdict => "Comment, approve, or request changes",
+            Mode::PrReviewBody => "Summary (Enter sends the review with your comments)",
         }
     }
 
@@ -151,6 +167,8 @@ impl Mode {
                 | Mode::GitRefs
                 | Mode::Branches
                 | Mode::Stashes
+                | Mode::PullRequests
+                | Mode::PrVerdict
         )
     }
 

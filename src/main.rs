@@ -40,6 +40,7 @@ mod gowork;
 mod gitview;
 mod branches;
 mod lazygit;
+mod pr;
 mod markdown;
 mod mv;
 mod uninstall;

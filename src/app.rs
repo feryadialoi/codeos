@@ -805,6 +805,7 @@ impl App {
             Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
             // The git pickers are opened by their commands, which list what they show.
             Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
+            Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -1139,6 +1140,23 @@ impl App {
                 let input = palette.input.clone();
                 self.palette = None;
                 self.stash_push(&input);
+            }
+            Mode::PrComment | Mode::PrReviewBody => {
+                let input = palette.input.clone();
+                self.palette = None;
+                if mode == Mode::PrComment {
+                    self.pr_comment(&input);
+                } else {
+                    self.pr_submit(&input);
+                }
+            }
+            Mode::PullRequests | Mode::PrVerdict => {
+                let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
+                if mode == Mode::PullRequests {
+                    self.pr_list_accept(target);
+                } else {
+                    self.pr_verdict_accept(target);
+                }
             }
             Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes => {
                 let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
@@ -1490,6 +1508,8 @@ impl App {
             Action::StashChanges => self.stash_prompt(),
             Action::StashList => self.stash_list(),
             Action::Lazygit => self.open_lazygit(),
+            Action::PullRequests => self.pull_requests(false),
+            Action::CheckoutPullRequest => self.pull_requests(true),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);

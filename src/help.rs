@@ -252,6 +252,7 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Space V", "Branches: Enter switches (refused if changes would be overwritten), ⌃N new from the typed name, ⌃D or dd deletes after asking");
     row(&mut rows, "Enter  p  dd", "In Git: Stash List: apply, pop, drop (asks first)");
     row(&mut rows, "Space J", "lazygit in a floating window (brew install lazygit); quitting it reloads git state and files");
+    row(&mut rows, "c  S  r", "In a pull request (Git: Pull Requests): comment on the line, submit the review (comment, approve, request changes), read it again");
 
     heading(&mut rows, "Mouse");
     row(&mut rows, "click", "Place the cursor, pick a file or tab");

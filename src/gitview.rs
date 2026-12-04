@@ -47,6 +47,9 @@ pub enum Entry {
     Commit(Commit),
     Ref(Branch),
     Stash(crate::branches::Stash),
+    Pr(crate::pr::PullRequest),
+    /// A verdict for the review of pull request number .0.
+    Verdict(u64, crate::pr::Verdict),
 }
 
 /// A view tab: what it shows, so r can read it again.
@@ -54,6 +57,8 @@ pub enum Entry {
 pub enum View {
     Commit(String),
     Compare(String),
+    /// A pull request, by its number (src/pr.rs).
+    Pr(u64),
 }
 
 #[derive(Default)]
@@ -69,6 +74,8 @@ pub struct State {
     pub pending_d: bool,
     /// lazygit in the floating window (src/lazygit.rs); it takes every key while open.
     pub float: Option<crate::terminal::Terminal>,
+    /// Pull requests (src/pr.rs).
+    pub pr: crate::pr::State,
 }
 
 impl State {
@@ -193,14 +200,14 @@ pub fn diff_start(text: &str, rel: &str) -> Option<usize> {
 }
 
 /// Which side of a diff a line is on: the old file (removed lines) or the new one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
     Old,
     New,
 }
 
 /// The `@@ -a,b +c,d @@` header's first old and new line numbers.
-fn hunk_starts(header: &str) -> Option<(usize, usize)> {
+pub(crate) fn hunk_starts(header: &str) -> Option<(usize, usize)> {
     let mut parts = header.split_whitespace().skip(1);
     let num = |s: &str| s[1..].split(',').next()?.parse::<usize>().ok();
     let old = num(parts.next()?)?;
@@ -411,15 +418,18 @@ impl App {
     /// when the key was one of them.
     pub fn git_view_key(&mut self, c: char) -> bool {
         let Some(view) = self.git_view_here() else { return false };
-        match c {
-            '\n' => self.git_view_enter(),
-            'r' => {
+        match (c, view) {
+            ('\n', _) => self.git_view_enter(),
+            ('r', view) => {
                 match view {
                     View::Commit(hash) => self.open_commit(&hash),
                     View::Compare(reference) => self.open_compare(&reference),
+                    View::Pr(n) => self.open_pr(n, true),
                 }
                 self.message = Some("Read again".into());
             }
+            ('c', View::Pr(n)) => self.pr_comment_prompt(n),
+            ('S', View::Pr(n)) => self.pr_verdict_picker(n),
             _ => return false,
         }
         true
@@ -508,6 +518,7 @@ fn preview_of(top: &Path, mode: Mode, entry: &Entry) -> Option<(String, String)>
                 .ok()?;
             Some((format!(" {} ", s.name), text))
         }
+        Entry::Pr(_) | Entry::Verdict(..) => None,
         Entry::Ref(b) => {
             let text = git(top, &["log", "--no-color", "-n", "40", "--format=%h %as %an  %s", &b.name]).ok()?;
             Some((format!(" {} ", b.name), text))

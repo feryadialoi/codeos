@@ -101,6 +101,8 @@ actions! {
     StashChanges = "git.stash", "Git: Stash Changes...";
     StashList = "git.stashList", "Git: Stash List...";
     Lazygit = "git.lazygit", "Git: Open lazygit";
+    PullRequests = "git.pullRequests", "Git: Pull Requests...";
+    CheckoutPullRequest = "git.checkoutPullRequest", "Git: Check Out Pull Request...";
     PickTheme = "preferences.colorTheme", "Preferences: Color Theme...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
