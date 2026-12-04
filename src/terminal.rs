@@ -115,6 +115,18 @@ impl Terminal {
         Ok(Terminal { parser, master: pair.master, writer, child, output, size: (rows, cols), exited: false, task: None })
     }
 
+    /// Whether the shell is waiting at its prompt: nothing it started (vim, fzf, less, a
+    /// REPL) is running in front. Then Esc leaves the panel; otherwise Esc goes to the program.
+    pub fn at_prompt(&self) -> bool {
+        if self.exited {
+            return true;
+        }
+        match (self.master.process_group_leader(), self.child.process_id()) {
+            (Some(front), Some(shell)) => front as u32 == shell,
+            _ => false,
+        }
+    }
+
     /// Whether new output arrived since the last call; marks the shell exited when it ended.
     pub fn poll(&mut self) -> bool {
         // Only a task's tab stays after its process ended; there is nothing more to read.
@@ -429,6 +441,26 @@ fn activate_line(env: &crate::python::Env) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn at_prompt_only_while_no_program_runs_in_front() {
+        let dir = std::env::temp_dir();
+        let wait = |t: &mut Terminal, want: bool| {
+            let start = std::time::Instant::now();
+            while t.at_prompt() != want && start.elapsed() < std::time::Duration::from_secs(5) {
+                t.poll();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            t.at_prompt() == want
+        };
+        // An interactive shell (job control) puts what it runs in its own process group.
+        let mut t = Terminal::spawn(&dir, 24, 80, Some((Path::new("/bin/sh"), &["-i"]))).unwrap();
+        assert!(wait(&mut t, true), "the shell at its prompt");
+        t.write(b"sleep 3\n");
+        assert!(wait(&mut t, false), "sleep runs in front");
+        t.write(&[3]); // Ctrl+C
+        assert!(wait(&mut t, true), "back at the prompt");
+    }
 
     fn k(code: KeyCode, m: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, m)

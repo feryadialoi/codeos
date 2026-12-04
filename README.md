@@ -424,6 +424,7 @@ there).
 | vim `Ctrl+W` then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
 | vim `:vs file` (`:sp file`) | Split the editor and open the file in the new split (path from the project folder) |
 | ``Ctrl+` `` / `Cmd+J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
+| `Esc` in the Terminal panel | Back to the editor, the panel stays open (at the shell's prompt; while a program such as vim or fzf runs, Esc is its key) |
 | ``Ctrl+Shift+` `` | New terminal in a new tab of the panel (also click `+`); `Ctrl+PgDn`/`Ctrl+PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `Ctrl+R`, vim `Space O` | Open Recent: files opened lately, from any project |
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move (updates Rust `mod` lines and TS/JS imports), Move to Trash (press `d` twice) |
