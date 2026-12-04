@@ -2,6 +2,10 @@
 
 mod app;
 mod calls;
+mod quickfix;
+mod pickers;
+mod pins;
+mod outline;
 mod impact;
 mod symedit;
 mod cli;
@@ -12,12 +16,15 @@ mod comments;
 mod config;
 mod daemon;
 mod dap;
+mod db;
 mod debug;
 mod docs;
 mod editor;
+mod editorconfig;
 mod ex;
 mod explorer;
 mod files;
+mod flash;
 mod git;
 mod hunk;
 mod conflict;
@@ -26,21 +33,38 @@ mod review;
 mod scm;
 mod semantic;
 mod script;
+mod shape;
 mod session;
 mod substitute;
 mod settings;
 mod snapshot;
 mod sticky;
 mod snippet;
+mod spell;
 mod terminal;
 mod mcp;
 mod csv;
+mod gowork;
+mod gitview;
+mod branches;
+mod lazygit;
+mod pr;
+mod http;
 mod markdown;
 mod mv;
 mod uninstall;
+mod undo;
+mod undotree;
 mod update;
 mod watch;
+mod zen;
 mod theme;
+mod tools;
+mod format;
+mod lint;
+mod ai;
+mod todo;
+mod decorate;
 mod themefile;
 mod file;
 mod help;
@@ -55,6 +79,9 @@ mod query;
 mod syntax;
 mod testcli;
 mod testrun;
+mod tasks;
+mod toolbox;
+mod textobj;
 mod ui;
 mod verify;
 mod vim;
@@ -99,6 +126,7 @@ Usage: codeos [PATH]
        codeos review comments [--all] | done <id> [reply]
        codeos test <file>[:<line>] | --changed [--base <ref>] [--json]
        codeos verify [--base <ref>] [--timeout <secs>] [--json]
+       codeos shape new <name> -- <command> | check [<name>...] [--json] | list
        codeos mv <from> <to> [--dry-run] [--json]
        codeos update [--check] [--force]
        codeos uninstall [--yes] [--purge]
@@ -129,6 +157,7 @@ fn main() -> io::Result<()> {
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
         Some("verify") => std::process::exit(verify::cli(&args[1..])),
+        Some("shape") => std::process::exit(shape::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
         Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
         Some("uninstall") => std::process::exit(uninstall::cli(&args[1..])),
@@ -191,6 +220,7 @@ fn main() -> io::Result<()> {
 
     let arg = open.clone();
     let mut app = App::new(root, open, keymap, problems, config);
+    app.breadcrumbs = config::flag("breadcrumbs", true);
     app.script_init(&config::dir().join("init.lua"));
     // Last time's tabs, then the file asked for in front.
     app.restore_session();
@@ -212,10 +242,11 @@ fn main() -> io::Result<()> {
             app.highlight_sync();
             app.semantic_sync();
             app.diagnostic_sync();
-            if app.lsp_poll() {
+            app.symbols_sync();
+            if app.lsp_poll() | app.lint_poll() | app.ai_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.git.refresh(false) || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() || app.git_jobs_poll() || app.tools_poll() {
                 dirty = true;
             }
             if !dirty {
@@ -239,6 +270,7 @@ fn main() -> io::Result<()> {
     })();
 
     app.save_session();
+    app.save_undo_all();
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }

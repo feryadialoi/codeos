@@ -13,6 +13,8 @@ pub struct Config {
     pub problems: Vec<String>,
     /// `format_on_save = true`: Save formats with the language server first.
     pub format_on_save: bool,
+    /// Formatters, linters, AI completion and code colors (tools.rs).
+    pub quality: crate::tools::Quality,
     /// `theme = "auto" | "dark" | "light"`: the UI's colors; auto follows the terminal.
     pub theme: String,
     /// `wrap = true`: long lines wrap.
@@ -34,6 +36,10 @@ pub struct Config {
     pub semantic_highlighting: bool,
     /// `sticky_scroll = false`: no scope headers pinned at the top of an editor.
     pub sticky_scroll: bool,
+    /// `spell = "off" | "markdown" | "comments"`: where words are spell checked.
+    pub spell: crate::spell::Scope,
+    /// `persistent_undo = false`: undo history is not kept after a file is closed.
+    pub persistent_undo: bool,
 }
 
 /// config.toml as CodeOS ships it: every setting, commented out at its default, with what it
@@ -152,10 +158,19 @@ impl Config {
         }
     }
 
+    /// Every setting at its default, vim keys and no icons, for tests: a new setting needs no
+    /// change in them.
+    #[cfg(test)]
+    pub fn for_tests() -> Config {
+        let mut c = Config::from_text("", "");
+        c.icons = Icons::None;
+        c
+    }
+
     /// The settings in `text`, a config.toml read from `path` (named in problems).
-    fn from_text(text: &str, path: &str) -> Config {
+    pub(crate) fn from_text(text: &str, path: &str) -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default() };
         match text.parse::<toml::Table>() {
             Ok(table) => {
                 match table.get("icons").and_then(|v| v.as_str()) {
@@ -185,6 +200,18 @@ impl Config {
                         }
                     }
                 }
+                config.quality.format = crate::tools::parse(&table, "format", &mut config.problems);
+                config.quality.lint = crate::tools::parse(&table, "lint", &mut config.problems);
+                for (key, slot) in [("ai_completion", &mut config.quality.ai_completion), ("ai_model", &mut config.quality.ai_model)] {
+                    match table.get(key) {
+                        Some(toml::Value::String(s)) => *slot = s.clone(),
+                        None => {}
+                        Some(other) => config.problems.push(format!("{key} = {other}: use a quoted name")),
+                    }
+                }
+                if !matches!(config.quality.ai_completion.as_str(), "" | "off" | "claude") {
+                    config.problems.push(format!("ai_completion = {:?}: use \"off\" or \"claude\"", config.quality.ai_completion));
+                }
                 match table.get("theme").and_then(|v| v.as_str()) {
                     Some(t) if t == "auto" || crate::theme::named(t).is_some() => config.theme = t.into(),
                     None => {}
@@ -198,12 +225,17 @@ impl Config {
                     None => {}
                     Some(other) => config.problems.push(format!("format_on_save = {other}: use true or false")),
                 }
-                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("semantic_highlighting", &mut config.semantic_highlighting), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens)] {
+                for (key, slot) in [("wrap", &mut config.wrap), ("inlay_hints", &mut config.inlay_hints), ("transparent", &mut config.transparent), ("relative_numbers", &mut config.relative_numbers), ("inline_diagnostics", &mut config.inline_diagnostics), ("highlight_references", &mut config.highlight_references), ("semantic_highlighting", &mut config.semantic_highlighting), ("sticky_scroll", &mut config.sticky_scroll), ("test_lens", &mut config.test_lens), ("color_swatches", &mut config.quality.color_swatches), ("rainbow_brackets", &mut config.quality.rainbow_brackets), ("persistent_undo", &mut config.persistent_undo)] {
                     match table.get(key) {
                         Some(toml::Value::Boolean(b)) => *slot = *b,
                         None => {}
                         Some(other) => config.problems.push(format!("{key} = {other}: use true or false")),
                     }
+                }
+                match table.get("spell").map(|v| v.as_str().and_then(crate::spell::Scope::parse)) {
+                    Some(Some(scope)) => config.spell = scope,
+                    None => {}
+                    Some(None) => config.problems.push("spell: use \"off\", \"markdown\" or \"comments\"".into()),
                 }
                 match table.get("mode").and_then(|v| v.as_str()) {
                     // Vim keys unless config.toml asks for the default (VS Code style) ones.
@@ -214,6 +246,7 @@ impl Config {
             }
             Err(e) => config.problems.push(format!("{path}: {}", e.message())),
         }
+        crate::toolbox::check(text, &mut config.problems);
         config
     }
 
@@ -221,6 +254,17 @@ impl Config {
     pub fn save_mode(vim: bool) -> std::io::Result<()> {
         save_setting("mode", if vim { "\"vim\"" } else { "\"default\"" })
     }
+}
+
+/// A true/false setting of config.toml read on its own (`breadcrumbs`), `default` when it is
+/// missing or not a boolean, so a new switch needs no field in every Config a test builds.
+pub fn flag(key: &str, default: bool) -> bool {
+    let text = std::fs::read_to_string(dir().join("config.toml")).unwrap_or_default();
+    flag_in(&text, key, default)
+}
+
+fn flag_in(text: &str, key: &str, default: bool) -> bool {
+    text.parse::<toml::Table>().ok().and_then(|t| t.get(key).and_then(|v| v.as_bool())).unwrap_or(default)
 }
 
 /// Sets one top-level setting in config.toml to `literal` (`true`, `"dark"`), keeping the
@@ -315,10 +359,17 @@ mod default_tests {
         // As written, all commented: the same as no file.
         assert!(Config::from_text(DEFAULT, "config.toml").problems.is_empty());
         let values = |c: &Config| {
-            let flags = [c.icons == crate::icons::Icons::Nerd, c.vim, c.format_on_save, c.wrap, c.inlay_hints, c.test_lens, c.transparent, c.relative_numbers, c.inline_diagnostics, c.highlight_references, c.semantic_highlighting, c.sticky_scroll];
-            (flags, c.theme.clone())
+            let flags = [c.icons == crate::icons::Icons::Nerd, c.vim, c.format_on_save, c.wrap, c.inlay_hints, c.test_lens, c.transparent, c.relative_numbers, c.inline_diagnostics, c.highlight_references, c.semantic_highlighting, c.sticky_scroll, c.persistent_undo];
+            (flags, c.theme.clone(), c.spell)
         };
         assert_eq!(values(&shipped), values(&code));
+    }
+
+    #[test]
+    fn flags_read_on_their_own_fall_back_to_the_default() {
+        assert!(!flag_in("breadcrumbs = false\n", "breadcrumbs", true));
+        assert!(flag_in("breadcrumbs = 1\n", "breadcrumbs", true));
+        assert!(flag_in(&uncommented(), "breadcrumbs", true));
     }
 
     #[test]

@@ -39,6 +39,47 @@ pub enum Mode {
     Themes,
     /// Show Call Hierarchy: a tree of callers (or callees) of a function (src/calls.rs).
     CallHierarchy { outgoing: bool },
+    /// Git: File History: the current file's commits, previewing each one's diff of it.
+    GitHistory,
+    /// Git: Log: the repository's commits.
+    GitLog,
+    /// Git: Compare with Branch...: the branch to compare the working tree with.
+    GitRefs,
+    /// Git: Branches (Space V): switch, create (⌃N) or delete (⌃D).
+    Branches,
+    /// Git: Stash List: Enter applies, p pops, dd drops.
+    Stashes,
+    /// Git: Stash Changes: the stash's message.
+    StashMessage,
+    /// Git: Pull Requests: the repository's open pull requests (src/pr.rs).
+    PullRequests,
+    /// A comment on a line of a pull request's diff.
+    PrComment,
+    /// What a review says: comment, approve or request changes.
+    PrVerdict,
+    /// The review's summary.
+    PrReviewBody,
+    /// Every file's diagnostics, grouped by file; Tab steps the severity shown: 0 all,
+    /// 1 errors, 2 warnings, 3 information and hints.
+    Diagnostics { severity: u8 },
+    /// Every key with what it does; Enter runs it.
+    Keymaps,
+    /// The registers and the clipboard; Enter pastes one.
+    Registers,
+    /// Vim marks in the open files.
+    Marks,
+    /// Vim's jump list (⌃o ⌃i), newest first.
+    Jumps,
+    /// The `:` commands run before; Enter runs one again.
+    History,
+    /// The pinned files (src/pins.rs): J / K reorder, dd removes.
+    Pins,
+    /// A breadcrumb's siblings: a folder's entries, or the symbols beside one (src/outline.rs).
+    Crumbs,
+    /// Find: TODO Comments, every TODO, FIXME, NOTE ... in the project (src/todo.rs).
+    Todos,
+    /// A list of the Tools: tasks, databases, HTTP environments (src/toolbox.rs).
+    Tool(crate::toolbox::Picker),
 }
 
 impl Mode {
@@ -67,6 +108,29 @@ impl Mode {
             Mode::Themes => "Color Theme",
             Mode::CallHierarchy { outgoing: false } => "Call Hierarchy: Incoming Calls (who calls it)",
             Mode::CallHierarchy { outgoing: true } => "Call Hierarchy: Outgoing Calls (what it calls)",
+            Mode::GitHistory => "File History",
+            Mode::GitLog => "Git Log",
+            Mode::GitRefs => "Compare with Branch",
+            Mode::Branches => "Branches",
+            Mode::Stashes => "Stash List",
+            Mode::StashMessage => "Stash Changes",
+            Mode::PullRequests => "Pull Requests",
+            Mode::PrComment => "Comment on this line",
+            Mode::PrVerdict => "Submit Review",
+            Mode::PrReviewBody => "Review Summary",
+            Mode::Diagnostics { severity: 1 } => "Workspace Diagnostics: Errors",
+            Mode::Diagnostics { severity: 2 } => "Workspace Diagnostics: Warnings",
+            Mode::Diagnostics { severity: 3 } => "Workspace Diagnostics: Information and Hints",
+            Mode::Diagnostics { .. } => "Workspace Diagnostics",
+            Mode::Keymaps => "Keymaps",
+            Mode::Registers => "Registers",
+            Mode::Marks => "Marks",
+            Mode::Jumps => "Jump List",
+            Mode::History => "Command History",
+            Mode::Pins => "Pinned Files",
+            Mode::Crumbs => "Breadcrumbs",
+            Mode::Todos => "TODO Comments",
+            Mode::Tool(p) => p.title(),
         }
     }
 
@@ -94,6 +158,25 @@ impl Mode {
             Mode::Review => "Review a worktree or branch",
             Mode::Themes => "Pick a theme: moving shows it, Enter keeps it, Esc goes back",
             Mode::CallHierarchy { .. } => "l/→ expand · h/← collapse · Tab incoming/outgoing · o jump",
+            Mode::GitHistory | Mode::GitLog => "Filter commits   (moving shows the diff, Enter opens the whole commit)",
+            Mode::GitRefs => "Compare the working tree with a branch",
+            Mode::Branches => "Switch branch   (⌃N new branch of the typed name · ⌃D delete)",
+            Mode::Stashes => "Enter apply · p pop · dd drop · j/k move · Esc close",
+            Mode::StashMessage => "Stash message (Enter stashes every change, new files too)",
+            Mode::PullRequests => "Filter open pull requests",
+            Mode::PrComment => "Your comment (Enter keeps it for the review; S sends the review)",
+            Mode::PrVerdict => "Comment, approve, or request changes",
+            Mode::PrReviewBody => "Summary (Enter sends the review with your comments)",
+            Mode::Diagnostics { .. } => "Filter diagnostics   (Tab: all, errors, warnings, info · ⌃Q to quickfix)",
+            Mode::Keymaps => "Search keys and actions (Enter runs one)",
+            Mode::Registers => "Search registers (Enter pastes one)",
+            Mode::Marks => "Search marks",
+            Mode::Jumps => "Search the jump list",
+            Mode::History => "Search : commands (Enter runs one again)",
+            Mode::Pins => "J/K move · dd remove",
+            Mode::Crumbs => "Go to a file or symbol beside this one",
+            Mode::Todos => "Filter   (a kind, fixme todo hack warn perf note test, shows only those)",
+            Mode::Tool(p) => p.placeholder(),
         }
     }
 
@@ -123,12 +206,35 @@ impl Mode {
                 | Mode::Review
                 | Mode::Themes
                 | Mode::CallHierarchy { .. }
+                | Mode::GitHistory
+                | Mode::GitLog
+                | Mode::GitRefs
+                | Mode::Branches
+                | Mode::Stashes
+                | Mode::PullRequests
+                | Mode::PrVerdict
+                | Mode::Diagnostics { .. }
+                | Mode::Keymaps
+                | Mode::Registers
+                | Mode::Marks
+                | Mode::Jumps
+                | Mode::History
+                | Mode::Pins
+                | Mode::Crumbs
+                | Mode::Todos
+                | Mode::Tool(_)
         )
     }
 
     /// Whether the list can draw a preview of the selected item's file beside it.
     pub fn has_preview(self) -> bool {
-        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. })
+        matches!(self, Mode::Files | Mode::Buffers | Mode::Search | Mode::Symbols | Mode::References | Mode::Problems | Mode::CallHierarchy { .. } | Mode::Diagnostics { .. } | Mode::Marks | Mode::Jumps | Mode::Pins | Mode::Crumbs | Mode::Todos)
+            || self.git_preview()
+    }
+
+    /// Whether the preview is a git diff (src/gitview.rs) rather than a file.
+    pub fn git_preview(self) -> bool {
+        matches!(self, Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes)
     }
 
     /// Whether Esc can leave the input for the picker's Normal mode (vim mode on).
@@ -137,6 +243,7 @@ impl Mode {
     }
 }
 
+#[derive(Clone)]
 pub enum Target {
     Action(Action),
     File(PathBuf),
@@ -156,20 +263,33 @@ pub enum Target {
     Review(usize),
     /// A color theme by its config.toml name (or "auto").
     Theme(&'static str),
+    /// A row of a git picker, by its index in `App.gitv.entries` (src/gitview.rs).
+    Git(usize),
+    /// A register to paste, by its name (`+` the clipboard).
+    Register(char),
+    /// A `:` command to run again.
+    Ex(String),
+    /// A folder whose entries to list next (the breadcrumbs' picker).
+    Folder(PathBuf),
+    /// An item of a Tools list: a task, connection, table or environment, by name.
+    Tool(String),
 }
 
+#[derive(Clone)]
 pub struct Item {
     pub label: String,
     pub detail: String,
     pub target: Target,
 }
 
+#[derive(Clone)]
 pub struct Match {
     pub item: usize,
     /// Character positions of `label` that matched, to draw them bold.
     pub hits: Vec<usize>,
 }
 
+#[derive(Clone)]
 pub struct Palette {
     pub mode: Mode,
     pub input: String,
@@ -229,6 +349,38 @@ impl Palette {
             Some(p) => self.input.strip_prefix(p).unwrap_or(&self.input),
             None => &self.input,
         };
+        // Diagnostics keep their order under their file's heading, shown while any match.
+        if let Mode::Diagnostics { .. } = self.mode {
+            let mut group = None;
+            let mut out = Vec::new();
+            for (i, item) in self.items.iter().enumerate() {
+                if let Target::Group(_) = item.target {
+                    group = Some(i);
+                } else if let Some((_, hits)) = fuzzy(query, &item.label) {
+                    if let Some(g) = group.take() {
+                        out.push(Match { item: g, hits: Vec::new() });
+                    }
+                    out.push(Match { item: i, hits });
+                }
+            }
+            self.matches = out;
+            self.skip_group();
+            return;
+        }
+        // TODO comments: a kind's name keeps only that kind; the rest of the input matches.
+        if self.mode == Mode::Todos {
+            let (kinds, rest) = crate::todo::split_filter(query);
+            let mut scored: Vec<(i32, Match)> = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| kinds.is_empty() || kinds.iter().any(|k| item.label.starts_with(k)))
+                .filter_map(|(i, item)| fuzzy(&rest, &item.label).map(|(score, hits)| (score, Match { item: i, hits })))
+                .collect();
+            scored.sort_by_key(|s| std::cmp::Reverse(s.0));
+            self.matches = scored.into_iter().map(|(_, m)| m).collect();
+            return;
+        }
         // A tree keeps its order: the filter only hides rows.
         if let Mode::CallHierarchy { .. } = self.mode {
             self.matches = (0..self.items.len()).filter_map(|i| fuzzy(query, &self.items[i].label).map(|(_, hits)| Match { item: i, hits })).collect();

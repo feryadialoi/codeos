@@ -16,7 +16,7 @@ ignore = "0.4.35"
 ratatui = "0.30"
 ropey = "1.6.1"
 regex = "1.13"
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1.2.3"
 tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25.1"
@@ -40,7 +40,11 @@ libc = "0.2"
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
 tree-sitter-make = "1.1.1"
 tree-sitter-md = "0.5.4"
+ureq = "3"
 notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
+tree-sitter-gomod-orchard = "0.5.8"
+ec4rs = "1"
+tree-sitter-sequel = "0.3.13"
 
 [profile.release]
 lto = "thin"

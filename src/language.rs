@@ -76,6 +76,8 @@ pub struct Lsp {
     pub diag_asked: HashMap<PathBuf, (u64, std::time::Instant)>,
     pub pushed: HashMap<PathBuf, Vec<Diagnostic>>,
     pub pulled: HashMap<PathBuf, Vec<Diagnostic>>,
+    /// What linters (lint.rs) found, shown with the servers' diagnostics.
+    pub linted: HashMap<PathBuf, Vec<Diagnostic>>,
     /// Empty answers asked again (a server still indexing answers none): retries left.
     pub inlay_retries: HashMap<PathBuf, u8>,
     /// Inlay hints are drawn (View: Toggle Inlay Hints).
@@ -88,11 +90,11 @@ pub struct Lsp {
 }
 
 impl Lsp {
-    /// A file's diagnostics: what its server pushed and what it answered when asked, each
-    /// once (a server that does both reports some twice).
+    /// A file's diagnostics: what its server pushed, what it answered when asked and what
+    /// its linter found, each once (a server that does both reports some twice).
     pub fn merge_diagnostics(&mut self, path: &Path) {
         let mut all: Vec<Diagnostic> = Vec::new();
-        for d in self.pushed.get(path).into_iter().chain(self.pulled.get(path)).flatten() {
+        for d in self.pushed.get(path).into_iter().chain(self.pulled.get(path)).chain(self.linted.get(path)).flatten() {
             if !all.iter().any(|a| a.start == d.start && a.end == d.end && a.message == d.message) {
                 all.push(d.clone());
             }
@@ -119,6 +121,7 @@ impl Lsp {
             diag_asked: HashMap::new(),
             pushed: HashMap::new(),
             pulled: HashMap::new(),
+            linted: HashMap::new(),
             inlay_retries: HashMap::new(),
             inlay_on: true,
             semantic_on: true,
@@ -248,8 +251,7 @@ impl App {
                 // A request from the server: answer it.
                 (Some(id), Some(method)) if method == "workspace/applyEdit" => {
                     let utf8 = self.lsp.servers.get(server).is_some_and(|s| s.utf8);
-                    let changes = lsp::workspace_edits(&message["params"]["edit"]);
-                    let applied = self.apply_workspace_edit(&changes, utf8).is_ok();
+                    let applied = self.apply_server_edit(&message["params"]["edit"], utf8).is_ok();
                     if let Some(s) = self.lsp.servers.get_mut(server) {
                         s.respond(id, json!({ "applied": applied }));
                     }
@@ -332,10 +334,8 @@ impl App {
                         Pending::SignatureHelp => self.on_signature(result),
                         Pending::DocHighlight { key } => self.on_doc_highlight(result, utf8, &key),
                         Pending::WillRename { from, to, input } => {
-                            let changes = lsp::workspace_edits(result);
-                            let edits: usize = changes.iter().map(|(_, e)| e.len()).sum();
-                            match self.apply_workspace_edit(&changes, utf8) {
-                                Ok(_) => self.finish_move(from, to, &input, Some((edits, changes.len()))),
+                            match self.apply_server_edit(result, utf8) {
+                                Ok(counts) => self.finish_move(from, to, &input, Some(counts)),
                                 Err(e) => self.message = Some(format!("Not moved: updating references failed: {e}")),
                             }
                             changed = true;
@@ -347,6 +347,7 @@ impl App {
                             }
                         }
                         Pending::InlayHint { path, revision } => self.on_inlay(result, utf8, &path, revision),
+                        Pending::DocumentSymbol { path, revision } => self.on_document_symbols(result, utf8, &path, revision),
                         Pending::Diagnostic { path } => {
                             // "unchanged" keeps the last list.
                             if result["kind"].as_str() == Some("full")
@@ -560,14 +561,26 @@ impl App {
         self.signature = Some(Signature { label, active: range, doc });
     }
 
-    /// Asks the language server to format the whole file.
+    /// Formats the whole file: with its external formatters (format.rs) when one is
+    /// installed, else by asking the language server.
     pub fn format_document(&mut self) {
-        self.request_format(false);
+        if self.format_external().is_none() {
+            self.request_format(false);
+        }
     }
 
     /// Format on save: asks the server and saves when the edits come back. False when the
-    /// file's server can't format, so Save goes ahead at once.
+    /// file's server can't format, so Save goes ahead at once. An external formatter runs
+    /// at once and saves here, keeping its error in view when it failed.
     pub fn format_then_save(&mut self) -> bool {
+        if let Some(formatted) = self.format_external() {
+            let note = self.message.take();
+            self.save_now();
+            if !formatted {
+                self.message = note;
+            }
+            return true;
+        }
         let can = self
             .current()
             .and_then(|e| e.file.language)
@@ -787,17 +800,41 @@ impl App {
     }
 
     fn on_rename(&mut self, result: &Value, utf8: bool, new_name: &str) {
-        let changes = lsp::workspace_edits(result);
-        if changes.is_empty() {
+        if lsp::workspace_edits(result).is_empty() && lsp::file_operations(result).is_empty() {
             self.message = Some("The language server found nothing to rename".into());
             return;
         }
-        match self.apply_workspace_edit(&changes, utf8) {
-            Ok(edits) => {
-                self.message = Some(format!("Renamed to {new_name}: {edits} edits in {} files", changes.len()));
+        match self.apply_server_edit(result, utf8) {
+            Ok((edits, files)) => {
+                self.message = Some(format!("Renamed to {new_name}: {edits} edits in {files} files"));
             }
             Err(e) => self.message = Some(format!("Rename stopped: {e}")),
         }
+    }
+
+    /// Applies a workspace edit a server sent (a rename, a code action, workspace/applyEdit):
+    /// the files it creates, its text edits, then the files it deletes. A file it renames
+    /// moves as Move in the Explorer moves one: the server is asked for the edits that follow
+    /// (rust-analyzer leaves a module's `mod` line and paths out of the rename for that), and
+    /// open tabs follow it. Returns the number of edits and of files edited.
+    pub fn apply_server_edit(&mut self, edit: &Value, utf8: bool) -> std::io::Result<(usize, usize)> {
+        let changes = lsp::workspace_edits(edit);
+        let ops = lsp::file_operations(edit);
+        lsp::apply_file_operations(&ops, true)?;
+        let edits = self.apply_workspace_edit(&changes, utf8)?;
+        let (moves, rest): (Vec<lsp::FileOp>, Vec<lsp::FileOp>) = ops.into_iter().partition(|op| matches!(op, lsp::FileOp::Rename(..)));
+        lsp::apply_file_operations(&rest, false)?;
+        if !rest.is_empty() {
+            self.explorer.refresh();
+        }
+        for op in moves {
+            if let lsp::FileOp::Rename(from, to) = op {
+                let input = to.strip_prefix(&self.root).unwrap_or(&to).display().to_string();
+                self.moving = Some(from);
+                self.move_path(&input);
+            }
+        }
+        Ok((edits, changes.len()))
     }
 
     /// Applies edits to open files (one undo step each) and writes the others to disk.
@@ -901,12 +938,11 @@ impl App {
     /// Applies a code action's edit, then runs its command on the server.
     fn apply_code_action(&mut self, server: &'static str, action: &Value, utf8: bool) {
         let title = action["title"].as_str().unwrap_or("Refactor").to_string();
-        if !action["edit"].is_null() {
-            let changes = lsp::workspace_edits(&action["edit"]);
-            if let Err(e) = self.apply_workspace_edit(&changes, utf8) {
-                self.message = Some(format!("{title}: {e}"));
-                return;
-            }
+        if !action["edit"].is_null()
+            && let Err(e) = self.apply_server_edit(&action["edit"], utf8)
+        {
+            self.message = Some(format!("{title}: {e}"));
+            return;
         }
         // A bare Command, or a CodeAction's command.
         let command = if action["command"].is_string() { action.clone() } else { action["command"].clone() };

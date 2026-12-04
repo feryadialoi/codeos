@@ -23,6 +23,10 @@ pub enum Focus {
     Explorer,
     Terminal,
     SourceControl,
+    /// The quickfix panel under the editors (src/quickfix.rs).
+    Quickfix,
+    /// The Outline panel beside the editors (src/outline.rs).
+    Outline,
 }
 
 /// The narrowest the side panel can be dragged.
@@ -57,6 +61,12 @@ pub struct Layout {
     pub terminal_tabs: Vec<(Rect, Option<usize>)>,
     /// The Debug panel's call stack rows.
     pub frames: Vec<(Rect, usize)>,
+    /// The quickfix panel's rows.
+    pub quickfix: Rect,
+    /// The Outline panel's rows.
+    pub outline: Rect,
+    /// Each breadcrumb drawn: where, the tab whose bar it is in, and what it names.
+    pub crumbs: Vec<(Rect, usize, crate::outline::Crumb)>,
 }
 
 pub struct App {
@@ -104,6 +114,14 @@ pub struct App {
     pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
     /// Format on save is on (config.toml).
     pub format_on_save: bool,
+    /// External formatters from config.toml's [format.<language>] tables (format.rs).
+    pub formatters: std::collections::HashMap<String, crate::tools::Spec>,
+    /// Linters run on open and save (lint.rs).
+    pub linter: crate::lint::Linter,
+    /// AI inline completion (ai.rs).
+    pub ai: crate::ai::Ai,
+    /// Color swatches and rainbow brackets (decorate.rs).
+    pub look: crate::decorate::Look,
     /// The theme setting as config.toml writes it: auto, dark or light.
     pub theme_setting: String,
     /// Bundled themes leave the background to the terminal.
@@ -121,6 +139,8 @@ pub struct App {
     /// Review Agent Work: the sources last listed, and each opened review's state.
     pub review_sources: Vec<crate::review::Source>,
     pub reviews: std::collections::HashMap<String, crate::review::State>,
+    /// File History, Git Log, branches, stashes and their view tabs (src/gitview.rs).
+    pub gitv: crate::gitview::State,
     /// The review and hunk a comment is being typed for.
     pub(crate) review_commenting: Option<(String, crate::review::Pick)>,
     /// The theme setting when Color Theme opened, put back by Esc.
@@ -174,7 +194,7 @@ pub struct App {
     /// Changed files and lines, from git.
     pub git: crate::git::Git,
     /// Cursor, selection and scroll when the palette opened, for Esc in Go to Symbol.
-    palette_origin: Option<(usize, Option<usize>, usize)>,
+    pub(crate) palette_origin: Option<(usize, Option<usize>, usize)>,
     /// The file the picker's preview pane shows, read once.
     pub preview: palette::PreviewCache,
     dragging: bool,
@@ -184,6 +204,36 @@ pub struct App {
     resizing_explorer: bool,
     /// init.lua: its Lua state, mappings, commands and event handlers.
     pub script: crate::script::Script,
+    /// The quickfix list and its panel (src/quickfix.rs).
+    pub quickfix: crate::quickfix::Quickfix,
+    /// The picker closed last, with its query and selection, for Resume Last Picker.
+    pub last_picker: Option<Palette>,
+    /// Pinned files, per project (src/pins.rs).
+    pub pins: crate::pins::Pins,
+    /// The Outline panel (src/outline.rs), and the symbols of the files on screen, with when
+    /// the language server was last asked for each.
+    pub outline: crate::outline::Outline,
+    pub symbols: std::collections::HashMap<PathBuf, crate::outline::FileSymbols>,
+    pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
+    /// The path and the symbols around the cursor over the text (`breadcrumbs`).
+    pub breadcrumbs: bool,
+    /// The REST client's environment, named responses and requests in flight.
+    pub http: crate::http::State,
+    /// The database client's chosen connection, statement results and queries in flight.
+    pub db: crate::db::State,
+    /// The task runner's list and its last task.
+    pub tasks: crate::tasks::State,
+    /// Zen mode (Space Z): the file alone, centered at `zen_width` columns.
+    pub zen: bool,
+    pub zen_width: u16,
+    /// Maximize Split (⌃W m): only the focused split is drawn; the others are kept.
+    pub maximized: bool,
+    /// Spell check: its word lists and the z= popup.
+    pub spell: crate::spell::Spell,
+    /// Undo history is saved per file and loaded again (persistent_undo).
+    pub persistent_undo: bool,
+    /// The Undo Tree panel (Space u).
+    pub undo_tree: Option<crate::undotree::Panel>,
 }
 
 impl App {
@@ -227,16 +277,24 @@ impl App {
             keymap,
             icons: config.icons,
             format_on_save: config.format_on_save,
+            formatters: config.quality.format.clone(),
+            linter: crate::lint::Linter::new(config.quality.lint.clone()),
+            ai: crate::ai::Ai::new(None),
+            look: crate::decorate::Look { swatches: config.quality.color_swatches, rainbow: config.quality.rainbow_brackets },
             theme_setting: config.theme.clone(),
             transparent: config.transparent,
             relative_numbers: config.relative_numbers,
             inline_diagnostics: config.inline_diagnostics,
             sticky_scroll: config.sticky_scroll,
             test_lens: config.test_lens,
+            spell: crate::spell::Spell::new(config.spell),
+            persistent_undo: config.persistent_undo,
+            undo_tree: None,
             lens_cache: Default::default(),
             last_substitute: None,
             review_sources: Vec::new(),
             reviews: std::collections::HashMap::new(),
+            gitv: Default::default(),
             review_commenting: None,
             theme_before: None,
             ex: Default::default(),
@@ -268,8 +326,27 @@ impl App {
             explorer_width: None,
             resizing_explorer: false,
             script: crate::script::Script::new(),
+            quickfix: Default::default(),
+            last_picker: None,
+            pins: Default::default(),
+            outline: Default::default(),
+            symbols: Default::default(),
+            symbols_asked: Default::default(),
+            breadcrumbs: true,
+            http: Default::default(),
+            db: Default::default(),
+            tasks: Default::default(),
+            zen: false,
+            zen_width: crate::toolbox::user_config().zen_width,
+            maximized: false,
         };
-        let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
+        let mut problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
+        app.ai.setting = config.quality.ai_completion.clone();
+        app.ai.model = config.quality.ai_model.clone();
+        match crate::ai::provider(&config.quality.ai_completion, &config.quality.ai_model) {
+            Ok(p) => app.ai.provider = p,
+            Err(e) => problems.push(e),
+        }
         if !problems.is_empty() {
             app.message = Some(format!("Settings: {}", problems.join("; ")));
         }
@@ -307,7 +384,10 @@ impl App {
             self.active = self.tabs.len() - 1;
         } else {
             match File::open(&path) {
-                Ok(file) => {
+                Ok(mut file) => {
+                    if self.persistent_undo {
+                        file.load_undo(&crate::undotree::undo_dir());
+                    }
                     self.tabs.push(Editor::new(file));
                     self.active = self.tabs.len() - 1;
                 }
@@ -341,10 +421,17 @@ impl App {
         let Some(editor) = self.tabs.get_mut(self.active) else { return };
         let name = editor.file.name();
         let path = editor.file.path.clone();
+        editor.fix_for_save();
+        let charset = editor.file.editorconfig.other_charset.clone();
         match editor.file.save() {
             Ok(()) => {
+                let undo = if self.persistent_undo { editor.file.save_undo(&crate::undotree::undo_dir()).err() } else { None };
                 self.git.saved();
-                self.message = Some(format!("Saved {name}"));
+                self.message = Some(match (charset, undo) {
+                    (_, Some(e)) => format!("Saved {name}, but not its undo history: {e}"),
+                    (Some(c), None) => format!("Saved {name} as UTF-8 (.editorconfig asks for {c}, which CodeOS does not write)"),
+                    (None, None) => format!("Saved {name}"),
+                });
                 if let Some(path) = path {
                     self.lsp_saved(&path);
                     self.script_event("save", Some(&path));
@@ -359,9 +446,15 @@ impl App {
     pub fn save_all(&mut self) {
         let mut saved = Vec::new();
         for e in self.tabs.iter_mut().filter(|e| e.file.is_dirty()) {
+            if e.file.path.is_some() {
+                e.fix_for_save();
+            }
             if let Some(path) = e.file.path.clone()
                 && e.file.save().is_ok()
             {
+                if self.persistent_undo {
+                    let _ = e.file.save_undo(&crate::undotree::undo_dir());
+                }
                 saved.push(path);
             }
         }
@@ -394,6 +487,7 @@ impl App {
         let mut dirs = self.explorer.shown.clone();
         dirs.extend(self.tabs.iter().filter_map(|e| e.file.path.as_deref()?.parent().map(Path::to_path_buf)));
         self.watcher.set_dirs(dirs);
+        self.watcher.set_project(&self.explorer.root);
         if let Some(e) = self.watcher.error.take() {
             self.message = Some(e);
         }
@@ -546,7 +640,10 @@ impl App {
             return;
         }
         let removed = self.active;
-        let closed = self.tabs.remove(removed);
+        let mut closed = self.tabs.remove(removed);
+        if self.persistent_undo {
+            let _ = closed.file.save_undo(&crate::undotree::undo_dir());
+        }
         if let Some(path) = closed.file.path {
             self.lsp_closed(&path);
         }
@@ -692,6 +789,8 @@ impl App {
         self.sync_panes();
         match self.focus {
             Focus::Explorer | Focus::SourceControl => {}
+            // From the Outline to the split beside it.
+            Focus::Outline => self.focus_pane(self.panes.len().saturating_sub(1)),
             _ if self.pane > 0 => self.focus_pane(self.pane - 1),
             _ => self.run(Action::FocusExplorer),
         }
@@ -703,6 +802,7 @@ impl App {
         match self.focus {
             Focus::Explorer | Focus::SourceControl => self.run(Action::FocusEditor),
             _ if self.pane + 1 < self.panes.len() => self.focus_pane(self.pane + 1),
+            Focus::Editor if self.outline.open => self.focus = Focus::Outline,
             _ => {}
         }
     }
@@ -798,7 +898,19 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } | Mode::Todos | Mode::Tool(_) => Vec::new(),
+            // The git pickers are opened by their commands, which list what they show.
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
+            Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
+            Mode::Diagnostics { severity } => self.diagnostic_items(severity),
+            Mode::Keymaps => self.keymap_items(),
+            Mode::Registers => self.register_items(),
+            Mode::Marks => self.mark_items(),
+            Mode::Jumps => self.jump_items(),
+            Mode::History => self.history_items(),
+            Mode::Pins => self.pin_items(),
+            // Opened by a click on a breadcrumb, which knows what to list.
+            Mode::Crumbs => return,
             Mode::Replace => {
                 input = self.replace_text.clone();
                 Vec::new()
@@ -934,7 +1046,7 @@ impl App {
     }
 
     /// Esc in Go to Symbol puts the cursor back where it was.
-    fn palette_cancel(&mut self) {
+    pub(crate) fn palette_cancel(&mut self) {
         let mode = self.palette.as_ref().map(|p| p.mode);
         // Esc in Color Theme puts the theme back.
         if mode == Some(Mode::Themes)
@@ -942,7 +1054,7 @@ impl App {
         {
             crate::theme::set(&before);
         }
-        self.palette = None;
+        self.remember_picker();
         self.replacing_project = false;
         self.project_replace_armed = None;
         if mode == Some(Mode::Symbols)
@@ -1059,7 +1171,7 @@ impl App {
         }
     }
 
-    fn palette_accept(&mut self, shift: bool) {
+    pub(crate) fn palette_accept(&mut self, shift: bool) {
         let Some(palette) = self.palette.as_ref() else { return };
         let mode = palette.mode;
         match palette.mode {
@@ -1129,7 +1241,53 @@ impl App {
                 self.palette = None;
                 self.rename(&input);
             }
-            Mode::Commands | Mode::Files | Mode::Buffers | Mode::Review | Mode::Themes | Mode::Symbols | Mode::References | Mode::Problems | Mode::CodeActions | Mode::Search | Mode::CallHierarchy { .. } => {
+            Mode::StashMessage => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.stash_push(&input);
+            }
+            Mode::PrComment | Mode::PrReviewBody => {
+                let input = palette.input.clone();
+                self.palette = None;
+                if mode == Mode::PrComment {
+                    self.pr_comment(&input);
+                } else {
+                    self.pr_submit(&input);
+                }
+            }
+            Mode::PullRequests | Mode::PrVerdict => {
+                let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
+                if mode == Mode::PullRequests {
+                    self.pr_list_accept(target);
+                } else {
+                    self.pr_verdict_accept(target);
+                }
+            }
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes => {
+                let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
+                self.git_picker_accept(mode, target);
+            }
+            Mode::Commands
+            | Mode::Files
+            | Mode::Buffers
+            | Mode::Review
+            | Mode::Themes
+            | Mode::Symbols
+            | Mode::References
+            | Mode::Problems
+            | Mode::CodeActions
+            | Mode::Search
+            | Mode::CallHierarchy { .. }
+            | Mode::Diagnostics { .. }
+            | Mode::Keymaps
+            | Mode::Registers
+            | Mode::Marks
+            | Mode::Jumps
+            | Mode::History
+            | Mode::Pins
+            | Mode::Crumbs
+            | Mode::Todos
+            | Mode::Tool(_) => {
                 let target = palette.selected_item().map(|i| match &i.target {
                     Target::Action(a) => Target::Action(*a),
                     Target::File(p) => Target::File(p.clone()),
@@ -1141,8 +1299,13 @@ impl App {
                     Target::Tab(i, p) => Target::Tab(*i, p.clone()),
                     Target::Review(i) => Target::Review(*i),
                     Target::Theme(t) => Target::Theme(t),
+                    Target::Git(i) => Target::Git(*i),
+                    Target::Register(c) => Target::Register(*c),
+                    Target::Ex(cmd) => Target::Ex(cmd.clone()),
+                    Target::Folder(p) => Target::Folder(p.clone()),
+                    Target::Tool(v) => Target::Tool(v.clone()),
                 });
-                self.palette = None;
+                self.remember_picker();
                 match target {
                     Some(Target::Action(a)) => self.run(a),
                     Some(Target::File(p)) => self.open(&p),
@@ -1176,7 +1339,18 @@ impl App {
                     Some(Target::Tab(..)) => {}
                     Some(Target::Review(i)) => self.open_review(i),
                     Some(Target::Theme(name)) => self.choose_theme(name),
-                    None => {}
+                    Some(Target::Tool(value)) => {
+                        if let Mode::Tool(picker) = mode {
+                            self.tool_accept(picker, value);
+                        }
+                    }
+                    Some(Target::Register(c)) => self.paste_register(c),
+                    Some(Target::Folder(p)) => self.open_crumbs_folder(&p),
+                    Some(Target::Ex(cmd)) => {
+                        self.open_ex_prompt(&format!(":{cmd}"));
+                        self.palette_accept(false);
+                    }
+                    Some(Target::Git(_)) | None => {}
                 }
             }
         }
@@ -1232,7 +1406,11 @@ impl App {
     }
 
     fn palette_key(&mut self, chord: Chord, ev: &KeyEvent) {
-        if self.call_hierarchy_key(chord, ev) {
+        // The branch and stash pickers' own keys (src/branches.rs).
+        if self.git_palette_key(chord, ev) {
+            return;
+        }
+        if self.call_hierarchy_key(chord, ev) || self.picker_key(chord, ev) || self.pins_key(chord, ev) || self.tool_palette_key(chord, ev) {
             return;
         }
         // Up and Down in the `:` prompt walk the command history.
@@ -1257,6 +1435,11 @@ impl App {
         // Telescope's moves, in every list: ⌃j and ⌃n down, ⌃k and ⌃p up.
         if mode.has_list() && chord.mods == CTRL {
             match chord.key {
+                // Telescope's ⌃Q: the listed places become the quickfix list.
+                KeyCode::Char('q') => {
+                    self.quickfix_from_picker();
+                    return;
+                }
                 KeyCode::Char('j' | 'n') => {
                     p.down();
                     self.palette_preview();
@@ -1372,6 +1555,9 @@ impl App {
 
     pub fn run(&mut self, action: Action) {
         let confirmed = self.confirm.take() == Some(action);
+        if self.zen_before(action) {
+            return;
+        }
         if action.is_editing() && (self.focus != Focus::Editor || self.tabs.is_empty()) {
             return;
         }
@@ -1399,6 +1585,9 @@ impl App {
                 self.help = Some(Help::new(context));
             }
             Action::ToggleVimMode => self.toggle_vim(),
+            Action::ShowUndoTree => self.open_undo_tree(),
+            Action::UndoOlder | Action::UndoNewer => self.undo_time(action == Action::UndoNewer, 1),
+            Action::SpellNext | Action::SpellPrevious | Action::SpellSuggest | Action::SpellAddWord | Action::SpellMarkWrong => self.run_spell(action),
             Action::SplitEditor => self.split_editor(),
             Action::FocusNextEditor => self.focus_pane((self.pane + 1) % self.panes.len().max(1)),
             Action::FocusPreviousEditor => {
@@ -1410,6 +1599,15 @@ impl App {
             Action::RunFileTests => self.run_test(crate::testrun::Scope::File),
             Action::RerunTest => self.rerun_test(),
             Action::CloseTestResults => self.test = None,
+            Action::SendRequest => self.send_request(),
+            Action::PickHttpEnvironment => self.pick_http_env(),
+            Action::RunStatement => self.run_statement(),
+            Action::PickDatabase => self.pick_connection(crate::toolbox::Picker::DbConnection),
+            Action::BrowseDatabase => self.browse_database(),
+            Action::RunTask => self.pick_task(),
+            Action::RerunTask => self.rerun_task(),
+            Action::ToggleZen => self.toggle_zen(),
+            Action::ToggleMaximize => self.toggle_maximize(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),
             Action::StepOver => self.step("next"),
@@ -1451,8 +1649,27 @@ impl App {
             Action::CodeActions => self.code_actions(),
             Action::ShowProblems => self.show_problems(),
             Action::NextProblem => self.jump_diagnostic(true, 1, false),
+            Action::ShowTodos => self.show_todos(),
+            Action::NextTodo => self.jump_todo(true, 1),
+            Action::PreviousTodo => self.jump_todo(false, 1),
             Action::PreviousProblem => self.jump_diagnostic(false, 1, false),
             Action::ShowLineDiagnostics => self.show_line_diagnostics(),
+            Action::ShowQuickfix => {
+                self.quickfix_ex("copen");
+            }
+            Action::NextQuickfix => self.quickfix_step(true, 1),
+            Action::PreviousQuickfix => self.quickfix_step(false, 1),
+            Action::ProblemsToQuickfix => self.quickfix_from_diagnostics(),
+            Action::ShowDiagnostics => self.open_picker(Mode::Diagnostics { severity: 0 }),
+            Action::ShowKeymaps => self.open_picker(Mode::Keymaps),
+            Action::ShowRegisters => self.open_picker(Mode::Registers),
+            Action::ShowMarks => self.open_picker(Mode::Marks),
+            Action::ShowJumps => self.open_picker(Mode::Jumps),
+            Action::ShowCommandHistory => self.open_picker(Mode::History),
+            Action::ResumePicker => self.resume_picker(),
+            Action::PinFile => self.toggle_pin(),
+            Action::ShowPins => self.show_pins(),
+            Action::ToggleOutline => self.toggle_outline(),
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::PickTheme => self.open_palette(Mode::Themes),
@@ -1463,6 +1680,15 @@ impl App {
                     self.open_palette(Mode::Review);
                 }
             }
+            Action::FileHistory => self.file_history(),
+            Action::GitLog => self.git_log(),
+            Action::CompareWithBranch => self.compare_picker(),
+            Action::Branches => self.branch_picker(),
+            Action::StashChanges => self.stash_prompt(),
+            Action::StashList => self.stash_list(),
+            Action::Lazygit => self.open_lazygit(),
+            Action::PullRequests => self.pull_requests(false),
+            Action::CheckoutPullRequest => self.pull_requests(true),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);
@@ -1703,6 +1929,10 @@ impl App {
     }
 
     fn paste_text(&mut self, text: &str) {
+        if let Some(t) = self.gitv.float.as_mut() {
+            t.paste(text);
+            return;
+        }
         if self.palette.is_none()
             && self.focus == Focus::Terminal
             && let Some(t) = self.terminal()
@@ -1724,6 +1954,11 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, ev: KeyEvent) {
+        // lazygit's floating window takes every key until it quits.
+        if let Some(t) = self.gitv.float.as_mut() {
+            t.key(ev);
+            return;
+        }
         let chord = Chord::from_event(&ev);
         self.message = None;
         // A popup closes on any key; Esc does nothing else.
@@ -1732,6 +1967,10 @@ impl App {
         }
         if self.help.is_some() {
             self.help_key(chord, &ev);
+            return;
+        }
+        // Spelling suggestions (z=) and the Undo Tree take the keys while they show.
+        if self.palette.is_none() && (self.spell_popup_key(ev) || self.undo_tree_key(ev)) {
             return;
         }
         // The Terminal panel takes every key but ⌘ shortcuts and the one that leaves it.
@@ -1752,6 +1991,10 @@ impl App {
             return;
         }
         if self.palette.is_none() && self.completion_key(chord) {
+            return;
+        }
+        // An AI suggestion takes Tab and Alt+Right (only with no completion list open).
+        if self.palette.is_none() && self.focus == Focus::Editor && self.ai_key(chord) {
             return;
         }
         if self.snippet_key(chord) {
@@ -1802,6 +2045,8 @@ impl App {
                     let c = if chord.mods & SHIFT != 0 { c.to_ascii_uppercase() } else { c };
                     match vim::leader_action(c) {
                         Some(a) => self.run(a),
+                        // Space 1 to Space 9: the pinned files.
+                        None if matches!(c, '1'..='9') => self.open_pin(c as usize - '0' as usize),
                         None => self.message = Some(format!("Space {c} is not bound. Press ? for all keys")),
                     }
                 }
@@ -1859,6 +2104,19 @@ impl App {
         {
             return;
         }
+        // A history, commit or compare tab: Enter follows a file row or a diff line, r reads it again.
+        if self.focus == Focus::Editor
+            && chord.mods & (CMD | CTRL | ALT) == 0
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+            && let Some(c) = match ev.code {
+                KeyCode::Enter => Some('\n'),
+                KeyCode::Char(c) => Some(c),
+                _ => None,
+            }
+            && self.git_view_key(c)
+        {
+            return;
+        }
         // A diff tab: s stages (or unstages) the hunk under the cursor.
         if self.focus == Focus::Editor
             && chord.mods == 0
@@ -1866,6 +2124,14 @@ impl App {
             && self.current().is_some_and(|e| e.file.diff_of.is_some())
         {
             self.stage_hunk();
+            return;
+        }
+        if self.focus == Focus::Outline && self.outline_key(chord) {
+            self.confirm = None;
+            return;
+        }
+        if self.focus == Focus::Quickfix && self.quickfix_key(chord) {
+            self.confirm = None;
             return;
         }
         if self.focus == Focus::SourceControl && self.scm_key(chord) {
@@ -2072,6 +2338,10 @@ impl App {
     }
 
     fn mouse(&mut self, ev: MouseEvent) {
+        // Nothing under lazygit's floating window is clicked through it.
+        if self.gitv.float.is_some() {
+            return;
+        }
         let at = Position::new(ev.column, ev.row);
         let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
         match ev.kind {
@@ -2105,6 +2375,9 @@ impl App {
                 }
                 if self.layout.terminal.contains(at) {
                     self.focus = Focus::Terminal;
+                    return;
+                }
+                if self.layout.quickfix.contains(at) && self.quickfix_click(ev.row) {
                     return;
                 }
                 // The side panel's border (or the column next to it) starts a resize.
@@ -2152,6 +2425,11 @@ impl App {
                     self.flash_at(Rect::new(r.x, r.y, r.width, 1));
                     // A click in another split focuses it; the next click places the cursor.
                     self.focus_pane(k);
+                } else if let Some((_, tab, crumb)) = self.layout.crumbs.iter().find(|(r, _, _)| r.contains(at)).cloned() {
+                    // A breadcrumb lists what is beside it.
+                    self.crumb_picker(tab, &crumb);
+                } else if self.layout.outline.contains(at) {
+                    self.outline_click(ev.row);
                 } else if self.layout.sticky.contains(at) {
                     // A click on a pinned scope header jumps to it.
                     if let Some(&(line, _)) = self.layout.rows.get((at.y - self.layout.sticky.y) as usize) {

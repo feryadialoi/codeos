@@ -74,6 +74,8 @@ pub struct Vim {
     /// Insert mode's ⌃O: 1 right after it, 2 once its one Normal command is being typed.
     one_shot: u8,
     one_shot_eol: bool,
+    /// `s`: jump labels being typed (flash.rs).
+    pub flash: Option<crate::flash::Flash>,
 }
 
 impl Vim {
@@ -101,12 +103,18 @@ impl Vim {
             insert_wait: false,
             one_shot: 0,
             one_shot_eol: false,
+            flash: None,
         }
+    }
+
+    /// The places jumped from (⌃o's list), oldest first: file and character index.
+    pub fn jump_list(&self) -> &[(Option<std::path::PathBuf>, usize)] {
+        &self.jumps
     }
 
     /// No command half typed and no register or mark letter awaited.
     pub fn idle(&self) -> bool {
-        self.pending.is_empty() && self.wait.is_none()
+        self.pending.is_empty() && self.wait.is_none() && self.flash.is_none()
     }
 }
 
@@ -145,6 +153,8 @@ pub enum Motion {
     LineUp,
     /// |: a column.
     Column,
+    /// A place picked with jump labels (s): exclusive, like a search.
+    Goto(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,6 +187,8 @@ enum Kind {
     Ds(char),
     /// Visual S{char}: surround the selection.
     VisualS(char),
+    /// s: jump labels, for an operator or not, maybe with the pattern's first character.
+    Flash(Option<char>, Option<char>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -291,8 +303,15 @@ fn parse(text: &str) -> Parsed {
             }
             let t = s[i];
             i += 1;
-            if t == 's' && matches!(c, 'y' | 'c' | 'd') {
-                return parse_surround(c, count, &s, i);
+            // ds and cs with a surrounding's name, and ys, are surround; s otherwise jumps
+            // to a label (ds ab, then the label, deletes to there).
+            if t == 's' {
+                return match (c, s.get(i)) {
+                    ('d' | 'c', None) => Parsed::Need,
+                    ('d' | 'c', Some(&ch)) if !is_surround_name(ch) => Parsed::Done(Command { count, kind: Kind::Flash(Some(c), Some(ch)) }),
+                    ('y' | 'c' | 'd', _) => parse_surround(c, count, &s, i),
+                    _ => Parsed::Done(Command { count, kind: Kind::Flash(Some(c), None) }),
+                };
             }
             let target = if t == c {
                 Target::Line
@@ -327,6 +346,14 @@ fn parse(text: &str) -> Parsed {
                     }
                     let t = s[i];
                     i += 1;
+                    if t == 's' {
+                        let op = match op {
+                            '~' => 'T',
+                            'u' => 'L',
+                            _ => 'R',
+                        };
+                        return done(Kind::Flash(Some(op), None));
+                    }
                     let target = if t == op || (t == 'g' && s.get(i) == Some(&op)) {
                         Target::Line
                     } else if t == 'i' || t == 'a' {
@@ -359,6 +386,9 @@ fn parse(text: &str) -> Parsed {
                     i += 1;
                     if t == 'c' {
                         return done(Kind::Operator('g', Target::Line));
+                    }
+                    if t == 's' {
+                        return done(Kind::Flash(Some('g'), None));
                     }
                     match parse_motion(t, &s, &mut i) {
                         MotionParse::Need => Parsed::Need,
@@ -393,7 +423,8 @@ fn parse(text: &str) -> Parsed {
             Some(&k) => done(Kind::Bracket(c, k)),
             None => Parsed::Need,
         },
-        'x' | 'X' | 'D' | 'C' | 's' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
+        's' => done(Kind::Flash(None, None)),
+        'x' | 'X' | 'D' | 'C' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
         | 'O' | 'v' | 'V' | 'n' | 'N' | 'K' | '*' | '#' | '.' | ':' | '/' | '?' | 'R' | '&' => done(Kind::Simple(c)),
         _ => match parse_motion(c, &s, &mut i) {
             MotionParse::Need => Parsed::Need,
@@ -480,6 +511,12 @@ fn parse_surround(op: char, count: Option<usize>, s: &[char], mut i: usize) -> P
     Parsed::Done(Command { count, kind })
 }
 
+/// What ds and cs take as a surrounding: brackets, quotes and t for tags. Any other letter
+/// starts jump labels with it, so `ds` then a word jumps (the b r B a aliases stay for ys).
+fn is_surround_name(ch: char) -> bool {
+    matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | 't')
+}
+
 /// ⌃W in the pending keys.
 pub const WINDOW: char = '\u{17}';
 
@@ -534,6 +571,20 @@ pub const LEADER: &[(char, Action)] = &[
     ('i', Action::PreviewHunk),
     ('S', Action::StageHunk),
     ('U', Action::ResetHunk),
+    ('L', Action::FileHistory),
+    ('V', Action::Branches),
+    ('J', Action::Lazygit),
+    ('X', Action::ShowDiagnostics),
+    ('K', Action::ShowKeymaps),
+    ('y', Action::ShowRegisters),
+    (';', Action::ResumePicker),
+    ('M', Action::PinFile),
+    ('\'', Action::ShowPins),
+    ('E', Action::ToggleOutline),
+    ('Y', Action::ShowTodos),
+    ('.', Action::RunTask),
+    ('Z', Action::ToggleZen),
+    ('u', Action::ShowUndoTree),
 ];
 
 /// The keys that can follow a key that waits for more, for the hint window: Space, g, z.
@@ -569,6 +620,8 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("x", "Open the URL under the cursor"),
                 (";", "Previous change"),
                 (",", "Next change"),
+                ("-", "Older text state (undo tree)"),
+                ("+", "Newer text state (undo tree)"),
             ]),
         )),
         "\u{17}" => Some((
@@ -582,6 +635,7 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("q", "Close split (or the editor)"),
                 ("c", "Close split (or the editor)"),
                 ("o", "Close the other splits"),
+                ("m", "Maximize the split (again: restore)"),
             ]),
         )),
         "z" => Some((
@@ -595,6 +649,9 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("o", "Unfold"),
                 ("M", "Fold all"),
                 ("R", "Unfold all"),
+                ("=", "Spelling suggestions"),
+                ("g", "Add the word to spell.txt"),
+                ("w", "Mark the word wrong"),
             ]),
         )),
         _ => None,
@@ -615,6 +672,7 @@ fn parse_visual(text: &str) -> Parsed {
         ['g'] => Parsed::Need,
         ['g', 'c'] => done(Kind::Simple('#')),
         ['U'] => done(Kind::Simple('U')),
+        ['s'] => done(Kind::Flash(None, None)),
         ['S'] => Parsed::Need,
         ['S', ch] => done(Kind::VisualS(*ch)),
         ['i' | 'a'] => Parsed::Need,
@@ -1397,6 +1455,10 @@ impl App {
     }
 
     fn vim_key_inner(&mut self, ev: KeyEvent) -> bool {
+        if self.vim.as_ref().is_some_and(|v| v.flash.is_some()) {
+            self.flash_key(ev);
+            return true;
+        }
         // init.lua's mappings come before the built-in keys.
         let user_mode = self.vim.as_ref().filter(|v| v.wait.is_none() && !v.replaying).map(|v| match v.mode {
             Mode::Normal => 'n',
@@ -1729,6 +1791,102 @@ impl App {
         true
     }
 
+    /// s: jump labels start, from `origin`, for an operator or to move.
+    fn flash_start(&mut self, op: Option<char>, first: Option<char>, origin: usize) {
+        if let Some(v) = self.vim.as_mut() {
+            v.flash = Some(crate::flash::Flash::new(op, origin));
+        }
+        match first {
+            Some(c) => self.flash_type(c),
+            None => self.message = Some("Jump: type what to jump to, then its label".into()),
+        }
+    }
+
+    /// The lines on screen, where jump labels look. Before the first draw (tests), 50 lines.
+    fn flash_lines(&self) -> Vec<usize> {
+        let height = match self.layout.text.height {
+            0 => 50,
+            h => h as usize,
+        };
+        self.current().map(|e| e.view_lines(height)).unwrap_or_default()
+    }
+
+    /// A character for the pattern: the matches and labels are found again.
+    fn flash_type(&mut self, c: char) {
+        let lines = self.flash_lines();
+        let Some(e) = self.tabs.get(self.active) else { return };
+        let Some(f) = self.vim.as_mut().and_then(|v| v.flash.as_mut()) else { return };
+        f.pattern.push(c);
+        f.update(e, &lines);
+        self.message = Some(match f.matches.len() {
+            0 => format!("Jump: {} (no match on screen)", f.pattern),
+            n => format!("Jump: {} ({n} on screen)", f.pattern),
+        });
+    }
+
+    /// A key while jump labels show: a label jumps, other letters search on, Backspace takes
+    /// one back, Enter jumps to the nearest match, Esc stops.
+    fn flash_key(&mut self, ev: KeyEvent) {
+        let Some(f) = self.vim.as_mut().and_then(|v| v.flash.as_mut()) else { return };
+        match ev.code {
+            KeyCode::Esc => {
+                if let Some(v) = self.vim.as_mut() {
+                    v.flash = None;
+                }
+            }
+            KeyCode::Enter => {
+                let to = f.matches.first().map(|m| m.0);
+                self.flash_jump(to);
+            }
+            KeyCode::Backspace => {
+                f.pattern.pop();
+                let pattern = std::mem::take(&mut f.pattern);
+                for c in pattern.chars() {
+                    self.flash_type(c);
+                }
+            }
+            KeyCode::Char(c) if !ev.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) => match f.label_key(c) {
+                Some(Some(at)) => self.flash_jump(Some(at)),
+                Some(None) => {}
+                None => self.flash_type(c),
+            },
+            _ => {}
+        }
+    }
+
+    /// Ends the jump labels at `to`: the cursor goes there (Visual grows to it), or the
+    /// operator acts from where the cursor was up to it. A jump is kept in the jump list.
+    fn flash_jump(&mut self, to: Option<usize>) {
+        let Some(f) = self.vim.as_mut().and_then(|v| v.flash.take()) else { return };
+        self.message = None;
+        let Some(to) = to else { return };
+        let mode = self.vim.as_ref().map_or(Mode::Normal, |v| v.mode);
+        match f.op {
+            Some(op) => {
+                self.vim_operator(op, Target::Motion(Motion::Goto(to)), None, f.origin);
+            }
+            None if matches!(mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock) => {
+                if let Some(v) = self.vim.as_mut() {
+                    v.vcursor = to;
+                }
+                if let Some(e) = self.editor() {
+                    e.cursor = to;
+                    e.forget_column();
+                }
+                self.vim_sync();
+            }
+            None => {
+                self.vim_push_jump(f.origin);
+                if let Some(e) = self.editor() {
+                    e.forget_column();
+                    e.set_cursor(to);
+                }
+            }
+        }
+        self.follow_cursor = true;
+        self.vim_settle();
+    }
+
     /// ⌃R in Insert mode: the text of register `c` goes in.
     fn vim_insert_register(&mut self, c: char) {
         self.clipboard.register = c.is_ascii_alphanumeric().then_some(c);
@@ -1756,6 +1914,7 @@ impl App {
                 }
             }
             'o' | '\u{f}' => self.close_other_splits(),
+            'm' => self.run(Action::ToggleMaximize),
             _ => self.message = Some(format!("Ctrl+W {k} is not bound. Press ? for all keys")),
         }
     }
@@ -2035,6 +2194,7 @@ impl App {
                 (first_non_blank(e, l), true, false)
             }
             Motion::LineUp => (first_non_blank(e, line.saturating_sub(n)), true, false),
+            Motion::Goto(at) => (at.min(e.len()), false, false),
             Motion::Column => {
                 let (start, end) = (e.line_start(line), e.line_end(line));
                 ((start + n - 1).min(end.saturating_sub(1).max(start)), false, false)
@@ -2148,6 +2308,8 @@ impl App {
             Kind::Leader(k) => {
                 match leader_action(k) {
                     Some(a) => self.run(a),
+                    // Space 1 to Space 9: the pinned files.
+                    None if matches!(k, '1'..='9') => self.open_pin(k as usize - '0' as usize),
                     None => self.message = Some(format!("Space {k} is not bound. Press ? for all keys")),
                 }
                 false
@@ -2164,6 +2326,10 @@ impl App {
                 }
                 false
             }
+            Kind::Bracket(dir, 's') => {
+                self.spell_jump(dir == ']', n);
+                false
+            }
             Kind::Bracket(dir, k) => {
                 if k == 'x' && !self.jump_conflict(dir == ']') {
                     self.message = Some("No merge conflicts in this file".into());
@@ -2174,6 +2340,14 @@ impl App {
                 }
                 if k == 'c' {
                     self.jump_hunk(dir == ']', n.max(1));
+                }
+                // ]q [q: the next / previous quickfix entry.
+                if k == 'q' {
+                    self.quickfix_step(dir == ']', n.max(1));
+                }
+                // ]t [t: TODO comments (todo.rs).
+                if k == 't' {
+                    self.jump_todo(dir == ']', n.max(1));
                 }
                 if k == dir {
                     self.vim_section(dir == ']', n.max(1), pos);
@@ -2224,12 +2398,22 @@ impl App {
                     'f' => self.vim_goto_file(pos),
                     'x' => self.vim_open_url(pos),
                     ';' | ',' => self.vim_change_step(k == ';', n.max(1)),
+                    '-' | '+' => self.undo_time(k == '+', n.max(1)),
                     _ => {}
                 }
                 false
             }
             Kind::Window(k) => {
                 self.vim_window(k);
+                false
+            }
+            // Spell check: z= suggestions, zg a good word, zw a wrong one.
+            Kind::Z('=') => {
+                self.spell_suggest();
+                false
+            }
+            Kind::Z(k @ ('g' | 'w')) => {
+                self.spell_mark(k == 'g');
                 false
             }
             Kind::Z(k) => {
@@ -2260,6 +2444,10 @@ impl App {
             Kind::Cs(old, new) => self.vim_surround_change(old, Some(new), pos),
             Kind::Ds(old) => self.vim_surround_change(old, None, pos),
             Kind::VisualS(_) => false,
+            Kind::Flash(op, first) => {
+                self.flash_start(op, first, pos);
+                false
+            }
         }
     }
 
@@ -2529,6 +2717,11 @@ impl App {
                 let line = e.line_of(pos);
                 let last = (line + n - 1).min(last_line(e).max(line));
                 Some((e.line_start(line), e.line_start(last), true, false))
+            }
+            // Functions, classes and arguments come from the syntax tree.
+            Target::Object(inner, ch @ ('f' | 'c' | 'a')) => {
+                let e = self.editor()?;
+                crate::textobj::find(e, pos, inner, ch, n).map(|(a, b)| (a, b, false, false))
             }
             Target::Object(inner, ch) => {
                 let e = self.current()?;
@@ -2833,8 +3026,16 @@ impl App {
             Kind::Operator(op, Target::Object(inner, ch)) => {
                 // In Visual mode, "iw" and friends select the object; d, c, y act on it.
                 let _ = op;
-                if let Some(e) = self.current()
-                    && let Some((a, b, _)) = object(e, vcursor, inner, ch)
+                let anchor = self.vim.as_ref().map_or(vcursor, |v| v.visual_anchor);
+                let found = if matches!(ch, 'f' | 'c' | 'a') {
+                    // Again on a selection that already is the object: the one around it.
+                    let selected = (anchor.min(vcursor), anchor.max(vcursor) + 1);
+                    let e = self.editor();
+                    e.and_then(|e| (1..=8).filter_map(|n| crate::textobj::find(e, vcursor, inner, ch, n)).find(|&r| r != selected))
+                } else {
+                    self.current().and_then(|e| object(e, vcursor, inner, ch)).map(|(a, b, _)| (a, b))
+                };
+                if let Some((a, b)) = found
                     && let Some(v) = self.vim.as_mut()
                 {
                     v.visual_anchor = a;
@@ -2920,6 +3121,7 @@ impl App {
             // Space / comments the selected lines, like gc.
             Kind::Leader('/') => self.vim_visual_operator('g'),
             Kind::VisualS(ch) => self.vim_visual_surround(ch),
+            Kind::Flash(_, first) => self.flash_start(None, first, vcursor),
             Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
             Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Window(_) | Kind::Replace(_) => {
                 self.vim_escape();
@@ -3092,7 +3294,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default() };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -3211,6 +3413,118 @@ mod tests {
         assert_eq!(text(&a), "call(\"yo\", x)\n");
         keys(&mut a, "di(");
         assert_eq!(text(&a), "call()\n");
+    }
+
+    #[test]
+    fn syntax_text_objects_with_operators_counts_and_visual() {
+        let src = "struct S;\nimpl S {\n    fn go(&self, a: u8, b: u8) {\n        let f = |x| x;\n    }\n}\n";
+        let at = |s: &str| src.find(s).unwrap();
+        let mut a = app(src, at("x;"));
+        keys(&mut a, "daf");
+        assert_eq!(text(&a), src.replace("|x| x", ""));
+        let mut a = app(src, at("x;"));
+        keys(&mut a, "d2af");
+        assert_eq!(text(&a), "struct S;\nimpl S {\n    \n}\n");
+        let mut a = app(src, at("a: u8"));
+        keys(&mut a, "daa");
+        assert_eq!(text(&a), src.replace("a: u8, ", ""));
+        // The cursor is on the next argument now.
+        keys(&mut a, "cianew: i8<esc>");
+        assert_eq!(text(&a), src.replace("a: u8, b: u8", "new: i8"));
+        let mut a = app(src, at("let"));
+        keys(&mut a, "yic");
+        assert_eq!(a.clipboard.paste().0, "    fn go(&self, a: u8, b: u8) {\n        let f = |x| x;\n    }\n");
+        // Visual: af selects the function, af again the one around it.
+        let mut a = app(src, at("x;"));
+        keys(&mut a, "vaf");
+        assert_eq!(a.current().unwrap().selected_text().unwrap(), "|x| x");
+        keys(&mut a, "afd");
+        assert_eq!(text(&a), "struct S;\nimpl S {\n    \n}\n");
+    }
+
+    #[test]
+    fn s_jumps_to_a_label_as_a_move_an_operator_and_in_visual() {
+        let src = "xx ab cd ab\nab\n";
+        // Labels go nearest first: 3 gets a, 9 gets s, 12 gets d.
+        let mut a = app(src, 0);
+        keys(&mut a, "sab");
+        let labels: Vec<(usize, String)> = a.vim.as_ref().unwrap().flash.as_ref().unwrap().matches.iter().map(|m| (m.0, m.2.clone())).collect();
+        assert_eq!(labels, [(3, "a".into()), (9, "s".into()), (12, "d".into())]);
+        keys(&mut a, "s");
+        assert_eq!(cursor(&a), 9);
+        assert!(a.vim.as_ref().unwrap().flash.is_none());
+        keys(&mut a, "<c-o>");
+        assert_eq!(cursor(&a), 0, "the jump is in the jump list");
+        // d s ab then the label deletes up to there; ds( still deletes brackets.
+        keys(&mut a, "dsaba");
+        assert_eq!(text(&a), "ab cd ab\nab\n");
+        // Visual grows to the label.
+        let mut a = app(src, 0);
+        keys(&mut a, "vsabsd");
+        assert_eq!(text(&a), "b\nab\n");
+        // Esc stops without moving; Enter takes the nearest.
+        let mut a = app(src, 0);
+        keys(&mut a, "scd<esc>x");
+        assert_eq!(text(&a), "x ab cd ab\nab\n");
+        keys(&mut a, "scd<cr>");
+        assert_eq!(cursor(&a), 5);
+        let mut b = app("f(a)\n", 2);
+        keys(&mut b, "ds(");
+        assert_eq!(text(&b), "fa\n");
+    }
+
+    #[test]
+    fn spell_keys_jump_suggest_and_add_words() {
+        let mut a = app("// This is a tset of qick words.\nfn main() {}\n", 0);
+        a.spell = crate::spell::Spell::with_words(crate::spell::Scope::Comments, &["this", "is", "a", "test", "of", "quick", "word", "fn"]);
+        a.editor().unwrap().file.update_highlights();
+        keys(&mut a, "]s");
+        assert_eq!(cursor(&a), 13);
+        keys(&mut a, "]s");
+        assert_eq!(cursor(&a), 21);
+        keys(&mut a, "]s");
+        assert_eq!(cursor(&a), 13, "wraps around");
+        keys(&mut a, "z=");
+        assert_eq!(a.spell.popup.as_ref().unwrap().items[0], "test");
+        keys(&mut a, "1");
+        assert_eq!(text(&a), "// This is a test of qick words.\nfn main() {}\n");
+        assert!(a.spell.popup.is_none());
+        keys(&mut a, "u");
+        assert_eq!(text(&a), "// This is a tset of qick words.\nfn main() {}\n");
+        keys(&mut a, "[s");
+        assert_eq!(cursor(&a), 21);
+        keys(&mut a, "zg]s");
+        assert_eq!(cursor(&a), 13, "qick is a word now");
+        keys(&mut a, "2[s");
+        assert_eq!(cursor(&a), 13);
+    }
+
+    #[test]
+    fn undo_branches_walk_by_time_and_the_undo_tree_previews() {
+        let mut a = app("one\n", 0);
+        keys(&mut a, "A two<esc>A three<esc>uA four<esc>");
+        assert_eq!(text(&a), "one two four\n");
+        keys(&mut a, "g-");
+        assert_eq!(text(&a), "one two three\n", "the undone branch is still there");
+        keys(&mut a, "g+");
+        assert_eq!(text(&a), "one two four\n");
+        keys(&mut a, "2g-");
+        assert_eq!(text(&a), "one two\n");
+        keys(&mut a, "g+g+");
+        // Space u: k previews the row above, Esc puts the text back.
+        keys(&mut a, " u");
+        let rows: Vec<usize> = a.undo_tree.as_ref().unwrap().rows.iter().map(|r| r.depth).collect();
+        assert_eq!(rows, [0, 0, 1, 0]);
+        keys(&mut a, "k");
+        assert_eq!(text(&a), "one two three\n");
+        keys(&mut a, "<esc>");
+        assert!(a.undo_tree.is_none());
+        assert_eq!(text(&a), "one two four\n");
+        // g goes to the first state; Enter keeps it.
+        keys(&mut a, " ug<cr>");
+        assert_eq!(text(&a), "one\n");
+        keys(&mut a, "<c-r>");
+        assert_eq!(text(&a), "one two\n");
     }
 
     #[test]
@@ -4106,7 +4420,7 @@ mod tests {
         run(&["add", "a.rs"]);
         run(&["commit", "-q", "-m", "base"]);
         std::fs::write(dir.join("a.rs"), now).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default() };
         let mut app = App::new(dir.clone(), Some(dir.join("a.rs")), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         (app, dir)

@@ -30,6 +30,10 @@ pub enum Language {
     Sql,
     Dockerfile,
     Makefile,
+    /// A Go module's go.mod.
+    GoMod,
+    /// A Go workspace's go.work.
+    GoWork,
     Bend,
     Swift,
     /// Comma- and tab-separated values: columns colored by `csv::spans`, and a table view.
@@ -37,6 +41,11 @@ pub enum Language {
     Tsv,
     /// A diff or patch: lines colored by their first character.
     Diff,
+    /// HTTP requests (.http, .rest) and the response view, colored by `http::spans`.
+    Http,
+    /// A MongoDB playground (.mongodb.js, .mongodb): JavaScript run by mongosh (src/db.rs),
+    /// colored as JavaScript.
+    MongoDb,
     /// A language only a server in config.toml knows: an index into `lsp::user().languages`.
     Other(u8),
 }
@@ -58,6 +67,9 @@ impl Language {
         match name {
             "Dockerfile" | "Containerfile" => return Some(Language::Dockerfile),
             "Makefile" | "makefile" | "GNUmakefile" => return Some(Language::Makefile),
+            "go.mod" => return Some(Language::GoMod),
+            "go.work" => return Some(Language::GoWork),
+            _ if name.to_ascii_lowercase().ends_with(".mongodb.js") => return Some(Language::MongoDb),
             ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile" => {
                 return Some(Language::Shell);
             }
@@ -88,6 +100,8 @@ impl Language {
             "diff" | "patch" => Language::Diff,
             "csv" => Language::Csv,
             "tsv" => Language::Tsv,
+            "http" | "rest" => Language::Http,
+            "mongodb" => Language::MongoDb,
             _ => return None,
         })
     }
@@ -113,11 +127,15 @@ impl Language {
             Language::Sql => "SQL",
             Language::Dockerfile => "Dockerfile",
             Language::Makefile => "Makefile",
+            Language::GoMod => "go.mod",
+            Language::GoWork => "go.work",
             Language::Bend => "Bend",
             Language::Swift => "Swift",
             Language::Diff => "Diff",
             Language::Csv => "CSV",
             Language::Tsv => "TSV",
+            Language::Http => "HTTP",
+            Language::MongoDb => "MongoDB",
             Language::Other(i) => crate::lsp::user().languages.get(i as usize).map_or("Other", |l| l.name),
         }
     }
@@ -134,6 +152,9 @@ impl Language {
             | Language::Cpp
             | Language::Java
             | Language::Swift
+            | Language::GoMod
+            | Language::GoWork
+            | Language::MongoDb
             | Language::Json => Some("//"),
             Language::Python
             | Language::Shell
@@ -141,6 +162,7 @@ impl Language {
             | Language::Yaml
             | Language::Dockerfile
             | Language::Makefile
+            | Language::Http
             | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
             Language::Markdown | Language::Html | Language::Css | Language::Diff | Language::Csv | Language::Tsv | Language::Other(_) => None,
@@ -149,7 +171,7 @@ impl Language {
 
     /// Whether the language indents with tabs by convention.
     pub fn uses_tabs(self) -> bool {
-        matches!(self, Language::Go | Language::Makefile)
+        matches!(self, Language::Go | Language::GoMod | Language::GoWork | Language::Makefile)
     }
 
     /// Slot in the grammar table, for languages with a grammar.
@@ -158,7 +180,7 @@ impl Language {
             Language::Rust => 0,
             Language::Go => 1,
             Language::Python => 2,
-            Language::JavaScript => 3,
+            Language::JavaScript | Language::MongoDb => 3,
             Language::TypeScript => 4,
             Language::Tsx => 5,
             Language::Json => 6,
@@ -168,6 +190,8 @@ impl Language {
             Language::Yaml => 10,
             Language::Makefile => 11,
             Language::Markdown => 12,
+            Language::GoMod => 13,
+            Language::Sql => 14,
             _ => return None,
         })
     }
@@ -214,9 +238,14 @@ pub fn highlight_id(name: &str) -> Option<u16> {
     NAMES.iter().position(|n| *n == name).map(|i| i as u16)
 }
 
+/// The highlight name of a `Span`'s index.
+pub fn name_of(highlight: u16) -> &'static str {
+    NAMES.get(highlight as usize).copied().unwrap_or("")
+}
+
 /// The color of a highlight name, from the terminal's own palette so it follows its theme.
 pub fn style(highlight: u16) -> Style {
-    let name = NAMES.get(highlight as usize).copied().unwrap_or("");
+    let name = name_of(highlight);
     let fg = |c| Style::default().fg(c);
     // A bundled theme's own syntax colors.
     if let Some(s) = &crate::theme::theme().syntax {
@@ -279,8 +308,21 @@ pub struct Span {
     pub highlight: u16,
 }
 
-static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 13] = [const { OnceLock::new() }; 13];
-static TAGS: [OnceLock<Option<Query>>; 13] = [const { OnceLock::new() }; 13];
+static GRAMMARS: [OnceLock<Option<HighlightConfiguration>>; 15] = [const { OnceLock::new() }; 15];
+static TAGS: [OnceLock<Option<Query>>; 15] = [const { OnceLock::new() }; 15];
+
+/// go.mod colors: the grammar's own query colors only keywords, versions and comments, so
+/// module paths, file paths and the newer `tool` and `godebug` directives are added here.
+const GOMOD_HIGHLIGHTS: &str = r#"
+["module" "go" "toolchain" "require" "exclude" "replace" "retract" "ignore" "godebug" "tool"] @keyword
+["=>" "="] @operator
+["(" ")"] @punctuation
+(comment) @comment
+[(version) (go_version) (toolchain_name)] @string
+(file_path) @string.special
+[(module_path) (tool)] @module
+(escape_sequence) @escape
+"#;
 /// Markdown's inline grammar (emphasis, links, code spans), injected into each paragraph.
 static MARKDOWN_INLINE: OnceLock<Option<HighlightConfiguration>> = OnceLock::new();
 
@@ -318,7 +360,7 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Rust => tree_sitter_rust::LANGUAGE.into(),
         Language::Go => tree_sitter_go::LANGUAGE.into(),
         Language::Python => tree_sitter_python::LANGUAGE.into(),
-        Language::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        Language::JavaScript | Language::MongoDb => tree_sitter_javascript::LANGUAGE.into(),
         Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         Language::Json => tree_sitter_json::LANGUAGE.into(),
@@ -328,6 +370,8 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         Language::Makefile => tree_sitter_make::LANGUAGE.into(),
         Language::Markdown => tree_sitter_md::LANGUAGE.into(),
+        Language::GoMod => tree_sitter_gomod_orchard::LANGUAGE.into(),
+        Language::Sql => tree_sitter_sequel::LANGUAGE.into(),
         _ => return None,
     })
 }
@@ -360,6 +404,9 @@ fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
         "typescript" => Language::TypeScript,
         "bash" | "shell" | "console" => Language::Shell,
         "make" | "makefile" => Language::Makefile,
+        "gomod" | "go.mod" => Language::GoMod,
+        "sql" | "postgresql" | "postgres" | "pgsql" | "mysql" | "sqlite" => Language::Sql,
+        "gowork" | "go.work" => Language::GoWork,
         "markdown" => Language::Markdown,
         ext => Language::detect_builtin(Path::new(&format!("x.{ext}")))?,
     };
@@ -376,11 +423,16 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 tree_sitter_javascript::HIGHLIGHT_QUERY
             );
             let md_block = tree_sitter_md::HIGHLIGHT_QUERY_BLOCK.replacen("  (fenced_code_block)\n", "", 1);
+            // `(comment) @comment @spell`: the last name wins, and @spell has no color. The
+            // grammar's older names become the ones colored here.
+            let sql_query = [(" @spell", ""), ("@float", "@number"), ("@conditional", "@keyword"), ("@storageclass", "@keyword"), ("@field", "@property"), ("@parameter", "@variable.parameter")]
+                .iter()
+                .fold(tree_sitter_sequel::HIGHLIGHTS_QUERY.to_string(), |q, (from, to)| q.replace(from, to));
             let query: &str = match language {
                 Language::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
                 Language::Go => tree_sitter_go::HIGHLIGHTS_QUERY,
                 Language::Python => tree_sitter_python::HIGHLIGHTS_QUERY,
-                Language::JavaScript => tree_sitter_javascript::HIGHLIGHT_QUERY,
+                Language::JavaScript | Language::MongoDb => tree_sitter_javascript::HIGHLIGHT_QUERY,
                 Language::TypeScript | Language::Tsx => &ts_query,
                 Language::Json => tree_sitter_json::HIGHLIGHTS_QUERY,
                 Language::Toml => tree_sitter_toml_ng::HIGHLIGHTS_QUERY,
@@ -388,6 +440,8 @@ fn config(language: Language) -> Option<&'static HighlightConfiguration> {
                 Language::Shell => tree_sitter_bash::HIGHLIGHT_QUERY,
                 Language::Bend => tree_sitter_bend::HIGHLIGHTS_QUERY,
                 Language::Makefile => tree_sitter_make::HIGHLIGHTS_QUERY,
+                Language::GoMod => GOMOD_HIGHLIGHTS,
+                Language::Sql => &sql_query,
                 // Without the whole fence as literal: its `@none` reset on the content does not
                 // apply here, so the fenced code would stay green under its own colors.
                 Language::Markdown => &md_block,
@@ -412,7 +466,7 @@ fn tags(language: Language) -> Option<&'static Query> {
                 Language::Rust => tree_sitter_rust::TAGS_QUERY,
                 Language::Go => tree_sitter_go::TAGS_QUERY,
                 Language::Python => tree_sitter_python::TAGS_QUERY,
-                Language::JavaScript => tree_sitter_javascript::TAGS_QUERY,
+                Language::JavaScript | Language::MongoDb => tree_sitter_javascript::TAGS_QUERY,
                 Language::TypeScript | Language::Tsx => &ts_query,
                 Language::Bend => BEND_TAGS,
                 Language::Makefile => MAKE_TAGS,
@@ -447,6 +501,33 @@ pub struct Symbol {
     pub kind: String,
     /// Byte offset of the name.
     pub byte: usize,
+}
+
+/// The definitions in a parsed file with the bytes each covers, for the outline when no
+/// language server answers: name, kind, the definition's byte range, the name's first byte.
+pub fn definitions(language: Language, tree: &Tree, source: &[u8]) -> Vec<(String, String, std::ops::Range<usize>, usize)> {
+    let Some(query) = tags(language) else { return Vec::new() };
+    let names = query.capture_names();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(query, tree.root_node(), source);
+    let mut out: Vec<(String, String, std::ops::Range<usize>, usize)> = Vec::new();
+    while let Some(m) = matches.next() {
+        let (mut name, mut def) = (None, None);
+        for capture in m.captures() {
+            let capture_name = names[capture.index as usize];
+            if capture_name == "name" {
+                name = Some(capture.node);
+            } else if let Some(k) = capture_name.strip_prefix("definition.") {
+                def = Some((k, capture.node));
+            }
+        }
+        if let (Some(n), Some((kind, node))) = (name, def)
+            && !out.iter().any(|d| d.3 == n.start_byte())
+        {
+            out.push((String::from_utf8_lossy(&source[n.byte_range()]).into_owned(), kind.to_string(), node.byte_range(), n.start_byte()));
+        }
+    }
+    out
 }
 
 /// The definitions in a parsed file, in file order.
@@ -520,6 +601,12 @@ pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
     if let Some(sep) = crate::csv::separator(language) {
         return Some(crate::csv::spans(source, sep));
     }
+    if language == Language::GoWork {
+        return Some(crate::gowork::spans(source));
+    }
+    if language == Language::Http {
+        return Some(crate::http::spans(source));
+    }
     let config = config(language)?;
     HIGHLIGHTER.with_borrow_mut(|highlighter| {
         // A closure, not the fn itself: the fn's higher-ranked lifetime does not fit.
@@ -566,9 +653,46 @@ mod tests {
             Language::Yaml,
             Language::Makefile,
             Language::Markdown,
+            Language::GoMod,
+            Language::Sql,
         ] {
             assert!(config(language).is_some(), "{} grammar failed to load", language.name());
         }
+    }
+
+    #[test]
+    fn go_mod_colors_paths_versions_and_directives() {
+        let src = "module example.com/tasks\n\ngo 1.24.0\n\nrequire (\n\tgithub.com/a/b v1.2.3 // indirect\n)\n\ntool golang.org/x/tools/cmd/stringer\n\nreplace example.com/x v1.0.0 => ../x\n";
+        let spans = highlight(Language::GoMod, src.as_bytes()).unwrap();
+        let colored: Vec<(&str, &str)> = spans.iter().map(|s| (&src[s.start..s.end], NAMES[s.highlight as usize])).collect();
+        for want in [
+            ("module", "keyword"),
+            ("example.com/tasks", "module"),
+            ("1.24.0", "string"),
+            ("github.com/a/b", "module"),
+            ("v1.2.3", "string"),
+            ("// indirect", "comment"),
+            ("tool", "keyword"),
+            ("golang.org/x/tools/cmd/stringer", "module"),
+            ("=>", "operator"),
+            ("../x", "string.special"),
+        ] {
+            assert!(colored.contains(&want), "{want:?} not in {colored:?}");
+        }
+        assert_eq!(Language::detect(Path::new("/p/go.mod")), Some(Language::GoMod));
+        assert_eq!(Language::detect(Path::new("/p/go.work")), Some(Language::GoWork));
+    }
+
+    #[test]
+    fn sql_colors_keywords_strings_numbers_and_comments() {
+        let src = "-- paid orders\nSELECT o.id, count(*) AS n, CASE WHEN o.total > 5.50 THEN 1 END FROM orders o\nWHERE o.status = 'paid' AND o.total > 100\nGROUP BY o.id;\n";
+        let spans = highlight(Language::Sql, src.as_bytes()).unwrap();
+        let colored: Vec<(&str, &str)> = spans.iter().map(|s| (&src[s.start..s.end], NAMES[s.highlight as usize])).collect();
+        for want in [("-- paid orders", "comment"), ("SELECT", "keyword"), ("FROM", "keyword"), ("WHERE", "keyword"), ("'paid'", "string"), ("100", "number"), ("5.50", "number"), ("CASE", "keyword"), ("WHEN", "keyword")] {
+            assert!(colored.contains(&want), "{want:?} not in {colored:?}");
+        }
+        // A ```sql fence in Markdown is colored too.
+        assert!(injected("sql").is_some() && injected("postgresql").is_some());
     }
 
     #[test]
@@ -578,6 +702,7 @@ mod tests {
             (Language::Yaml, "key: value # c\nlist:\n  - 1\n"),
             (Language::Json, "{\"a\": [1, true]}\n"),
             (Language::Makefile, "CC := cc # c\nall: main.o\n\t$(CC) -o app $^\n"),
+            (Language::GoWork, "go 1.24.0\nuse ./api // c\n"),
         ] {
             let spans = highlight(language, src.as_bytes()).unwrap_or_default();
             assert!(spans.len() >= 3, "{} has {} colored runs", language.name(), spans.len());

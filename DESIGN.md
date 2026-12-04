@@ -221,6 +221,7 @@ LSP language id are the server's name.
 | swift | Swift | sourcekit-lsp | Xcode command line tools |
 | bend | Bend | bend-language-server | `cargo install bend-language-server` |
 | markdown | Markdown | marksman | `brew install marksman` |
+| sql | SQL | postgres-language-server | `brew install postgres-language-server` (or npm `@postgres-language-server/cli`) |
 
 Java: JetBrains' Java server is better but ships only inside its VS Code extension under a
 preview license, with no supported standalone launch, so jdtls is the default.

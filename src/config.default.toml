@@ -31,6 +31,9 @@
 # as boxes or question marks.
 # icons = "nerd"
 
+# Zen mode (Space Z) shows the file alone with its text centered at this many columns.
+# zen_width = 100
+
 
 # ---- Keys ------------------------------------------------------------------------------
 
@@ -41,7 +44,8 @@
 
 # ---- Editing ---------------------------------------------------------------------------
 
-# true: Save formats the file with its language server first.
+# true: Save formats the file first: with the language's formatter when it is installed
+# (see [format.<language>] below), else with its language server.
 # format_on_save = false
 
 # true: long lines wrap at the edge of the editor instead of scrolling sideways.
@@ -50,9 +54,40 @@
 # true: line numbers count up and down from the cursor's line, as vim's relativenumber.
 # relative_numbers = false
 
+# AI inline completion, as copilot does it: after a short pause in typing (Insert mode), a
+# model suggests the text that continues at the cursor, shown dim after it. Tab takes it
+# all, Alt+Right (or Ctrl+Right) one word, Esc or any other key drops it.
+# "off": nothing is ever sent. "claude": the Anthropic API, with the key in the
+# ANTHROPIC_API_KEY environment variable; the file's text around the cursor is sent.
+# ai_completion = "off"
+
+# The model for ai_completion = "claude".
+# ai_model = "claude-haiku-5-5"
+
+# true: a color value (#rrggbb, and in CSS-like files #rgb, rgb() and hsl()) is drawn on its
+# own color, as nvim-colorizer does.
+# color_swatches = true
+
+# true: (), [] and {} take a color by how deep they nest (six colors from the theme), in
+# code only (not in strings or comments), as rainbow-delimiters does.
+# rainbow_brackets = false
+
 # true: the scope the top line is in (function, impl, class) stays pinned at the top of the
 # editor while you scroll through it.
 # sticky_scroll = true
+
+# true: a bar over the text shows the file's path and the symbols around the cursor
+# (folder › file › function › closure); a click on a part lists what is beside it.
+# breadcrumbs = true
+
+# Spell check: "markdown" checks Markdown and git commit messages, "comments" also the
+# comments and strings in code, "off" nothing. ]s [s move between misspelled words, z=
+# suggests, zg adds a word to spell.txt next to this file, zw marks one wrong.
+# spell = "markdown"
+
+# true: undo history is saved (in undo/ next to this file) when a file is saved or closed,
+# and comes back when it opens again with the same text.
+# persistent_undo = true
 
 
 # ---- Language servers ------------------------------------------------------------------
@@ -88,3 +123,59 @@
 # command = ["elixir-ls"]
 # files = ["ex", "exs"]
 # install = "brew install elixir-ls"
+
+
+# ---- Formatters ------------------------------------------------------------------------
+
+# Format Document (Space =) and format_on_save run a language's formatter, a command that
+# reads the file on stdin and prints it formatted; the first one installed runs. Built in:
+#   go: goimports then gofumpt (both, in turn), else gofmt     rust: rustfmt
+#   python: ruff format    toml: taplo fmt    shell: shfmt
+#   javascript, typescript, tsx, json, css, html, markdown, yaml: prettier
+# With none installed the language server formats. {path} is the file, {dir} its folder,
+# {edition} the Rust edition from Cargo.toml. chain = true runs every installed one in turn.
+#
+# [format.go]
+# commands = [["gofumpt"], ["gofmt"]]
+#
+# [format.python]
+# commands = [["black", "-q", "-"]]
+
+
+# ---- Linters ---------------------------------------------------------------------------
+
+# A file is linted when it is opened or saved, in the background; what the linter finds
+# shows with the language server's diagnostics. The first installed one runs. Built in:
+#   go: golangci-lint    python: ruff check    javascript, typescript, tsx: eslint (only
+#   with an eslint config in the project)    shell: shellcheck
+# Output is read by the program's name (golangci-lint, ruff, eslint, shellcheck as JSON);
+# any other linter should print lines like path:line:col: message.
+#
+# [lint.go]
+# commands = [["golangci-lint", "run", "--out-format", "json", "{dir}"]]
+
+
+# ---- Tools -----------------------------------------------------------------------------
+
+# Databases for .sql files and MongoDB playgrounds (.mongodb.js; Space t runs the
+# statement or block under the cursor) and Database: Browse. PostgreSQL runs through psql,
+# MySQL through mysql, SQLite through sqlite3, MongoDB through mongosh. A project's .env
+# DATABASE_URL and MONGODB_URI are offered too.
+#
+# [db.local]
+# url = "postgres://me@localhost:5432/app"
+#
+# [db.notes]
+# url = "sqlite:notes.db"
+#
+# [db.mongo]
+# url = "mongodb://localhost:27017/app"
+#
+# Tasks of your own for the tasks list (Space .), next to the ones the project's files
+# define (package.json, Cargo.toml, go.mod, Makefile, justfile, Taskfile.yml). cwd is
+# relative to the project and may be left out.
+#
+# [[task]]
+# name = "serve docs"
+# cmd = "mdbook serve"
+# cwd = "docs"

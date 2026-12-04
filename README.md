@@ -25,7 +25,7 @@ the final say on what they change.
 | Capability | What you get |
 |---|---|
 | 🎹 **Vim first, but approachable** | Full vim (operators, text objects, macros, registers, ex commands) with `Space` and a letter for every command, so no terminal steals a key. `mode = "default"` gives VS Code keys instead |
-| 🧠 **Language servers** | Completion, diagnostics, hover, go to definition, references, call hierarchy, rename, quick fix, inlay hints and semantic colors for Rust, Go, Python, TypeScript, Java, Swift, HTML, Markdown and any server you add |
+| 🧠 **Language servers** | Completion, diagnostics, hover, go to definition, references, call hierarchy, rename, quick fix, inlay hints and semantic colors for Rust, Go, Python, TypeScript, Java, Swift, HTML, Markdown, SQL and any server you add |
 | 🧪 **Run and debug tests** | `▶ Run` and `⏵ Debug` on every test, results in a panel, breakpoints, stepping and variables (cargo, go, pytest, jest, vitest, bun) |
 | 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
 | 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
@@ -107,19 +107,65 @@ snippets with tabstops (`Tab` / `⇧Tab`, from the language server or your own T
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
 registers, macros, marks, surround, `.` repeat, and ex commands (`:s`, `:g`, `:norm`,
 `:sort`, ranges).
+Spell check underlines misspelled words in Markdown and git commit messages (`spell =
+"comments"` adds comments and strings in code, never the code itself): `]s` `[s` move between
+them, `z=` suggests, `zg` adds a word to `spell.txt`, `zw` marks one wrong. Names used in the
+file count as words, and only the lines on screen are checked.
+`.editorconfig` is followed when a file opens and on save: indent style and size (over the
+detected indent), line endings, the final line break and trailing whitespace.
 
 **Navigation:** Go to File (fuzzy, respects `.gitignore`), Go to Symbol, Go to Open
 Editor, Open Recent, Find in File, Find and Replace in Project, a jump list across files,
-pickers with a preview and their own Normal mode.
+pickers with a preview and their own Normal mode: workspace Diagnostics (`Space X`, Tab filters
+by severity), Keymaps (`Space K`, Enter runs one), Registers (`Space y`, Enter pastes), Marks,
+the Jump List and Command History, and `Space ;` to resume the last picker. Pinned files as in harpoon: `Space M` pins the
+file, `Space 1` to `Space 9` open the pins, `Space '` lists them (`J` `K` reorder, `dd`
+removes); each project keeps its own. A quickfix list as in vim, filled by
+`:grep`, `:vimgrep`, `:cdiag` or `⌃Q` in a picker, shown by `:copen`, stepped with `]q` `[q`,
+and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
-TypeScript, TSX, JSON, YAML, TOML, Shell, Bend), and language servers for Rust, Go, Python,
-JavaScript/TypeScript, HTML, Java, Swift and Bend: completion, diagnostics inline and in
+TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL), and language servers for Rust, Go, Python,
+JavaScript/TypeScript, HTML, Java, Swift, Bend and SQL (PostgreSQL): completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Call
 Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,
 highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. Sticky
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
+`Space E` shows an Outline of the file's symbols beside the editor, as aerial: it follows the
+cursor, Enter or a click jumps, `za` `h` `l` fold. Breadcrumbs over the text show the path and
+the symbols around the cursor (`api › api.go › Handler › POST /tasks`, closures given to a
+call named by its string); a click on a part lists the files or symbols beside it.
+
+**TODO comments:** as todo-comments.nvim marks them, `TODO:`, `FIXME:`, `HACK:`, `WARN:`,
+`PERF:`, `NOTE:` and `TEST:` (or `TODO(name):`) inside a comment show their keyword in its own
+color and the rest of the comment tinted to match. `Space Y` lists every one in the project
+(files git does not ignore) in a picker with a preview; type a kind (`fixme`, `note`) to see
+only those. `]t` / `[t` move to the next / previous one in the file.
+
+**Colors in code:** a color value (`#rrggbb`, `#rrggbbaa`, and in CSS, HTML, JS and TS also
+`#rgb`, `rgb()` and `hsl()`) is drawn on its own color, as nvim-colorizer does
+(`color_swatches`, on by default). `rainbow_brackets = true` colors `()`, `[]` and `{}` by how
+deep they nest, six theme colors in turn, in code only (not in strings or comments).
+
+**AI inline completion:** with `ai_completion = "claude"` in config.toml (and
+`ANTHROPIC_API_KEY` set), a pause in typing asks Claude (`ai_model`, the newest Haiku by
+default) for the text that continues at the cursor, shown dim as in copilot: `Tab` takes it,
+`Alt+Right` / `Ctrl+Right` one word, `Esc` or typing drops it. Off by default: nothing is sent.
+
+**Formatters:** Format Document and format on save run the language's own formatter when it
+is installed, as conform.nvim does: Go `goimports` then `gofumpt` (else `gofmt`), Rust
+`rustfmt` (the crate's edition), Python `ruff format`, JS/TS/JSON/CSS/HTML/Markdown/YAML
+`prettier` (the project's node_modules first), TOML `taplo`, shell `shfmt`; otherwise the
+language server formats. Only changed lines are replaced, as one undo step; a formatter's
+error leaves the text as it was. `[format.go] commands = [["gofumpt"]]` in config.toml
+picks your own.
+
+**Linters:** as nvim-lint does, a file is linted when it is opened or saved, in the
+background: Go `golangci-lint` (1.x and 2.x), Python `ruff check`, JS/TS `eslint` (the
+project's own, when it has an eslint config), shell `shellcheck`. What they find shows with
+the language server's diagnostics, named by the linter (`gl`, Problems). `[lint.<language>]`
+in config.toml picks your own.
 
 **Markdown:** headings, bold and italic, link text and URLs, `code`, and code blocks in their
 own language's colors (```rust, ```go, ```sh ...); links and headings work through marksman.
@@ -134,6 +180,38 @@ cell marked. Moving works as in the text; `i` or any edit shows the text again.
 **Makefiles:** syntax colors, targets in Go to Symbol, and `▶ Run` on each target, which runs
 `make <target>` in the Test Results panel (`Space t` on a target does the same).
 
+**REST client:** `.http` and `.rest` files (the JetBrains / VS Code REST Client format) get
+colors and a `▶ Send` on each request; `Space t` sends the one under the cursor on a background
+thread and the response opens beside the file: status, time and size, headers, and the body
+pretty-printed and colored as JSON, HTML or XML. `@var = value`, `{{var}}`, `{{$uuid}}`,
+`{{$timestamp}}`, `{{$randomInt}}`, environments from `http-client.env.json` (HTTP: Select
+Environment), and `# @name login` then `{{login.response.body.$.token}}`.
+
+**Database client:** connections from `[db.<name>] url = ...` in config.toml and the project's
+`.env` `DATABASE_URL` (PostgreSQL, MySQL, SQLite, through `psql`, `mysql` and `sqlite3`). Each
+statement of a `.sql` file has a `▶ Run`; `Space t` runs the one under the cursor (or the
+selection) and the result opens beside it as a table with its row count and time. Database:
+Browse lists a connection's tables: Enter shows the first 100 rows, `d` the columns and indexes.
+SQL files get their own colors, and PostgreSQL's language server (`codeos lsp install sql`)
+shows syntax errors as you type. With your database in the project's
+`postgres-language-server.jsonc` (`postgres-language-server init` makes one), it also
+completes tables and columns and shows a table's columns on hover.
+
+**MongoDB:** a `mongodb://` or `mongodb+srv://` connection (`[db.<name>]`, or `MONGODB_URI` in
+`.env`) runs through `mongosh`. A `.mongodb.js` (or `.mongodb`) file is a playground, as in VS
+Code's MongoDB extension: each block of lines up to a blank line has a `▶ Run`, and `Space t`
+runs the one under the cursor. The block's last statement is the result, so
+`const o = db.orders.findOne()` then `db.orders.find({ total: { $gt: o.total } })` works as
+one. Documents show as a table with a column per field (ObjectIds and dates readable, nested
+documents as JSON), at most 100 from a cursor. Database: Browse lists the collections: Enter
+shows the first 100 documents, `d` the fields seen in them with their types, and the indexes.
+
+**Tasks:** `Space .` lists the project's tasks: package.json scripts (run with npm, pnpm, bun or
+yarn by the lockfile), cargo build, test, run, clippy and each `[[bin]]`, Go build, test and
+`go run` of each main package, Makefile targets, justfile recipes, Taskfile tasks, and your own
+`[[task]] name, cmd, cwd` in config.toml. Enter runs one in a new terminal tab named after it;
+the status bar shows it running, then its exit code and time. Task: Rerun Last runs it again.
+
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
 (lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).
@@ -144,6 +222,11 @@ Review Agent Work.
 
 **Everywhere else:** a terminal panel with tabs, Split Editor, file icons (Nerd Fonts),
 color themes with a live preview, remappable keys, and Lua config in `init.lua`.
+
+**Zen and maximize:** `Space Z` shows the file alone (no Explorer, tabs, status bar, line
+numbers or breadcrumbs) with its text centered at `zen_width = 100` columns; opening a panel
+ends it. `⌃W m` (View: Maximize Split) lets the focused split fill the editor area, and again
+brings the other splits back as they were.
 
 ## 🤖 For AI agents
 
@@ -157,6 +240,7 @@ the final say over what lands in your checkout.
 | Agent | Before changing a function: its callers, tests that reach it, files that use it | `codeos impact <file>:<line>:<col> [--depth N]` |
 | Agent | Before editing a function: its docs, source, types, callers and tests in one call, within a token budget | `codeos context <file>:<line>:<col> [--budget N]` |
 | Agent | After editing: is my change OK? Errors, tests of what changed, untested callers | `codeos verify [--base <ref>]` |
+| You and an agent | Program by showing the result: save a command's output, edit it into what it should print, and the difference is the agent's task | `codeos shape new <name> -- <command>`, `codeos shape check` |
 | Agent | Replace or insert a function by name, rename a parameter, then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param <file> <symbol> ...` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
@@ -209,11 +293,14 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | `i a I A o O`, `v V ⌃v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
 | `⌃v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
+| `s` + characters + label | Jump labels (as flash.nvim): every match on screen gets a one or two letter label, type it to jump; works after `d c > < gc g~` (`ds ab` then the label deletes to there) and in Visual; `Enter` takes the nearest, `Esc` stops. `cl` changes one character |
 | `⌃d ⌃u ⌃f ⌃e ⌃y`, `zz zt zb` | Scroll (`⌃b` stays Show/Hide Explorer) |
 | `⌃o ⌃i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
-| `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a`); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
-| `x D C s S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
+| `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
+| `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a` in `ys` and `S`; after `ds` and `cs` a letter starts jump labels); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
+| `x D C S r R J gJ ~ p P gp gP u ⌃R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
+| `g- g+`, `Space u` | Undo is a tree: an edit after undo keeps the old branch. `g-` `g+` walk the states by time across branches; the Undo Tree panel lists them with their age and change, `j k` preview, `Enter` keeps, `Esc` goes back. With `persistent_undo` (on by default) the history is saved on save and close and comes back when the file opens with the same text |
 | `g~ gu gU` + move (`gUiw`, `guu`), `⌃a ⌃x` | Change case; add to or take from the number at the cursor |
 | `"a` before `y d c p` (`"ayy`, `"ap`, `"A` appends) | Named registers; without one, the system clipboard |
 | `gv`, `ZZ`, `ZQ`, `&` | Reselect, write and close, close without saving, repeat the last `:s` |
@@ -224,6 +311,7 @@ editor, so `⌘C`, `⌘V` and `⌘D` keep working there.
 | Insert: `⌃W`, `⌃U`, `⌃H`, `⌃R {reg}`, `⌃O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
 | `⌃W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
+| `]t [t`, `Space Y` | Next / previous TODO comment; every TODO, FIXME, HACK, WARN, PERF, NOTE and TEST in the project |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
 | `⌃j ⌃k` (`⌃n ⌃p`) in a picker, then `Esc` | Move while typing; `Esc` gives the picker a Normal mode: `j k gg G`, `Enter` opens, `i` types, `Esc` or `q` closes |
 
@@ -239,6 +327,9 @@ there).
 | `:d :m :t :y :j :> :< :norm :sort :e` | Line commands on a range (`N . $ % 'a '<,'> /pat/ +N`), e.g. `:'<,'>m0`, `:%norm A;`, `:sort u` |
 | `:g/pat/cmd`, `:v/pat/cmd` | Run a command on the lines that match (or don't), e.g. `:g/TODO/d`; one undo step |
 | `:source`, `:lua <code>` | Reload init.lua, run a line of Lua |
+| `:grep pat`, `:vimgrep /pat/`, `:cdiag` | Fill the quickfix list with the project's matching lines, or every diagnostic (`⌃Q` in a picker sends its places too) |
+| `:copen` `:cclose` `:cn` `:cp` `:cfirst` `:clast` `:cc N` | Show or hide the quickfix list, step through it (`]q` `[q` too) |
+| `:cdo cmd`, `:cfdo cmd` | Run an ex command at each entry (`:cdo s/old/new/`, `:cdo norm A;`) or once per file; one undo step per file |
 
 ### Default keys
 
@@ -275,8 +366,9 @@ there).
 | `F2`, vim `Space r` | Rename Symbol |
 | `F8`, vim `Space x` | Problems |
 | `⌘.`, `⌥Enter`, vim `Space a` | Refactor / Quick Fix |
-| `⇧⌥F`, vim `Space =` | Format Document (the language server's formatter) |
+| `⇧⌥F`, vim `Space =` | Format Document (the language's formatter when installed, else the language server's) |
 | typing, or `⌃Space` | Completion: `↑ ↓` choose, `Enter` or `Tab` accept |
+| `Tab`, `⌥→` / `⌃→` while a dim AI suggestion shows | Take it, or its next word (`ai_completion` in config.toml) |
 | typing `(` or `,`, `⇧⌃Space` | Parameter hints for the call the cursor is in |
 | `⌃⌥Q`, vim `Space m` | Doc comments: reading mode / editing mode |
 | `⌥⌘[` / `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
@@ -308,6 +400,12 @@ there).
 | `⌥1` `⌥2` `⌥3` `⌥0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `⌥⏎` keeps the part the cursor is in |
 | `F7` / `⇧F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `⌃⌥B` / `⌘⌥B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
+| vim `Space L`, "Git: File History", "Git: Log" | The file's commits (following renames), or the repository's, in a picker whose preview is the selected commit's diff; Enter opens the whole commit in a tab: its message, the files it changed (Enter on one jumps to its diff) and every diff (Enter on a line opens the file there) |
+| vim `Space V`, "Git: Branches..." | Branches, local then remote, the current one marked, with their last commit's age and a preview of their log: Enter switches (refused, naming the files, when uncommitted changes would be overwritten; nothing is stashed or discarded for you), `⌃N` makes a branch of the typed name, `⌃D` (or `dd` in Normal mode) deletes one after asking. Open files reload after a switch |
+| "Git: Stash Changes...", "Git: Stash List..." | Stash every change (new files too) with a message; the list previews each stash's diff: Enter applies, `p` pops, `dd` drops after asking |
+| vim `Space J`, "Git: Open lazygit" | lazygit in a large floating window over the editor, in the project's top folder; it takes every key, and when it quits the git state is read again and changed files reload. Needs `brew install lazygit` |
+| "Git: Pull Requests...", "Git: Check Out Pull Request..." | The repository's open pull requests through `gh` (number, title, author, review state); one opens in a tab with its description, checks, reviews and diff, review comments under their lines: `c` comments on the line under the cursor (kept until you send the review), `S` submits a review (comment, approve or request changes) with a summary, `r` reads it again. Checking one out uses `gh pr checkout`, refused like a branch switch when changes would be overwritten |
+| "Git: Compare with Branch..." | The working tree (new files too) against a branch: the changed files, then their diffs; `r` reads it again |
 
 ### Windows, files and settings
 
@@ -392,17 +490,22 @@ Preferences: Settings changes a setting while running and writes its line for yo
 ```toml
 icons = "none"   # when your terminal font has no Nerd Font glyphs
 mode = "default"   # VS Code style keys; "vim" (the default) is vim keys with Space for commands
-format_on_save = true   # Save formats with the language server first
+format_on_save = true   # Save formats first (the language's formatter, else the language server)
 theme = "one-dark"   # a bundled theme or a theme file's name; "auto" (the default) follows the terminal
 transparent = true   # bundled themes leave the background to a transparent terminal
 wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
 sticky_scroll = false   # no scope headers pinned at the top of the editor (on by default)
+breadcrumbs = false   # no path and symbol bar over the text (on by default)
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor
 semantic_highlighting = false   # no language server colors over the syntax colors (on by default)
 test_lens = false    # no Run / Debug lenses after test headers
+rainbow_brackets = true   # brackets colored by depth (off by default)
+color_swatches = false    # no color values on their own color (on by default)
+persistent_undo = false   # no undo history kept after a file is closed
+spell = "comments"   # spell check comments and strings too ("markdown", the default: Markdown and commit messages; "off")
 ```
 
 `keybindings.toml` changes keys. Action ids are listed in [src/keymap.rs](src/keymap.rs).

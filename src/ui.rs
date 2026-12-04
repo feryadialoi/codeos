@@ -14,9 +14,13 @@ use crate::keymap::Action;
 use crate::palette::Mode;
 use crate::syntax;
 
-const DIM: Color = Color::DarkGray;
+pub(crate) const DIM: Color = Color::DarkGray;
+/// The first column of a row that shows an AI suggestion's later line, not the file: past
+/// any real column, so the cursor is never placed on it and a click there lands at the end
+/// of its line.
+const GHOST_ROW: usize = usize::MAX / 4;
 
-fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
+pub(crate) fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if focused { theme().accent } else { DIM }))
@@ -24,7 +28,10 @@ fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let [body, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+    app.zen_check();
+    // Zen mode: no status bar, Explorer or tabs.
+    let zen = app.zen;
+    let [body, status] = if zen { [frame.area(), Rect::default()] } else { Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area()) };
     app.layout.tabs.clear();
     app.layout.tab_close.clear();
     app.layout.explorer = Rect::default();
@@ -34,8 +41,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.palette_list = Rect::default();
     app.layout.cursor = None;
     app.layout.lens.clear();
+    app.layout.crumbs.clear();
+    app.layout.outline = Rect::default();
 
-    let main = if app.show_explorer && body.width > 40 {
+    let main = if app.show_explorer && body.width > 40 && !zen {
         // Dragged or set wider by the user, it still leaves the editor 20 columns.
         let width = app.explorer_width.unwrap_or((body.width / 4).clamp(24, 40)).clamp(crate::app::EXPLORER_MIN, body.width - 20);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
@@ -62,8 +71,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.tabs.is_empty() {
         draw_welcome(frame, app, main);
     } else {
-        let [tabs, editor] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
-        draw_tabs(frame, app, tabs);
+        let [tabs, editor] = if zen { [Rect::default(), main] } else { Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main) };
+        if !zen {
+            draw_tabs(frame, app, tabs);
+        }
         app.layout.frames.clear();
         let editor = if (app.test.is_some() || app.debug.is_some()) && editor.height > 12 {
             let size = (editor.height * 2 / 5).clamp(6, 16);
@@ -77,9 +88,30 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         } else {
             editor
         };
+        // :copen's quickfix list, under the editors.
+        app.layout.quickfix = Rect::default();
+        let editor = if app.quickfix.open && editor.height > 8 {
+            let size = (app.quickfix.entries.len() as u16 + 2).clamp(3, 12).min(editor.height / 2);
+            let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
+            crate::quickfix::draw(frame, app, panel);
+            top
+        } else {
+            editor
+        };
+        // Space E's Outline, beside the editors.
+        let editor = if app.outline.open && editor.width > 60 {
+            let size = (editor.width / 4).clamp(24, 40);
+            let [left, panel] = Layout::horizontal([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
+            crate::outline::draw(frame, app, panel);
+            left
+        } else {
+            editor
+        };
         draw_editors(frame, app, editor);
     }
-    draw_status(frame, app, status);
+    if !zen {
+        draw_status(frame, app, status);
+    }
     // Click feedback: what was clicked lights up briefly.
     if let Some((rect, at)) = app.flash
         && at.elapsed() < FLASH
@@ -99,11 +131,20 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.completion.is_some() && app.palette.is_none() {
         draw_completion(frame, app, main);
     }
+    if app.spell.popup.is_some() && app.palette.is_none() {
+        draw_spell(frame, app, main);
+    }
+    if app.undo_tree.is_some() {
+        draw_undo_tree(frame, app, main);
+    }
     if let Some((key, keys)) = crate::script::follow_ups(app) {
         draw_follow_ups(frame, &key, &keys, main);
     }
     if app.help.is_some() {
         draw_help(frame, app, body);
+    }
+    if app.gitv.float.is_some() {
+        draw_float(frame, app);
     }
     // A bundled theme: the whole screen through its palette, as a terminal theme would.
     if let Some(p) = &theme().palette {
@@ -482,11 +523,14 @@ pub const FLASH: std::time::Duration = std::time::Duration::from_millis(160);
 /// The Editors side by side, one per split.
 fn draw_editors(frame: &mut Frame, app: &mut App, area: Rect) {
     app.sync_panes();
-    let panes = app.panes.clone();
-    let constraints = vec![Constraint::Ratio(1, panes.len() as u32); panes.len()];
+    // Maximized or in zen, only the focused split; the others are kept for later.
+    let shown = app.shown_panes();
+    let area = if app.zen { crate::zen::centered(area, app.zen_width, if app.relative_numbers { 6 } else { 0 }) } else { area };
+    let constraints = vec![Constraint::Ratio(1, shown.len() as u32); shown.len()];
     let areas = Layout::horizontal(constraints).split(area);
     app.layout.panes.clear();
-    for (k, (&tab, &rect)) in panes.iter().zip(areas.iter()).enumerate() {
+    for (&k, &rect) in shown.iter().zip(areas.iter()) {
+        let tab = app.panes[k];
         app.layout.panes.push((rect, k));
         draw_editor(frame, app, rect, tab, k);
     }
@@ -505,7 +549,8 @@ fn draw_table(frame: &mut Frame, editor: &mut Editor, area: Rect, follow: bool) 
     thread_local! {
         static TABLE: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
     }
-    let key = (editor.file.path.clone(), editor.file.revision());
+    // A view (a query's result) has no path: its title, which numbers each run, stands in.
+    let key = (editor.file.path.clone().or_else(|| editor.file.title.clone().map(std::path::PathBuf::from)), editor.file.revision());
     let table = TABLE.with_borrow_mut(|cache| match cache {
         Some((p, r, t)) if *p == key.0 && *r == key.1 => t.clone(),
         _ => {
@@ -562,10 +607,12 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let inline_on = app.inline_diagnostics;
     let sticky_on = app.sticky_scroll;
     let lens_marks = app.lens_marks(tab);
-    let lens_status: Vec<Option<crate::testrun::Status>> = lens_marks.iter().map(|m| app.lens_status(tab, &m.name)).collect();
+    let mut lens_pieces: Vec<Vec<crate::lens::Piece>> = lens_marks.iter().map(|m| app.lens_pieces(tab, m)).collect();
     let mut lens_hits: Vec<(Rect, usize, crate::lens::Click)> = Vec::new();
     // Breakpoints and the line the debugger stopped on, for this tab's file.
     let tab_path = app.tabs.get(tab).and_then(|e| e.file.path.clone());
+    let ghost = if is_focused_pane { app.ai_ghost(tab).map(|(p, t)| (p, t.to_string())) } else { None };
+    let look = app.look;
     let marks = tab_path.as_ref().and_then(|p| app.breakpoints.get(p).cloned()).unwrap_or_default();
     let exec_line = app.debug.as_ref().and_then(|d| d.exec()).filter(|(p, _)| Some(p) == tab_path.as_ref()).map(|(_, l)| l);
     // Lines changed since the last commit.
@@ -578,6 +625,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         None => app.tabs.get(tab).map(|e| e.file.name()).unwrap_or_default(),
     };
     let mut title = vec![Span::raw(" ")];
+    // With breadcrumbs on, the bar under the title shows the path, so the title is the name.
+    let crumbs = if app.breadcrumbs { crumbs.rsplit('/').next().unwrap_or_default().to_string() } else { crumbs };
     let parts: Vec<&str> = crumbs.split('/').collect();
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
@@ -590,29 +639,50 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         ));
     }
     title.push(Span::raw(" "));
-    let block = card(Line::from(title), focused);
+    if app.maximized && app.panes.len() > 1 {
+        title.push(Span::styled(format!("maximized, {} of {} splits ", pane + 1, app.panes.len()), Style::default().fg(DIM)));
+    }
+    // Zen: no border and no breadcrumbs.
+    let zen = app.zen;
+    let block = if zen { Block::default() } else { card(Line::from(title), focused) };
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    // Breadcrumbs take the first row; the text (and sticky scroll's headers) start under it.
+    let inner = if app.breadcrumbs && inner.height > 3 {
+        crate::outline::draw_bar(frame, app, Rect { height: 1, ..inner }, tab);
+        Rect { y: inner.y + 1, height: inner.height - 1, ..inner }
+    } else {
+        inner
+    };
 
     // A CSV file in table view (Space m) until an edit or Insert mode.
-    let table_view = app.csv_table.as_ref().is_some_and(|(p, rev)| {
+    let table_view = (app.csv_table.as_ref().is_some_and(|(p, rev)| {
         Some(p) == tab_path.as_ref() && app.tabs.get(tab).is_some_and(|e| e.file.revision() == *rev)
-    }) && app.vim.as_ref().is_none_or(|v| v.mode != crate::vim::Mode::Insert);
+    }) || app.tabs.get(tab).is_some_and(crate::db::is_result_table))
+        && app.vim.as_ref().is_none_or(|v| v.mode != crate::vim::Mode::Insert);
     if table_view && let Some(editor) = app.tabs.get_mut(tab) {
         draw_table(frame, editor, inner, follow);
         return;
     }
 
+    // Jump labels (s) show in the split with focus.
+    let flash: Vec<(usize, usize, String)> =
+        if is_focused_pane { app.vim.as_ref().and_then(|v| v.flash.as_ref()).map(|f| f.matches.clone()).unwrap_or_default() } else { Vec::new() };
+    let spell = &mut app.spell;
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
+    editor.update_decorations(look);
     let digits = editor.line_count().to_string().len().max(3) as u16;
-    let gutter = digits + 2;
+    // Zen keeps line numbers only when they are relative.
+    let gutter = if zen && !app.relative_numbers { 0 } else { digits + 2 };
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
     editor.wrap_width = wrap.then_some(text.width as usize);
     if follow {
         editor.reveal_cursor(text.height as usize, text.width as usize);
     }
     let pinned = if sticky_on { pinned_headers(editor, text.height as usize, text.width as usize, follow) } else { Vec::new() };
+    let shown_lines = editor.view_lines(text.height as usize);
+    editor.misspelled = spell.marks(editor, &shown_lines);
     let editor = &*editor;
     // Vim's Visual mode draws its cursor on the last selected character.
     let shown_cursor = editor.display_cursor.unwrap_or(editor.cursor);
@@ -715,14 +785,14 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             }
             let mut shown = match rendered.remove(&line) {
                 Some(doc) if k == 0 => doc,
-                _ => render_line(editor, line, left, w, &diags),
+                _ => render_line(editor, line, left, w, &diags, ghost.as_ref().map(|g| (g.0, g.1.as_str()))),
             };
             // A test's Run / Debug lens, dim, after its header.
             if k == segments - 1
                 && folded.is_none()
                 && let Some(i) = lens_marks.iter().position(|m| m.lens_line == line)
             {
-                let pieces = crate::lens::pieces(lens_status[i], editor.file.language != Some(crate::syntax::Language::Makefile));
+                let pieces = std::mem::take(&mut lens_pieces[i]);
                 let total: usize = pieces.iter().map(|p| crate::editor::text_width(&p.text)).sum();
                 if total <= w.saturating_sub(shown.width()) {
                     let mut x = text.x + shown.width() as u16;
@@ -770,6 +840,19 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 shown
             });
             rows.push((line, left));
+            // An AI suggestion's next lines, as rows of their own under the cursor's line.
+            if k == segments - 1
+                && let Some((_, text)) = ghost.as_ref().filter(|g| editor.line_of(g.0) == line)
+            {
+                for extra in text.split('\n').skip(1) {
+                    if rows.len() >= height {
+                        break;
+                    }
+                    numbers.push(Line::raw(""));
+                    lines.push(Line::styled(crate::ui::expand_tabs(extra), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)));
+                    rows.push((line, GHOST_ROW));
+                }
+            }
         }
     }
     // Sticky scroll: the scope headers cover the first rows, with their own line numbers.
@@ -783,13 +866,14 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             Span::raw("  "),
         ])
         .style(bg);
-        lines[i] = render_line(editor, line, left, w, &diags).style(bg);
+        lines[i] = render_line(editor, line, left, w, &diags, None).style(bg);
         rows[i] = (line, left);
     }
     frame.render_widget(Paragraph::new(numbers), Rect { width: gutter, ..inner });
     frame.render_widget(Paragraph::new(lines), text);
+    draw_flash(frame, editor, &flash, &rows, text);
 
-    if editor.line_count() > height {
+    if editor.line_count() > height && !zen {
         let mut state = ScrollbarState::new(editor.line_count().saturating_sub(height))
             .position(editor.scroll_line)
             .viewport_content_length(height);
@@ -821,6 +905,26 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 frame.set_cursor_position(Position::new(text.x + x, text.y + y));
                 app.layout.cursor = Some(Position::new(text.x + x, text.y + y));
             }
+        }
+    }
+}
+
+/// Jump labels (s): each match lit up, and its label drawn over its first characters.
+/// `rows` is each screen row's line and first column, as the text was drawn.
+fn draw_flash(frame: &mut Frame, editor: &Editor, matches: &[(usize, usize, String)], rows: &[(usize, usize)], text: Rect) {
+    let w = text.width as usize;
+    for (a, b, label) in matches {
+        let line = editor.line_of(*a);
+        let (from, to) = (editor.screen_col(*a), editor.screen_col(*b).max(editor.screen_col(*a) + 1));
+        let Some(r) = rows.iter().position(|&(l, left)| l == line && left <= from && from < left + w) else { continue };
+        let (y, x) = (text.y + r as u16, text.x + (from - rows[r].1) as u16);
+        let width = (to - from).min(w - (from - rows[r].1)) as u16;
+        let buf = frame.buffer_mut();
+        buf.set_style(Rect::new(x, y, width, 1), Style::default().bg(theme().selection));
+        if !label.is_empty() {
+            let room = (text.right() - x) as usize;
+            let shown: String = label.chars().take(room).collect();
+            buf.set_string(x, y, shown, Style::default().fg(Color::Black).bg(Color::Magenta).add_modifier(Modifier::BOLD));
         }
     }
 }
@@ -910,7 +1014,7 @@ fn inline_diagnostic(message: &str, free: usize) -> Option<String> {
     Some(out)
 }
 
-fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)]) -> Line<'static> {
+fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)], ghost: Option<(usize, &str)>) -> Line<'static> {
     // Inlay hints only when nothing scrolls sideways or wraps (their columns are extra).
     let hints = if left == 0 && editor.wrap_width.is_none() { editor.line_hints(line) } else { Vec::new() };
     let mut next_hint = 0;
@@ -938,6 +1042,7 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     };
 
     let mut byte = text.char_to_byte(start);
+    let decos = editor.deco.within(byte, text.char_to_byte(end) + 1);
     let mut si = spans.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut sem_i = semantic.map(|s| s.partition_point(|sp| sp.end <= byte)).unwrap_or(0);
     let mut col = 0;
@@ -959,9 +1064,16 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
     };
     let mut leading = !is_diff;
     let chars: Vec<char> = line_text.chars().collect();
+    // An AI suggestion's first line, dim at the cursor (ai.rs); the cursor stays before it.
+    let ghost = ghost.filter(|g| g.0 >= start && g.0 <= end).map(|(p, t)| (p - start, t.split('\n').next().unwrap_or("")));
+    let ghost_style = Style::default().fg(DIM).add_modifier(Modifier::ITALIC);
     for (i, n, w) in crate::editor::clusters(&line_text) {
         if col >= right {
             break;
+        }
+        if let Some((_, text)) = ghost.filter(|g| g.0 == i) {
+            push(text, ghost_style, &mut out, &mut run);
+            right = right.saturating_sub(crate::editor::text_width(text));
         }
         // Hints before this character take columns from the right edge.
         while next_hint < hints.len() && hints[next_hint].0 <= i {
@@ -1000,6 +1112,13 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
                 }
             }
         }
+        for d in decos.iter().filter(|d| byte >= d.start && byte < d.end) {
+            style = d.patch.apply(style);
+        }
+        // A misspelled word: a quiet underline, which a diagnostic's replaces.
+        if editor.misspelled.iter().any(|m| pos >= m.0 && pos < m.1) {
+            style = style.add_modifier(Modifier::UNDERLINED).underline_color(DIM);
+        }
         if let Some(d) = diags.iter().filter(|d| pos >= d.0 && pos < d.1).min_by_key(|d| d.2) {
             style = style.add_modifier(Modifier::UNDERLINED).underline_color(severity_color(d.2));
         }
@@ -1036,6 +1155,9 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
         }
         col += w;
         byte += cluster.len();
+    }
+    if let Some((_, text)) = ghost.filter(|g| g.0 >= chars.len()) {
+        push(text, ghost_style, &mut out, &mut run);
     }
     // Hints at the end of the line.
     for h in &hints[next_hint..] {
@@ -1187,6 +1309,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let letters_work = app.tabs.is_empty() || app.focus == Focus::Explorer;
     let vim_normal = app.vim.as_ref().is_some_and(|v| v.mode != crate::vim::Mode::Insert);
     let help_key = if letters_work || vim_normal { "?" } else { "F10" };
+    if let Some((text, color)) = app.task_status() {
+        right.push(Span::styled(format!("{text}   "), Style::default().fg(color)));
+    }
     right.push(Span::styled(format!("{help_key} keys   "), dim));
     if let Some(e) = app.current() {
         let (line, col) = e.line_col(e.display_cursor.unwrap_or(e.cursor));
@@ -1248,7 +1373,9 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     }
 
     // Wide terminals draw a preview of the selected item's file beside the list.
-    let wide = p.mode.has_preview() && frame.area().width >= PREVIEW_MIN_WIDTH;
+    // A git picker always shows its diff: beside the list, or under it on a narrow screen.
+    let stacked = p.mode.git_preview() && frame.area().width < PREVIEW_MIN_WIDTH;
+    let wide = p.mode.has_preview() && (frame.area().width >= PREVIEW_MIN_WIDTH || stacked);
     let width = if wide { (main.width * 9 / 10).max(20) } else { 72.min(main.width.saturating_sub(4)).max(20) };
     let rows = if p.mode.has_list() { p.matches.len().clamp(1, 14) as u16 } else { 0 };
     let height = if wide { (main.height * 7 / 10).max(8).min(main.height) } else { (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height) };
@@ -1264,14 +1391,21 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     let rule = Rect { y: inner.y + 1, height: 1, ..inner };
     frame.render_widget(Paragraph::new("─".repeat(rule.width as usize)).style(Style::default().fg(DIM)), rule);
     let body = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
-    let (list, preview) = if wide {
+    let (list, preview) = if stacked {
+        let [l, r] = Layout::vertical([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(body);
+        (l, Some(r))
+    } else if wide {
         let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
         (l, Some(r))
     } else {
         (body, None)
     };
     app.layout.palette_list = list;
-    if let Some(area) = preview {
+    if let Some(area) = preview
+        && p.mode.git_preview()
+    {
+        draw_git_preview(frame, app, area);
+    } else if let Some(area) = preview {
         // The selected item's file, read through the cache; the editor is borrowed by field.
         let current = app.tabs.get(app.active);
         let shown = p
@@ -1434,6 +1568,37 @@ fn draw_preview(
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/// A diff line in the colors a diff tab gives it.
+pub(crate) fn diff_line(l: &str) -> Line<'static> {
+    let style = if l.starts_with("+++") || l.starts_with("---") || l.starts_with("diff ") || l.starts_with("index ") {
+        Style::default().fg(DIM).add_modifier(Modifier::BOLD)
+    } else if l.starts_with('+') {
+        Style::default().fg(Color::Green)
+    } else if l.starts_with('-') {
+        Style::default().fg(Color::Red)
+    } else if l.starts_with("@@") {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    };
+    Line::styled(l.to_string(), style)
+}
+
+/// A git picker's preview: the selected commit's, branch's or stash's diff (src/gitview.rs).
+fn draw_git_preview(frame: &mut Frame, app: &mut App, area: Rect) {
+    let shown = app.git_preview();
+    let title = shown.as_ref().map_or(" Preview ".to_string(), |(t, _)| t.to_string());
+    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::default().fg(DIM)).title(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    match shown {
+        Some((_, lines)) if !lines.is_empty() => {
+            frame.render_widget(Paragraph::new(lines.iter().take(inner.height as usize).cloned().collect::<Vec<_>>()), inner)
+        }
+        _ => frame.render_widget(Paragraph::new(Span::styled(" No changes", Style::default().fg(DIM))), inner),
+    }
+}
+
 fn draw_input(frame: &mut Frame, input: &str, cursor: usize, placeholder: &str, area: Rect, normal: bool) {
     // The picker's Normal mode: the input stops taking letters, and says so.
     if normal {
@@ -1541,6 +1706,65 @@ fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area
 }
 
 /// The completion list under the cursor (above it near the bottom).
+/// The Undo Tree panel on the right: a row per state, branches stepped in, the current
+/// state filled.
+fn draw_undo_tree(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = &app.undo_tree else { return };
+    let width = 52.min(area.width / 2).max(24);
+    let rect = Rect::new(area.right() - width, area.y, width, area.height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(" Undo Tree "), true).title_bottom(Line::from(" j k  Enter keep  Esc back ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let height = inner.height as usize;
+    let first = p.selected.saturating_sub(height.saturating_sub(1));
+    let lines: Vec<Line> = p
+        .rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(height)
+        .map(|(i, r)| {
+            let marker = if r.current { "●" } else { "○" };
+            let line = Line::from(vec![
+                Span::styled("│ ".repeat(r.depth), Style::default().fg(DIM)),
+                Span::styled(format!("{marker} "), Style::default().fg(if r.current { theme().accent } else { DIM })),
+                Span::styled(format!("{:>3} ", r.seq), Style::default().fg(DIM)),
+                Span::styled(format!("{:>7}  ", r.age), Style::default().fg(Color::Gray)),
+                Span::styled(r.summary.clone(), Style::default().fg(theme().strong)),
+            ]);
+            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// z=: the suggestions for a misspelled word, numbered, under the cursor.
+fn draw_spell(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = &app.spell.popup else { return };
+    let Some(at) = app.layout.cursor else { return };
+    let width = (p.items.iter().map(|i| i.width()).max().unwrap_or(0) + 7).max(p.word.width() + 6).min(area.width as usize) as u16;
+    let height = p.items.len() as u16 + 2;
+    let below = area.bottom().saturating_sub(at.y + 1);
+    let y = if below >= height { at.y + 1 } else { at.y.saturating_sub(height) };
+    let x = at.x.min(area.right().saturating_sub(width)).max(area.x);
+    let rect = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, rect);
+    let block = card(Line::from(format!(" {} ", p.word)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let lines: Vec<Line> = p
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let line = Line::from(vec![Span::styled(format!(" {} ", i + 1), Style::default().fg(theme().accent)), Span::styled(item.clone(), Style::default().fg(theme().strong))]);
+            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
 fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
     use crate::completion::Completion;
     let Some(list) = &app.completion else { return };
@@ -1625,8 +1849,26 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(block, area);
     app.layout.terminal = inner;
     let Some(t) = app.terminals.get_mut(app.terminal_active) else { return };
+    if let Some(at) = draw_screen(frame, t, inner, focused) {
+        app.layout.cursor = Some(at);
+    }
+}
+
+/// lazygit's floating window over everything (src/lazygit.rs).
+fn draw_float(frame: &mut Frame, app: &mut App) {
+    let area = crate::lazygit::float_rect(frame.area());
+    let Some(t) = app.gitv.float.as_mut() else { return };
+    frame.render_widget(Clear, area);
+    let block = card(Line::from(" lazygit ").bold(), true).title(Line::from(" q quits and closes it ").right_aligned().fg(DIM));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    draw_screen(frame, t, inner, true);
+}
+
+/// A terminal's screen in `inner`, sized to it; the cursor's place when it is shown there.
+fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect, focused: bool) -> Option<Position> {
     t.resize(inner.height, inner.width);
-    let Ok(parser) = t.parser.lock() else { return };
+    let Ok(parser) = t.parser.lock() else { return None };
     let screen = parser.screen();
     let mut lines = Vec::with_capacity(inner.height as usize);
     for row in 0..inner.height {
@@ -1677,9 +1919,10 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
         let (r, c) = screen.cursor_position();
         if r < inner.height && c < inner.width {
             frame.set_cursor_position(Position::new(inner.x + c, inner.y + r));
-            app.layout.cursor = Some(Position::new(inner.x + c, inner.y + r));
+            return Some(Position::new(inner.x + c, inner.y + r));
         }
     }
+    None
 }
 
 /// The Test Results panel: the run's output, newest at the bottom, and how it ended.

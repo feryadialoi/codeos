@@ -94,6 +94,15 @@ actions! {
     GoToFile = "go.toFile", "Go to File...";
     GoToOpenEditor = "go.toOpenEditor", "Go to Open Editor...";
     ReviewAgentWork = "git.reviewAgentWork", "Git: Review Agent Work...";
+    FileHistory = "git.fileHistory", "Git: File History";
+    GitLog = "git.log", "Git: Log";
+    CompareWithBranch = "git.compareWithBranch", "Git: Compare with Branch...";
+    Branches = "git.branches", "Git: Branches...";
+    StashChanges = "git.stash", "Git: Stash Changes...";
+    StashList = "git.stashList", "Git: Stash List...";
+    Lazygit = "git.lazygit", "Git: Open lazygit";
+    PullRequests = "git.pullRequests", "Git: Pull Requests...";
+    CheckoutPullRequest = "git.checkoutPullRequest", "Git: Check Out Pull Request...";
     PickTheme = "preferences.colorTheme", "Preferences: Color Theme...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";
@@ -105,14 +114,39 @@ actions! {
     RenameSymbol = "refactor.rename", "Rename Symbol";
     CodeActions = "refactor.actions", "Refactor / Quick Fix...";
     ShowProblems = "view.problems", "View: Problems";
+    ShowTodos = "search.todos", "Find: TODO Comments";
+    NextTodo = "go.nextTodo", "Go to Next TODO Comment";
+    PreviousTodo = "go.previousTodo", "Go to Previous TODO Comment";
     NextProblem = "go.nextProblem", "Go to Next Problem";
     PreviousProblem = "go.previousProblem", "Go to Previous Problem";
     ShowLineDiagnostics = "editor.lineDiagnostics", "Show Line Diagnostics";
+    ShowQuickfix = "quickfix.open", "View: Quickfix List";
+    NextQuickfix = "quickfix.next", "Go to Next Quickfix Entry";
+    PreviousQuickfix = "quickfix.previous", "Go to Previous Quickfix Entry";
+    ProblemsToQuickfix = "quickfix.fromProblems", "Quickfix: Fill with Problems";
+    ShowDiagnostics = "palette.diagnostics", "Go to Diagnostic in Workspace...";
+    ShowKeymaps = "palette.keymaps", "Help: Keymaps...";
+    ShowRegisters = "palette.registers", "Paste from Register...";
+    ShowMarks = "palette.marks", "Go to Mark...";
+    ShowJumps = "palette.jumps", "Go to Jump List...";
+    ShowCommandHistory = "palette.commandHistory", "Command History...";
+    ResumePicker = "palette.resume", "Resume Last Picker";
+    PinFile = "go.pinFile", "Go: Pin or Unpin File";
+    ShowPins = "go.pinnedFiles", "Go: Pinned Files...";
+    ToggleOutline = "view.toggleOutline", "View: Outline";
     AddNextMatch = "selection.addNextMatch", "Selection: Add Next Occurrence";
     AddCursorAbove = "selection.addCursorAbove", "Selection: Add Cursor Above";
     AddCursorBelow = "selection.addCursorBelow", "Selection: Add Cursor Below";
     ExpandSelection = "selection.expand", "Selection: Expand Selection";
     ShrinkSelection = "selection.shrink", "Selection: Shrink Selection";
+    ShowUndoTree = "view.undoTree", "View: Undo Tree";
+    UndoOlder = "edit.undoOlder", "Edit: Go to the Older Text State (g-)";
+    UndoNewer = "edit.undoNewer", "Edit: Go to the Newer Text State (g+)";
+    SpellNext = "spell.next", "Spell: Next Misspelled Word";
+    SpellPrevious = "spell.previous", "Spell: Previous Misspelled Word";
+    SpellSuggest = "spell.suggest", "Spell: Suggestions for the Word";
+    SpellAddWord = "spell.addWord", "Spell: Add the Word to spell.txt";
+    SpellMarkWrong = "spell.markWrong", "Spell: Mark the Word Wrong";
     CommandPalette = "palette.open", "Show All Commands";
     ShowShortcuts = "help.shortcuts", "Help: Keyboard Shortcuts";
     ToggleVimMode = "vim.toggle", "Vim Mode: Toggle";
@@ -132,6 +166,15 @@ actions! {
     RunFileTests = "test.runFile", "Test: Run Tests in File";
     RerunTest = "test.rerun", "Test: Rerun Last Run";
     CloseTestResults = "test.close", "Test: Close Test Results";
+    SendRequest = "http.send", "HTTP: Send Request";
+    PickHttpEnvironment = "http.environment", "HTTP: Select Environment...";
+    RunStatement = "db.run", "Database: Run Statement";
+    PickDatabase = "db.connection", "Database: Choose Connection...";
+    BrowseDatabase = "db.browse", "Database: Browse";
+    RunTask = "task.run", "Task: Run Task...";
+    RerunTask = "task.rerun", "Task: Rerun Last";
+    ToggleZen = "view.zen", "View: Zen Mode";
+    ToggleMaximize = "view.maximizeSplit", "View: Maximize Split";
     ToggleReadDocs = "view.toggleReadDocs", "View: Toggle Reading Mode for Doc Comments";
     StartDebugging = "debug.start", "Debug: Start or Continue";
     StopDebugging = "debug.stop", "Debug: Stop";
@@ -552,6 +595,11 @@ impl Keymap {
             Err(e) => problems.push(format!("{}: {}", path.display(), e.message())),
         }
         (keymap, problems)
+    }
+
+    /// Every key and its action, for the Keymaps picker.
+    pub fn bindings(&self) -> impl Iterator<Item = (Chord, Action)> + '_ {
+        self.bindings.iter().map(|(c, a)| (*c, *a))
     }
 
     pub fn get(&self, chord: &Chord) -> Option<Action> {

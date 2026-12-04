@@ -61,6 +61,19 @@ pub fn pieces(status: Option<Status>, debug: bool) -> Vec<Piece> {
 /// Every test in a file, in order, found with the Run Test detectors.
 pub fn test_marks(language: Language, lines: &[&str]) -> Vec<TestMark> {
     let mut out = Vec::new();
+    if language == Language::Http {
+        let doc = crate::http::parse(&lines.join("\n"));
+        return doc
+            .requests
+            .into_iter()
+            .map(|r| TestMark { lens_line: r.line, decl_line: r.line, name: r.name.unwrap_or_else(|| format!("{} {}", r.method, r.url)) })
+            .collect();
+    }
+    if language == Language::Sql || language == Language::MongoDb {
+        let text = lines.join("\n");
+        let list = if language == Language::Sql { crate::db::statements(&text) } else { crate::db::mongo_blocks(&text) };
+        return list.into_iter().map(|s| TestMark { lens_line: s.first, decl_line: s.first, name: s.text }).collect();
+    }
     if language == Language::Makefile {
         let text = lines.join("\n");
         let rules = crate::syntax::make_rules(&text);
@@ -151,6 +164,47 @@ impl App {
         (Some(path) == e.file.path.as_ref() && *revision == e.file.revision() && run.label == name).then_some(run.status)
     }
 
+    /// The pieces of a mark's lens: in a .http file ▶ Send and the status, in a .sql file
+    /// ▶ Run and the row count, else the test's Run (and Debug) and its last result.
+    pub fn lens_pieces(&self, tab: usize, mark: &TestMark) -> Vec<Piece> {
+        let e = self.tabs.get(tab);
+        let language = e.and_then(|e| e.file.language);
+        // A Tool's result for this line, while the file is as it was run.
+        let here = e.and_then(|e| Some((e.file.path.clone()?, mark.decl_line, e.file.revision())));
+        let (label, result) = match language {
+            Some(Language::Http) => {
+                use crate::http::Outcome;
+                let outcome = here.and_then(|(p, l, rev)| self.http.outcomes.get(&(p, l)).filter(|(r, _)| *r == rev).map(|(_, o)| o.clone()));
+                let result = outcome.map(|o| match o {
+                    Outcome::Sending => ("… sending".to_string(), Color::Yellow),
+                    Outcome::Status(code) if code < 400 => (format!("✓ {code}"), Color::Green),
+                    Outcome::Status(code) => (format!("✗ {code}"), Color::Red),
+                    Outcome::Failed => ("✗ failed".to_string(), Color::Red),
+                });
+                ("▶ Send", result)
+            }
+            Some(Language::Sql | Language::MongoDb) => {
+                use crate::db::Outcome;
+                let outcome = here.and_then(|(p, l, rev)| self.db.outcomes.get(&(p, l)).filter(|(r, _)| *r == rev).map(|(_, o)| o.clone()));
+                let result = outcome.map(|o| match o {
+                    Outcome::Running => ("… running".to_string(), Color::Yellow),
+                    Outcome::Rows(1) => ("✓ 1 row".to_string(), Color::Green),
+                    Outcome::Rows(n) => (format!("✓ {n} rows"), Color::Green),
+                    Outcome::Failed => ("✗ error".to_string(), Color::Red),
+                });
+                ("▶ Run", result)
+            }
+            _ => return pieces(self.lens_status(tab, &mark.name), language != Some(Language::Makefile)),
+        };
+        let plain = |t: &str, click| Piece { text: t.to_string(), click, color: None };
+        let mut out = vec![plain("  ", None), plain(label, Some(Click::Run))];
+        if let Some((text, color)) = result {
+            out.push(plain("  ", None));
+            out.push(Piece { text, click: None, color: Some(color) });
+        }
+        out
+    }
+
     /// A click on a lens: the cursor goes to the test, then it runs or is debugged.
     pub fn lens_click(&mut self, decl_line: usize, click: Click) {
         let Some(e) = self.editor() else { return };
@@ -219,7 +273,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, "fn helper() {}\n\n#[test]\nfn adds() {\n    assert_eq!(1, 1);\n}\n").unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: on };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: on, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default() };
         App::new(dir, Some(path), crate::keymap::Keymap::defaults(), Vec::new(), config)
     }
 

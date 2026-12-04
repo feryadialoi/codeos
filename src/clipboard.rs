@@ -67,6 +67,13 @@ impl Clipboard {
         self.last_whole_line = whole_line;
     }
 
+    /// The named registers with text, by name: their text and whether it is whole lines.
+    pub fn named(&self) -> Vec<(char, String, bool)> {
+        let mut out: Vec<(char, String, bool)> = self.registers.iter().filter(|(_, v)| !v.0.is_empty()).map(|(c, v)| (*c, v.0.clone(), v.1)).collect();
+        out.sort_by_key(|r| r.0);
+        out
+    }
+
     /// The clipboard's text, and whether it is a whole line CodeOS copied.
     pub fn paste(&mut self) -> (String, bool) {
         if let Some(r) = self.register.filter(|r| r.is_ascii_alphanumeric()) {

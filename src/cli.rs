@@ -226,6 +226,17 @@ pub struct Session {
 /// An opened file: its text, the version the server has, and its stamp on disk.
 type Doc = (ropey::Rope, i32, Option<(std::time::SystemTime, u64)>);
 
+/// Progress titles that report a state rather than work: gopls opens "Error loading
+/// workspace" when the project cannot load (a go.mod that does not parse) and closes it only
+/// once that is fixed, having already sent the error as a diagnostic. Waiting for it to end
+/// would wait for the user's fix.
+const STATUS_TITLES: &[&str] = &["Error loading workspace"];
+
+/// Whether a `$/progress` begin is work to wait for, not a standing status.
+fn is_loading(begin: &Value) -> bool {
+    !STATUS_TITLES.contains(&begin["title"].as_str().unwrap_or(""))
+}
+
 /// The language and server spec of a file.
 fn spec_of(path: &Path) -> Result<(crate::syntax::Language, &'static lsp::Spec), String> {
     let language = crate::syntax::Language::detect(path).ok_or_else(|| format!("{}: unknown language", path.display()))?;
@@ -403,7 +414,7 @@ impl Session {
                     self.last_activity = Instant::now();
                     let token = message["params"]["token"].to_string();
                     match message["params"]["value"]["kind"].as_str() {
-                        Some("begin") => {
+                        Some("begin") if is_loading(&message["params"]["value"]) => {
                             self.progress.insert(token);
                         }
                         Some("end") => {
@@ -518,6 +529,8 @@ pub struct Sessions {
 impl Sessions {
     /// The session for `path` (a full path), started if there is none yet.
     pub fn for_path(&mut self, path: &Path) -> Result<&mut Session, String> {
+        // A server that stopped (crashed, or was stopped from outside) starts again.
+        self.list.retain_mut(|s| s.server.exited().is_none());
         let i = match self.list.iter().position(|s| s.serves(path)) {
             Some(i) => i,
             None => {
@@ -565,20 +578,47 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
     let root = session.root.clone();
     let utf8 = session.utf8();
     let program = session.program.clone();
-    let changes = lsp::workspace_edits(&result);
+    let mut changes = lsp::workspace_edits(&result);
+    let file_ops = lsp::file_operations(&result);
+    // A file the rename moves: the server gives the edits that follow it (a module's `mod`
+    // line and paths, from rust-analyzer) when asked about the move, as for `codeos mv`.
+    let will_rename = session.capabilities()["workspace"]["fileOperations"]["willRename"].clone();
+    for op in &file_ops {
+        if let lsp::FileOp::Rename(from, to) = op
+            && crate::mv::wants(&will_rename, from, from.is_dir())
+        {
+            let p = crate::mv::params(from, to);
+            let pending = || Pending::WillRename { from: from.clone(), to: to.clone(), input: to.display().to_string() };
+            let moved = session.ask("workspace/willRenameFiles", |_| p.clone(), pending)?;
+            for (path, list) in lsp::workspace_edits(&moved) {
+                match changes.iter_mut().find(|(p, _)| *p == path) {
+                    Some((_, existing)) => existing.extend(list),
+                    None => changes.push((path, list)),
+                }
+            }
+        }
+    }
+    changes.retain(|(_, list)| !list.is_empty());
     let edits: usize = changes.iter().map(|(_, e)| e.len()).sum();
-    if edits == 0 {
+    if edits == 0 && file_ops.is_empty() {
         return Err(format!("{} found nothing to rename at {line}:{col} ({old_name})", program));
     }
 
     if !dry_run {
+        lsp::apply_file_operations(&file_ops, true).map_err(|e| e.to_string())?;
         for (file, list) in &changes {
             let mut f = File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
             lsp::apply_edits(&mut f.text, list, utf8);
             f.changed();
             f.save().map_err(|e| format!("{}: {e}", file.display()))?;
         }
+        lsp::apply_file_operations(&file_ops, false).map_err(|e| e.to_string())?;
     }
+    // Files the rename moved, as `from → to`, shown after the edited files.
+    let moves: Vec<(PathBuf, PathBuf)> = file_ops
+        .iter()
+        .filter_map(|op| if let lsp::FileOp::Rename(a, b) = op { Some((a.clone(), b.clone())) } else { None })
+        .collect();
     drop(session);
 
     let relative = |p: &Path| p.strip_prefix(&root).unwrap_or(p).display().to_string();
@@ -606,6 +646,7 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
             "server": program,
             "edits": edits,
             "files": changes.iter().map(|(p, e)| json!({ "path": relative(p), "edits": e.len() })).collect::<Vec<_>>(),
+            "moved": moves.iter().map(|(a, b)| json!({ "from": relative(a), "to": relative(b) })).collect::<Vec<_>>(),
             "leftovers": left.iter().map(|l| json!({ "path": relative(&l.path), "line": l.line, "text": l.text })).collect::<Vec<_>>(),
         });
         println!("{out}");
@@ -617,6 +658,10 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
         for (p, e) in &changes {
             let _ = writeln!(out, "  {:<width$}  {}", relative(p), e.len());
         }
+        for (a, b) in &moves {
+            let verb = if dry_run { "would move to" } else { "moved to" };
+            let _ = writeln!(out, "  {} {verb} {}", relative(a), relative(b));
+        }
         if !left.is_empty() {
             let _ = writeln!(out, "Not renamed: {} mentions the language server does not track", left.len());
             for l in &left {
@@ -625,4 +670,15 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_standing_error_status_is_not_loading() {
+        assert!(is_loading(&json!({ "kind": "begin", "title": "Setting up workspace" })));
+        assert!(!is_loading(&json!({ "kind": "begin", "title": "Error loading workspace", "message": "go.mod:5: ..." })));
+    }
 }

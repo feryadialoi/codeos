@@ -64,6 +64,7 @@ fn section(action: Action) -> &'static str {
         "selection" => "Selection and Multiple Cursors",
         "cursor" => "Moving the Cursor",
         "select" => "Selecting",
+        "http" | "db" | "task" => "Tools",
         _ => "View and Tabs",
     }
 }
@@ -77,6 +78,7 @@ const SECTIONS: &[&str] = &[
     "Moving the Cursor",
     "Selecting",
     "View and Tabs",
+    "Tools",
 ];
 
 fn vim_rows(rows: &mut Vec<Row>) {
@@ -85,14 +87,18 @@ fn vim_rows(rows: &mut Vec<Row>) {
         let key = if *key == ' ' { "Space".to_string() } else { key.to_string() };
         row(rows, &format!("Space {key}"), action.title());
     }
+    row(rows, "Space 1 … Space 9", "Open pinned file 1 to 9 (Space M pins, Space ' lists: J/K move, dd removes)");
     row(rows, "gd  gr  K", "Go to Definition, References, Hover");
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
+    row(rows, "]t  [t", "Next / previous TODO comment (TODO FIXME HACK WARN PERF NOTE TEST)");
     row(rows, "gl", "Show this line's diagnostics");
     row(rows, "⌃H  ⌃L", "Focus left / right: Explorer | split | split");
     row(rows, "Space o", "Toggle focus between the Explorer and the open file");
     row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
     row(rows, "]]  [[", "Next / previous function or type");
     row(rows, "g;  g,", "Previous / next change");
+    row(rows, "]s  [s", "Next / previous misspelled word (spell setting: Markdown, commit messages, comments)");
+    row(rows, "z=  zg  zw", "Spelling suggestions (1-9 or Enter picks); add the word to spell.txt; mark it wrong");
 
     heading(rows, "Vim: Windows (⌃W)");
     row(rows, "⌃W h  ⌃W l", "Focus left / right (Explorer, splits)");
@@ -100,6 +106,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "⌃W v  ⌃W s", "Split the editor");
     row(rows, "⌃W q  ⌃W c", "Close the split (the editor when there is one)");
     row(rows, "⌃W o", "Close the other splits");
+    row(rows, "⌃W m", "Maximize the split; again restores the others");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");
@@ -109,6 +116,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "Esc  ⌃[  ⌃C", "Back to Normal mode");
     row(rows, "Insert: ⌃H ⌃W ⌃U", "Delete the character, word, or line start before the cursor");
     row(rows, "Insert: ⌃R reg  ⌃O", "Put in a register; run one Normal command");
+    row(rows, "Insert: Tab  ⌥→ (⌃→)", "Take the AI suggestion / its next word (ai_completion in config.toml)");
     row(rows, ":", "Go to Line (type a number)");
 
     heading(rows, "Vim: Moving");
@@ -121,6 +129,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "%", "Matching bracket");
     row(rows, "f t F T + char", "To (or before) a character on the line");
     row(rows, ";  ,", "Repeat the last f t F T, forward / back");
+    row(rows, "s + chars + label", "Jump to a match on screen by its label (also after d c > <, and in Visual; Enter: the nearest)");
     row(rows, "Enter  +", "First character of the next line");
     row(rows, "⌃D  ⌃U", "Half a page down / up");
     row(rows, "zz  zt  zb", "Scroll the line to the middle / top / bottom");
@@ -136,12 +145,14 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "dd cc yy >> << gcc", "The operator on the whole line (3dd: three lines)");
     row(rows, "x  X", "Delete the character under / before the cursor");
     row(rows, "D  C  Y", "Delete / change to line end, copy the line");
-    row(rows, "s  S", "Change one character / the whole line");
+    row(rows, "cl  S", "Change one character (s is jump labels) / the whole line");
     row(rows, "r + char", "Replace the character under the cursor");
     row(rows, "J", "Join the next line onto this one");
     row(rows, "~", "Switch upper / lower case");
     row(rows, "p  P", "Paste after / before (lines go below / above)");
     row(rows, "u  ⌃R", "Undo, redo");
+    row(rows, "g-  g+", "Older / newer text state, across undo branches");
+    row(rows, "Space u", "Undo Tree: j k preview a state, Enter keeps it, Esc goes back");
     row(rows, ".", "Repeat the last change");
 
     heading(rows, "Vim: Text Objects (after d c y, or in Visual)");
@@ -150,6 +161,9 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "i(  i[  i{  i<", "Inside brackets (ib = i(, iB = i{)");
     row(rows, "a(  a[  a{  a<", "Brackets included");
     row(rows, "ip  ap", "A paragraph");
+    row(rows, "af  if", "A function or method / its body (2af: the one around it)");
+    row(rows, "ac  ic", "A class, struct, impl, interface or type / its body");
+    row(rows, "aa  ia", "An argument or parameter, with / without its comma");
 
     heading(rows, "Vim: Visual Mode");
     row(rows, "any move", "Grow the selection");
@@ -164,6 +178,22 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "/  Space f", "Find in file");
     row(rows, "n  N", "Next / previous match");
     row(rows, "*  #", "Find the word under the cursor, forward / back");
+
+    heading(rows, "Vim: Quickfix List");
+    row(rows, ":grep pat  :vimgrep /pat/", "Fill it with the project's matching lines");
+    row(rows, "⌃Q in a picker", "Fill it with the picker's places (Find in Project, References, Problems)");
+    row(rows, ":cdiag", "Fill it with every diagnostic");
+    row(rows, ":copen  :cclose", "Show / hide the list under the editors (Enter opens, q closes)");
+    row(rows, "]q  [q  :cn  :cp", "Next / previous entry (a count steps that many)");
+    row(rows, ":cfirst  :clast  :cc N", "First, last, or entry N");
+    row(rows, ":cdo cmd  :cfdo cmd", "Run an ex command (s/a/b/, normal ...) at each entry / once per file");
+
+    heading(rows, "Vim: Outline (Space E)");
+    row(rows, "j  k  g  G", "Move through the file's symbols (the one at the cursor is marked)");
+    row(rows, "Enter  click", "Go to the symbol");
+    row(rows, "za  h  l", "Fold / unfold a symbol's children (h on a child goes up to its parent)");
+    row(rows, "Esc  q", "Back to the file / hide the Outline");
+    row(rows, "Breadcrumb click", "List what is beside that part: the folder's files, or the sibling symbols");
 }
 
 /// Moves the sections whose heading starts with one of `first` to the top, in that order.
@@ -232,6 +262,9 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, ": number", "In Go to File: go to line (12 or 12:5 for a column)");
     row(&mut rows, "Enter  ⇧Enter", "In Find: next / previous match");
     row(&mut rows, "Esc", "Close (Go to Symbol puts the cursor back)");
+    row(&mut rows, "⌃Q", "Send the listed places to the quickfix list");
+    row(&mut rows, "Tab  ⇧Tab", "In Workspace Diagnostics: all, errors, warnings, information");
+    row(&mut rows, "Space ;", "Resume Last Picker: its query and selection as you left them");
 
     heading(&mut rows, "Explorer and Welcome Screen");
     row(&mut rows, "↑ ↓  j k", "Move");
@@ -246,6 +279,14 @@ fn all_rows(app: &App) -> Vec<Row> {
         row(&mut rows, &key.to_string(), &what);
     }
 
+    heading(&mut rows, "Git: History, Branches, Stash, Pull Requests");
+    row(&mut rows, "Space L", "File History: the file's commits; moving shows each one's diff, Enter the whole commit");
+    row(&mut rows, "Enter  r  ]c [c", "In a commit or compare tab: a file row jumps to its diff, a diff line opens the file; read again; hunks");
+    row(&mut rows, "Space V", "Branches: Enter switches (refused if changes would be overwritten), ⌃N new from the typed name, ⌃D or dd deletes after asking");
+    row(&mut rows, "Enter  p  dd", "In Git: Stash List: apply, pop, drop (asks first)");
+    row(&mut rows, "Space J", "lazygit in a floating window (brew install lazygit); quitting it reloads git state and files");
+    row(&mut rows, "c  S  r", "In a pull request (Git: Pull Requests): comment on the line, submit the review (comment, approve, request changes), read it again");
+
     heading(&mut rows, "Mouse");
     row(&mut rows, "click", "Place the cursor, pick a file or tab");
     row(&mut rows, "⇧click  drag", "Select");
@@ -258,6 +299,14 @@ fn all_rows(app: &App) -> Vec<Row> {
         row(&mut rows, "why", "Space commands need no ⌘, which Rex and iTerm2 keep for themselves");
         vim_rows(&mut rows);
     }
+
+    heading(&mut rows, "Tools: REST Client, Database, Tasks");
+    row(&mut rows, "Space t  ▶ Send", "In a .http / .rest file: send the request under the cursor; the response opens beside it");
+    row(&mut rows, "{{var}}  @var = v", "Variables, http-client.env.json environments, {{$uuid}} {{$timestamp}} {{$randomInt}}");
+    row(&mut rows, "# @name x  {{x.response.body.$.id}}", "Use a value from an earlier named request's response");
+    row(&mut rows, "Space t  ▶ Run", "In a .sql file: run the statement under the cursor (or the selection); the result opens beside it as a table");
+    row(&mut rows, "Space .", "Tasks: package.json scripts, cargo, go, make, just, Taskfile, [[task]] in config.toml; Enter runs one in a terminal tab");
+    row(&mut rows, "palette: Database: Browse", "Connections, then tables: Enter shows the first 100 rows, d (or Tab) the columns and indexes");
 
     heading(&mut rows, "This Help");
     row(&mut rows, "type", "Filter");

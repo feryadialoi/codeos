@@ -31,6 +31,8 @@ it prints one first line, VERIFY PASSED or VERIFY FAILED with the counts, then:
   Diagnostics       errors and warnings of the changed files that have a language server
   Tests             the tests of the changed files, as `codeos test --changed` runs them; a
                     changed file with no test at all is listed as without tests (a warning)
+  Shapes            the project's wanted outputs (codeos shape), each run and compared;
+                    one that differs fails verify
   Untested callers  changed functions with a caller in a file the tests did not run
 
 Exit code 0 when there are no errors and every test passed (warnings, files without tests and
@@ -120,12 +122,15 @@ pub struct Report {
     pub files: Vec<String>,
     pub lsp: Lsp,
     pub tests: Changed,
+    /// The project's shapes (wanted outputs), each run and compared: all of them, since a
+    /// change anywhere can change an output.
+    pub shapes: Vec<crate::shape::Checked>,
 }
 
 impl Report {
     /// No errors and every test passed.
     pub fn passed(&self) -> bool {
-        self.lsp.errors() == 0 && self.tests.passed()
+        self.lsp.errors() == 0 && self.tests.passed() && self.shapes.iter().all(crate::shape::Checked::passed)
     }
 }
 
@@ -372,7 +377,7 @@ fn rel(path: &Path, top: &Path) -> String {
 pub fn run(base: Option<&str>, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
     let (top, files) = testcli::changed_files(base)?;
     if files.is_empty() {
-        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() } });
+        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new() });
     }
     let tests = testcli::run_files(&top, &files, timeout);
     let mut list: Vec<String> = files.iter().filter(|f| Language::detect(Path::new(f)).and_then(lsp::spec_for).is_some()).map(|f| top.join(f).display().to_string()).collect();
@@ -396,7 +401,9 @@ pub fn run(base: Option<&str>, timeout: Duration, local: bool, sessions: &mut Se
             Err(e) => lsp.notes.push(format!("language servers: {e}")),
         }
     }
-    Ok(Report { files, lsp, tests })
+    // An unreadable shape is reported by `codeos shape check`; verify goes on without it.
+    let shapes = crate::shape::check(&top, &[]).unwrap_or_default();
+    Ok(Report { files, lsp, tests, shapes })
 }
 
 // ---- output ----
@@ -421,8 +428,14 @@ pub fn headline(r: &Report) -> String {
         format!("{failed} of {} failed", plural(runs, "test run", "test runs"))
     };
     let without = if r.tests.untested.is_empty() { String::new() } else { format!(", {} without tests", plural(r.tests.untested.len(), "file", "files")) };
+    let differ = r.shapes.iter().filter(|s| !s.passed()).count();
+    let shapes = match (r.shapes.len(), differ) {
+        (0, _) => String::new(),
+        (n, 0) => format!(", {} matching", plural(n, "shape", "shapes")),
+        (n, d) => format!(", {d} of {} differing", plural(n, "shape", "shapes")),
+    };
     format!(
-        "VERIFY {verdict}  {}, {}, {}, {tests}{without}, {}",
+        "VERIFY {verdict}  {}, {}, {}, {tests}{without}{shapes}, {}",
         plural(r.files.len(), "file", "files"),
         plural(r.lsp.errors(), "error", "errors"),
         plural(r.lsp.warnings(), "warning", "warnings"),
@@ -447,6 +460,10 @@ pub fn text(r: &Report) -> String {
     out.push_str(&section(&diags));
     out.push_str("\nTests\n");
     out.push_str(&section(&testcli::changed_text(&r.tests)));
+    if !r.shapes.is_empty() {
+        out.push_str("\nShapes\n");
+        out.push_str(&section(&crate::shape::text(&r.shapes)));
+    }
     out.push_str("\nUntested callers\n");
     let untested: String = r.lsp.untested.iter().map(|u| format!("{} ({}:{}) -> {}:{}  {}\n", u.function, u.path, u.line, u.caller_path, u.caller_line, u.caller)).collect();
     out.push_str(&section(&untested));
@@ -465,6 +482,7 @@ pub fn json(r: &Report) -> Value {
     v["warnings"] = json!(r.lsp.warnings());
     v["capped"] = json!(r.lsp.functions > r.lsp.examined);
     v["tests"] = testcli::changed_json(&r.tests);
+    v["shapes"] = crate::shape::json(&r.shapes)["shapes"].clone();
     v
 }
 
@@ -605,7 +623,7 @@ mod tests {
 
     fn report(diags: Vec<Diag>, tests: Vec<bool>) -> Report {
         let outcomes = tests.into_iter().map(outcome).collect();
-        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() } }
+        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() }, shapes: Vec::new() }
     }
 
     #[test]
@@ -636,8 +654,20 @@ mod tests {
         assert!(clean.starts_with("VERIFY PASSED  1 file, 0 errors, 0 warnings, 1 test run passed, 0 untested callers\n"));
         assert!(clean.contains("\nDiagnostics\n  (none)\n"));
         assert!(clean.contains("\nUntested callers\n  (none)\n"));
-        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] } };
+        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![] };
         assert_eq!(text(&nothing), "VERIFY PASSED  nothing changed\n");
+    }
+
+    #[test]
+    fn a_differing_shape_fails_verify() {
+        let mut r = report(vec![], vec![true]);
+        r.shapes.push(crate::shape::Checked { name: "tasks".into(), command: "sh t.sh".into(), error: None, diff: vec![(3, '+', "  \"due\": \"x\"".into())], start: None });
+        assert!(!r.passed());
+        let t = text(&r);
+        assert!(t.starts_with("VERIFY FAILED  1 file, 0 errors, 0 warnings, 1 test run passed, 1 of 1 shape differing, 0 untested callers\n"), "{t}");
+        assert!(t.contains("\nShapes\n  SHAPE FAILED  1 of 1 differ\n"), "{t}");
+        r.shapes[0].diff.clear();
+        assert!(r.passed() && text(&r).contains(", 1 shape matching,"));
     }
 
     #[test]
