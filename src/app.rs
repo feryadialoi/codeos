@@ -1489,6 +1489,7 @@ impl App {
             Action::Branches => self.branch_picker(),
             Action::StashChanges => self.stash_prompt(),
             Action::StashList => self.stash_list(),
+            Action::Lazygit => self.open_lazygit(),
             Action::GoToLine => {
                 if !self.tabs.is_empty() {
                     self.open_palette(Mode::Line);
@@ -1729,6 +1730,10 @@ impl App {
     }
 
     fn paste_text(&mut self, text: &str) {
+        if let Some(t) = self.gitv.float.as_mut() {
+            t.paste(text);
+            return;
+        }
         if self.palette.is_none()
             && self.focus == Focus::Terminal
             && let Some(t) = self.terminal()
@@ -1750,6 +1755,11 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, ev: KeyEvent) {
+        // lazygit's floating window takes every key until it quits.
+        if let Some(t) = self.gitv.float.as_mut() {
+            t.key(ev);
+            return;
+        }
         let chord = Chord::from_event(&ev);
         self.message = None;
         // A popup closes on any key; Esc does nothing else.
@@ -2111,6 +2121,10 @@ impl App {
     }
 
     fn mouse(&mut self, ev: MouseEvent) {
+        // Nothing under lazygit's floating window is clicked through it.
+        if self.gitv.float.is_some() {
+            return;
+        }
         let at = Position::new(ev.column, ev.row);
         let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
         match ev.kind {

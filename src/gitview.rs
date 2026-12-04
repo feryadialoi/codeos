@@ -67,6 +67,8 @@ pub struct State {
     pub armed: Option<String>,
     /// A first d of dd.
     pub pending_d: bool,
+    /// lazygit in the floating window (src/lazygit.rs); it takes every key while open.
+    pub float: Option<crate::terminal::Terminal>,
 }
 
 impl State {

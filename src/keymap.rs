@@ -100,6 +100,7 @@ actions! {
     Branches = "git.branches", "Git: Branches...";
     StashChanges = "git.stash", "Git: Stash Changes...";
     StashList = "git.stashList", "Git: Stash List...";
+    Lazygit = "git.lazygit", "Git: Open lazygit";
     PickTheme = "preferences.colorTheme", "Preferences: Color Theme...";
     GoToLine = "go.toLine", "Go to Line...";
     GoToSymbol = "go.toSymbol", "Go to Symbol in File...";

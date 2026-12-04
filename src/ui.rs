@@ -105,6 +105,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.help.is_some() {
         draw_help(frame, app, body);
     }
+    if app.gitv.float.is_some() {
+        draw_float(frame, app);
+    }
     // A bundled theme: the whole screen through its palette, as a terminal theme would.
     if let Some(p) = &theme().palette {
         for cell in frame.buffer_mut().content.iter_mut() {
@@ -1665,8 +1668,26 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(block, area);
     app.layout.terminal = inner;
     let Some(t) = app.terminals.get_mut(app.terminal_active) else { return };
+    if let Some(at) = draw_screen(frame, t, inner, focused) {
+        app.layout.cursor = Some(at);
+    }
+}
+
+/// lazygit's floating window over everything (src/lazygit.rs).
+fn draw_float(frame: &mut Frame, app: &mut App) {
+    let area = crate::lazygit::float_rect(frame.area());
+    let Some(t) = app.gitv.float.as_mut() else { return };
+    frame.render_widget(Clear, area);
+    let block = card(Line::from(" lazygit ").bold(), true).title(Line::from(" q quits and closes it ").right_aligned().fg(DIM));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    draw_screen(frame, t, inner, true);
+}
+
+/// A terminal's screen in `inner`, sized to it; the cursor's place when it is shown there.
+fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect, focused: bool) -> Option<Position> {
     t.resize(inner.height, inner.width);
-    let Ok(parser) = t.parser.lock() else { return };
+    let Ok(parser) = t.parser.lock() else { return None };
     let screen = parser.screen();
     let mut lines = Vec::with_capacity(inner.height as usize);
     for row in 0..inner.height {
@@ -1717,9 +1738,10 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
         let (r, c) = screen.cursor_position();
         if r < inner.height && c < inner.width {
             frame.set_cursor_position(Position::new(inner.x + c, inner.y + r));
-            app.layout.cursor = Some(Position::new(inner.x + c, inner.y + r));
+            return Some(Position::new(inner.x + c, inner.y + r));
         }
     }
+    None
 }
 
 /// The Test Results panel: the run's output, newest at the bottom, and how it ended.

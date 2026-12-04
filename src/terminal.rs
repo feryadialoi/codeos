@@ -48,9 +48,21 @@ fn nz(n: u16) -> NonZeroU16 {
 impl Terminal {
     /// Starts the login shell in `cwd`, `rows` by `cols`.
     pub fn start(cwd: &Path, rows: u16, cols: u16) -> Result<Terminal, String> {
+        Terminal::spawn(cwd, rows, cols, None)
+    }
+
+    /// Starts `program` with its arguments (the login shell when None) in `cwd`.
+    pub fn spawn(cwd: &Path, rows: u16, cols: u16, program: Option<(&Path, &[&str])>) -> Result<Terminal, String> {
         let size = PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 };
         let pair = native_pty_system().openpty(size).map_err(|e| e.to_string())?;
-        let mut cmd = CommandBuilder::new_default_prog();
+        let mut cmd = match program {
+            Some((program, args)) => {
+                let mut c = CommandBuilder::new(program);
+                c.args(args);
+                c
+            }
+            None => CommandBuilder::new_default_prog(),
+        };
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
