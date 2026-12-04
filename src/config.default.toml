@@ -171,6 +171,15 @@
 # [db.mongo]
 # url = "mongodb://localhost:27017/app"
 #
+# The Python every Python project runs with (tests, debugger, language server, ruff, black,
+# mypy and the terminal): a path to an interpreter or to a virtual environment folder,
+# absolute or relative to the project. Without it, CodeOS looks for $VIRTUAL_ENV, then the
+# project's .venv and venv (a uv project's too), then python3 on PATH. Python: Select
+# Interpreter picks one for the current project and remembers it.
+#
+# [python]
+# interpreter = ".venv"
+#
 # Tasks of your own for the tasks list (Space .), next to the ones the project's files
 # define (package.json, Cargo.toml, go.mod, Makefile, justfile, Taskfile.yml). cwd is
 # relative to the project and may be left out.

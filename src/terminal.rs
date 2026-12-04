@@ -76,10 +76,23 @@ impl Terminal {
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        // A Python project starts with its environment activated (python, pip, pytest from .venv).
+        let python = crate::python::is_python_project(cwd).then(|| crate::python::project_env(cwd));
+        for (key, value) in python.iter().flat_map(|env| env.activate_env()) {
+            cmd.env(key, value);
+        }
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        // The shell's startup files (.zshrc, .zprofile) put their folders before ours on PATH,
+        // so an interactive shell also sources the environment's activate script once it has
+        // started, as VS Code does. The leading space keeps it out of the shell's history.
+        if program.is_none()
+            && let Some(line) = python.as_ref().and_then(activate_line)
+        {
+            let _ = writer.write_all(line.as_bytes());
+        }
         let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(nz(rows), nz(cols), SCROLLBACK, Titles::default())));
         let (tx, output) = channel();
         let p = parser.clone();
@@ -442,4 +455,19 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
+}
+
+/// The line that activates a Python environment in the user's shell: the activate script
+/// for fish, csh or the POSIX shells. None without an environment or a script.
+fn activate_line(env: &crate::python::Env) -> Option<String> {
+    let bin = env.bin()?;
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let script = match shell.rsplit('/').next().unwrap_or("") {
+        "fish" => "activate.fish",
+        "csh" | "tcsh" => "activate.csh",
+        "nu" | "nushell" => return None,
+        _ => "activate",
+    };
+    let path = bin.join(script);
+    path.is_file().then(|| format!(" source '{}'\n", path.display().to_string().replace('\'', "'\\''")))
 }

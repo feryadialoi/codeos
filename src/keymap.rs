@@ -171,6 +171,7 @@ actions! {
     RunStatement = "db.run", "Database: Run Statement";
     PickDatabase = "db.connection", "Database: Choose Connection...";
     BrowseDatabase = "db.browse", "Database: Browse";
+    SelectPythonInterpreter = "python.selectInterpreter", "Python: Select Interpreter...";
     RunTask = "task.run", "Task: Run Task...";
     RerunTask = "task.rerun", "Task: Rerun Last";
     ToggleZen = "view.zen", "View: Zen Mode";

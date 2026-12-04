@@ -197,8 +197,9 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
 /// The settings a server gets, by configuration section: in initialize, as
 /// didChangeConfiguration once it is up, and in answers to workspace/configuration.
 /// They turn on the inlay hints that gopls and the TypeScript server keep off by default.
-pub fn settings(name: &str) -> Value {
+pub fn settings(name: &str, root: &Path) -> Value {
     match name {
+        "python" => python_settings(root),
         "go" => json!({ "gopls": { "hints": {
             "assignVariableTypes": true,
             "compositeLiteralFields": true,
@@ -228,6 +229,23 @@ pub fn settings(name: &str) -> Value {
     }
 }
 
+/// Where the project's Python is, for basedpyright and pyright (`python.pythonPath`) and
+/// pylsp's jedi (`environment`). Null when the project has no environment yet, so a path that
+/// does not exist is never sent.
+fn python_settings(root: &Path) -> Value {
+    let env = crate::python::project_env(root);
+    // The system python3 is what the server finds on its own.
+    if env.source == crate::python::Source::System || (env.venv.is_none() && !env.python.is_file()) {
+        return Value::Null;
+    }
+    let python = env.python.to_string_lossy().into_owned();
+    let environment = env.venv.as_ref().filter(|v| v.is_dir()).map(|v| v.to_string_lossy().into_owned()).unwrap_or_else(|| python.clone());
+    json!({
+        "python": { "pythonPath": python },
+        "pylsp": { "plugins": { "jedi": { "environment": environment } } }
+    })
+}
+
 /// tsserver's own names for the same hints, which typescript-language-server takes as
 /// initialize preferences.
 fn ts_hints() -> Value {
@@ -245,7 +263,7 @@ fn ts_hints() -> Value {
 
 fn initialization_options(name: &str, root: &Path) -> Value {
     match name {
-        "go" => settings(name)["gopls"].clone(),
+        "go" => settings(name, root)["gopls"].clone(),
         "typescript" => json!({ "preferences": ts_hints() }),
         "rust" => rust_files(root),
         _ => Value::Null,
@@ -692,7 +710,7 @@ impl Server {
             capabilities: Value::Null,
             legend: None,
             versions: HashMap::new(),
-            settings: settings(spec.name),
+            settings: settings(spec.name, root),
             stderr,
         };
         let options = initialization_options(spec.name, root);
@@ -985,18 +1003,32 @@ mod tests {
     }
 
     #[test]
+    fn python_settings_point_at_the_projects_venv_only_when_it_exists() {
+        let dir = std::env::temp_dir().join(format!("codeos-pyenv-lsp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".venv/bin")).unwrap();
+        assert!(settings("python", &dir).is_null());
+        std::fs::write(dir.join(".venv/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        std::fs::write(dir.join(".venv/bin/python"), "").unwrap();
+        let s = settings("python", &dir);
+        assert!(section(&s, "python.pythonPath").as_str().unwrap().ends_with(".venv/bin/python"));
+        assert!(section(&s, "pylsp.plugins.jedi.environment").as_str().unwrap().ends_with(".venv"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn settings_turn_on_go_and_typescript_hints() {
-        let go = settings("go");
+        let go = settings("go", Path::new("/p"));
         assert_eq!(section(&go, "gopls")["hints"]["parameterNames"], true);
         assert_eq!(initialization_options("go", Path::new("/p"))["hints"]["assignVariableTypes"], true);
-        let ts = settings("typescript");
+        let ts = settings("typescript", Path::new("/p"));
         assert_eq!(section(&ts, "typescript.inlayHints")["includeInlayVariableTypeHints"], true);
         assert_eq!(section(&ts, "javascript")["inlayHints"]["includeInlayParameterNameHints"], "all");
         assert_eq!(section(&ts, "js/ts.inlayHints.variableTypes.enabled"), true);
         assert_eq!(initialization_options("typescript", Path::new("/p"))["preferences"]["includeInlayFunctionLikeReturnTypeHints"], true);
         // Unknown sections and servers without settings answer null.
         assert!(section(&ts, "html").is_null());
-        assert!(section(&settings("rust"), "rust-analyzer").is_null());
+        assert!(section(&settings("rust", Path::new("/p")),"rust-analyzer").is_null());
     }
 
     #[test]

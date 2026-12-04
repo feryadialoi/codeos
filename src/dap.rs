@@ -35,7 +35,7 @@ pub fn adapter_for(language: Language) -> Option<&'static Adapter> {
 
 /// The adapter's command line, if it is installed. `tcp` is true when it serves DAP on a
 /// port it prints instead of on stdio.
-pub fn command(adapter: &Adapter) -> Option<(Vec<String>, bool)> {
+pub fn command(adapter: &Adapter, root: &std::path::Path) -> Option<(Vec<String>, bool)> {
     match adapter.name {
         "lldb-dap" => {
             let path = crate::lsp::which("lldb-dap").or_else(|| {
@@ -50,10 +50,29 @@ pub fn command(adapter: &Adapter) -> Option<(Vec<String>, bool)> {
             Some((vec![path.to_string_lossy().into(), "dap".into(), "--listen=127.0.0.1:0".into()], true))
         }
         "debugpy" => {
-            let ok = Command::new("python3").args(["-c", "import debugpy"]).stderr(Stdio::null()).status().ok()?.success();
-            ok.then(|| (vec!["python3".into(), "-m".into(), "debugpy.adapter".into()], false))
+            // The project's interpreter when it has debugpy, else the system python3.
+            let env = crate::python::project_env(root);
+            let has = |python: &std::path::Path| Command::new(python).args(["-c", "import debugpy"]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            let python = if env.python.is_file() && has(&env.python) {
+                env.python.to_string_lossy().into_owned()
+            } else if has(std::path::Path::new("python3")) {
+                "python3".to_string()
+            } else {
+                return None;
+            };
+            Some((vec![python, "-m".into(), "debugpy.adapter".into()], false))
         }
         _ => None,
+    }
+}
+
+/// How to install an adapter that `command` did not find: for debugpy, into the project's
+/// own environment.
+pub fn install_hint(adapter: &Adapter, root: &std::path::Path) -> String {
+    if adapter.name == "debugpy" {
+        crate::python::project_env(root).install_hint("debugpy")
+    } else {
+        adapter.install.to_string()
     }
 }
 

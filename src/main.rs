@@ -2,6 +2,8 @@
 
 mod app;
 mod calls;
+mod pyenv;
+mod python;
 mod quickfix;
 mod pickers;
 mod pins;
@@ -145,6 +147,7 @@ Options:
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    config::apply_python();
     match args.first().map(String::as_str) {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("edit") => std::process::exit(symedit::run(&args[1..])),
