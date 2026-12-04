@@ -340,7 +340,7 @@ impl App {
             Ok(out) if what == "Pull" && out.contains("Already up to date") => "Already up to date".into(),
             Ok(_) => format!("{what} done"),
             Err(e) if what == "Pull" && (e.contains("fast-forward") || e.contains("diverg")) => {
-                "Pull needs a merge or rebase: do it in the Terminal (⌃`)".into()
+                "Pull needs a merge or rebase: do it in the Terminal (Ctrl+`)".into()
             }
             Err(e) => format!("{what} failed: {e}"),
         });
