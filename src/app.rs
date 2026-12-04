@@ -67,6 +67,10 @@ pub struct Layout {
     pub quickfix: Rect,
     /// The Test Results panel's output.
     pub test: Rect,
+    /// The hover or diagnostics popup.
+    pub popup: Rect,
+    /// The Debug panel's call stack, variables and output columns.
+    pub debug: [Rect; 3],
     /// The Outline panel's rows.
     pub outline: Rect,
     /// Each breadcrumb drawn: where, the tab whose bar it is in, and what it names.
@@ -2175,6 +2179,17 @@ impl App {
             self.stage_hunk();
             return;
         }
+        // vim's : works from the lists beside and under the editors too (:cclose from the
+        // Quickfix list), as it does in Neovim's windows.
+        if self.vim.is_some()
+            && self.palette.is_none()
+            && chord.key == KeyCode::Char(':')
+            && chord.mods & (CTRL | ALT | CMD) == 0
+            && matches!(self.focus, Focus::Quickfix | Focus::Outline | Focus::TestResults | Focus::SourceControl | Focus::Explorer)
+        {
+            self.run(Action::GoToLine);
+            return;
+        }
         if self.focus == Focus::Outline && self.outline_key(chord) {
             self.confirm = None;
             return;
@@ -2553,18 +2568,55 @@ impl App {
                 if let Some(h) = self.help.as_mut() {
                     // The Keyboard Shortcuts overlay is drawn over everything else.
                     h.scroll = (h.scroll as isize + lines).max(0) as usize;
+                } else if let Some(p) = self.palette.as_mut() {
+                    // The palette is drawn over the rest: the wheel moves through its list.
+                    if lines < 0 { p.up() } else { p.down() }
                 } else if self.layout.terminal.contains(at) {
                     if let Some(t) = self.terminal() {
                         t.scroll(-lines);
                     }
+                } else if self.layout.popup.contains(at)
+                    && let Some(p) = self.popup.as_mut()
+                {
+                    // Drawing stops it where the last row reaches the bottom.
+                    p.scroll = (p.scroll as isize + lines).max(0) as usize;
                 } else if self.layout.test.contains(at) && self.test.is_some() {
                     self.scroll_test_results(-lines);
+                } else if let Some(col) = self.layout.debug.iter().position(|r| r.contains(at))
+                    && let Some(d) = self.debug.as_mut()
+                {
+                    let height = self.layout.debug[col].height as usize;
+                    let (len, step) = match col {
+                        0 => (d.frames.len(), lines),
+                        1 => (d.variables.len(), lines),
+                        // The output counts up from its newest line.
+                        _ => (d.output.len(), -lines),
+                    };
+                    d.scroll[col] = crate::ui::wheel_scroll(d.scroll[col], step, len, height);
+                } else if self.layout.quickfix.contains(at) {
+                    let q = &mut self.quickfix;
+                    q.scroll = crate::ui::wheel_scroll(q.scroll, lines, q.entries.len(), self.layout.quickfix.height as usize);
+                } else if self.layout.outline.contains(at) {
+                    let o = &mut self.outline;
+                    o.scroll = crate::ui::wheel_scroll(o.scroll, lines, o.rows.len(), self.layout.outline.height as usize);
                 } else if self.layout.explorer.contains(at) {
-                    // The last row can come up to the bottom of the view, not to its top.
-                    let max = self.explorer.rows.len().saturating_sub(self.layout.explorer.height as usize) as isize;
-                    self.explorer.scroll = (self.explorer.scroll as isize + lines).clamp(0, max) as usize;
-                } else if let Some(p) = self.palette.as_mut() {
-                    if lines < 0 { p.up() } else { p.down() }
+                    // The side panel shows Source Control or the Explorer.
+                    let height = self.layout.explorer.height as usize;
+                    if self.show_scm {
+                        let s = &mut self.scm;
+                        s.scroll = crate::ui::wheel_scroll(s.scroll, lines, s.rows.len(), height.saturating_sub(1));
+                    } else {
+                        let e = &mut self.explorer;
+                        e.scroll = crate::ui::wheel_scroll(e.scroll, lines, e.rows.len(), height);
+                    }
+                } else if let Some(&(_, k)) = self.layout.panes.iter().find(|(r, _)| r.contains(at)) {
+                    // The split under the mouse, which need not be the one with focus.
+                    if let Some(e) = self.panes.get(k).copied().and_then(|t| self.tabs.get_mut(t)) {
+                        e.scroll_by(lines);
+                    }
+                    if k == self.pane {
+                        self.follow_cursor = false;
+                    }
                 } else {
                     self.scroll(lines);
                 }

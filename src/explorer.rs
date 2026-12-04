@@ -142,15 +142,7 @@ impl Explorer {
     /// Keeps the selected row inside a view of `height` rows, when the selection moved (or
     /// the view changed size) since the last call: a wheel scroll away from it stays.
     pub fn reveal_selected(&mut self, height: usize) {
-        if self.revealed == Some((self.selected, height)) {
-            return;
-        }
-        self.revealed = Some((self.selected, height));
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        } else if height > 0 && self.selected >= self.scroll + height {
-            self.scroll = self.selected + 1 - height;
-        }
+        crate::ui::follow(&mut self.scroll, &mut self.revealed, self.selected, height);
     }
 }
 

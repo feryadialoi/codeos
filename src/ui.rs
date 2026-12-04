@@ -77,6 +77,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
         app.layout.frames.clear();
         app.layout.test = Rect::default();
+        app.layout.debug = [Rect::default(); 3];
         let editor = if (app.test.is_some() || app.debug.is_some()) && editor.height > 12 {
             let size = (editor.height * 2 / 5).clamp(6, 16);
             let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
@@ -123,6 +124,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.palette.is_some() {
         draw_palette(frame, app, main);
     }
+    app.layout.popup = Rect::default();
     if app.popup.is_some() {
         draw_popup(frame, app, main);
     }
@@ -157,7 +159,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 }
 
 /// Hover text in a card under the cursor (above it near the bottom).
-fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_popup(frame: &mut Frame, app: &mut App, area: Rect) {
     let Some(popup) = &app.popup else { return };
     let Some(at) = app.layout.cursor else { return };
     let width = 80.min(area.width.saturating_sub(2)).max(20);
@@ -194,10 +196,18 @@ fn draw_popup(frame: &mut Frame, app: &App, area: Rect) {
     let x = at.x.min(area.right().saturating_sub(width)).max(area.x);
     let rect = Rect::new(x, y, width, height);
     frame.render_widget(Clear, rect);
-    let block = card(Line::from(format!(" {} ", popup.title)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
+    let more = rows > height.saturating_sub(2) as usize;
+    let hint = if more { " wheel scrolls · Esc " } else { " Esc " };
+    let block = card(Line::from(format!(" {} ", popup.title)), true).title(Line::from(hint).right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
+    // Long docs scroll with the wheel, down to where the last row reaches the bottom.
+    let scroll = popup.scroll.min(rows.saturating_sub(inner.height as usize));
+    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }).scroll((scroll as u16, 0)), inner);
+    if let Some(p) = app.popup.as_mut() {
+        p.scroll = scroll;
+    }
+    app.layout.popup = rect;
 }
 
 /// A language server's Markdown as styled lines: code fences highlighted in their language
@@ -400,11 +410,7 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
     app.layout.explorer = inner;
     let height = inner.height.saturating_sub(1) as usize;
     let scm = &mut app.scm;
-    if scm.selected < scm.scroll {
-        scm.scroll = scm.selected;
-    } else if height > 0 && scm.selected >= scm.scroll + height {
-        scm.scroll = scm.selected + 1 - height;
-    }
+    follow(&mut scm.scroll, &mut scm.shown, scm.selected, height);
     let mut lines = Vec::with_capacity(height + 1);
     for (i, row) in scm.rows.iter().enumerate().skip(scm.scroll).take(height) {
         let mut line = match row {
@@ -1926,6 +1932,27 @@ fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect
     None
 }
 
+/// Keeps `row` inside a view of `height` rows that starts at `*scroll`, but only when the row
+/// or the height changed since the last call (`*shown` remembers them): a list scrolled away
+/// from its selected row with the mouse wheel stays where the wheel put it.
+pub fn follow(scroll: &mut usize, shown: &mut Option<(usize, usize)>, row: usize, height: usize) {
+    if *shown == Some((row, height)) {
+        return;
+    }
+    *shown = Some((row, height));
+    if row < *scroll {
+        *scroll = row;
+    } else if height > 0 && row >= *scroll + height {
+        *scroll = row + 1 - height;
+    }
+}
+
+/// A wheel step on a list of `len` rows shown `height` at a time: the new first row, which
+/// stops where the last row reaches the bottom.
+pub fn wheel_scroll(scroll: usize, lines: isize, len: usize, height: usize) -> usize {
+    (scroll as isize + lines).clamp(0, len.saturating_sub(height) as isize) as usize
+}
+
 /// The Test Results panel: the run's output, newest at the bottom, and how it ended.
 fn draw_test_results(frame: &mut Frame, app: &mut App, area: Rect) {
     use crate::testrun::Status;
@@ -1997,7 +2024,8 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     // Call stack: function and file:line, the selected frame marked.
     let mut lines = vec![heading("CALL STACK")];
     let mut rows = Vec::new();
-    for (i, f) in d.frames.iter().enumerate().take(stack.height.saturating_sub(1) as usize) {
+    let [stack_at, vars_at, out_at] = d.scroll;
+    for (n, (i, f)) in d.frames.iter().enumerate().skip(stack_at).take(stack.height.saturating_sub(1) as usize).enumerate() {
         let place = f.path.as_ref().map(|p| format!("{}:{}", p.file_name().unwrap_or_default().to_string_lossy(), f.line + 1)).unwrap_or_default();
         let selected = i == d.frame;
         let style = if selected { Style::default().fg(theme().strong).bg(crate::theme::row()) } else { Style::default().fg(Color::Gray) };
@@ -2006,13 +2034,13 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
             Span::styled(f.name.clone(), style),
             Span::styled(format!("  {place}"), Style::default().fg(DIM)),
         ]));
-        rows.push((Rect::new(stack.x, stack.y + 1 + i as u16, stack.width, 1), i));
+        rows.push((Rect::new(stack.x, stack.y + 1 + n as u16, stack.width, 1), i));
     }
     frame.render_widget(Paragraph::new(lines), stack);
 
     // Variables of the selected frame.
     let mut lines = vec![heading("VARIABLES")];
-    for (name, value, ty) in d.variables.iter().take(vars.height.saturating_sub(1) as usize) {
+    for (name, value, ty) in d.variables.iter().skip(vars_at).take(vars.height.saturating_sub(1) as usize) {
         let mut spans = vec![
             Span::styled(format!(" {name}"), Style::default().fg(theme().accent)),
             Span::styled(" = ", Style::default().fg(DIM)),
@@ -2031,10 +2059,14 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     // Output, newest at the bottom.
     let room = out.height.saturating_sub(1) as usize;
     let mut lines = vec![heading("OUTPUT")];
-    let start = d.output.len().saturating_sub(room);
-    lines.extend(d.output[start..].iter().map(|l| Line::styled(format!(" {l}"), Style::default().fg(Color::Gray))));
+    let end = d.output.len().saturating_sub(out_at);
+    let start = end.saturating_sub(room);
+    lines.extend(d.output[start..end].iter().map(|l| Line::styled(format!(" {l}"), Style::default().fg(Color::Gray))));
     frame.render_widget(Paragraph::new(lines), out);
     app.layout.frames = rows;
+    // Below each column's heading: what the wheel scrolls.
+    let body = |r: Rect| Rect { y: r.y + 1, height: r.height.saturating_sub(1), ..r };
+    app.layout.debug = [body(stack), body(vars), body(out)];
 }
 
 /// Parameter hints: the call's signature above the cursor, the current parameter lit.

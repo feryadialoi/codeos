@@ -3728,6 +3728,94 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_scrolls_what_is_under_the_mouse() {
+        use crate::app::Focus;
+        use ratatui::crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
+        let text: String = (0..300).map(|i| format!("line {i}\n")).collect();
+        let mut a = app(&text, 0);
+        let root = a.root.clone();
+        std::fs::write(root.join("b.rs"), &text).unwrap();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        fn draw(a: &mut App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>) {
+            term.draw(|f| crate::ui::draw(f, a)).unwrap();
+        }
+        fn wheel(a: &mut App, down: bool, x: u16, y: u16) {
+            let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
+            a.handle(Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE }));
+        }
+        // Two splits; the right one has focus. The wheel over the left one scrolls the left one.
+        keys(&mut a, ":vs b.rs<cr>");
+        a.sync_panes();
+        draw(&mut a, &mut term);
+        assert_eq!(a.pane, 1);
+        let left = a.layout.panes.iter().find(|(_, k)| *k == 0).unwrap().0;
+        let (left_tab, right_tab) = (a.panes[0], a.panes[1]);
+        wheel(&mut a, true, left.x + 5, left.y + 5);
+        draw(&mut a, &mut term);
+        assert_eq!(a.tabs[left_tab].scroll_line, 3, "the split under the mouse scrolls");
+        assert_eq!(a.tabs[right_tab].scroll_line, 0, "the focused split stays");
+
+        // The quickfix list: the wheel scrolls it, and the next draw does not pull it back.
+        let entries: Vec<_> = (0..50).map(|i| crate::quickfix::Entry { path: root.join("b.rs"), line: i, col: 0, text: format!("hit {i}") }).collect();
+        a.quickfix = crate::quickfix::Quickfix { entries, open: true, ..Default::default() };
+        draw(&mut a, &mut term);
+        let q = a.layout.quickfix;
+        wheel(&mut a, true, q.x + 5, q.y + 1);
+        wheel(&mut a, true, q.x + 5, q.y + 1);
+        draw(&mut a, &mut term);
+        assert_eq!(a.quickfix.scroll, 6);
+        // : from the focused list opens the prompt, so :cclose closes it.
+        a.focus = Focus::Quickfix;
+        keys(&mut a, ":cclose<cr>");
+        assert!(!a.quickfix.open);
+        assert!(a.current().unwrap().extra.is_empty() && a.vim.as_ref().unwrap().mode == Mode::Normal, "nothing typed into the file");
+        assert!(!a.current().unwrap().file.is_dirty());
+
+        // A long hover popup scrolls under the mouse and stops at its last row.
+        a.focus = Focus::Editor;
+        let doc: String = (0..200).map(|i| format!("doc {i}\n\n")).collect();
+        a.popup = Some(crate::language::Popup { title: "Hover".into(), text: doc, diff: false, scroll: 0 });
+        draw(&mut a, &mut term);
+        let p = a.layout.popup;
+        assert!(p.height > 0);
+        wheel(&mut a, true, p.x + 3, p.y + 2);
+        draw(&mut a, &mut term);
+        assert_eq!(a.popup.as_ref().unwrap().scroll, 3);
+        for _ in 0..500 {
+            wheel(&mut a, true, p.x + 3, p.y + 2);
+        }
+        draw(&mut a, &mut term);
+        let last = a.popup.as_ref().unwrap().scroll;
+        assert!(last > 3 && last < 1500, "stopped at the end, not past it: {last}");
+
+        // Source Control in the side panel scrolls, not the hidden Explorer.
+        a.popup = None;
+        a.show_scm = true;
+        a.scm.rows = (0..80).map(|i| crate::scm::Row::File { rel: format!("f{i}.rs"), staged: false, status: 'M' }).collect();
+        draw(&mut a, &mut term);
+        let side = a.layout.explorer;
+        let before = a.explorer.scroll;
+        wheel(&mut a, true, side.x + 2, side.y + 3);
+        draw(&mut a, &mut term);
+        assert_eq!(a.scm.scroll, 3);
+        assert_eq!(a.explorer.scroll, before);
+    }
+
+    #[test]
+    fn follow_keeps_a_wheel_scroll_until_the_row_moves() {
+        let (mut scroll, mut shown) = (0, None);
+        crate::ui::follow(&mut scroll, &mut shown, 2, 10);
+        assert_eq!(scroll, 0);
+        scroll = crate::ui::wheel_scroll(scroll, 30, 100, 10);
+        crate::ui::follow(&mut scroll, &mut shown, 2, 10);
+        assert_eq!(scroll, 30, "the same row: the wheel's scroll stays");
+        crate::ui::follow(&mut scroll, &mut shown, 3, 10);
+        assert_eq!(scroll, 3, "the row moved: back into view");
+        assert_eq!(crate::ui::wheel_scroll(95, 30, 100, 10), 90, "stops where the last row reaches the bottom");
+        assert_eq!(crate::ui::wheel_scroll(2, -30, 100, 10), 0);
+    }
+
+    #[test]
     fn a_click_lights_up_what_was_clicked() {
         use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         let mut a = app("x\n", 0);
