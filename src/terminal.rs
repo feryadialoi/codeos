@@ -76,6 +76,12 @@ impl Terminal {
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        // A Python project starts with its environment activated (python, pip, pytest from .venv).
+        if crate::python::is_python_project(cwd) {
+            for (key, value) in crate::python::project_env(cwd).activate_env() {
+                cmd.env(key, value);
+            }
+        }
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;

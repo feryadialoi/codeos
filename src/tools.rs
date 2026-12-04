@@ -106,6 +106,13 @@ pub fn parse(table: &toml::Table, name: &str, problems: &mut Vec<String>) -> Has
 /// up to the project root), then PATH.
 pub fn find_program(program: &str, file: &Path, root: &Path) -> Option<PathBuf> {
     if !program.contains('/') {
+        // A Python project's own environment (ruff, black, mypy ...) wins over global tools.
+        let env = crate::python::project_env(root);
+        if (crate::python::is_python_project(root) || env.venv.is_some())
+            && let Some(tool) = env.tool(program)
+        {
+            return Some(tool);
+        }
         let mut dir = file.parent();
         while let Some(d) = dir {
             let local = d.join("node_modules/.bin").join(program);
@@ -276,5 +283,19 @@ mod tests {
         assert_eq!(out.stdout, "hello");
         let slow = run(&["sleep".into(), "5".into()], None, &cwd, Duration::from_millis(100));
         assert!(slow.is_err());
+    }
+
+    #[test]
+    fn a_python_projects_venv_tool_wins_over_path() {
+        let dir = std::env::temp_dir().join(format!("codeos-pyenv-tool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".venv/bin")).unwrap();
+        std::fs::write(dir.join("pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+        std::fs::write(dir.join(".venv/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        std::fs::write(dir.join(".venv/bin/python"), "").unwrap();
+        std::fs::write(dir.join(".venv/bin/codeos-fake-tool"), "").unwrap();
+        let file = dir.join("a.py");
+        assert_eq!(find_program("codeos-fake-tool", &file, &dir), Some(dir.join(".venv/bin/codeos-fake-tool")));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
