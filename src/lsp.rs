@@ -439,8 +439,14 @@ pub struct TextEdit {
 /// The edits of a WorkspaceEdit, per file.
 pub fn workspace_edits(edit: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
     let mut out: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
-    let mut push = |uri: &str, edits: &Value| {
-        let Some(path) = uri_to_path(uri) else { return };
+    // Files are renamed after every text edit (see `apply_file_operations`), so an edit that
+    // names a file by the path an earlier rename gives it goes to the file's old path.
+    let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut push = |uri: &str, edits: &Value, renamed: &[(PathBuf, PathBuf)]| {
+        let Some(mut path) = uri_to_path(uri) else { return };
+        while let Some((old, _)) = renamed.iter().rev().find(|(_, new)| *new == path) {
+            path = old.clone();
+        }
         let list: Vec<TextEdit> = edits
             .as_array()
             .into_iter()
@@ -459,15 +465,68 @@ pub fn workspace_edits(edit: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
     if let Some(changes) = edit["documentChanges"].as_array() {
         for change in changes {
             if let Some(uri) = change["textDocument"]["uri"].as_str() {
-                push(uri, &change["edits"]);
+                push(uri, &change["edits"], &renamed);
+            } else if let (Some("rename"), Some(old), Some(new)) =
+                (change["kind"].as_str(), change["oldUri"].as_str().and_then(uri_to_path), change["newUri"].as_str().and_then(uri_to_path))
+            {
+                renamed.push((old, new));
             }
         }
     } else if let Some(changes) = edit["changes"].as_object() {
         for (uri, edits) in changes {
-            push(uri, edits);
+            push(uri, edits, &renamed);
         }
     }
     out
+}
+
+/// A file a workspace edit makes, moves or removes: LSP's resource operations, which a
+/// server sends when renaming a Rust module renames its file, say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileOp {
+    Create(PathBuf),
+    Rename(PathBuf, PathBuf),
+    Delete(PathBuf),
+}
+
+/// The resource operations in a workspace edit's documentChanges, in order.
+pub fn file_operations(edit: &Value) -> Vec<FileOp> {
+    edit["documentChanges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let path = |key: &str| c[key].as_str().and_then(uri_to_path);
+            match c["kind"].as_str()? {
+                "create" => Some(FileOp::Create(path("uri")?)),
+                "rename" => Some(FileOp::Rename(path("oldUri")?, path("newUri")?)),
+                "delete" => Some(FileOp::Delete(path("uri")?)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Carries out a workspace edit's file operations on disk, in two passes around its text
+/// edits: `before` makes the files it creates (so edits can fill them), and after the text
+/// edits the renames and deletes run, since `workspace_edits` names every edited file by its
+/// path before any rename. A deleted file goes to the Trash. The caller asks the server's
+/// willRenameFiles for a rename first (see `codeos rename` and the editor's Move).
+pub fn apply_file_operations(ops: &[FileOp], before: bool) -> std::io::Result<()> {
+    for op in ops {
+        match op {
+            FileOp::Create(path) if before && !path.exists() => {
+                path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+                std::fs::write(path, "")?;
+            }
+            FileOp::Rename(from, to) if !before => crate::mv::move_on_disk(from, to)?,
+            FileOp::Delete(path) if !before && path.exists() => {
+                trash::delete(path).map_err(|e| std::io::Error::other(e.to_string()))?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Applies edits to a text, last first so earlier positions stay valid. Returns each
@@ -638,7 +697,7 @@ impl Server {
             "clientInfo": { "name": "codeos", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
-                "workspace": { "workspaceEdit": { "documentChanges": true }, "workspaceFolders": true, "configuration": true, "applyEdit": true, "inlayHint": { "refreshSupport": true }, "semanticTokens": { "refreshSupport": true }, "fileOperations": { "willRename": true, "didRename": true } },
+                "workspace": { "workspaceEdit": { "documentChanges": true, "resourceOperations": ["create", "rename", "delete"], "failureHandling": "abort" }, "workspaceFolders": true, "configuration": true, "applyEdit": true, "inlayHint": { "refreshSupport": true }, "semanticTokens": { "refreshSupport": true }, "fileOperations": { "willRename": true, "didRename": true } },
                 "window": { "workDoneProgress": true },
                 "textDocument": {
                     "synchronization": { "didSave": true },
@@ -977,5 +1036,29 @@ mod tests {
         assert_eq!(workspace_edits(&a)[0].0, PathBuf::from("/x.rs"));
         let b = json!({"documentChanges": [{"textDocument": {"uri": "file:///x.rs", "version": 1}, "edits": []}]});
         assert_eq!(workspace_edits(&b).len(), 1);
+    }
+
+    #[test]
+    fn a_module_rename_edits_files_then_renames_one() {
+        // As rust-analyzer renames `mod tools` to `mod toolbox`: the declaration, a use, then
+        // the file, and an edit after the rename that names the file by its new path.
+        let edit = json!({"documentChanges": [
+            {"textDocument": {"uri": "file:///p/src/main.rs", "version": 1}, "edits": [{"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 9}}, "newText": "toolbox"}]},
+            {"kind": "rename", "oldUri": "file:///p/src/tools.rs", "newUri": "file:///p/src/toolbox.rs"},
+            {"textDocument": {"uri": "file:///p/src/toolbox.rs", "version": 1}, "edits": [{"range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}, "newText": "x"}]},
+        ]});
+        let paths: Vec<PathBuf> = workspace_edits(&edit).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(paths, vec![PathBuf::from("/p/src/main.rs"), PathBuf::from("/p/src/tools.rs")]);
+        assert_eq!(file_operations(&edit), vec![FileOp::Rename(PathBuf::from("/p/src/tools.rs"), PathBuf::from("/p/src/toolbox.rs"))]);
+
+        let dir = std::env::temp_dir().join(format!("codeos-fileops-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tools.rs"), "fn a() {}").unwrap();
+        let ops = vec![FileOp::Create(dir.join("new/made.rs")), FileOp::Rename(dir.join("tools.rs"), dir.join("toolbox.rs"))];
+        apply_file_operations(&ops, true).unwrap();
+        assert!(dir.join("new/made.rs").exists() && dir.join("tools.rs").exists(), "creates first, renames later");
+        apply_file_operations(&ops, false).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("toolbox.rs")).unwrap(), "fn a() {}");
+        std::fs::remove_dir_all(dir).ok();
     }
 }

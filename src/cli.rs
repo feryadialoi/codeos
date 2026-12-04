@@ -576,20 +576,47 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
     let root = session.root.clone();
     let utf8 = session.utf8();
     let program = session.program.clone();
-    let changes = lsp::workspace_edits(&result);
+    let mut changes = lsp::workspace_edits(&result);
+    let file_ops = lsp::file_operations(&result);
+    // A file the rename moves: the server gives the edits that follow it (a module's `mod`
+    // line and paths, from rust-analyzer) when asked about the move, as for `codeos mv`.
+    let will_rename = session.capabilities()["workspace"]["fileOperations"]["willRename"].clone();
+    for op in &file_ops {
+        if let lsp::FileOp::Rename(from, to) = op
+            && crate::mv::wants(&will_rename, from, from.is_dir())
+        {
+            let p = crate::mv::params(from, to);
+            let pending = || Pending::WillRename { from: from.clone(), to: to.clone(), input: to.display().to_string() };
+            let moved = session.ask("workspace/willRenameFiles", |_| p.clone(), pending)?;
+            for (path, list) in lsp::workspace_edits(&moved) {
+                match changes.iter_mut().find(|(p, _)| *p == path) {
+                    Some((_, existing)) => existing.extend(list),
+                    None => changes.push((path, list)),
+                }
+            }
+        }
+    }
+    changes.retain(|(_, list)| !list.is_empty());
     let edits: usize = changes.iter().map(|(_, e)| e.len()).sum();
-    if edits == 0 {
+    if edits == 0 && file_ops.is_empty() {
         return Err(format!("{} found nothing to rename at {line}:{col} ({old_name})", program));
     }
 
     if !dry_run {
+        lsp::apply_file_operations(&file_ops, true).map_err(|e| e.to_string())?;
         for (file, list) in &changes {
             let mut f = File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
             lsp::apply_edits(&mut f.text, list, utf8);
             f.changed();
             f.save().map_err(|e| format!("{}: {e}", file.display()))?;
         }
+        lsp::apply_file_operations(&file_ops, false).map_err(|e| e.to_string())?;
     }
+    // Files the rename moved, as `from → to`, shown after the edited files.
+    let moves: Vec<(PathBuf, PathBuf)> = file_ops
+        .iter()
+        .filter_map(|op| if let lsp::FileOp::Rename(a, b) = op { Some((a.clone(), b.clone())) } else { None })
+        .collect();
     drop(session);
 
     let relative = |p: &Path| p.strip_prefix(&root).unwrap_or(p).display().to_string();
@@ -617,6 +644,7 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
             "server": program,
             "edits": edits,
             "files": changes.iter().map(|(p, e)| json!({ "path": relative(p), "edits": e.len() })).collect::<Vec<_>>(),
+            "moved": moves.iter().map(|(a, b)| json!({ "from": relative(a), "to": relative(b) })).collect::<Vec<_>>(),
             "leftovers": left.iter().map(|l| json!({ "path": relative(&l.path), "line": l.line, "text": l.text })).collect::<Vec<_>>(),
         });
         println!("{out}");
@@ -627,6 +655,10 @@ fn run_rename(target: &str, new_name: &str, dry_run: bool, as_json: bool) -> Res
         let width = changes.iter().map(|(p, _)| relative(p).len()).max().unwrap_or(0);
         for (p, e) in &changes {
             let _ = writeln!(out, "  {:<width$}  {}", relative(p), e.len());
+        }
+        for (a, b) in &moves {
+            let verb = if dry_run { "would move to" } else { "moved to" };
+            let _ = writeln!(out, "  {} {verb} {}", relative(a), relative(b));
         }
         if !left.is_empty() {
             let _ = writeln!(out, "Not renamed: {} mentions the language server does not track", left.len());
