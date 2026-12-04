@@ -59,6 +59,7 @@ mod query;
 mod syntax;
 mod testcli;
 mod testrun;
+mod tasks;
 mod tools;
 mod ui;
 mod verify;

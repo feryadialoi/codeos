@@ -147,6 +147,12 @@ statement of a `.sql` file has a `▶ Run`; `Space t` runs the one under the cur
 selection) and the result opens beside it as a table with its row count and time. Database:
 Browse lists a connection's tables: Enter shows the first 100 rows, `d` the columns and indexes.
 
+**Tasks:** `Space .` lists the project's tasks: package.json scripts (run with npm, pnpm, bun or
+yarn by the lockfile), cargo build, test, run, clippy and each `[[bin]]`, Go build, test and
+`go run` of each main package, Makefile targets, justfile recipes, Taskfile tasks, and your own
+`[[task]] name, cmd, cwd` in config.toml. Enter runs one in a new terminal tab named after it;
+the status bar shows it running, then its exit code and time. Task: Rerun Last runs it again.
+
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
 (lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).

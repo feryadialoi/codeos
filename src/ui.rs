@@ -1189,6 +1189,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     let letters_work = app.tabs.is_empty() || app.focus == Focus::Explorer;
     let vim_normal = app.vim.as_ref().is_some_and(|v| v.mode != crate::vim::Mode::Insert);
     let help_key = if letters_work || vim_normal { "?" } else { "F10" };
+    if let Some((text, color)) = app.task_status() {
+        right.push(Span::styled(format!("{text}   "), Style::default().fg(color)));
+    }
     right.push(Span::styled(format!("{help_key} keys   "), dim));
     if let Some(e) = app.current() {
         let (line, col) = e.line_col(e.display_cursor.unwrap_or(e.cursor));

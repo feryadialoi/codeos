@@ -39,6 +39,9 @@ pub struct Terminal {
     output: Receiver<()>,
     pub size: (u16, u16),
     pub exited: bool,
+    /// A task (Task: Run Task) this terminal runs instead of a shell; its tab stays open
+    /// with the output after it ends.
+    pub task: Option<crate::tasks::Run>,
 }
 
 fn nz(n: u16) -> NonZeroU16 {
@@ -48,9 +51,21 @@ fn nz(n: u16) -> NonZeroU16 {
 impl Terminal {
     /// Starts the login shell in `cwd`, `rows` by `cols`.
     pub fn start(cwd: &Path, rows: u16, cols: u16) -> Result<Terminal, String> {
+        Terminal::spawn(CommandBuilder::new_default_prog(), cwd, rows, cols)
+    }
+
+    /// Runs a task's shell command in `cwd` instead of a shell.
+    pub fn start_task(run: crate::tasks::Run, rows: u16, cols: u16) -> Result<Terminal, String> {
+        let mut cmd = CommandBuilder::new("sh");
+        cmd.args(["-c", &run.cmd]);
+        let mut t = Terminal::spawn(cmd, &run.cwd.clone(), rows, cols)?;
+        t.task = Some(run);
+        Ok(t)
+    }
+
+    fn spawn(mut cmd: CommandBuilder, cwd: &Path, rows: u16, cols: u16) -> Result<Terminal, String> {
         let size = PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 };
         let pair = native_pty_system().openpty(size).map_err(|e| e.to_string())?;
-        let mut cmd = CommandBuilder::new_default_prog();
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
@@ -77,11 +92,15 @@ impl Terminal {
                 }
             }
         });
-        Ok(Terminal { parser, master: pair.master, writer, child, output, size: (rows, cols), exited: false })
+        Ok(Terminal { parser, master: pair.master, writer, child, output, size: (rows, cols), exited: false, task: None })
     }
 
     /// Whether new output arrived since the last call; marks the shell exited when it ended.
     pub fn poll(&mut self) -> bool {
+        // Only a task's tab stays after its process ended; there is nothing more to read.
+        if self.exited {
+            return false;
+        }
         let mut any = false;
         loop {
             match self.output.try_recv() {
@@ -138,8 +157,26 @@ impl Terminal {
         }
     }
 
-    /// The tab's name: the shell's title, else the shell's own name.
+    /// A task that ended: its exit code and time, written under its output. True when it
+    /// ended since the last call.
+    pub fn task_poll(&mut self) -> bool {
+        let Some(run) = self.task.as_mut().filter(|r| r.ended.is_none()) else { return false };
+        let Ok(Some(status)) = self.child.try_wait() else { return false };
+        let code = status.exit_code() as i32;
+        let took = run.started.elapsed();
+        run.ended = Some((code, took));
+        let line = format!("\r\n\x1b[2m[{} exited {code} after {}]\x1b[0m\r\n", run.name, crate::tasks::duration(took));
+        if let Ok(mut p) = self.parser.lock() {
+            p.process(line.as_bytes());
+        }
+        true
+    }
+
+    /// The tab's name: a task's name, the shell's title, else the shell's own name.
     pub fn name(&self) -> String {
+        if let Some(run) = &self.task {
+            return run.name.clone();
+        }
         let title = self.parser.lock().map(|p| tab_name(&p.callbacks().title)).unwrap_or_default();
         if !title.is_empty() {
             return title;
@@ -225,7 +262,7 @@ impl crate::app::App {
 
     /// Removes a terminal's tab (its shell is killed when dropped); the panel closes with
     /// the last one.
-    fn close_terminal(&mut self, i: usize) {
+    pub(crate) fn close_terminal(&mut self, i: usize) {
         self.terminals.remove(i);
         if self.terminal_active > i || self.terminal_active >= self.terminals.len() {
             self.terminal_active = self.terminal_active.saturating_sub(1);
@@ -239,7 +276,7 @@ impl crate::app::App {
     }
 
     /// The panel's last drawn size, or a guess before the first draw.
-    fn terminal_size(&self) -> (u16, u16) {
+    pub(crate) fn terminal_size(&self) -> (u16, u16) {
         let r = self.layout.terminal;
         if r.height > 0 && r.width > 0 { (r.height, r.width) } else { (12, 100) }
     }
@@ -250,7 +287,9 @@ impl crate::app::App {
         let mut i = 0;
         while i < self.terminals.len() {
             changed |= self.terminals[i].poll();
-            if self.terminals[i].exited {
+            changed |= self.terminals[i].task_poll();
+            // A task's tab stays, with its output, after it ends.
+            if self.terminals[i].exited && self.terminals[i].task.is_none() {
                 self.close_terminal(i);
                 self.message = Some(if self.terminals.is_empty() {
                     "The terminal's shell exited".into()

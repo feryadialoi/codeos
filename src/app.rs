@@ -188,6 +188,8 @@ pub struct App {
     pub http: crate::http::State,
     /// The database client's chosen connection, statement results and queries in flight.
     pub db: crate::db::State,
+    /// The task runner's list and its last task.
+    pub tasks: crate::tasks::State,
 }
 
 impl App {
@@ -274,6 +276,7 @@ impl App {
             script: crate::script::Script::new(),
             http: Default::default(),
             db: Default::default(),
+            tasks: Default::default(),
         };
         let problems: Vec<String> = problems.into_iter().chain(config.problems).collect();
         if !problems.is_empty() {
@@ -1428,6 +1431,8 @@ impl App {
             Action::RunStatement => self.run_statement(),
             Action::PickDatabase => self.pick_connection(crate::tools::Picker::DbConnection),
             Action::BrowseDatabase => self.browse_database(),
+            Action::RunTask => self.pick_task(),
+            Action::RerunTask => self.rerun_task(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),
             Action::StepOver => self.step("next"),

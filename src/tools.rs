@@ -13,6 +13,17 @@ use crate::palette::{Item, Mode, Palette};
 pub struct UserConfig {
     /// `[db.<name>] url = "postgres://..."`, in the file's order.
     pub dbs: Vec<(String, String)>,
+    /// `[[task]] name = "...", cmd = "...", cwd = "..."` for the tasks list.
+    pub tasks: Vec<UserTask>,
+}
+
+/// A task of the user's own, from config.toml.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserTask {
+    pub name: String,
+    pub cmd: String,
+    /// The folder it runs in, relative to the project (the project when left out).
+    pub cwd: Option<String>,
 }
 
 /// The Tools' settings in a config.toml's text, and what is wrong in them.
@@ -31,6 +42,19 @@ pub fn read_config(text: &str) -> (UserConfig, Vec<String>) {
             }
         }
         Some(_) => problems.push("db must be tables: [db.<name>] url = \"...\"".into()),
+    }
+    match table.get("task") {
+        None => {}
+        Some(toml::Value::Array(tasks)) => {
+            for (i, t) in tasks.iter().enumerate() {
+                let field = |k: &str| t.get(k).and_then(|v| v.as_str()).map(String::from);
+                match (field("name"), field("cmd")) {
+                    (Some(name), Some(cmd)) => config.tasks.push(UserTask { name, cmd, cwd: field("cwd") }),
+                    _ => problems.push(format!("[[task]] number {} needs name = \"...\" and cmd = \"...\"", i + 1)),
+                }
+            }
+        }
+        Some(_) => problems.push("task must be a list: [[task]] name = \"...\" cmd = \"...\"".into()),
     }
     (config, problems)
 }
@@ -60,6 +84,8 @@ pub enum Picker {
     DbBrowse,
     /// Database: Browse, a connection's tables.
     DbTables,
+    /// Task: Run Task.
+    Tasks,
 }
 
 impl Picker {
@@ -69,6 +95,7 @@ impl Picker {
             Picker::DbConnection => "Database: Connection for .sql files",
             Picker::DbBrowse => "Database: Browse",
             Picker::DbTables => "Database: Tables",
+            Picker::Tasks => "Task: Run Task",
         }
     }
 
@@ -78,6 +105,7 @@ impl Picker {
             Picker::DbConnection => "Pick the database .sql files run against",
             Picker::DbBrowse => "Pick a connection to list its tables",
             Picker::DbTables => "Enter: first 100 rows · d (Esc first) or Tab: columns and indexes",
+            Picker::Tasks => "Run a task in a new terminal tab",
         }
     }
 }
@@ -97,6 +125,7 @@ impl App {
             Picker::DbConnection => self.choose_connection(value),
             Picker::DbBrowse => self.browse_tables(value),
             Picker::DbTables => self.open_table(&value, false),
+            Picker::Tasks => self.choose_task(&value),
         }
     }
 
@@ -184,5 +213,8 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("[db.broken]"));
         assert_eq!(read_config("").0, UserConfig::default());
+        let (config, problems) = read_config("[[task]]\nname = \"serve\"\ncmd = \"./serve\"\ncwd = \"web\"\n[[task]]\nname = \"half\"\n");
+        assert_eq!(config.tasks, [UserTask { name: "serve".into(), cmd: "./serve".into(), cwd: Some("web".into()) }]);
+        assert!(problems[0].contains("number 2"), "{problems:?}");
     }
 }
