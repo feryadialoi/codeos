@@ -936,3 +936,16 @@ language-server half of verify finds the repository from the changed files. `cod
 prints an outline by default: declarations and the members of types and modules, with line
 ranges, without import bindings, locals or object-literal keys (302 lines to 31 on a 735-line
 TypeScript service); `--all` (MCP `all`) lists everything as before.
+
+Built: **verify --related, and language server failures not counted** (2026-12-06, the same
+field report's second round). `codeos verify --related` (MCP `related`) also runs the JS/TS
+test files that import a changed source file, directly or through one other source file
+(src/related.rs: import, export from, import() and require() read from the text, resolved
+relative to the importer or through tsconfig.json `paths` aliases, with `.js` imports of
+`.ts` files). The files they reach the change through count as run, so their callers leave
+the untested list. JS/TS test files of one runner now run in one command, so a project
+script's build step (vite build before Playwright) happens once: in praja-ai a change to a
+shared data module plans 2 runs for 36 related test files instead of 36 runs. A diagnostic
+that is the language server failing (postgres-language-server's "Error decoding result:
+failed to decode Protobuf message" on a valid ALTER TABLE, a panic, an internal error)
+is listed as not checked instead of failing verify.

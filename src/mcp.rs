@@ -168,6 +168,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "base": { "type": "string", "description": "Also count the files changed since the merge base of this git ref and HEAD" },
+                    "related": { "type": "boolean", "description": "Also run the JS/TS test files that import a changed file, directly or through one other file, so its callers are tested" },
                     "root": { "type": "string", "description": "A folder in the git repository to work on, when it is not the session's folder (a repository nested below it, a worktree). Default: the session's folder" },
                     "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each test run is stopped, the build counted (default 600)" },
                 },
@@ -380,7 +381,7 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     }
     if name == "verify" {
         let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
-        return match crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), timeout, false, sessions) {
+        return match crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), args["related"] == true, timeout, false, sessions) {
             Ok(r) => text_result(crate::verify::text(&r), false),
             Err(e) => text_result(e, true),
         };

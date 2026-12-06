@@ -22,7 +22,7 @@ use crate::testcli::{self, Changed};
 
 pub const USAGE: &str = "\
 Usage:
-  codeos verify [--base <ref>] [--timeout <seconds>] [--json] [--no-daemon]
+  codeos verify [--base <ref>] [--related] [--timeout <seconds>] [--json] [--no-daemon]
 
 The command to run after editing: is the change OK? For the files changed in git (uncommitted,
 staged and untracked; with --base <ref>, also everything since the merge base of <ref> and HEAD)
@@ -34,6 +34,10 @@ it prints one first line, VERIFY PASSED or VERIFY FAILED with the counts, then:
   Shapes            the project's wanted outputs (codeos shape), each run and compared;
                     one that differs fails verify
   Untested callers  changed functions with a caller in a file the tests did not run
+
+--related also runs the JavaScript/TypeScript test files that import a changed source file,
+directly or through one other source file (relative imports and tsconfig paths aliases), so
+the callers in those files are tested and not only listed.
 
 Exit code 0 when there are no errors and every test passed (warnings, files without tests and
 untested callers are listed but do not fail it), 1 otherwise, 2 for bad usage. Nothing changed: says so, exit 0.
@@ -125,6 +129,9 @@ pub struct Report {
     /// The project's shapes (wanted outputs), each run and compared: all of them, since a
     /// change anywhere can change an output.
     pub shapes: Vec<crate::shape::Checked>,
+    /// With --related: the test files run because they import a changed file, directly or
+    /// through one other file.
+    pub related: Vec<String>,
 }
 
 impl Report {
@@ -240,6 +247,15 @@ fn is_whole(path: &str, untracked: &[String]) -> bool {
     untracked.iter().any(|u| u == path)
 }
 
+/// Whether a diagnostic is the language server failing (its parser's result not decoding, a
+/// panic, an internal error) rather than something wrong in the code.
+/// postgres-language-server reports "Error decoding result: failed to decode Protobuf message:
+/// ... invalid wire type" on valid ALTER TABLE statements.
+fn server_failure(message: &str) -> bool {
+    let m = message.to_lowercase();
+    ["error decoding result", "failed to decode protobuf", "invalid wire type", "internal error", "panicked at", "method not found", "stack overflow"].iter().any(|p| m.contains(p))
+}
+
 /// The server half, for the daemon: `a.positional` are the changed files (absolute), `a.base`
 /// the ref, `a.covered` the files the tests ran (relative to the git root).
 pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, String> {
@@ -270,6 +286,11 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
     if !names.is_empty() {
         match query::collect_diagnostics(sessions, &names) {
             Ok((found, _)) => {
+                // The server failing on the file is no finding about the code: not checked.
+                let (broken, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| server_failure(&f.message));
+                for f in broken {
+                    lsp.notes.push(format!("{}:{}:{}: {}: {}", f.place.path, f.place.line, f.place.column, if f.source.is_empty() { "language server" } else { &f.source }, f.message.lines().next().unwrap_or("")));
+                }
                 lsp.diagnostics = found
                     .into_iter()
                     .filter(|f| matches!(f.severity, "error" | "warning"))
@@ -379,12 +400,25 @@ fn rel(path: &Path, top: &Path) -> String {
 // ---- running it ----
 
 /// Runs the tests here and asks the servers (the daemon, else `sessions`).
-pub fn run(base: Option<&str>, dir: Option<&Path>, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
+pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
     let (top, files) = testcli::changed_files(base, dir)?;
     if files.is_empty() {
-        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new() });
+        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new(), related: Vec::new() });
     }
-    let tests = testcli::run_files(&top, &files, timeout);
+    // --related: also the tests that import a changed file; the files they reach it through
+    // count as run, and a changed file they reach is no longer without tests.
+    let related = if related {
+        crate::related::find(&top, &files, |f| Language::detect(Path::new(f)).is_some_and(|l| testcli::is_test_file(l, f)))
+    } else {
+        crate::related::Related::default()
+    };
+    let mut to_run = files.clone();
+    to_run.extend(related.tests.iter().cloned());
+    let mut tests = testcli::run_files(&top, &to_run, timeout);
+    if !related.tests.is_empty() {
+        tests.untested.retain(|f| !related.tested.contains(f));
+        tests.files.extend(related.reached.iter().cloned());
+    }
     let mut list: Vec<String> = files.iter().filter(|f| Language::detect(Path::new(f)).and_then(lsp::spec_for).is_some()).map(|f| top.join(f).display().to_string()).collect();
     let mut lsp = Lsp::default();
     if !list.is_empty() {
@@ -408,7 +442,7 @@ pub fn run(base: Option<&str>, dir: Option<&Path>, timeout: Duration, local: boo
     }
     // An unreadable shape is reported by `codeos shape check`; verify goes on without it.
     let shapes = crate::shape::check(&top, &[]).unwrap_or_default();
-    Ok(Report { files, lsp, tests, shapes })
+    Ok(Report { files, lsp, tests, shapes, related: related.tests })
 }
 
 // ---- output ----
@@ -465,6 +499,9 @@ pub fn text(r: &Report) -> String {
     out.push_str(&section(&diags));
     out.push_str("\nTests\n");
     out.push_str(&section(&testcli::changed_text(&r.tests)));
+    if !r.related.is_empty() {
+        out.push_str(&format!("  (--related: also ran {}, which import a changed file)\n", r.related.join(", ")));
+    }
     if !r.shapes.is_empty() {
         out.push_str("\nShapes\n");
         out.push_str(&section(&crate::shape::text(&r.shapes)));
@@ -488,6 +525,7 @@ pub fn json(r: &Report) -> Value {
     v["capped"] = json!(r.lsp.functions > r.lsp.examined);
     v["tests"] = testcli::changed_json(&r.tests);
     v["shapes"] = crate::shape::json(&r.shapes)["shapes"].clone();
+    v["related"] = json!(r.related);
     v
 }
 
@@ -497,11 +535,13 @@ pub fn cli(args: &[String]) -> i32 {
     let mut timeout = Duration::from_secs(600);
     let mut base: Option<String> = None;
     let mut local = false;
+    let mut related = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => as_json = true,
             "--no-daemon" => local = true,
+            "--related" => related = true,
             "--base" => match it.next() {
                 Some(b) => base = Some(b.clone()),
                 None => {
@@ -526,7 +566,7 @@ pub fn cli(args: &[String]) -> i32 {
             }
         }
     }
-    match run(base.as_deref(), None, timeout, local, &mut Sessions::default()) {
+    match run(base.as_deref(), None, related, timeout, local, &mut Sessions::default()) {
         Ok(r) => {
             if as_json {
                 println!("{}", json(&r));
@@ -552,6 +592,14 @@ mod tests {
     use crate::testcli::Outcome;
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -3 +3 @@ fn x\n-old\n+new\n@@ -10,2 +10,3 @@\n-a\n-b\n+c\n+d\n+e\n@@ -20,2 +22,0 @@\n-gone\n-gone\ndiff --git a/old.rs b/old.rs\ndeleted file mode 100644\n--- a/old.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n";
+
+    #[test]
+    fn a_server_failing_on_the_file_is_not_a_code_error() {
+        assert!(server_failure("Error decoding result: failed to decode Protobuf message: AlterTableCmd.subtype: Node.node: RawStmt.stmt: ParseResult.stmts: invalid wire type: LengthDelimited (expected Varint)"));
+        assert!(server_failure("thread 'main' panicked at src/x.rs:1:1"));
+        assert!(!server_failure("syntax error at or near \"ALTR\""));
+        assert!(!server_failure("mismatched types"));
+    }
 
     #[test]
     fn diff_hunks_become_line_ranges() {
@@ -628,7 +676,7 @@ mod tests {
 
     fn report(diags: Vec<Diag>, tests: Vec<bool>) -> Report {
         let outcomes = tests.into_iter().map(outcome).collect();
-        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() }, shapes: Vec::new() }
+        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() }, shapes: Vec::new(), related: Vec::new() }
     }
 
     #[test]
@@ -659,7 +707,7 @@ mod tests {
         assert!(clean.starts_with("VERIFY PASSED  1 file, 0 errors, 0 warnings, 1 test run passed, 0 untested callers\n"));
         assert!(clean.contains("\nDiagnostics\n  (none)\n"));
         assert!(clean.contains("\nUntested callers\n  (none)\n"));
-        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![] };
+        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![], related: vec![] };
         assert_eq!(text(&nothing), "VERIFY PASSED  nothing changed\n");
     }
 

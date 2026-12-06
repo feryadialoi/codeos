@@ -82,6 +82,7 @@ mod syntax;
 mod testcli;
 mod testrun;
 mod jsrunner;
+mod related;
 mod tasks;
 mod toolbox;
 mod textobj;

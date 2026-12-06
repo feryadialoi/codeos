@@ -383,7 +383,7 @@ pub struct Planned {
 
 /// Whether `rel` is a test file by its name, for the languages where a source file has no
 /// tests of its own to run.
-fn is_test_file(language: Language, rel: &str) -> bool {
+pub(crate) fn is_test_file(language: Language, rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     match language {
         Language::Python => name.starts_with("test_") || name.ends_with("_test.py") || name == "tests.py",
@@ -398,11 +398,25 @@ fn is_test_file(language: Language, rel: &str) -> bool {
 /// source file that is no test file, a Makefile and unknown languages are skipped.
 pub fn plan(files: &[PathBuf]) -> Vec<Planned> {
     let mut runs: Vec<Planned> = Vec::new();
+    // JS/TS test files of one runner in one project run together: one command, so a build
+    // step in the project's script (vite build before Playwright) happens once.
+    let mut js: Vec<(PathBuf, crate::jsrunner::Runner, Language, Vec<String>)> = Vec::new();
     for path in files {
         let Some(language) = Language::detect(path) else { continue };
         let root = crate::cli::project_root(path);
         let rel = path.strip_prefix(&root).unwrap_or(path).to_path_buf();
         let shown = rel.display().to_string();
+        if matches!(language, Language::JavaScript | Language::TypeScript | Language::Tsx) {
+            if !is_test_file(language, &shown) {
+                continue;
+            }
+            let Ok(runner) = crate::jsrunner::runner_for(&root, &rel) else { continue };
+            match js.iter_mut().find(|(r, k, _, _)| *r == root && *k == runner) {
+                Some((_, _, _, list)) => list.push(shown),
+                None => js.push((root, runner, language, vec![shown])),
+            }
+            continue;
+        }
         let built = match language {
             Language::Go => {
                 let dir = rel.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
@@ -410,7 +424,7 @@ pub fn plan(files: &[PathBuf]) -> Vec<Planned> {
                 Ok((format!("go test {pkg} -v"), if dir.is_empty() { ".".into() } else { dir }))
             }
             Language::Rust => std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| testrun::command(language, &root, &rel, &t, 0, Scope::File)),
-            Language::Python | Language::JavaScript | Language::TypeScript | Language::Tsx if is_test_file(language, &shown) => {
+            Language::Python if is_test_file(language, &shown) => {
                 std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| testrun::command(language, &root, &rel, &t, 0, Scope::File))
             }
             _ => continue,
@@ -420,6 +434,11 @@ pub fn plan(files: &[PathBuf]) -> Vec<Planned> {
             Some(r) => r.files.push(shown),
             None => runs.push(Planned { root, command, label, language, files: vec![shown] }),
         }
+    }
+    for (root, runner, language, files) in js {
+        let command = crate::jsrunner::command_many(&root, runner, &files);
+        let label = if files.len() == 1 { files[0].clone() } else { format!("{} test files", files.len()) };
+        runs.push(Planned { root, command, label, language, files });
     }
     runs
 }
