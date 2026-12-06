@@ -166,19 +166,7 @@ fn draw_popup(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner_width = width.saturating_sub(2) as usize;
     let language = app.current().and_then(|e| e.file.language);
     let lines = if popup.diff {
-        popup
-            .text
-            .lines()
-            .map(|l| {
-                let color = match l.chars().next() {
-                    Some('+') => Color::Green,
-                    Some('-') => Color::Red,
-                    Some('@') => Color::Cyan,
-                    _ => Color::Gray,
-                };
-                Line::styled(l.to_string(), Style::default().fg(color))
-            })
-            .collect()
+        crate::diffview::lines(&popup.text, language, inner_width)
     } else {
         markdown_lines(&popup.text, language)
     };
@@ -669,6 +657,26 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         && app.vim.as_ref().is_none_or(|v| v.mode != crate::vim::Mode::Insert);
     if table_view && let Some(editor) = app.tabs.get_mut(tab) {
         draw_table(frame, editor, inner, follow);
+        return;
+    }
+
+    // A diff: drawn for reading, side by side when wide enough (diffview.rs).
+    if app.tabs.get(tab).is_some_and(crate::diffview::is_view) {
+        let split = app.diff_layout.split(inner.width);
+        let Some(editor) = app.tabs.get_mut(tab) else { return };
+        editor.wrap_width = None;
+        let (rows, cursor) = crate::diffview::draw(frame, editor, inner, split, follow, focused);
+        if is_focused_pane {
+            app.diff_split_shown = split;
+            app.layout.text = inner;
+            app.layout.gutter = Rect { width: 0, ..inner };
+            app.layout.rows = rows;
+            app.layout.sticky = Rect { height: 0, ..inner };
+            app.layout.lens = Vec::new();
+            if focused {
+                app.layout.cursor = cursor;
+            }
+        }
         return;
     }
 
@@ -1573,22 +1581,6 @@ fn draw_preview(
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
-}
-
-/// A diff line in the colors a diff tab gives it.
-pub(crate) fn diff_line(l: &str) -> Line<'static> {
-    let style = if l.starts_with("+++") || l.starts_with("---") || l.starts_with("diff ") || l.starts_with("index ") {
-        Style::default().fg(DIM).add_modifier(Modifier::BOLD)
-    } else if l.starts_with('+') {
-        Style::default().fg(Color::Green)
-    } else if l.starts_with('-') {
-        Style::default().fg(Color::Red)
-    } else if l.starts_with("@@") {
-        Style::default().fg(Color::Cyan)
-    } else {
-        Style::default()
-    };
-    Line::styled(l.to_string(), style)
 }
 
 /// A git picker's preview: the selected commit's, branch's or stash's diff (src/gitview.rs).

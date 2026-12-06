@@ -175,6 +175,7 @@ actions! {
     RunTask = "task.run", "Task: Run Task...";
     RerunTask = "task.rerun", "Task: Rerun Last";
     ToggleZen = "view.zen", "View: Zen Mode";
+    ToggleDiffLayout = "view.diffLayout", "View: Diff Side by Side or One Column";
     ToggleMaximize = "view.maximizeSplit", "View: Maximize Split";
     ToggleReadDocs = "view.toggleReadDocs", "View: Toggle Reading Mode for Doc Comments";
     StartDebugging = "debug.start", "Debug: Start or Continue";

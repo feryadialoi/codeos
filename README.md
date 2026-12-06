@@ -405,6 +405,7 @@ there).
 |---|---|
 | `Ctrl+Shift+G` / `Cmd+Shift+G`, vim `Space G` | Source Control: Enter diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push |
 | `s`, `d` in a diff tab | Stage (or unstage) the hunk under the cursor; discard it (asks first, keeps a copy in the Trash) |
+| `t` in a diff, "View: Diff Side by Side or One Column" | Every diff (Source Control, a commit, Compare with Branch, Review Agent Work, a pull request) shows removed lines on red and added lines on green, in their syntax colors, with the changed words brighter and old and new line numbers. Side by side (old left, new right) when the window is 160 columns or wider, one column otherwise; `t` switches |
 | vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `c` comments on it for the agent, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
 | `Alt+1` `Alt+2` `Alt+3` `Alt+0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `Alt+Enter` keeps the part the cursor is in |
 | `F7` / `Shift+F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |

@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(p.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), vec!["On main: second", "On main: first wip"]);
         keys(&mut a, "j");
         let (_, shown) = preview(&mut a);
-        assert!(shown.contains(&"+changed".to_string()) && shown.contains(&"+new".to_string()), "{shown:?}");
+        assert!(crate::gitview::tests::shows_added(&shown, "changed") && crate::gitview::tests::shows_added(&shown, "new"), "{shown:?}");
         // dd asks, dd again drops the selected one (first wip).
         keys(&mut a, "dd");
         assert!(a.message.as_deref().unwrap().starts_with("Drop stash@{1}"), "{:?}", a.message);

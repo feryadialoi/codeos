@@ -421,8 +421,9 @@ chooses directly. Verified: Rex answers `rgb:0d0d/1111/1717` (dark).
 Built: **Source Control**. `⌃⇧G` / `⌘⇧G` (vim `Space G`, View: Source Control) swaps the
 sidebar to a list of Staged and Changes from `git status`, titled with the branch; pressed
 there it returns to the Explorer. Keys: ↑↓/jk move, ⏎ or a click opens the file's diff in
-a tab (`git diff`, `--cached` for staged; a new file shows as all added), `s`/Space stages
-or unstages, `a` stages everything, `c` asks for a message and commits the staged files,
+a tab (`git diff`, `--cached` for staged; a new file shows as all added), `s` stages
+or unstages (Space too in default mode; in vim mode Space is the leader there, as in the
+Explorer, so `Space p` and the rest work from Source Control), `a` stages everything, `c` asks for a message and commits the staged files,
 `r` reads the status again. Diff tabs are views, not files: named like `a.rs (changes)`,
 colored by line (added green, removed red, hunks cyan), reused for the same file, and
 never unsaved. Discarding changes is left out on purpose: it destroys work and needs a
@@ -978,3 +979,17 @@ outside the run's process group; then SIGTERM, 5 s, SIGKILL. The run is in its o
 Ctrl-C or a closed terminal reaches codeos only: codeos catches SIGINT, SIGTERM and SIGHUP while
 a run goes, stops the tree, then exits. Before, a SIGHUP to `codeos test` left the test and a
 detached child running. The editor's test runs are stopped the same way.
+
+Built: **diffs for reading** (2026-12-06, asked for as "like hunk.dev": red and green for
+changes). Every diff CodeOS shows (Source Control, a commit, Compare with Branch, file
+history, Review Agent Work, a pull request, the git picker previews, Space i) is drawn by
+src/diffview.rs: a removed line on a red background, an added one on green, the code in its
+file's syntax colors (each hunk's old side and new side highlighted as code), the words that
+changed in a stronger shade (similar's diff over words and single punctuation; none when the
+lines share too little), and old and new line numbers. At 160 columns or wider (hunk.dev's
+default) the old code is on the left and the new on the right, a removed line beside the
+added line it became, an empty side where a line has no partner; narrower, one column. `t`
+in a diff tab (View: Diff Side by Side or One Column) switches. The tab's text stays the
+unified diff, so staging, accepting, comments and Enter read it as before; side by side the
+cursor rests on one line per row (the added one of a pair), so j and k move a row at a time.
+A .patch file opened from disk is still edited as text.
