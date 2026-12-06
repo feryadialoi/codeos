@@ -3791,7 +3791,7 @@ mod tests {
         // Source Control in the side panel scrolls, not the hidden Explorer.
         a.popup = None;
         a.show_scm = true;
-        a.scm.rows = (0..80).map(|i| crate::scm::Row::File { rel: format!("f{i}.rs"), staged: false, status: 'M' }).collect();
+        a.scm.rows = (0..80).map(|i| crate::scm::Row::File { rel: format!("f{i}.rs"), staged: false, status: 'M', depth: 0 }).collect();
         draw(&mut a, &mut term);
         let side = a.layout.explorer;
         let before = a.explorer.scroll;
@@ -4129,6 +4129,30 @@ mod tests {
         assert_eq!(a.vim.as_ref().unwrap().pending, " ");
         keys(&mut a, "F");
         assert_eq!(a.palette.as_ref().map(|p| p.mode), Some(crate::palette::Mode::Search));
+    }
+
+    #[test]
+    fn folders_of_the_source_control_tree_open_and_close() {
+        let mut a = app("x\n", 0);
+        a.focus = crate::app::Focus::SourceControl;
+        a.scm.flat = crate::scm::rows(b" M src/a.rs\0 M src/b.rs\0 M top.rs\0");
+        a.scm.rebuild();
+        let rows = |a: &crate::app::App| a.scm.rows.len();
+        assert_eq!(rows(&a), 5);
+        // j to src/, h closes it, l opens it, Enter closes it again.
+        keys(&mut a, "gg");
+        a.scm.selected = 1;
+        keys(&mut a, "h");
+        assert_eq!(rows(&a), 3);
+        keys(&mut a, "l");
+        assert_eq!(rows(&a), 5);
+        keys(&mut a, "<cr>");
+        assert_eq!(rows(&a), 3);
+        keys(&mut a, "<cr>");
+        // h on a file moves to its folder.
+        a.scm.selected = 3;
+        keys(&mut a, "h");
+        assert_eq!(a.scm.selected, 1);
     }
 
     #[test]

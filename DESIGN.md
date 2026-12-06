@@ -993,3 +993,14 @@ in a diff tab (View: Diff Side by Side or One Column) switches. The tab's text s
 unified diff, so staging, accepting, comments and Enter read it as before; side by side the
 cursor rests on one line per row (the added one of a pair), so j and k move a row at a time.
 A .patch file opened from disk is still edited as text.
+
+Built: **Source Control as a tree** (2026-12-06). The changed files show under their folders
+in each section (MERGE CHANGES, STAGED, CHANGES), folders before files, by name; a folder
+holding only one folder shares its row (`src/git`). `h`/`l` and Enter close and open a
+folder, `h` on a file goes to its folder, a click on a folder opens or closes it, and `s`
+on a folder stages or unstages every file in it (`git add` or `git restore --staged` of the
+folder; a folder with files in a merge is refused, those are resolved one by one). "Source
+Control: View as Tree or List" switches to the flat list; that choice and the diff layout
+picked with `t` are kept in state.json. Commit and Stage All read the whole list, so a closed
+folder hides nothing from them. Enter in a Source Control diff opens the file at the line
+under the cursor, as it does in a commit diff.

@@ -1802,6 +1802,16 @@ impl App {
                 self.lsp.inlay_asked.clear();
                 self.message = Some(if self.lsp.inlay_on { "Inlay hints on" } else { "Inlay hints off" }.into());
             }
+            Action::ToggleScmTree => {
+                self.scm.list = !self.scm.list;
+                let keep = self.scm.selected_file().map(|(r, s, _)| (r.to_string(), s));
+                self.scm.rebuild();
+                self.scm.selected = keep
+                    .and_then(|(rel, staged)| self.scm.rows.iter().position(|r| matches!(r, crate::scm::Row::File { rel: r2, staged: s2, .. } if *r2 == rel && *s2 == staged)))
+                    .unwrap_or(0)
+                    .min(self.scm.rows.len().saturating_sub(1));
+                self.message = Some(if self.scm.list { "Source Control as a list" } else { "Source Control as a tree" }.into());
+            }
             Action::ToggleDiffLayout => {
                 self.diff_layout = self.diff_layout.toggled(self.diff_split_shown);
                 self.follow_cursor = true;
@@ -2212,6 +2222,16 @@ impl App {
             self.run(Action::ToggleDiffLayout);
             return;
         }
+        // A Source Control diff tab: Enter opens the file at the line under the cursor.
+        if self.focus == Focus::Editor
+            && chord.mods == 0
+            && chord.key == KeyCode::Enter
+            && self.current().is_some_and(|e| e.file.diff_of.is_some())
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+        {
+            self.scm_diff_enter();
+            return;
+        }
         // A diff tab: s stages (or unstages) the hunk under the cursor.
         if self.focus == Focus::Editor
             && chord.mods == 0
@@ -2363,6 +2383,20 @@ impl App {
         match chord.key {
             KeyCode::Up | KeyCode::Char('k') => self.scm.up(),
             KeyCode::Down | KeyCode::Char('j') => self.scm.down(),
+            // A folder of the tree: Enter opens or closes it, l opens, h closes.
+            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right if self.scm.selected_folder().is_some() => {
+                if let Some((dir, staged, open)) = self.scm.selected_folder().map(|(d, s, o)| (d.to_string(), s, o)) {
+                    self.scm.set_open(&dir, staged, chord.key != KeyCode::Enter || !open);
+                }
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                if let Some((dir, staged, _)) = self.scm.selected_folder().map(|(d, s, o)| (d.to_string(), s, o)) {
+                    self.scm.set_open(&dir, staged, false);
+                } else if let Some(parent) = self.scm.parent_row() {
+                    // From a file to its folder.
+                    self.scm.selected = parent;
+                }
+            }
             KeyCode::Enter | KeyCode::Char('l') => {
                 // Into the diff, where s stages a hunk.
                 self.scm_open_diff();
@@ -2514,7 +2548,11 @@ impl App {
                     // Source Control: a click selects the file and opens its diff.
                     self.focus = Focus::SourceControl;
                     let row = self.scm.scroll + (ev.row - self.layout.explorer.y) as usize;
-                    if matches!(self.scm.rows.get(row), Some(crate::scm::Row::File { .. })) {
+                    if let Some(crate::scm::Row::Folder { dir, staged, open, .. }) = self.scm.rows.get(row).cloned() {
+                        // A folder of the tree: a click opens or closes it.
+                        self.scm.selected = row;
+                        self.scm.set_open(&dir, staged, !open);
+                    } else if matches!(self.scm.rows.get(row), Some(crate::scm::Row::File { .. })) {
                         let e = self.layout.explorer;
                         self.flash_at(Rect::new(e.x, ev.row, e.width, 1));
                         self.scm.selected = row;
