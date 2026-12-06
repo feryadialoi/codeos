@@ -341,23 +341,11 @@ fn wrap(text: &str, max: usize) -> Vec<String> {
             let mut word = word.to_string();
             loop {
                 let (lw, ww) = (text_width(&line), text_width(&word));
-                if line.is_empty() && ww <= max {
-                    line = word;
+                if line.is_empty() {
+                    // A word longer than a line keeps its own line whole (a path or a URL
+                    // cut in two reads wrong); the layout makes room for it.
+                    line = std::mem::take(&mut word);
                     break;
-                } else if line.is_empty() {
-                    // A word longer than a line is cut.
-                    let mut cut = 0;
-                    let mut used = 0;
-                    for (i, c) in word.char_indices() {
-                        let cw = text_width(c.encode_utf8(&mut [0; 4]));
-                        if used + cw > max {
-                            break;
-                        }
-                        used += cw;
-                        cut = i + c.len_utf8();
-                    }
-                    out.push(word[..cut].to_string());
-                    word = word[cut..].to_string();
                 } else if lw + 1 + ww <= max {
                     line.push(' ');
                     line.push_str(&word);
