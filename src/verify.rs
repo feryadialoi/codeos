@@ -36,7 +36,8 @@ it prints one first line, VERIFY PASSED or VERIFY FAILED with the counts, then:
   Untested callers  changed functions with a caller in a file the tests did not run
 
 --related also runs the JavaScript/TypeScript test files that import a changed source file,
-directly or through one other source file (relative imports and tsconfig paths aliases), so
+directly or through other source files, up to 5 imports away (relative imports and tsconfig
+paths aliases), so
 the callers in those files are tested and not only listed. A test calling a URL
 (`/api/cases/${id}`) counts as importing the file route that serves it (a routes folder,
 or Next.js app or pages).
@@ -132,7 +133,7 @@ pub struct Report {
     /// change anywhere can change an output.
     pub shapes: Vec<crate::shape::Checked>,
     /// With --related: the test files run because they import a changed file, directly or
-    /// through one other file.
+    /// through other files.
     pub related: Vec<String>,
 }
 

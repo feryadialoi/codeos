@@ -168,7 +168,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "base": { "type": "string", "description": "Also count the files changed since the merge base of this git ref and HEAD" },
-                    "related": { "type": "boolean", "description": "Also run the JS/TS test files that import a changed file, directly or through one other file, so its callers are tested" },
+                    "related": { "type": "boolean", "description": "Also run the JS/TS test files that import a changed file, directly or through other files (up to 5 imports away), so its callers are tested" },
                     "root": { "type": "string", "description": "A folder in the git repository to work on, when it is not the session's folder (a repository nested below it, a worktree). Default: the session's folder" },
                     "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each test run is stopped, the build counted (default 600)" },
                 },

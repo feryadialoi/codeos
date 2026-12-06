@@ -939,7 +939,7 @@ TypeScript service); `--all` (MCP `all`) lists everything as before.
 
 Built: **verify --related, and language server failures not counted** (2026-12-06, the same
 field report's second round). `codeos verify --related` (MCP `related`) also runs the JS/TS
-test files that import a changed source file, directly or through one other source file
+test files that import a changed source file, directly or through other source files
 (src/related.rs: import, export from, import() and require() read from the text, resolved
 relative to the importer or through tsconfig.json `paths` aliases, with `.js` imports of
 `.ts` files). The files they reach the change through count as run, so their callers leave
@@ -958,3 +958,8 @@ SvelteKit `+page`/`+server`) or a Next.js `app`/`pages` folder (`[id]`, `[...res
 from the route file. In praja-ai a change to subjek-service.ts went from no related tests to
 12 (subjek-pantauan, cases and praja-lapor integration tests, three e2e specs), run as 2
 commands. Related tests are only those a runner's config includes.
+
+The walk goes up the importers breadth first, each file once, up to 5 imports from the changed
+file (it was one file between at first): a shared helper such as praja-ai's active.ts, used by
+about ten services that routes import, is 3 imports from its tests. A change to it alone now
+finds 46 related test files, run as 2 commands.

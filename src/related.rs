@@ -1,5 +1,5 @@
 //! The tests related to changed JavaScript/TypeScript source files: the test files that import
-//! a changed file, directly or through one other source file. `codeos verify --related` runs
+//! a changed file, directly or through other source files (up to MAX_DEPTH imports away). `codeos verify --related` runs
 //! them, so the callers of a changed function are tested and not only listed.
 //!
 //! Imports are read from the text (import/export ... from, import(), require()), and resolved
@@ -9,6 +9,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// How many imports away from a changed file a related test may be: a test importing a route
+/// that imports a service that imports a shared helper is 3.
+const MAX_DEPTH: usize = 5;
 
 const EXTS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
@@ -252,30 +256,34 @@ pub fn find(top: &Path, changed: &[String], is_test: impl Fn(&str) -> bool) -> R
         }
     };
     for source in sources {
-        let before = tests.len();
-        for user in importers.get(source.as_str()).into_iter().flatten() {
-            if is_test(user) {
-                add(user, &mut tests);
-                // A changed test importing it tests it too.
-                if changed_set.contains(user) && !tested.contains(source) {
-                    tested.push(source.clone());
+        // Breadth first up the importers, each file once, at most MAX_DEPTH imports away; a
+        // test found marks the files on its way back to the source as reached.
+        let mut parent: HashMap<&String, &String> = HashMap::new();
+        let mut seen: HashSet<&String> = HashSet::from([source]);
+        let mut frontier: Vec<&String> = vec![source];
+        for _ in 0..MAX_DEPTH {
+            let mut next: Vec<&String> = Vec::new();
+            for file in &frontier {
+                for user in importers.get(file.as_str()).into_iter().flatten() {
+                    if is_test(user) {
+                        add(user, &mut tests);
+                        if !tested.contains(source) {
+                            tested.push(source.clone());
+                        }
+                        let mut at = *file;
+                        while at != source {
+                            if !changed_set.contains(at) && !reached.contains(at) {
+                                reached.push(at.clone());
+                            }
+                            at = parent[at];
+                        }
+                    } else if seen.insert(user) {
+                        parent.insert(user, file);
+                        next.push(user);
+                    }
                 }
-                continue;
             }
-            // One hop: a test of a file that uses the changed one.
-            let through: Vec<&String> = importers.get(user.as_str()).into_iter().flatten().filter(|t| is_test(t)).collect();
-            for t in &through {
-                add(t, &mut tests);
-            }
-            if !through.is_empty() && !changed_set.contains(user) && !reached.contains(user) {
-                reached.push(user.clone());
-            }
-            if through.iter().any(|t| changed_set.contains(*t)) && !tested.contains(source) {
-                tested.push(source.clone());
-            }
-        }
-        if tests.len() > before && !tested.contains(source) {
-            tested.push(source.clone());
+            frontier = next;
         }
     }
     tests.sort();
@@ -317,13 +325,24 @@ mod tests {
         ]);
         let is_test = |f: &str| f.contains(".test.") || f.contains(".spec.");
         let r = find(&root, &["src/subjek/subjek-service.ts".into()], is_test);
-        // far.spec.ts is two files away (index.ts, then case-service.ts): not run.
-        assert_eq!(r.tests, ["tests/integration/cases.test.ts", "tests/integration/subjek.test.ts"]);
-        assert_eq!(r.reached, ["src/cases/case-service.ts"]);
+        // far.spec.ts is two files away (index.ts, then case-service.ts).
+        assert_eq!(r.tests, ["tests/e2e/far.spec.ts", "tests/integration/cases.test.ts", "tests/integration/subjek.test.ts"]);
+        assert_eq!(r.reached, ["src/cases/case-service.ts", "src/cases/index.ts"]);
         assert_eq!(r.tested, ["src/subjek/subjek-service.ts"]);
         // A changed test file runs anyway; a changed test is not a source to follow.
         let r = find(&root, &["src/subjek/subjek-service.ts".into(), "tests/integration/subjek.test.ts".into()], is_test);
-        assert_eq!(r.tests, ["tests/integration/cases.test.ts"]);
+        assert_eq!(r.tests, ["tests/e2e/far.spec.ts", "tests/integration/cases.test.ts"]);
+
+        // A chain longer than MAX_DEPTH imports is cut: f5 is 5 away, f6 (via f5) 6.
+        let mut files: Vec<(String, String)> = vec![("src/f0.ts".into(), String::new())];
+        for i in 1..=6 {
+            files.push((format!("src/f{i}.ts"), format!("import \"./f{}\";", i - 1)));
+        }
+        files.push(("tests/at5.test.ts".into(), "import \"../src/f4\";".into()));
+        files.push(("tests/at6.test.ts".into(), "import \"../src/f5\";".into()));
+        let refs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let chain = project(&refs);
+        assert_eq!(find(&chain, &["src/f0.ts".into()], is_test).tests, ["tests/at5.test.ts"]);
         assert_eq!(find(&root, &["README.md".into()], is_test), Related::default());
     }
 
