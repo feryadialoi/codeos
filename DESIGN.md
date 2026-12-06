@@ -949,3 +949,12 @@ shared data module plans 2 runs for 36 related test files instead of 36 runs. A 
 that is the language server failing (postgres-language-server's "Error decoding result:
 failed to decode Protobuf message" on a valid ALTER TABLE, a panic, an internal error)
 is listed as not checked instead of failing verify.
+
+Tests that reach the code over HTTP import nothing from it, so `--related` also links a test
+to the file routes its URL strings name ("/api/cases", `/api/subjek-pantauan/${id}/photos`):
+files under a `routes` folder (TanStack `$param`, `index`, `route`, flat `a.b.ts`, `_pathless`;
+SvelteKit `+page`/`+server`) or a Next.js `app`/`pages` folder (`[id]`, `[...rest]`, `page`,
+`route`, `(group)`), the match with the fewest parameters winning. The import walk goes on
+from the route file. In praja-ai a change to subjek-service.ts went from no related tests to
+12 (subjek-pantauan, cases and praja-lapor integration tests, three e2e specs), run as 2
+commands. Related tests are only those a runner's config includes.

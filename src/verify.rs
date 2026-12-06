@@ -37,7 +37,9 @@ it prints one first line, VERIFY PASSED or VERIFY FAILED with the counts, then:
 
 --related also runs the JavaScript/TypeScript test files that import a changed source file,
 directly or through one other source file (relative imports and tsconfig paths aliases), so
-the callers in those files are tested and not only listed.
+the callers in those files are tested and not only listed. A test calling a URL
+(`/api/cases/${id}`) counts as importing the file route that serves it (a routes folder,
+or Next.js app or pages).
 
 Exit code 0 when there are no errors and every test passed (warnings, files without tests and
 untested callers are listed but do not fail it), 1 otherwise, 2 for bad usage. Nothing changed: says so, exit 0.
@@ -408,7 +410,13 @@ pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Durat
     // --related: also the tests that import a changed file; the files they reach it through
     // count as run, and a changed file they reach is no longer without tests.
     let related = if related {
-        crate::related::find(&top, &files, |f| Language::detect(Path::new(f)).is_some_and(|l| testcli::is_test_file(l, f)))
+        // A test file counts when a runner's config includes it (a Playwright spec under
+        // another config's folder is not run by `playwright test`).
+        crate::related::find(&top, &files, |f| {
+            let path = top.join(f);
+            let root = crate::cli::project_root(&path);
+            Language::detect(&path).is_some_and(|l| testcli::is_test_file(l, f)) && crate::jsrunner::runner_for(&root, path.strip_prefix(&root).unwrap_or(&path)).is_ok()
+        })
     } else {
         crate::related::Related::default()
     };

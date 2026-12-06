@@ -100,6 +100,95 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// A segment of a file route's URL.
+#[derive(Debug, Clone, PartialEq)]
+enum Seg {
+    Name(String),
+    /// `$id`, `[id]`, `:id`: any one segment.
+    Param,
+    /// `$`, `[...rest]`, `[[...rest]]`: the rest of the URL.
+    Rest,
+}
+
+/// The URL a file route serves, from its path: a file under a `routes` folder (TanStack,
+/// Remix, SvelteKit) or a Next.js `app` or `pages` folder. `index`, `route`, `page`, `layout`
+/// and SvelteKit's `+page`/`+server` names are the folder itself; `_pathless` and `(group)`
+/// segments add nothing; TanStack's flat `a.b.ts` is `a/b`. None when it is no route file.
+fn route_pattern(rel: &str) -> Option<Vec<Seg>> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let at = parts.iter().position(|p| *p == "routes").or_else(|| {
+        let i = parts.iter().position(|p| *p == "app" || *p == "pages")?;
+        (i == 0 || (i == 1 && parts[0] == "src")).then_some(i)
+    })?;
+    let inside = &parts[at + 1..];
+    let (file, folders) = inside.split_last()?;
+    let stem = file.rsplit_once('.').map_or(*file, |(s, _)| s);
+    if stem.starts_with("__") || stem.contains(".test") || stem.contains(".spec") || stem.starts_with('-') {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut words: Vec<&str> = folders.to_vec();
+    words.extend(stem.split('.'));
+    for (i, w) in words.iter().enumerate() {
+        let last = i == words.len() - 1;
+        if last && matches!(*w, "index" | "route" | "page" | "layout" | "_index") || w.starts_with('+') {
+            continue;
+        }
+        if w.starts_with('_') || (w.starts_with('(') && w.ends_with(')')) || w.is_empty() {
+            continue;
+        }
+        let w = w.trim_end_matches('_');
+        out.push(if *w == *"$" || w.starts_with("[...") || w.starts_with("[[...") {
+            Seg::Rest
+        } else if w.starts_with('$') || w.starts_with('[') || w.starts_with(':') {
+            Seg::Param
+        } else {
+            Seg::Name(w.to_string())
+        });
+    }
+    Some(out)
+}
+
+/// The URL paths a test names in its strings ("/api/cases", `/api/cases/${id}`), each as its
+/// segments; a segment built from `${...}` is None, matching any.
+fn urls(text: &str) -> Vec<Vec<Option<String>>> {
+    let re = regex::Regex::new(r#"["'`](/[A-Za-z0-9_\-./${}()]*[A-Za-z0-9_\-}])"#).unwrap();
+    let mut out: Vec<Vec<Option<String>>> = Vec::new();
+    for c in re.captures_iter(text) {
+        let segs: Vec<Option<String>> = c[1].split('/').filter(|s| !s.is_empty()).map(|s| (!s.contains("${")).then(|| s.to_string())).collect();
+        // A bare "/" or a file path such as "/tmp/x" says too little; a route has a name.
+        if segs.first().is_some_and(|s| s.is_some()) && !out.contains(&segs) {
+            out.push(segs);
+        }
+    }
+    out
+}
+
+/// The route files serving `url`: the matching ones with the fewest parameters, so
+/// /api/users/form-options is form-options.ts and not $userId.ts.
+fn serving<'a>(routes: &'a [(String, Vec<Seg>)], url: &[Option<String>]) -> Vec<&'a String> {
+    let fits = |pattern: &[Seg]| -> Option<usize> {
+        let mut params = 0;
+        for (i, seg) in pattern.iter().enumerate() {
+            match seg {
+                Seg::Rest => return (url.len() > i).then_some(params + 100),
+                Seg::Param => params += 1,
+                Seg::Name(n) => match url.get(i)? {
+                    Some(u) if u == n => {}
+                    // ${...} can be any word, but a literal route name is a better match.
+                    None => params += 1,
+                    Some(_) => return None,
+                },
+            }
+            url.get(i)?;
+        }
+        (pattern.len() == url.len()).then_some(params)
+    };
+    let scored: Vec<(usize, &String)> = routes.iter().filter_map(|(file, p)| fits(p).map(|n| (n, file))).collect();
+    let best = scored.iter().map(|(n, _)| *n).min();
+    scored.into_iter().filter(|(n, _)| Some(*n) == best).map(|(_, f)| f).collect()
+}
+
 /// The tests related to `changed` (paths inside `top`): test files (by `is_test`) importing a
 /// changed source file, or importing a source file that imports one. Changed files themselves
 /// are left out, since they run anyway.
@@ -112,6 +201,8 @@ pub fn find(top: &Path, changed: &[String], is_test: impl Fn(&str) -> bool) -> R
     // node_modules, are not walked).
     let mut importers: HashMap<String, Vec<String>> = HashMap::new();
     let mut roots: HashMap<PathBuf, Vec<(String, Vec<String>)>> = HashMap::new();
+    let mut routes: Vec<(String, Vec<Seg>)> = Vec::new();
+    let mut callers: Vec<(String, Vec<Vec<Option<String>>>)> = Vec::new();
     for entry in ignore::WalkBuilder::new(top).build().flatten() {
         let path = entry.path();
         if !path.is_file() || !is_js(path) {
@@ -127,6 +218,26 @@ pub fn find(top: &Path, changed: &[String], is_test: impl Fn(&str) -> bool) -> R
                 let list = importers.entry(to).or_default();
                 if !list.contains(&from) {
                     list.push(from.clone());
+                }
+            }
+        }
+        if let Some(pattern) = route_pattern(&from) {
+            routes.push((from.clone(), pattern));
+        }
+        if is_test(&from) {
+            let urls = urls(&text);
+            if !urls.is_empty() {
+                callers.push((from.clone(), urls));
+            }
+        }
+    }
+    // A test calling a URL uses the route file that serves it, as if it imported it.
+    for (test, urls) in &callers {
+        for url in urls {
+            for route in serving(&routes, url) {
+                let list = importers.entry(route.clone()).or_default();
+                if !list.contains(test) {
+                    list.push(test.clone());
                 }
             }
         }
@@ -214,6 +325,50 @@ mod tests {
         let r = find(&root, &["src/subjek/subjek-service.ts".into(), "tests/integration/subjek.test.ts".into()], is_test);
         assert_eq!(r.tests, ["tests/integration/cases.test.ts"]);
         assert_eq!(find(&root, &["README.md".into()], is_test), Related::default());
+    }
+
+    #[test]
+    fn a_test_calling_a_url_reaches_the_route_file_that_serves_it() {
+        let p = |r: &str| route_pattern(r);
+        let n = |s: &str| Seg::Name(s.into());
+        assert_eq!(p("src/routes/api/subjek-pantauan/$subjekId/index.ts"), Some(vec![n("api"), n("subjek-pantauan"), Seg::Param]));
+        assert_eq!(p("src/routes/panel/route.tsx"), Some(vec![n("panel")]));
+        assert_eq!(p("src/routes/__root.tsx"), None);
+        assert_eq!(p("src/routes/_auth/api.users.$id.ts"), Some(vec![n("api"), n("users"), Seg::Param]));
+        assert_eq!(p("app/api/cases/[id]/route.ts"), Some(vec![n("api"), n("cases"), Seg::Param]));
+        assert_eq!(p("src/app/(shop)/cart/page.tsx"), Some(vec![n("cart")]));
+        assert_eq!(p("src/routes/blog/[slug]/+page.svelte"), Some(vec![n("blog"), Seg::Param]));
+        assert_eq!(p("src/features/cases/case-service.ts"), None);
+
+        let text = "await callApi(`/api/subjek-pantauan/${id}/photos`);\nawait callApi(\"/api/users/form-options\");\nawait open(page, \"/panel/subjek-pantauan\");\ntest(\"/panel/integrations opens the NMS page\", f);";
+        let found = urls(text);
+        assert_eq!(found[0], vec![Some("api".into()), Some("subjek-pantauan".into()), None, Some("photos".into())]);
+        assert_eq!(found.len(), 4);
+
+        let routes: Vec<(String, Vec<Seg>)> = [
+            "src/routes/api/users/$userId.ts",
+            "src/routes/api/users/form-options.ts",
+            "src/routes/api/subjek-pantauan/$subjekId/photos/index.ts",
+            "src/routes/panel/subjek-pantauan/index.tsx",
+        ]
+        .iter()
+        .map(|f| (f.to_string(), route_pattern(f).unwrap()))
+        .collect();
+        assert_eq!(serving(&routes, &found[0]), ["src/routes/api/subjek-pantauan/$subjekId/photos/index.ts"]);
+        assert_eq!(serving(&routes, &found[1]), ["src/routes/api/users/form-options.ts"]);
+        assert_eq!(serving(&routes, &found[2]), ["src/routes/panel/subjek-pantauan/index.tsx"]);
+        assert!(serving(&routes, &found[3]).is_empty());
+
+        // End to end: the service changes, the route imports it, the test calls the route.
+        let root = project(&[
+            ("package.json", "{}"),
+            ("src/features/subjek/subjek-service.ts", "export function deleteSubjek() {}"),
+            ("src/routes/api/subjek-pantauan/$subjekId/index.ts", "import { deleteSubjek } from \"../../../../features/subjek/subjek-service\";"),
+            ("tests/integration/subjek-pantauan.test.ts", "await callApi(`/api/subjek-pantauan/${id}`, { method: \"DELETE\" });"),
+        ]);
+        let r = find(&root, &["src/features/subjek/subjek-service.ts".into()], |f: &str| f.contains(".test."));
+        assert_eq!(r.tests, ["tests/integration/subjek-pantauan.test.ts"]);
+        assert_eq!(r.reached, ["src/routes/api/subjek-pantauan/$subjekId/index.ts"]);
     }
 
     #[test]
