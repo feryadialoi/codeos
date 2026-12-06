@@ -45,15 +45,26 @@ pub fn runner_for(root: &Path, rel: &Path) -> Result<Runner, String> {
 
 /// The command that runs `file`'s tests (`name` filters to one test) with `runner`.
 pub fn command(root: &Path, runner: Runner, file: &str, name: Option<&str>) -> String {
+    command_for(root, runner, &[file.to_string()], name)
+}
+
+/// The command that runs the tests of several files with `runner`, in one run (one build
+/// step, one start of the runner).
+pub fn command_many(root: &Path, runner: Runner, files: &[String]) -> String {
+    command_for(root, runner, files, None)
+}
+
+fn command_for(root: &Path, runner: Runner, files: &[String], name: Option<&str>) -> String {
     let q = crate::testrun::quote;
+    let list = |files: &[String]| files.iter().map(|f| q(f)).collect::<Vec<_>>().join(" ");
     match runner {
         Runner::Vitest => {
             let filter = name.map(|n| format!(" -t {}", q(n))).unwrap_or_default();
             match script(root, "vitest run") {
-                Some(run) => format!("{run} {}{filter}", q(file)),
+                Some(run) => format!("{run} {}{filter}", list(files)),
                 None => {
                     let bun = ["bun.lock", "bun.lockb", "bunfig.toml"].iter().any(|f| root.join(f).exists());
-                    format!("{} {}{filter}", if bun { "bunx vitest run" } else { "npx vitest run" }, q(file))
+                    format!("{} {}{filter}", if bun { "bunx vitest run" } else { "npx vitest run" }, list(files))
                 }
             }
         }
@@ -61,15 +72,15 @@ pub fn command(root: &Path, runner: Runner, file: &str, name: Option<&str>) -> S
             // --grep is a regular expression: the name's own characters are escaped.
             let filter = name.map(|n| format!(" --grep {}", q(&regex::escape(n)))).unwrap_or_default();
             match script(root, "playwright test") {
-                Some(run) => format!("{run} {}{filter}", q(file)),
-                None => format!("npx playwright test {}{filter}", q(file)),
+                Some(run) => format!("{run} {}{filter}", list(files)),
+                None => format!("npx playwright test {}{filter}", list(files)),
             }
         }
-        Runner::Jest => format!("npx jest {}{}", q(file), name.map(|n| format!(" -t {}", q(n))).unwrap_or_default()),
+        Runner::Jest => format!("npx jest {}{}", list(files), name.map(|n| format!(" -t {}", q(n))).unwrap_or_default()),
         // bun test takes words as filters on the path; ./ makes it the file itself.
         Runner::Bun => {
-            let file = if file.starts_with('/') { file.to_string() } else { format!("./{file}") };
-            format!("bun test {}{}", q(&file), name.map(|n| format!(" -t {}", q(n))).unwrap_or_default())
+            let files: Vec<String> = files.iter().map(|f| if f.starts_with('/') { f.clone() } else { format!("./{f}") }).collect();
+            format!("bun test {}{}", list(&files), name.map(|n| format!(" -t {}", q(n))).unwrap_or_default())
         }
     }
 }
@@ -226,6 +237,7 @@ mod tests {
         );
         assert_eq!(command(&root, Runner::Playwright, "tests/e2e/a.spec.ts", Some("opens (view)")), "pnpm run 'test:e2e' 'tests/e2e/a.spec.ts' --grep 'opens \\(view\\)'");
         assert_eq!(command(&root, Runner::Vitest, "tests/unit/money.test.ts", Some("adds")), "pnpm run 'test' 'tests/unit/money.test.ts' -t 'adds'");
+        assert_eq!(command_many(&root, Runner::Vitest, &["tests/unit/a.test.ts".into(), "tests/integration/b.test.ts".into()]), "pnpm run 'test' 'tests/unit/a.test.ts' 'tests/integration/b.test.ts'");
     }
 
     #[test]

@@ -936,3 +936,45 @@ language-server half of verify finds the repository from the changed files. `cod
 prints an outline by default: declarations and the members of types and modules, with line
 ranges, without import bindings, locals or object-literal keys (302 lines to 31 on a 735-line
 TypeScript service); `--all` (MCP `all`) lists everything as before.
+
+Built: **verify --related, and language server failures not counted** (2026-12-06, the same
+field report's second round). `codeos verify --related` (MCP `related`) also runs the JS/TS
+test files that import a changed source file, directly or through other source files
+(src/related.rs: import, export from, import() and require() read from the text, resolved
+relative to the importer or through tsconfig.json `paths` aliases, with `.js` imports of
+`.ts` files). The files they reach the change through count as run, so their callers leave
+the untested list. JS/TS test files of one runner now run in one command, so a project
+script's build step (vite build before Playwright) happens once: in praja-ai a change to a
+shared data module plans 2 runs for 36 related test files instead of 36 runs. A diagnostic
+that is the language server failing (postgres-language-server's "Error decoding result:
+failed to decode Protobuf message" on a valid ALTER TABLE, a panic, an internal error)
+is listed as not checked instead of failing verify.
+
+Tests that reach the code over HTTP import nothing from it, so `--related` also links a test
+to the file routes its URL strings name ("/api/cases", `/api/subjek-pantauan/${id}/photos`):
+files under a `routes` folder (TanStack `$param`, `index`, `route`, flat `a.b.ts`, `_pathless`;
+SvelteKit `+page`/`+server`) or a Next.js `app`/`pages` folder (`[id]`, `[...rest]`, `page`,
+`route`, `(group)`), the match with the fewest parameters winning. The import walk goes on
+from the route file. In praja-ai a change to subjek-service.ts went from no related tests to
+12 (subjek-pantauan, cases and praja-lapor integration tests, three e2e specs), run as 2
+commands. Related tests are only those a runner's config includes.
+
+The walk goes up the importers breadth first, each file once, up to 5 imports from the changed
+file (it was one file between at first): a shared helper such as praja-ai's active.ts, used by
+about ten services that routes import, is 3 imports from its tests. A change to it alone now
+finds 46 related test files, run as 2 commands.
+
+Built: **code an e2e test reaches is not untested, tests' writes listed, runs stopped whole**
+(2026-12-06, the field report's third round). The same walk now runs on every verify, not only
+with `--related`: without the flag only the changed test files count as tests, so nothing new
+runs, but the page route a changed e2e spec opens and the changed files that route imports
+count as run. In praja-ai a kartu-kuning change listed 6 untested callers (the page and its
+download button) that the changed spec clicks. A function calling itself (a retry) is not
+listed as its own untested caller. verify notes the tracked files the test run modified
+(Playwright screenshots under docs/), so an agent checks them before `git add`; JSON
+`written_by_tests`. A test run is stopped as a tree (src/proctree.rs): the processes under it
+are found by parent links first, since Playwright starts its web servers in their own session,
+outside the run's process group; then SIGTERM, 5 s, SIGKILL. The run is in its own group, so a
+Ctrl-C or a closed terminal reaches codeos only: codeos catches SIGINT, SIGTERM and SIGHUP while
+a run goes, stops the tree, then exits. Before, a SIGHUP to `codeos test` left the test and a
+detached child running. The editor's test runs are stopped the same way.
