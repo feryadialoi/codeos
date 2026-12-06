@@ -734,7 +734,10 @@ impl<'a> Spec<'a> {
 
     fn row(&self, name: String, raw: &Value, required: bool, stack: &mut Vec<String>, depth: usize) -> Row {
         let s = self.deref(raw).0;
-        let cyclic = self.ref_chain(raw).iter().any(|n| stack.contains(n));
+        let chain = self.ref_chain(raw);
+        let cyclic = chain.iter().any(|n| stack.contains(n));
+        // A named schema below the root shows its name only: the Schemas section has its tree.
+        let named = !chain.is_empty();
         let mut marks = Vec::new();
         if required {
             marks.push(Span::styled("required", Style::default().fg(theme().strong)));
@@ -745,11 +748,13 @@ impl<'a> Spec<'a> {
             }
             marks.push(Span::styled("↻ recursive", dim()));
         }
-        // A description beside the $ref (OpenAPI 3.1) wins over the target's own.
-        let desc = raw.get("description").or_else(|| s.and_then(|s| s.get("description"))).map(short).unwrap_or_default();
+        // A description beside the $ref (OpenAPI 3.1) is the field's own; the target's belongs
+        // to the target's entry.
+        let desc = raw.get("description").or_else(|| s.filter(|_| !named).and_then(|s| s.get("description"))).map(short).unwrap_or_default();
         let desc = desc.split("\n\n").next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-        let kids = if cyclic { Vec::new() } else { self.kids(raw, stack, depth + 1) };
-        Row { name, ty: self.label(raw, true), marks, notes: s.map(notes).unwrap_or_default(), desc, kids }
+        let kids = if cyclic || named { Vec::new() } else { self.kids(raw, stack, depth + 1) };
+        let notes = if named { Vec::new() } else { s.map(notes).unwrap_or_default() };
+        Row { name, ty: self.label(raw, true), marks, notes, desc, kids }
     }
 
     /// allOf parts merged into one object schema, when every part is an object (or another
@@ -1130,11 +1135,49 @@ definitions:
           "components": {"schemas": {
             "Base": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}},
             "Post": {"allOf": [{"$ref": "#/components/schemas/Base"}, {"properties": {"body": {"type": ["string", "null"]}}}]},
-            "Item": {"oneOf": [{"$ref": "#/components/schemas/Post"}, {"type": "string"}]}
+            "Item": {"oneOf": [{"$ref": "#/components/schemas/Post"}, {"type": "object", "properties": {"n": {"type": "integer"}}}]}
           }}}"##;
         let lines = shown(src, 80);
         assert_eq!(from(&lines, "Post  object", 3), ["Post  object", "├─ id    string  required", "└─ body  string  nullable"]);
-        assert_eq!(from(&lines, "Item", 4), ["Item  one of Post | string", "├─ option 1  Post", "│  ├─ id    string  required", "│  └─ body  string  nullable"]);
+        // A named variant shows its name only; an inline one is expanded.
+        assert_eq!(from(&lines, "Item", 4), ["Item  one of Post | object", "├─ option 1  Post", "└─ option 2  object", "   └─ n  integer"]);
+    }
+
+    #[test]
+    fn named_refs_below_the_root_show_their_name_only() {
+        let src = "\
+openapi: 3.0.0
+info: {title: T, version: '1'}
+paths:
+  /posts:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Post'}
+components:
+  schemas:
+    Author:
+      type: object
+      properties:
+        name: {type: string}
+    Post:
+      type: object
+      required: [author]
+      properties:
+        author: {$ref: '#/components/schemas/Author'}
+        editors: {type: array, items: {$ref: '#/components/schemas/Author'}}
+        meta:
+          type: object
+          properties:
+            by: {$ref: '#/components/schemas/Author'}
+";
+        let lines = shown(src, 80);
+        let tree = ["Post  object", "├─ author   Author           required", "├─ editors  array of Author", "└─ meta     object", "   └─ by  Author"];
+        assert_eq!(from(&lines, "     Post  object", 5).iter().map(|l| l[5..].to_string()).collect::<Vec<_>>(), tree);
+        assert_eq!(from(&lines, "Post  object", 5), tree);
     }
 
     #[test]
