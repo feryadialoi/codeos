@@ -9,6 +9,7 @@ pub mod graph;
 pub mod mermaid;
 pub mod openapi;
 pub mod table;
+pub mod tab;
 
 use std::path::PathBuf;
 
@@ -63,6 +64,30 @@ pub struct Shown {
     pub doc: Doc,
     /// The source line the source tab's cursor was on when the preview last followed it.
     pub followed: Option<usize>,
+}
+
+/// The part of a line from column `left`, at most `width` columns: a wide diagram scrolled
+/// sideways.
+pub fn cut(line: &Line<'static>, left: usize, width: usize) -> Line<'static> {
+    let mut out = Vec::new();
+    let mut col = 0;
+    for s in &line.spans {
+        let mut piece = String::new();
+        for ch in s.content.chars() {
+            let w = text_width(ch.encode_utf8(&mut [0; 4]));
+            if col >= left && col + w <= left + width {
+                piece.push(ch);
+            } else if col < left && col + w > left {
+                // A wide character cut in half: a space keeps the columns.
+                piece.push(' ');
+            }
+            col += w;
+        }
+        if !piece.is_empty() {
+            out.push(Span::styled(piece, s.style));
+        }
+    }
+    Line::from(out)
 }
 
 pub fn dim() -> Style {

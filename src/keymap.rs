@@ -179,6 +179,7 @@ actions! {
     ToggleScmTree = "scm.viewAsTree", "Source Control: View as Tree or List";
     ToggleMaximize = "view.maximizeSplit", "View: Maximize Split";
     ToggleReadDocs = "view.toggleReadDocs", "View: Toggle Reading Mode for Doc Comments";
+    OpenPreviewToSide = "markdown.showPreviewToSide", "Markdown: Open Preview to the Side";
     StartDebugging = "debug.start", "Debug: Start or Continue";
     StopDebugging = "debug.stop", "Debug: Stop";
     StepOver = "debug.stepOver", "Debug: Step Over";
@@ -473,6 +474,8 @@ const DEFAULTS: &[(&str, Action)] = &[
     ("ctrl+f8", Action::ToggleBreakpoint),
     ("ctrl+alt+q", Action::ToggleReadDocs),
     ("cmd+alt+q", Action::ToggleReadDocs),
+    ("ctrl+alt+v", Action::OpenPreviewToSide),
+    ("cmd+alt+v", Action::OpenPreviewToSide),
     ("shift+f7", Action::RunFileTests),
     ("ctrl+f7", Action::RerunTest),
     ("shift+f6", Action::FocusPreviousEditor),
