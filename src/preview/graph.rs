@@ -85,6 +85,9 @@ pub struct Node {
     pub rules: Vec<usize>,
     /// The innermost cluster the node is in.
     pub cluster: Option<usize>,
+    /// A note: in the same rank as this node, right of it (true) or left, joined by a dashed
+    /// line. It has no edges of its own.
+    pub beside: Option<(usize, bool)>,
 }
 
 impl Node {
@@ -116,6 +119,11 @@ pub struct Edge {
     /// Text by the `from` end and by the `to` end (cardinalities).
     pub from_label: String,
     pub to_label: String,
+    /// The end meets this cluster's frame instead of the node (an edge to a subgraph or a
+    /// composite state). The node is the one inside the frame the layout ranks the edge by:
+    /// its first for `to`, its last for `from`.
+    pub from_frame: Option<usize>,
+    pub to_frame: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -291,6 +299,15 @@ fn layout(g: &Graph) -> Layout {
             }
         }
     }
+    // A note sits in the rank of the node it is beside.
+    for v in 0..n {
+        if let Some((a, _)) = g.nodes[v].beside
+            && a < n
+            && a != v
+        {
+            rank[v] = rank[a];
+        }
+    }
     let across = g.dir.across();
     let mut items: Vec<Item> = g
         .nodes
@@ -324,9 +341,9 @@ fn layout(g: &Graph) -> Layout {
     }
     // A side with more lines than room gets longer, so each line has its own row (going
     // across) or column, with a space between.
-    for i in 0..g.nodes.len() {
+    for (i, it) in items.iter_mut().enumerate().take(n) {
         let most = [true, false].map(|upper| pieces.iter().filter(|p| if upper { p.upper == i } else { p.lower == i }).count()).into_iter().max().unwrap_or(0);
-        items[i].wide = items[i].wide.max(2 * most + 1);
+        it.wide = it.wide.max(2 * most + 1);
     }
     // Going down, a label may sit right of the line into the end of the edge's first piece,
     // which comes in at about the middle: room for it after that item.
@@ -406,6 +423,17 @@ fn order(g: &Graph, l: &mut Layout) {
         }
     }
     l.ranks = best;
+    // Notes next to the node they are beside.
+    for v in 0..g.nodes.len() {
+        let Some((a, right)) = g.nodes[v].beside else { continue };
+        if a >= g.nodes.len() || a == v || l.items[a].rank != l.items[v].rank {
+            continue;
+        }
+        let rank = &mut l.ranks[l.items[v].rank];
+        rank.retain(|&i| i != v);
+        let Some(k) = rank.iter().position(|&i| i == a) else { continue };
+        rank.insert(if right { k + 1 } else { k }, v);
+    }
 }
 
 /// The items of one rank sorted by `key` (their position when it has none), nested as their
@@ -735,8 +763,9 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
     let mut track_of: HashMap<usize, usize> = HashMap::new();
     // Going down, a label that does not fit on its piece's track sits beside the line into
     // the lower item, in a row of labels above the arrows: right of the line, or left when
-    // another line or label is in the way. The column it starts at, by piece.
-    let mut beside: HashMap<usize, usize> = HashMap::new();
+    // another line or label is in the way, and a row further up when both are. The column
+    // it starts at and its row up from the arrow, by piece.
+    let mut beside: HashMap<usize, (usize, usize)> = HashMap::new();
     // A track cut by frame sides: the stretch its label sits in, by piece.
     let mut on_track: HashMap<usize, (usize, usize)> = HashMap::new();
     let mut label_room = vec![0usize; n_ranks];
@@ -755,7 +784,7 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
             .filter(|&&i| matches!(l.items[i].kind, Kind::Side { .. }) && l.ranks[r].iter().any(|&j| l.items[j].kind == l.items[i].kind))
             .map(|&i| l.items[i].at)
             .collect();
-        let mut taken: Vec<(usize, usize)> = Vec::new();
+        let mut taken: Vec<(usize, usize, usize, usize)> = Vec::new();
         for &k in &into {
             let (a, b) = (leave[&k], enter[&k]);
             let label = label_width(label_of(k));
@@ -776,15 +805,28 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
                 on_track.insert(k, stretch);
             }
             if !across && label > 0 && (a == b || stretch.1 - stretch.0 < label + 6 || rows > 1) {
-                let free = |x0: usize, x1: usize, taken: &[(usize, usize)]| {
-                    !lines_at.iter().any(|&c| c != b && c + 1 >= x0 && c <= x1) && !taken.iter().any(|&(t0, t1)| t0 <= x1 + 1 && x0 <= t1 + 1)
+                // Rows counted up from the arrow: a label that meets another one in its rows
+                // goes a row further up.
+                let free = |(x0, x1): (usize, usize), row: usize, taken: &[(usize, usize, usize, usize)]| {
+                    !lines_at.iter().any(|&c| c != b && c + 1 >= x0 && c <= x1)
+                        && !taken.iter().any(|&(t0, t1, r0, r1)| t0 <= x1 + 1 && x0 <= t1 + 1 && r0 < row + rows && row < r1)
                 };
                 let right = (b + 2, b + 1 + label);
                 let left = (b.saturating_sub(label + 1), b.saturating_sub(2));
-                let at = if free(right.0, right.1, &taken) || b < label + 2 || !free(left.0, left.1, &taken) { right } else { left };
-                taken.push(at);
-                beside.insert(k, at.0);
-                label_room[r + 1] = label_room[r + 1].max(rows);
+                let (at, row) = (0..4)
+                    .find_map(|row| {
+                        if free(right, row, &taken) {
+                            Some((right, row))
+                        } else if b >= label + 2 && free(left, row, &taken) {
+                            Some((left, row))
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or((right, 0));
+                taken.push((at.0, at.1, row, row + rows));
+                beside.insert(k, (at.0, row));
+                label_room[r + 1] = label_room[r + 1].max(row + rows);
                 if a == b {
                     continue;
                 }
@@ -795,19 +837,41 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
             ps.push((lo, hi, k));
         }
         ps.sort();
-        let mut rows: Vec<usize> = Vec::new();
-        for (lo, hi, k) in ps {
-            let t = match rows.iter().position(|&end| end + 1 < lo) {
-                Some(t) => t,
-                None => {
-                    rows.push(0);
-                    rows.len() - 1
+        // The order of the tracks, nearest the upper rank first. A piece on a track above
+        // another crosses it where the other's line from the upper rank passes its track, and
+        // where its own line down to the lower rank passes the other's track; of two pieces,
+        // the one that crosses less goes above.
+        let span_of = |k: usize| (leave[&k].min(enter[&k]), leave[&k].max(enter[&k]));
+        let inside = |x: usize, (lo, hi): (usize, usize)| x > lo && x < hi;
+        let cost = |p: usize, q: usize| usize::from(inside(leave[&q], span_of(p))) + usize::from(inside(enter[&p], span_of(q)));
+        let mut seq: Vec<usize> = ps.iter().map(|&(_, _, k)| k).collect();
+        for _ in 0..seq.len() * seq.len() {
+            let mut moved = false;
+            'pairs: for i in 0..seq.len() {
+                for j in i + 1..seq.len() {
+                    if cost(seq[j], seq[i]) < cost(seq[i], seq[j]) {
+                        let k = seq.remove(j);
+                        seq.insert(i, k);
+                        moved = true;
+                        break 'pairs;
+                    }
                 }
-            };
-            rows[t] = hi;
+            }
+            if !moved {
+                break;
+            }
+        }
+        // Rows in that order: a piece goes below every earlier one it would touch, and shares
+        // a row with the ones it does not.
+        let mut row_of: Vec<(usize, (usize, usize))> = Vec::new();
+        for &k in &seq {
+            let (lo, hi) = span_of(k);
+            let t = row_of.iter().filter(|(_, (l0, h0))| lo <= h0 + 1 && *l0 <= hi + 1).map(|(t, _)| t + 1).max().unwrap_or(0);
+            row_of.push((t, (lo, hi)));
             track_of.insert(k, t);
         }
-        tracks[r] = rows.iter().map(|&h| (0, h)).collect();
+        let n_rows = row_of.iter().map(|(t, _)| t + 1).max().unwrap_or(0);
+        tracks[r] = vec![(0, 0); n_rows];
     }
     // Going across, each piece's text sits on one row above its line: the label and the end
     // label of the lower end in front of the lower item, the end label of the upper end just
@@ -864,6 +928,8 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
     let xy = |rank_pos: usize, order_pos: usize| if across { (rank_pos, order_pos) } else { (order_pos, rank_pos) };
     // Frames; their titles are written last, so they keep off the lines that cross the frame.
     let mut titles: Vec<(usize, usize, usize, usize)> = Vec::new();
+    // Each frame's top and bottom side along the ranks.
+    let mut frame_at: Vec<Option<(usize, usize)>> = vec![None; g.clusters.len()];
     for (c, s) in span.iter().enumerate() {
         let Some((lo, hi)) = *s else { continue };
         let side = |end: bool| l.items.iter().find(|it| it.kind == Kind::Side { cluster: c, end }).map_or(0, |it| it.at);
@@ -878,6 +944,7 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         } else {
             start[hi] + deep[hi] + pad + closing(hi).iter().position(|&x| x == c).unwrap_or(0)
         };
+        frame_at[c] = Some((open_at, close_at));
         let cl = &g.clusters[c];
         let (x0, y0) = xy(open_at, a);
         let (x1, y1) = xy(close_at, b);
@@ -891,6 +958,17 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         let (x, y) = xy(start[it.rank], it.at);
         let (w, h) = size(it);
         draw_node(canvas, &g.nodes[v], x, y, w, h);
+    }
+    // Notes joined to the node they are beside, by a dashed line across the gap between.
+    for v in 0..g.nodes.len() {
+        let Some((a, _)) = g.nodes[v].beside else { continue };
+        if a >= g.nodes.len() || a == v || l.items[a].rank != l.items[v].rank {
+            continue;
+        }
+        let (ia, iv) = (&l.items[a], &l.items[v]);
+        let (first, second) = if ia.at < iv.at { (ia, iv) } else { (iv, ia) };
+        let along = start[ia.rank] + ia.deep.min(iv.deep).saturating_sub(1) / 2;
+        canvas.line(xy(along, first.at + first.wide - 1), xy(along, second.at), Stroke::Dashed, true, line_style);
     }
     // Pieces.
     let rank_end = |i: usize| start[l.items[i].rank] + if matches!(l.items[i].kind, Kind::Real(_)) { l.items[i].deep } else { deep[l.items[i].rank] };
@@ -912,8 +990,14 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         let (a, b) = (leave[&k], enter[&k]);
         // Along the ranks: from the upper item's last row (its frame, so the line joins it)
         // to just before the lower one.
-        let from = rank_end(p.upper) - 1;
-        let to = start[r] - 1;
+        // An end at a frame: the line stops in the frame's side, and the head, if any, sits
+        // in the side.
+        let flipped = l.flipped[p.edge];
+        let (top_frame, bottom_frame) = if flipped { (e.to_frame, e.from_frame) } else { (e.from_frame, e.to_frame) };
+        let top_frame = top_frame.filter(|&c| p.first && span.get(c).copied().flatten().is_some_and(|s| s.1 == l.items[p.upper].rank)).and_then(|c| frame_at[c]);
+        let bottom_frame = bottom_frame.filter(|&c| p.last && span.get(c).copied().flatten().is_some_and(|s| s.0 == r)).and_then(|c| frame_at[c]);
+        let from = top_frame.map_or(rank_end(p.upper) - 1, |f| f.1);
+        let to = bottom_frame.map_or(start[r] - 1, |f| f.0);
         let (tracks_at, _, _, ends_at) = gap_at[r];
         let mut pts: Vec<(usize, usize)> = Vec::new();
         match track_of.get(&k) {
@@ -929,17 +1013,16 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
             _ => pts.extend([xy(from, a), xy(to, b)]),
         }
         // Heads: the layout's lower end is the edge's `to` unless it was flipped.
-        let flipped = l.flipped[p.edge];
         let (top_head, bottom_head) = if flipped { (e.head, e.tail) } else { (e.tail, e.head) };
         // The lower end of a dummy runs into its rank, and an end with no head joins the
         // lower item's frame.
-        if !matches!(l.items[p.lower].kind, Kind::Real(_)) || bottom_head == Head::None {
+        if bottom_frame.is_none() && (!matches!(l.items[p.lower].kind, Kind::Real(_)) || bottom_head == Head::None) {
             let last = pts.len() - 1;
             pts[last] = xy(start[r], b);
         }
         canvas.path(&pts, e.stroke, true, line_style);
         if p.first && top_head != Head::None {
-            let (x, y) = xy(from + 1, a);
+            let (x, y) = xy(if top_frame.is_some() { from } else { from + 1 }, a);
             canvas.set(x, y, glyph(top_head, if across { 'l' } else { 'u' }), line_style);
         }
         if p.last && bottom_head != Head::None {
@@ -967,11 +1050,11 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
                 let text = across_label(k);
                 let w = text_width(&text) + if bw > 0 { bw + 2 } else { 0 };
                 labels.push((to.saturating_sub(w), b.saturating_sub(1), text));
-            } else if let Some(&x) = beside.get(&k) {
-                // The lines of the label, the last right above the arrow.
+            } else if let Some(&(x, row)) = beside.get(&k) {
+                // The lines of the label, the last `row` rows above the arrow.
                 let lines: Vec<&str> = label_of(k).lines().collect();
                 for (j, line) in lines.iter().enumerate() {
-                    labels.push((x, to - lines.len() + j, line.to_string()));
+                    labels.push((x, (to + j).saturating_sub(lines.len() + row), line.to_string()));
                 }
             } else {
                 let label = label_of(k);
@@ -1020,7 +1103,7 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         if title.is_empty() || x1 < x0 + 4 {
             continue;
         }
-        let crossed = |x: usize| canvas.upright(x, y0);
+        let crossed = |x: usize| canvas.upright(x, y0) || canvas.fixed(x, y0);
         // Stretches (start, columns) of the top side with no line across.
         let mut stretches: Vec<(usize, usize)> = Vec::new();
         let mut x = x0 + 1;

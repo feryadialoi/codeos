@@ -344,31 +344,31 @@ impl Parser {
             g.nodes.push(Node { lines, border: n.border, style, cluster: n.sub, ..Node::default() });
             index[k] = Some(g.nodes.len() - 1);
         }
-        // A subgraph named by an edge stands for its first node, or for its title when empty.
-        let mut first: HashMap<usize, usize> = HashMap::new();
+        // An edge to a subgraph meets its frame: the layout ranks it by the subgraph's first
+        // node (into it) or last node (out of it). An empty subgraph is a box of its title.
+        let mut empty: HashMap<usize, usize> = HashMap::new();
         let subs = &self.subs;
         let nodes = &self.nodes;
-        let mut end = |k: usize, g: &mut Graph| -> Option<usize> {
+        let mut end = |k: usize, source: bool, g: &mut Graph| -> Option<(usize, Option<usize>)> {
             if let Some(n) = index[k] {
-                return Some(n);
+                return Some((n, None));
             }
             let s = subs.iter().position(|s| s.id == nodes[k].id)?;
-            if let Some(&n) = first.get(&s) {
-                return Some(n);
+            let inside: Vec<usize> = (0..g.nodes.len()).filter(|&n| within(subs, g.nodes[n].cluster, s)).collect();
+            if let Some(&n) = if source { inside.last() } else { inside.first() } {
+                return Some((n, Some(s)));
             }
-            let n = match g.nodes.iter().position(|n| within(subs, n.cluster, s)) {
-                Some(n) => n,
-                None => {
+            Some((
+                *empty.entry(s).or_insert_with(|| {
                     g.nodes.push(Node { lines: label_lines(&subs[s].title), cluster: subs[s].parent, ..Node::default() });
                     g.nodes.len() - 1
-                }
-            };
-            first.insert(s, n);
-            Some(n)
+                }),
+                None,
+            ))
         };
         for e in &self.edges {
-            if let (Some(from), Some(to)) = (end(e.from, &mut g), end(e.to, &mut g)) {
-                g.edges.push(Edge { from, to, label: e.label.clone(), stroke: e.stroke, head: e.head, tail: e.tail, ..Edge::default() });
+            if let (Some((from, from_frame)), Some((to, to_frame))) = (end(e.from, true, &mut g), end(e.to, false, &mut g)) {
+                g.edges.push(Edge { from, to, label: e.label.clone(), stroke: e.stroke, head: e.head, tail: e.tail, from_frame, to_frame, ..Edge::default() });
             }
         }
         g

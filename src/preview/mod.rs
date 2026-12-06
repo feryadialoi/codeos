@@ -52,13 +52,17 @@ impl Doc {
     }
 }
 
+/// What a preview was rendered from: the source tab's revision (or the file on disk, by
+/// modified time and length) and the split's width.
+pub type DrawnFrom = (Option<u64>, Option<(std::time::SystemTime, u64)>, usize);
+
 /// A preview tab's link to the file it shows.
 #[derive(Clone)]
 pub struct Shown {
     pub source: PathBuf,
     /// What it was last rendered from: the source tab's revision (or the file on disk) and
     /// the split's width.
-    pub from: Option<(Option<u64>, Option<(std::time::SystemTime, u64)>, usize)>,
+    pub from: Option<DrawnFrom>,
     /// The preview's own revision when rendered: a change typed into it is undone.
     pub revision: u64,
     pub doc: Doc,
@@ -670,7 +674,7 @@ pub fn cli(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let width = width.or_else(|| crossterm_width()).unwrap_or(100);
+    let width = width.or_else(crossterm_width).unwrap_or(100);
     let text = if file.ends_with(".mmd") || file.ends_with(".mermaid") { format!("```mermaid\n{text}\n```") } else { text };
     let doc = render(&text, width);
     use std::io::IsTerminal;

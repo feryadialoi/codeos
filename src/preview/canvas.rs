@@ -166,6 +166,7 @@ impl Canvas {
     }
 
     /// A box with its corners at (x, y) and (x + w - 1, y + h - 1).
+    #[allow(clippy::too_many_arguments)]
     pub fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, stroke: Stroke, round: bool, style: Style) {
         if w < 2 || h < 2 {
             return;

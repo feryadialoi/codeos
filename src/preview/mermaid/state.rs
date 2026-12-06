@@ -79,6 +79,8 @@ struct Parser {
     edges: Vec<Transition>,
     composites: Vec<Composite>,
     stack: Vec<usize>,
+    /// Notes: the note's state, the state it is about, and whether it is on the left.
+    notes: Vec<(usize, usize, bool)>,
 }
 
 impl Parser {
@@ -230,9 +232,7 @@ impl Parser {
         let scope = self.states[target].scope;
         self.states.push(State { id: String::new(), name: Some(text.to_string()), descs: Vec::new(), kind: Kind::Note, scope });
         let k = self.states.len() - 1;
-        // A note to the left comes before its state, one to the right after it.
-        let (from, to) = if left { (k, target) } else { (target, k) };
-        self.edges.push(Transition { from, to, label: String::new(), note: true });
+        self.notes.push((k, target, left));
     }
 
     fn finish(self) -> Graph {
@@ -247,30 +247,44 @@ impl Parser {
             g.nodes.push(node(s));
             index[k] = Some(g.nodes.len() - 1);
         }
-        // A transition to a composite state goes to its first state, one from it leaves its
-        // last; an empty one is a box of its own.
+        // A transition to a composite state meets its frame: the layout ranks it by the first
+        // state inside (into it) or the last (out of it). An empty one is a box of its own.
         let mut empty: HashMap<usize, usize> = HashMap::new();
         let comps = &self.composites;
         let states = &self.states;
-        let mut end = |k: usize, source: bool, g: &mut Graph| -> Option<usize> {
+        let mut end = |k: usize, source: bool, g: &mut Graph| -> Option<(usize, Option<usize>)> {
             if let Some(n) = index[k] {
-                return Some(n);
+                return Some((n, None));
             }
             let c = comps.iter().position(|c| c.id == states[k].id)?;
             let inside: Vec<usize> = (0..g.nodes.len()).filter(|&n| within(comps, g.nodes[n].cluster, c)).collect();
             let found = if source { inside.last() } else { inside.first() };
             if let Some(&n) = found {
-                return Some(n);
+                return Some((n, Some(c)));
             }
-            Some(*empty.entry(c).or_insert_with(|| {
-                g.nodes.push(Node { lines: label_lines(&comps[c].title), border: Border::Round, cluster: comps[c].parent, ..Node::default() });
-                g.nodes.len() - 1
-            }))
+            Some((
+                *empty.entry(c).or_insert_with(|| {
+                    g.nodes.push(Node { lines: label_lines(&comps[c].title), border: Border::Round, cluster: comps[c].parent, ..Node::default() });
+                    g.nodes.len() - 1
+                }),
+                None,
+            ))
         };
         for t in &self.edges {
-            if let (Some(from), Some(to)) = (end(t.from, true, &mut g), end(t.to, false, &mut g)) {
+            if let (Some((from, from_frame)), Some((to, to_frame))) = (end(t.from, true, &mut g), end(t.to, false, &mut g)) {
                 let (stroke, head) = if t.note { (Stroke::Dashed, Head::None) } else { (Stroke::Light, Head::Arrow) };
-                g.edges.push(Edge { from, to, label: t.label.clone(), stroke, head, ..Edge::default() });
+                g.edges.push(Edge { from, to, label: t.label.clone(), stroke, head, from_frame, to_frame, ..Edge::default() });
+            }
+        }
+        // A note sits beside its state. A note on a composite state joins its frame with a
+        // dashed line: from above for one on the left, below for one on the right.
+        for &(k, target, left) in &self.notes {
+            let Some(n) = index[k] else { continue };
+            if let Some(t) = index[target] {
+                g.nodes[n].beside = Some((t, !left));
+            } else if let Some((t, frame)) = end(target, !left, &mut g) {
+                let edge = if left { Edge { from: n, to: t, to_frame: frame, ..Edge::default() } } else { Edge { from: t, to: n, from_frame: frame, ..Edge::default() } };
+                g.edges.push(Edge { stroke: Stroke::Dashed, ..edge });
             }
         }
         g
@@ -367,9 +381,13 @@ mod tests {
     #[test]
     fn a_note_is_a_dashed_box() {
         let src = "stateDiagram-v2\n  [*] --> Draft\n  note right of Draft\n    Only the author\n    sees it\n  end note\n  note left of Draft : first";
-        let text = plain(src).join("\n");
-        assert!(text.contains("╭╌") && text.contains("┆ Only the author ┆") && text.contains("┆ sees it"), "{text}");
-        assert!(text.contains("first"), "{text}");
+        let out = plain(src);
+        let text = out.join("\n");
+        assert!(text.contains("╭╌") && text.contains(" Only the author ┆") && text.contains("┆ sees it"), "{text}");
+        // Both notes on the state's row, the left one before it, joined by dashed lines.
+        let row = out.iter().find(|l| l.contains("Draft")).unwrap();
+        assert!(row.find("first") < row.find("Draft") && row.find("Draft") < row.find("Only the author"), "{text}");
+        assert!(row.contains('╌'), "{text}");
     }
 
     #[test]

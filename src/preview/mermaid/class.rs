@@ -327,6 +327,7 @@ pub fn render(src: &str, _width: usize) -> Result<Vec<Line<'static>>, String> {
             tail: r.tail,
             from_label: r.from_label.clone(),
             to_label: r.to_label.clone(),
+            ..Edge::default()
         });
     }
     for (text, target) in &m.notes {
