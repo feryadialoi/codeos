@@ -443,7 +443,6 @@ impl App {
         match editor.file.save() {
             Ok(()) => {
                 let undo = if self.persistent_undo { editor.file.save_undo(&crate::undotree::undo_dir()).err() } else { None };
-                self.git.saved();
                 self.message = Some(match (charset, undo) {
                     (_, Some(e)) => format!("Saved {name}, but not its undo history: {e}"),
                     (Some(c), None) => format!("Saved {name} as UTF-8 (.editorconfig asks for {c}, which CodeOS does not write)"),
@@ -528,14 +527,20 @@ impl App {
             if all || self.tabs.iter().any(|e| e.file.path.as_deref().and_then(Path::parent).is_some_and(|d| changed.contains(&real(d)))) {
                 self.disk_dirty = true;
             }
-            // Source Control reads git again on a change in the project or to the index, as the
-            // Explorer does on a change in its folders. Only the index counts inside .git (its
-            // lock files and objects come and go with every git command).
-            let index = index_dir.as_ref().map(|d| real(&d.join("index")));
+            // Git's status (gutter marks, the Explorer's colors, Source Control) is read again on
+            // a change in the project, to the index or to HEAD (staging, a commit, a checkout),
+            // not on a timer. Inside .git only those two count: its lock files and objects
+            // come and go with every git command.
+            let git_files: Vec<PathBuf> = index_dir.iter().flat_map(|d| [real(&d.join("index")), real(&d.join("HEAD"))]).collect();
             let in_git = |p: &PathBuf| index_dir.as_ref().is_some_and(|d| p.starts_with(d) || real(p).starts_with(real(d)));
-            if self.show_scm && (all || changes.iter().any(|p| if in_git(p) { Some(real(p)) == index } else { true })) {
-                self.scm_refresh();
-                tree = true;
+            if all || changes.iter().any(|p| !in_git(p) || git_files.contains(&real(p))) {
+                // Source Control's read refreshes git's status too.
+                if self.show_scm {
+                    self.scm_refresh();
+                    tree = true;
+                } else if self.git.refresh() {
+                    tree = true;
+                }
             }
         }
         self.check_disk() || tree

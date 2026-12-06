@@ -65,7 +65,7 @@ impl App {
     /// After git changed the checkout: its state is read again, and open files that changed
     /// on disk reload (a file the branch does not have stays open, marked deleted).
     pub(crate) fn after_checkout(&mut self) {
-        self.git.refresh(true);
+        self.git.refresh();
         if self.show_scm {
             self.scm_refresh();
         }

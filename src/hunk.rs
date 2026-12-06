@@ -117,7 +117,7 @@ impl App {
                 return;
             }
         }
-        self.git.refresh(true);
+        self.git.refresh();
         if self.show_scm {
             self.scm_refresh();
         }

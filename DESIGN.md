@@ -1012,4 +1012,7 @@ only the index file counts there), reads Source Control again. Status is read wi
 `--no-optional-locks`, so reading it does not rewrite the index and start another read.
 Before, the list changed only when opened or acted on. It also
 asks git for each file of a new folder (`-uall`, as VS Code does), so the tree shows them
-instead of the folder as one row.
+instead of the folder as one row. The same watcher events now drive all of git's status (the
+gutter marks and the Explorer's letters too, Source Control open or not), counting HEAD as
+well as the index inside .git; the 2 second status timer and its after-save nudge are gone,
+so CodeOS runs no git command while nothing changes.

@@ -271,7 +271,7 @@ impl App {
             let mut n = o.split_whitespace().map(|v| v.parse::<usize>().ok());
             Some((n.next()??, n.next()??))
         });
-        self.git.refresh(true);
+        self.git.refresh();
     }
 
     /// ⌃⇧G: shows Source Control in the sidebar and focuses it; again, back to the Explorer.
@@ -500,7 +500,7 @@ impl App {
         if self.show_scm {
             self.scm_refresh();
         } else {
-            self.git.refresh(true);
+            self.git.refresh();
         }
         self.branch = crate::app::git_branch(&self.root);
         // Files the pull changed reload on the next disk check.
