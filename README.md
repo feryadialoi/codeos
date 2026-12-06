@@ -30,7 +30,7 @@ the final say on what they change.
 | 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
 | 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
 | 👀 **Review Agent Work** | Accept or reject an agent's changes hunk by hunk, and comment on a hunk for the agent to fix |
-| 📝 **Markdown and CSV** | Markdown read rendered (tables, task boxes, highlighted code blocks) and CSV as an aligned table, both on `Space m`, still editable |
+| 📝 **Markdown and CSV** | Markdown read rendered (tables, task boxes, highlighted code blocks) and CSV as an aligned table, both on `Space m`, still editable; a Markdown Preview beside the text (`Space v`) that draws Mermaid, C4 and OpenAPI blocks as text diagrams |
 | 🎨 **Themes and Lua** | Bundled themes that follow your terminal, your own theme files, remappable keys and `init.lua` |
 
 ## 📸 Showcase
@@ -172,6 +172,16 @@ own language's colors (```rust, ```go, ```sh ...); links and headings work throu
 `Space m` (`Ctrl+Alt+Q`) reads it rendered: headings without `#`, bullets and task boxes, links as
 their text without the URL, quotes, rules and aligned tables. Each line stays one line and
 the cursor's line shows raw, so editing works as usual.
+
+**Markdown Preview:** `Space v` (`Ctrl+Alt+V`, "Markdown: Open Preview to the Side") opens
+the file rendered in a split to the right, drawn as text so it works in any terminal and over
+SSH. Paragraphs wrap to the split, tables are boxed and their cells wrap, code blocks sit in a
+box with their language's colors, and GitHub alerts (`> [!NOTE]`) show their kind. Fenced
+diagrams are drawn as text: Mermaid flowchart, sequence, class, state, ER, C4 (Context,
+Container, Component, Dynamic, Deployment) and architecture, ```c4 and C4-PlantUML blocks,
+and ```openapi blocks (an OpenAPI or Swagger spec, JSON or YAML) as an index of operations,
+parameter tables and schema trees. The preview follows the text's cursor and redraws as you
+type; a wide diagram scrolls sideways. `codeos preview <file.md>` prints the same in a terminal.
 
 **CSV and TSV:** each column in its own color, and `Space m` (`Ctrl+Alt+Q`) shows the file as a
 table: columns aligned, numbers to the right, the header row pinned, the cursor's row and
@@ -380,6 +390,7 @@ there).
 | `Tab`, `Alt+→` / `Ctrl+→` while a dim AI suggestion shows | Take it, or its next word (`ai_completion` in config.toml) |
 | typing `(` or `,`, `Shift+Ctrl+Space` | Parameter hints for the call the cursor is in |
 | `Ctrl+Alt+Q`, vim `Space m` | Doc comments: reading mode / editing mode |
+| `Ctrl+Alt+V`, vim `Space v` | Markdown: Open Preview to the Side (diagrams, tables and OpenAPI drawn as text) |
 | `Alt+Cmd+[` / `Alt+Cmd+]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
 
 ### Run and debug
