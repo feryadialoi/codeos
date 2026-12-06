@@ -222,7 +222,7 @@ yarn by the lockfile), cargo build, test, run, clippy and each `[[bin]]`, Go bui
 the status bar shows it running, then its exit code and time. Task: Rerun Last runs it again.
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
-vitest, bun), and debug them with breakpoints, stepping, the call stack and variables
+vitest, Playwright, bun), and debug them with breakpoints, stepping, the call stack and variables
 (lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).
 
 **Git:** change markers in the gutter, hunk preview, stage and reset, a Source Control view
@@ -386,7 +386,7 @@ there).
 
 | Key | Action |
 |---|---|
-| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, `bun test` in Bun projects), or the Makefile target; `Shift+F7` (`Space T`) the file's tests, `Ctrl+F7` rerun |
+| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, Playwright, `bun test` in Bun projects), or the Makefile target; `Shift+F7` (`Space T`) the file's tests, `Ctrl+F7` rerun |
 | `F5`, vim `Space D` | Debug the test at the cursor or the program; `F5` again continues |
 | `Ctrl+F8`, or a click on a line number | Set or clear a breakpoint |
 | `F10` / `F11` / `Shift+F11`, `Shift+F5` | Step over / into / out, stop |

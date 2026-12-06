@@ -219,6 +219,7 @@ version = "0.4.0"
 dependencies = [
  "arboard",
  "ec4rs",
+ "globset",
  "ignore",
  "libc",
  "mlua",

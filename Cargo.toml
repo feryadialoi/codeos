@@ -46,6 +46,7 @@ tree-sitter-gomod-orchard = "0.5.8"
 ec4rs = "1"
 tree-sitter-sequel = "0.3.13"
 tree-sitter-requirements = "0.6.1"
+globset = "0.4"
 
 [profile.release]
 lto = "thin"

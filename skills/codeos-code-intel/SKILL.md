@@ -22,10 +22,10 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Before editing an unfamiliar function: its definition, docs, full source, types, callers and tests in one call, fitted to a token budget | `codeos context <file>:<line>:<col>` (`--budget 4000` default; the end lists what was cut) |
 | Where a symbol is defined | `codeos def <file>:<line>:<col>` |
 | Its type, signature and docs | `codeos hover <file>:<line>:<col>` |
-| What a file declares, with positions | `codeos symbols <file>` |
+| What a file declares, with positions and line ranges (no imports or locals) | `codeos symbols <file>` (`--all`: every symbol) |
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
-| Is my change OK: errors, tests of what changed, changed functions with callers the tests did not run | `codeos verify` (`--base main`: the whole branch) |
+| Is my change OK: errors, tests of what changed, changed functions with callers the tests did not run | `codeos verify` (`--base main`: the whole branch; MCP `root`: a repository other than the session's folder) |
 | What the person wants the program to print: how today's output differs from the one they edited | `codeos shape check` (MCP `shape_check`) |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
 | Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |

@@ -106,12 +106,13 @@ fn tools() -> Value {
         },
         {
             "name": "symbols",
-            "description": "A file's symbols (functions, types, fields), nested, with their lines. With query, symbols matching it in the whole project instead.",
+            "description": "A file's outline: its declarations and the members of its types, nested, with their line ranges (no imports, locals or object-literal keys; all: true lists those too). With query, symbols matching it in the whole project instead.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "file": { "type": "string", "description": "A file; with query, any file of the project (it picks the language server)" },
                     "query": { "type": "string", "description": "Search the whole project for symbols matching this text" },
+                    "all": { "type": "boolean", "description": "Every symbol the language server lists, imports and locals included" },
                 },
                 "required": ["file"],
             },
@@ -153,6 +154,7 @@ fn tools() -> Value {
                     "line": { "type": "integer", "minimum": 1, "description": "A line inside the test to run; leave it out to run every test in the file" },
                     "changed": { "type": "boolean", "description": "Run the tests of the files changed in git (uncommitted, staged, untracked) instead of one file: a test file runs its tests, a Rust source file its module's tests, a Go file its package" },
                     "base": { "type": "string", "description": "With changed: also the files changed since the merge base of this git ref and HEAD" },
+                    "root": { "type": "string", "description": "With changed: a folder in the git repository to work on, when it is not the session's folder (a repository nested below it, a worktree). Default: the session's folder" },
                     "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each run is stopped, the build counted (default 600)" },
                 },
                 "required": [],
@@ -166,6 +168,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "base": { "type": "string", "description": "Also count the files changed since the merge base of this git ref and HEAD" },
+                    "root": { "type": "string", "description": "A folder in the git repository to work on, when it is not the session's folder (a repository nested below it, a worktree). Default: the session's folder" },
                     "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each test run is stopped, the build counted (default 600)" },
                 },
                 "required": [],
@@ -313,6 +316,9 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
             if let Some(q) = args["query"].as_str().filter(|q| !q.is_empty()) {
                 list.extend(["--query".to_string(), q.to_string()]);
             }
+            if args["all"] == true {
+                list.push("--all".to_string());
+            }
             ("symbols", list)
         }
         "diagnostics" => {
@@ -374,7 +380,7 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     }
     if name == "verify" {
         let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
-        return match crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), timeout, false, sessions) {
+        return match crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), timeout, false, sessions) {
             Ok(r) => text_result(crate::verify::text(&r), false),
             Err(e) => text_result(e, true),
         };
@@ -438,11 +444,17 @@ fn review_tool(name: &str, args: &Value) -> Option<Value> {
     })
 }
 
+/// The `root` argument of verify and test: a folder in the git repository to work on, for a
+/// repository other than the session's folder (one nested below it, a worktree).
+fn root_arg(args: &Value) -> Option<std::path::PathBuf> {
+    args["root"].as_str().filter(|r| !r.is_empty()).map(std::path::PathBuf::from)
+}
+
 /// test: runs it here; a failing test is an answer, not a tool error.
 fn test_tool(args: &Value) -> Value {
     if args["changed"].as_bool() == Some(true) {
         let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
-        return match crate::testcli::run_changed(args["base"].as_str().filter(|b| !b.is_empty()), timeout) {
+        return match crate::testcli::run_changed(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), timeout) {
             Ok(c) => text_result(crate::testcli::changed_text(&c), false),
             Err(e) => text_result(e, true),
         };
