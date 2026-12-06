@@ -1016,3 +1016,13 @@ instead of the folder as one row. The same watcher events now drive all of git's
 gutter marks and the Explorer's letters too, Source Control open or not), counting HEAD as
 well as the index inside .git; the 2 second status timer and its after-save nudge are gone,
 so CodeOS runs no git command while nothing changes.
+
+Built (2026-12-06, from the praja-ai session's second field report): **verify output for a
+shared component**. Untested callers are grouped by changed function: `PageHeader (path:line):
+24 not reached, 12 reached`, then the first 5 callers and `... 19 more`. The reached count comes
+from the server half, which now counts each function's callers in files the tests ran. When the
+20 function cap is hit, the functions not examined are named. The Tests section names each test
+run on its own line; the source files the tests reached (imported, or a page an e2e test opens)
+are counted as run for the callers but kept out of that list, as a count. `--verbose` (MCP
+`verbose`) lists the changed files counted, the reached files and every caller. JSON adds
+`reached_files`, `reached_callers` and `not_examined`.
