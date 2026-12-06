@@ -503,6 +503,9 @@ impl App {
     pub fn watch_poll(&mut self) -> bool {
         let mut dirs = self.explorer.shown.clone();
         dirs.extend(self.tabs.iter().filter_map(|e| e.file.path.as_deref()?.parent().map(Path::to_path_buf)));
+        // Git's index: staging or a commit in a terminal shows in Source Control.
+        let index_dir = self.git.index_dir();
+        dirs.extend(index_dir.clone());
         self.watcher.set_dirs(dirs);
         self.watcher.set_project(&self.explorer.root);
         if let Some(e) = self.watcher.error.take() {
@@ -524,6 +527,15 @@ impl App {
             }
             if all || self.tabs.iter().any(|e| e.file.path.as_deref().and_then(Path::parent).is_some_and(|d| changed.contains(&real(d)))) {
                 self.disk_dirty = true;
+            }
+            // Source Control reads git again on a change in the project or to the index, as the
+            // Explorer does on a change in its folders. Only the index counts inside .git (its
+            // lock files and objects come and go with every git command).
+            let index = index_dir.as_ref().map(|d| real(&d.join("index")));
+            let in_git = |p: &PathBuf| index_dir.as_ref().is_some_and(|d| p.starts_with(d) || real(p).starts_with(real(d)));
+            if self.show_scm && (all || changes.iter().any(|p| if in_git(p) { Some(real(p)) == index } else { true })) {
+                self.scm_refresh();
+                tree = true;
             }
         }
         self.check_disk() || tree

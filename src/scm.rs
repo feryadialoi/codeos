@@ -255,7 +255,8 @@ impl App {
         };
         let keep = self.scm.selected_file().map(|(r, s, _)| (r.to_string(), s));
         let keep_folder = self.scm.selected_folder().map(|(d, s, _)| (d.to_string(), s));
-        let out = Command::new("git").arg("-C").arg(&top).args(["status", "--porcelain=v1", "-z"]).output();
+        // -uall: each file of a new folder, not the folder as one row (as VS Code lists them).
+        let out = Command::new("git").arg("-C").arg(&top).args(["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall"]).output();
         self.scm.flat = out.map(|o| rows(&o.stdout)).unwrap_or_default();
         self.scm.rebuild();
         let found = keep

@@ -196,6 +196,12 @@ impl Git {
         g
     }
 
+    /// The folder holding git's index (.git, or a worktree's folder in it): staging, a commit
+    /// or a checkout rewrites the index there.
+    pub fn index_dir(&self) -> Option<PathBuf> {
+        Some(self.index.as_ref()?.0.parent()?.to_path_buf())
+    }
+
     /// Reads the status again, at most every 2 s unless `now`. Returns whether it changed.
     pub fn refresh(&mut self, now: bool) -> bool {
         let Some(top) = self.top.clone() else { return false };
@@ -212,7 +218,9 @@ impl Git {
             self.marks.clear();
             changed = true;
         }
-        let Some(out) = git(&top, &["status", "--porcelain=v1", "-z"]) else { return changed };
+        // --no-optional-locks: reading the status does not rewrite the index, which the file
+        // watcher would see as staging and read the status again for.
+        let Some(out) = git(&top, &["--no-optional-locks", "status", "--porcelain=v1", "-z"]) else { return changed };
         let mut files = HashMap::new();
         let mut folders: HashMap<PathBuf, Status> = HashMap::new();
         let mut untracked_dirs = Vec::new();
