@@ -28,6 +28,10 @@ pub struct State {
     pub pins: HashMap<PathBuf, Vec<PathBuf>>,
     /// The interpreter picked for each project (Python: Select Interpreter).
     pub python: HashMap<PathBuf, PathBuf>,
+    /// Source Control as a list rather than a tree.
+    pub scm_list: bool,
+    /// How diffs are laid out, once chosen with t: "split" or "unified".
+    pub diff_layout: Option<String>,
 }
 
 fn path() -> PathBuf {
@@ -62,6 +66,8 @@ impl State {
             state.recent = r.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
         }
         state.explorer_width = v["explorer_width"].as_u64().map(|w| w as u16);
+        state.scm_list = v["scm_list"].as_bool().unwrap_or(false);
+        state.diff_layout = v["diff_layout"].as_str().map(String::from);
         if let Some(pins) = v["pins"].as_object() {
             for (root, list) in pins {
                 let list: Vec<PathBuf> = list.as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
@@ -94,6 +100,12 @@ impl State {
         let mut v = json!({ "projects": projects, "recent": recent });
         if let Some(w) = self.explorer_width {
             v["explorer_width"] = json!(w);
+        }
+        if self.scm_list {
+            v["scm_list"] = json!(true);
+        }
+        if let Some(l) = &self.diff_layout {
+            v["diff_layout"] = json!(l);
         }
         if !self.pins.is_empty() {
             let pins: serde_json::Map<String, Value> = self
@@ -133,6 +145,8 @@ impl App {
         let state = State::load();
         self.recent = state.recent.clone();
         self.explorer_width = state.explorer_width;
+        self.scm.list = state.scm_list;
+        self.diff_layout = crate::diffview::Layout::from_name(state.diff_layout.as_deref());
         self.pins.list = state.pins.get(&self.session_root()).cloned().unwrap_or_default();
         if let Some(p) = state.python.get(&self.session_root()) {
             self.set_python(Some(p.clone()));
@@ -176,6 +190,8 @@ impl App {
         if self.explorer_width.is_some() {
             state.explorer_width = self.explorer_width;
         }
+        state.scm_list = self.scm.list;
+        state.diff_layout = self.diff_layout.name().map(String::from);
         if self.pins.list.is_empty() {
             state.pins.remove(&self.session_root());
         } else {

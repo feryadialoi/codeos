@@ -11,13 +11,88 @@ use crate::editor::Editor;
 use crate::file::File;
 use crate::palette::{Mode, Palette};
 
-/// One row of the view: a section title or a file in it.
+/// One row of the view: a section title, a folder (tree view) or a file in it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Header { staged: bool, count: usize },
     /// MERGE CHANGES: files with conflicts, above the others.
     Merge { count: usize },
-    File { rel: String, staged: bool, status: char },
+    /// A folder of changed files: its path, the name shown (`src/git` when `src` holds only
+    /// `git`), how deep it sits, and whether its files are shown.
+    Folder { dir: String, name: String, staged: bool, depth: usize, open: bool },
+    /// A changed file; `depth` is its folder's depth in the tree view (0 in the list).
+    File { rel: String, staged: bool, status: char, depth: usize },
+}
+
+/// The list's rows as a tree: in each section, folders first, then files, by name; a folder
+/// holding only one folder shares its row; the folders in `closed` (staged, path) hide their
+/// files.
+pub fn tree(list: &[Row], closed: &std::collections::HashSet<(bool, String)>) -> Vec<Row> {
+    #[derive(Default)]
+    struct Node {
+        dirs: std::collections::BTreeMap<String, Node>,
+        files: Vec<Row>,
+    }
+    fn emit(node: &Node, prefix: &str, depth: usize, staged: bool, closed: &std::collections::HashSet<(bool, String)>, out: &mut Vec<Row>) {
+        for (name, child) in &node.dirs {
+            // Folders holding only one folder: one row, `a/b`.
+            let (mut name, mut child) = (name.clone(), child);
+            while child.files.is_empty() && child.dirs.len() == 1 {
+                let (n, c) = child.dirs.iter().next().unwrap();
+                name = format!("{name}/{n}");
+                child = c;
+            }
+            let dir = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let open = !closed.contains(&(staged, dir.clone()));
+            out.push(Row::Folder { dir: dir.clone(), name, staged, depth, open });
+            if open {
+                emit(child, &dir, depth + 1, staged, closed, out);
+            }
+        }
+        for f in &node.files {
+            if let Row::File { rel, staged, status, .. } = f {
+                out.push(Row::File { rel: rel.clone(), staged: *staged, status: *status, depth });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut section: Vec<Row> = Vec::new();
+    let flush = |section: &mut Vec<Row>, out: &mut Vec<Row>| {
+        let mut root = Node::default();
+        let mut staged = false;
+        for f in section.drain(..) {
+            let Row::File { rel, staged: s, .. } = &f else { continue };
+            staged = *s;
+            let parts: Vec<&str> = rel.split('/').collect();
+            let mut node = &mut root;
+            for p in &parts[..parts.len() - 1] {
+                node = node.dirs.entry(p.to_string()).or_default();
+            }
+            node.files.push(f.clone());
+        }
+        sort_files(&mut root);
+        emit(&root, "", 0, staged, closed, out);
+    };
+    fn sort_files(node: &mut Node) {
+        node.files.sort_by(|a, b| match (a, b) {
+            (Row::File { rel: x, .. }, Row::File { rel: y, .. }) => x.rsplit('/').next().cmp(&y.rsplit('/').next()),
+            _ => std::cmp::Ordering::Equal,
+        });
+        for child in node.dirs.values_mut() {
+            sort_files(child);
+        }
+    }
+    for row in list {
+        match row {
+            Row::File { .. } => section.push(row.clone()),
+            _ => {
+                flush(&mut section, &mut out);
+                out.push(row.clone());
+            }
+        }
+    }
+    flush(&mut section, &mut out);
+    out
 }
 
 #[derive(Default)]
@@ -25,6 +100,12 @@ pub struct Scm {
     /// The selected row and height the view last followed (`ui::follow`).
     pub shown: Option<(usize, usize)>,
     pub rows: Vec<Row>,
+    /// The rows as a list, from git; `rows` is them as a tree unless `list` is set.
+    pub flat: Vec<Row>,
+    /// Source Control: View as Tree or List: true shows the list.
+    pub list: bool,
+    /// Closed folders of the tree: (staged, path).
+    pub closed: std::collections::HashSet<(bool, String)>,
     pub selected: usize,
     pub scroll: usize,
     /// Commits ahead of and behind the upstream branch; None without one.
@@ -77,19 +158,19 @@ pub fn rows(status: &[u8]) -> Vec<Row> {
             parts.next();
         }
         if x == '?' {
-            changes.push(Row::File { rel, staged: false, status: 'U' });
+            changes.push(Row::File { rel, staged: false, status: 'U', depth: 0 });
             continue;
         }
         // Unmerged: both sides changed it (UU, AA, DD, AU, UA, DU, UD).
         if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
-            merge.push(Row::File { rel, staged: false, status: '!' });
+            merge.push(Row::File { rel, staged: false, status: '!', depth: 0 });
             continue;
         }
         if x != ' ' {
-            staged.push(Row::File { rel: rel.clone(), staged: true, status: x });
+            staged.push(Row::File { rel: rel.clone(), staged: true, status: x, depth: 0 });
         }
         if y != ' ' {
-            changes.push(Row::File { rel, staged: false, status: y });
+            changes.push(Row::File { rel, staged: false, status: y, depth: 0 });
         }
     }
     let mut out = Vec::new();
@@ -109,9 +190,45 @@ pub fn rows(status: &[u8]) -> Vec<Row> {
 impl Scm {
     pub fn selected_file(&self) -> Option<(&str, bool, char)> {
         match self.rows.get(self.selected)? {
-            Row::File { rel, staged, status } => Some((rel, *staged, *status)),
-            Row::Header { .. } | Row::Merge { .. } => None,
+            Row::File { rel, staged, status, .. } => Some((rel, *staged, *status)),
+            Row::Header { .. } | Row::Merge { .. } | Row::Folder { .. } => None,
         }
+    }
+
+    /// The selected folder of the tree: its path, whether it is under Staged, whether open.
+    pub fn selected_folder(&self) -> Option<(&str, bool, bool)> {
+        match self.rows.get(self.selected)? {
+            Row::Folder { dir, staged, open, .. } => Some((dir, *staged, *open)),
+            _ => None,
+        }
+    }
+
+    /// The rows again from `flat`: as a tree, or the list.
+    pub fn rebuild(&mut self) {
+        self.rows = if self.list { self.flat.clone() } else { tree(&self.flat, &self.closed) };
+    }
+
+    /// Opens or closes a folder of the tree, keeping it selected.
+    pub fn set_open(&mut self, dir: &str, staged: bool, open: bool) {
+        let key = (staged, dir.to_string());
+        if open {
+            self.closed.remove(&key);
+        } else {
+            self.closed.insert(key);
+        }
+        self.rebuild();
+        if let Some(i) = self.rows.iter().position(|r| matches!(r, Row::Folder { dir: d, staged: s, .. } if d == dir && *s == staged)) {
+            self.selected = i;
+        }
+    }
+
+    /// The folder row above the selected file in the tree (its parent).
+    pub fn parent_row(&self) -> Option<usize> {
+        let Row::File { depth, .. } = self.rows.get(self.selected)? else { return None };
+        if *depth == 0 {
+            return None;
+        }
+        (0..self.selected).rev().find(|&i| matches!(&self.rows[i], Row::Folder { depth: d, .. } if *d + 1 == *depth))
     }
 
     pub fn up(&mut self) {
@@ -137,11 +254,16 @@ impl App {
             return;
         };
         let keep = self.scm.selected_file().map(|(r, s, _)| (r.to_string(), s));
+        let keep_folder = self.scm.selected_folder().map(|(d, s, _)| (d.to_string(), s));
         let out = Command::new("git").arg("-C").arg(&top).args(["status", "--porcelain=v1", "-z"]).output();
-        self.scm.rows = out.map(|o| rows(&o.stdout)).unwrap_or_default();
-        let found = keep.and_then(|(rel, staged)| {
-            self.scm.rows.iter().position(|r| matches!(r, Row::File { rel: r2, staged: s2, .. } if *r2 == rel && *s2 == staged))
-        });
+        self.scm.flat = out.map(|o| rows(&o.stdout)).unwrap_or_default();
+        self.scm.rebuild();
+        let found = keep
+            .and_then(|(rel, staged)| self.scm.rows.iter().position(|r| matches!(r, Row::File { rel: r2, staged: s2, .. } if *r2 == rel && *s2 == staged)))
+            .or_else(|| {
+                let (dir, staged) = keep_folder?;
+                self.scm.rows.iter().position(|r| matches!(r, Row::Folder { dir: d, staged: s, .. } if *d == dir && *s == staged))
+            });
         self.scm.selected = found.unwrap_or_else(|| self.scm.rows.iter().position(|r| matches!(r, Row::File { .. })).unwrap_or(0));
         self.scm.selected = self.scm.selected.min(self.scm.rows.len().saturating_sub(1));
         self.scm.ahead_behind = git(&top, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok().and_then(|o| {
@@ -202,6 +324,34 @@ impl App {
                 self.tabs.push(Editor::new(file));
                 self.active = self.tabs.len() - 1;
             }
+        }
+        self.follow_cursor = true;
+    }
+
+    /// In a diff tab: opens the file at the line under the cursor (a removed line: where it
+    /// was, which is near enough).
+    pub fn scm_diff_enter(&mut self) {
+        let Some(top) = self.git_top() else { return };
+        let Some(e) = self.current() else { return };
+        let Some((rel, _)) = e.file.diff_of.clone() else { return };
+        let text = e.file.text.to_string();
+        let line = e.line_of(e.cursor);
+        let n = if text.starts_with("new file ") {
+            // A new file's lines follow its @@ line (line 1) in order.
+            Some(line.saturating_sub(1).max(1))
+        } else {
+            crate::gitview::diff_location(&text, line).map(|(_, _, n)| n)
+        };
+        let path = top.join(&rel);
+        if !path.exists() {
+            self.message = Some(format!("{rel} is not in the working tree"));
+            return;
+        }
+        self.open(&path);
+        if let Some(n) = n
+            && let Some(e) = self.editor()
+        {
+            e.go_to_line(n.saturating_sub(1).min(e.line_count().saturating_sub(1)), 0);
         }
         self.follow_cursor = true;
     }
@@ -441,9 +591,23 @@ impl App {
         true
     }
 
-    /// Stages a file from Changes, or unstages one from Staged.
+    /// Stages a file (or a folder of the tree) from Changes, or unstages one from Staged.
     pub fn scm_toggle_stage(&mut self) {
         let Some(top) = self.git_top() else { return };
+        if let Some((dir, staged, _)) = self.scm.selected_folder().map(|(d, s, o)| (d.to_string(), s, o)) {
+            let inside = |rel: &str| rel.starts_with(&format!("{dir}/"));
+            if !staged && self.scm.flat.iter().any(|r| matches!(r, Row::File { rel, status: '!', .. } if inside(rel))) {
+                self.message = Some(format!("{dir} has files in a merge: resolve and stage them one by one"));
+                return;
+            }
+            let result = if staged { git(&top, &["restore", "--staged", "--", &dir]) } else { git(&top, &["add", "--", &dir]) };
+            match result {
+                Ok(_) => self.message = Some(format!("{} {dir}/", if staged { "Unstaged" } else { "Staged" })),
+                Err(e) => self.message = Some(format!("Can't {} {dir}: {e}", if staged { "unstage" } else { "stage" })),
+            }
+            self.scm_refresh();
+            return;
+        }
         let Some((rel, staged, status)) = self.scm.selected_file().map(|(r, s, c)| (r.to_string(), s, c)) else { return };
         if status == '!' && !self.resolved_on_disk(&top, &rel) {
             return;
@@ -458,7 +622,7 @@ impl App {
 
     pub fn scm_stage_all(&mut self) {
         let Some(top) = self.git_top() else { return };
-        let conflicted: Vec<String> = self.scm.rows.iter().filter_map(|r| match r {
+        let conflicted: Vec<String> = self.scm.flat.iter().filter_map(|r| match r {
             Row::File { rel, status: '!', .. } => Some(rel.clone()),
             _ => None,
         }).collect();
@@ -476,11 +640,11 @@ impl App {
 
     /// Asks for the commit message.
     pub fn scm_commit_prompt(&mut self) {
-        if !self.scm.rows.iter().any(|r| matches!(r, Row::File { staged: true, .. })) {
+        if !self.scm.flat.iter().any(|r| matches!(r, Row::File { staged: true, .. })) {
             self.message = Some("Nothing staged: stage files with s, or all with a".into());
             return;
         }
-        if self.scm.rows.iter().any(|r| matches!(r, Row::Merge { .. })) {
+        if self.scm.flat.iter().any(|r| matches!(r, Row::Merge { .. })) {
             self.message = Some("Resolve and stage the files under MERGE CHANGES first".into());
             return;
         }
@@ -646,6 +810,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_tree_puts_files_under_folders_and_joins_single_folder_chains() {
+        let list = rows(b"M  src/app.rs\0 M src/ui.rs\0 M src/git/diff.rs\0 M README.md\0");
+        let t = tree(&list, &Default::default());
+        let show: Vec<String> = t
+            .iter()
+            .map(|r| match r {
+                Row::Header { staged, count } => format!("{} {count}", if *staged { "STAGED" } else { "CHANGES" }),
+                Row::Merge { count } => format!("MERGE {count}"),
+                Row::Folder { name, depth, .. } => format!("{}{name}/", "  ".repeat(*depth)),
+                Row::File { rel, depth, .. } => format!("{}{}", "  ".repeat(*depth), rel.rsplit('/').next().unwrap()),
+            })
+            .collect();
+        assert_eq!(show, ["STAGED 1", "src/", "  app.rs", "CHANGES 3", "src/", "  git/", "    diff.rs", "  ui.rs", "README.md"]);
+        // A folder of only a folder shares its row; a closed folder hides its files.
+        let list = rows(b" M a/b/c/x.rs\0 M a/b/c/y.rs\0");
+        let t = tree(&list, &Default::default());
+        assert!(matches!(&t[1], Row::Folder { name, dir, .. } if name == "a/b/c" && dir == "a/b/c"));
+        let closed = [(false, "a/b/c".to_string())].into_iter().collect();
+        assert_eq!(tree(&list, &closed).len(), 2);
+    }
+
+    #[test]
     fn hunk_patch_takes_the_header_and_one_hunk() {
         let diff = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n@@ -9,2 +9,2 @@\n x\n-y\n+Y\n";
         let second = hunk_patch(diff, 10).unwrap();
@@ -672,7 +858,7 @@ mod tests {
     fn rows_split_staged_and_changes() {
         let out = b"M  a.rs\0MM b.rs\0 M c.rs\0?? d.rs\0R  new.rs\0old.rs\0";
         let r = rows(out);
-        let f = |rel: &str, staged, status| Row::File { rel: rel.into(), staged, status };
+        let f = |rel: &str, staged, status| Row::File { rel: rel.into(), staged, status, depth: 0 };
         assert_eq!(
             r,
             vec![

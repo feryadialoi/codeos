@@ -45,6 +45,23 @@ impl Layout {
         }
     }
 
+    /// Its name in state.json; None for auto (nothing chosen).
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Layout::Auto => None,
+            Layout::Split => Some("split"),
+            Layout::Unified => Some("unified"),
+        }
+    }
+
+    pub fn from_name(name: Option<&str>) -> Layout {
+        match name {
+            Some("split") => Layout::Split,
+            Some("unified") => Layout::Unified,
+            _ => Layout::Auto,
+        }
+    }
+
     pub fn split(self, width: u16) -> bool {
         match self {
             Layout::Auto => width >= SPLIT_MIN_WIDTH,

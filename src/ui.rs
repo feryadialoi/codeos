@@ -407,7 +407,12 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
                 Style::default().fg(DIM).bold(),
             )]),
             Row::Merge { count } => Line::from(vec![Span::styled(format!(" MERGE CHANGES ({count})"), Style::default().fg(Color::Red).bold())]),
-            Row::File { rel, status, .. } => {
+            Row::Folder { name, depth, open, .. } => Line::from(vec![
+                Span::raw(format!("   {}", "  ".repeat(*depth))),
+                Span::styled(if *open { "▾ " } else { "▸ " }, Style::default().fg(DIM)),
+                Span::styled(name.clone(), Style::default().fg(theme().strong)),
+            ]),
+            Row::File { rel, status, depth, .. } => {
                 let color = match status {
                     'A' | 'U' => Color::Green,
                     'D' | '!' => Color::Red,
@@ -416,10 +421,11 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
                 };
                 let path = std::path::Path::new(rel);
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let dir = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                // The tree shows the folder above the file; the list after its name.
+                let dir = if scm.list { path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() } else { String::new() };
                 let icon = app.icons.file(path);
                 Line::from(vec![
-                    Span::raw("   "),
+                    Span::raw(format!("   {}", "  ".repeat(*depth))),
                     Span::styled(icon.glyph, Style::default().fg(icon.color)),
                     Span::raw(" "),
                     Span::styled(name, Style::default().fg(color)),
