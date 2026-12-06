@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Status {
@@ -105,7 +104,6 @@ pub struct Git {
     /// Each file's text at HEAD (None: not in HEAD).
     base: HashMap<PathBuf, Option<String>>,
     marks: HashMap<PathBuf, (u64, Vec<Option<Mark>>)>,
-    checked: Instant,
     /// The index file and its last modified time: staging elsewhere changes the base text.
     index: Option<(PathBuf, Option<std::time::SystemTime>)>,
 }
@@ -181,7 +179,6 @@ impl Git {
             head: None,
             base: HashMap::new(),
             marks: HashMap::new(),
-            checked: Instant::now() - Duration::from_secs(60),
             index: None,
         };
         if let Some(top) = &g.top
@@ -192,17 +189,20 @@ impl Git {
             let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
             g.index = Some((path, stamp));
         }
-        g.refresh(true);
+        g.refresh();
         g
     }
 
-    /// Reads the status again, at most every 2 s unless `now`. Returns whether it changed.
-    pub fn refresh(&mut self, now: bool) -> bool {
+    /// The folder holding git's index (.git, or a worktree's folder in it): staging, a commit
+    /// or a checkout rewrites the index there.
+    pub fn index_dir(&self) -> Option<PathBuf> {
+        Some(self.index.as_ref()?.0.parent()?.to_path_buf())
+    }
+
+    /// Reads the status again (the file watcher calls it on a change, and git actions after
+    /// they run). Returns whether it changed.
+    pub fn refresh(&mut self) -> bool {
         let Some(top) = self.top.clone() else { return false };
-        if !now && self.checked.elapsed() < Duration::from_secs(2) {
-            return false;
-        }
-        self.checked = Instant::now();
         let head = git(&top, &["rev-parse", "HEAD"]).map(|o| String::from_utf8_lossy(&o).trim().to_string());
         let mut changed = false;
         if head != self.head {
@@ -212,7 +212,9 @@ impl Git {
             self.marks.clear();
             changed = true;
         }
-        let Some(out) = git(&top, &["status", "--porcelain=v1", "-z"]) else { return changed };
+        // --no-optional-locks: reading the status does not rewrite the index, which the file
+        // watcher would see as staging and read the status again for.
+        let Some(out) = git(&top, &["--no-optional-locks", "status", "--porcelain=v1", "-z"]) else { return changed };
         let mut files = HashMap::new();
         let mut folders: HashMap<PathBuf, Status> = HashMap::new();
         let mut untracked_dirs = Vec::new();
@@ -289,11 +291,6 @@ impl Git {
             self.marks.insert(path.to_path_buf(), (revision, marks));
         }
         self.marks.get(path).map(|(_, m)| m.as_slice())
-    }
-
-    /// After a save the text on disk changed but HEAD did not: marks stay valid by revision.
-    pub fn saved(&mut self) {
-        self.checked = Instant::now() - Duration::from_secs(60);
     }
 }
 

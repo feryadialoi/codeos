@@ -255,7 +255,8 @@ impl App {
         };
         let keep = self.scm.selected_file().map(|(r, s, _)| (r.to_string(), s));
         let keep_folder = self.scm.selected_folder().map(|(d, s, _)| (d.to_string(), s));
-        let out = Command::new("git").arg("-C").arg(&top).args(["status", "--porcelain=v1", "-z"]).output();
+        // -uall: each file of a new folder, not the folder as one row (as VS Code lists them).
+        let out = Command::new("git").arg("-C").arg(&top).args(["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall"]).output();
         self.scm.flat = out.map(|o| rows(&o.stdout)).unwrap_or_default();
         self.scm.rebuild();
         let found = keep
@@ -270,7 +271,7 @@ impl App {
             let mut n = o.split_whitespace().map(|v| v.parse::<usize>().ok());
             Some((n.next()??, n.next()??))
         });
-        self.git.refresh(true);
+        self.git.refresh();
     }
 
     /// ⌃⇧G: shows Source Control in the sidebar and focuses it; again, back to the Explorer.
@@ -499,7 +500,7 @@ impl App {
         if self.show_scm {
             self.scm_refresh();
         } else {
-            self.git.refresh(true);
+            self.git.refresh();
         }
         self.branch = crate::app::git_branch(&self.root);
         // Files the pull changed reload on the next disk check.

@@ -1004,3 +1004,15 @@ Control: View as Tree or List" switches to the flat list; that choice and the di
 picked with `t` are kept in state.json. Commit and Stage All read the whole list, so a closed
 folder hides nothing from them. Enter in a Source Control diff opens the file at the line
 under the cursor, as it does in a commit diff.
+
+Fixed (2026-12-06): Source Control follows changes made outside the editor, from the file
+watcher as the Explorer does, not on a timer: a change in the project's folders, or to git's
+index (staging, a commit or a checkout in a terminal; the index's folder is watched too, and
+only the index file counts there), reads Source Control again. Status is read with
+`--no-optional-locks`, so reading it does not rewrite the index and start another read.
+Before, the list changed only when opened or acted on. It also
+asks git for each file of a new folder (`-uall`, as VS Code does), so the tree shows them
+instead of the folder as one row. The same watcher events now drive all of git's status (the
+gutter marks and the Explorer's letters too, Source Control open or not), counting HEAD as
+well as the index inside .git; the 2 second status timer and its after-save nudge are gone,
+so CodeOS runs no git command while nothing changes.
