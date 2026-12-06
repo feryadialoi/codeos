@@ -802,6 +802,26 @@ line, so `markdown::render` only replaces the visible lines' look (through `docs
 emphasis, code and links) and the cursor's line stays raw. Tables are measured over the
 whole table so a scrolled view keeps its columns; fences opened above the view are counted.
 
+Built: **Markdown Preview** (`src/preview/`). Space v opens a tab whose text is the rendered
+document (`File.preview` holds the source path, what it was drawn from and a `Doc`: styled
+lines and the source line of each), in the split right of the text. `preview::tab::sync`
+runs before the tab is drawn: it renders again when the source tab's revision, the file on
+disk (when not open) or the split's width changed, or when something was typed into the
+preview, and while the text has the focus it moves the preview to the line of the text's
+cursor. Drawing reuses the editor path with the preview's lines as the rendered lines, no
+gutter and no wrap, cut at the scroll column for wide diagrams. Blocks may take more rows than
+their source, unlike the reading view: `preview::render` parses blocks itself (fences,
+headings, setext, rules, tables, quotes and alerts, nested lists, paragraphs) and wraps text
+to the width. Diagrams are text on `canvas::Canvas`, whose cells keep line directions so
+lines that meet become the right box character. Sequence diagrams lay out their own columns;
+the graph kinds (flowchart, state, class, ER, C4, architecture) go through `graph::draw`, a
+layered layout: cycles turned, longest-path ranks, long edges cut into dummies, barycenter
+ordering with clusters kept between their frame sides in declared order, positions pulled to
+neighbors, frames straightened and hugging, and a track row per bending edge in each gap,
+with labels on the track or beside the line into the target. Kitty graphics are not used, so
+the preview works over SSH and in any terminal (section 1 keeps them for later). `codeos
+preview` prints the same output.
+
 Built: **CSV and TSV** (`src/csv.rs`). `Language::Csv`/`Tsv` have no grammar: `highlight`
 hands them to `csv::spans`, which colors field i with the i-th of six theme colors, quotes,
 `""` and newlines inside quotes understood. Space m on such a file sets `App.csv_table` to the

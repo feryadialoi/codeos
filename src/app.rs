@@ -1698,6 +1698,7 @@ impl App {
                     if self.read_docs { "Markdown: reading view (the cursor's line stays editable)" } else { "Markdown: text" }.into(),
                 );
             }
+            Action::OpenPreviewToSide => self.open_preview(),
             Action::ToggleReadDocs => {
                 self.read_docs = !self.read_docs;
                 self.message = Some(

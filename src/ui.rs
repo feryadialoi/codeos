@@ -604,7 +604,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let follow = app.follow_cursor && is_focused_pane;
     let blame = if is_focused_pane { app.blame_here() } else { None };
     let read_docs = app.read_docs;
-    let wrap = app.wrap;
+    // A Markdown Preview tab is drawn already fitted to the split: no wrap, no line numbers.
+    let preview = app.tabs.get(tab).is_some_and(|e| e.file.preview.is_some());
+    let wrap = app.wrap && !preview;
     let inline_on = app.inline_diagnostics;
     let sticky_on = app.sticky_scroll;
     let lens_marks = app.lens_marks(tab);
@@ -689,13 +691,16 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     // Jump labels (s) show in the split with focus.
     let flash: Vec<(usize, usize, String)> =
         if is_focused_pane { app.vim.as_ref().and_then(|v| v.flash.as_ref()).map(|f| f.matches.clone()).unwrap_or_default() } else { Vec::new() };
+    if preview {
+        crate::preview::tab::sync(app, tab, inner.width.saturating_sub(1) as usize, inner.height as usize);
+    }
     let spell = &mut app.spell;
     let Some(editor) = app.tabs.get_mut(tab) else { return };
     editor.file.update_highlights();
     editor.update_decorations(look);
     let digits = editor.line_count().to_string().len().max(3) as u16;
     // Zen keeps line numbers only when they are relative.
-    let gutter = if zen && !app.relative_numbers { 0 } else { digits + 2 };
+    let gutter = if (zen && !app.relative_numbers) || preview { 0 } else { digits + 2 };
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
     editor.wrap_width = wrap.then_some(text.width as usize);
     if follow {
@@ -711,7 +716,13 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let height = inner.height as usize;
     // Reading mode: rendered doc comments for the visible lines, except the cursor's block.
     let mut rendered: std::collections::HashMap<usize, Line<'static>> = std::collections::HashMap::new();
-    if read_docs && editor.file.language == Some(crate::syntax::Language::Markdown) {
+    if let Some(shown) = &editor.file.preview {
+        for line in editor.scroll_line..editor.scroll_line + height {
+            if let Some(l) = shown.doc.lines.get(line) {
+                rendered.insert(line, l.clone());
+            }
+        }
+    } else if read_docs && editor.file.language == Some(crate::syntax::Language::Markdown) {
         // A Markdown file reads rendered, line for line, the cursor's line raw.
         let all: Vec<String> = editor.file.text.lines().map(|l| l.to_string().trim_end_matches(['\n', '\r']).to_string()).collect();
         rendered = crate::markdown::render(&all, editor.scroll_line..editor.scroll_line + height, cursor_line);
@@ -805,6 +816,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                 numbers.push(Line::styled(format!("{:>w$}  ", "", w = digits as usize), Style::default().fg(DIM)));
             }
             let mut shown = match rendered.remove(&line) {
+                Some(doc) if k == 0 && preview => crate::preview::cut(&doc, left, w),
                 Some(doc) if k == 0 => doc,
                 _ => render_line(editor, line, left, w, &diags, ghost.as_ref().map(|g| (g.0, g.1.as_str()))),
             };

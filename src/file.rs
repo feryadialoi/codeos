@@ -71,6 +71,8 @@ pub struct File {
     pub diff_of: Option<(String, bool)>,
     /// A review tab's source (Review Agent Work), by its label.
     pub review_of: Option<String>,
+    /// A Markdown Preview tab: the file it shows and what it last drew.
+    pub preview: Option<Box<crate::preview::Shown>>,
     /// What the nearest .editorconfig files say about this path.
     pub editorconfig: crate::editorconfig::Rules,
 }
@@ -163,6 +165,7 @@ impl File {
             title: None,
             diff_of: None,
             review_of: None,
+            preview: None,
             editorconfig: Default::default(),
         }
     }
