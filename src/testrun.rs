@@ -49,7 +49,7 @@ impl Drop for TestRun {
 }
 
 /// Puts a value in single quotes for `sh`.
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
@@ -204,24 +204,15 @@ pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: us
             Scope::File => Ok((format!("{} -m pytest -q {}", python_words(root), quote(&file)), file)),
         },
         Language::JavaScript | Language::TypeScript | Language::Tsx => {
-            // A Bun project (bun.lock, bun.lockb or bunfig.toml) runs bun's own test runner,
-            // unless it uses vitest.
-            let bun = ["bun.lock", "bun.lockb", "bunfig.toml"].iter().any(|f| root.join(f).exists());
-            let vitest = root.join("node_modules/.bin/vitest").exists();
-            let runner = match (bun, vitest) {
-                (true, true) => "bunx vitest run",
-                (true, false) => "bun test",
-                (false, true) => "npx vitest run",
-                (false, false) => "npx jest",
-            };
-            // bun test takes words as filters on the path; ./ makes it the file itself.
-            let file = if runner == "bun test" && !file.starts_with('/') { format!("./{file}") } else { file };
+            // The runner whose config includes the file (vitest, Playwright, bun, jest), through
+            // the project's own package.json script for it when there is one.
+            let runner = crate::jsrunner::runner_for(root, rel)?;
             match scope {
                 Scope::Here => {
                     let name = js_test(&lines, line).ok_or_else(none_here)?;
-                    Ok((format!("{runner} {} -t {}", quote(&file), quote(&name)), name))
+                    Ok((crate::jsrunner::command(root, runner, &file, Some(&name)), name))
                 }
-                Scope::File => Ok((format!("{runner} {}", quote(&file)), file)),
+                Scope::File => Ok((crate::jsrunner::command(root, runner, &file, None), file)),
             }
         }
         Language::Makefile => {

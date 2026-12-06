@@ -922,3 +922,17 @@ modifier. Functions, types and the rest stay tree-sitter's. The result lives in
 `File::semantic` with the revision it was asked at; `render_line` applies it over the grammar's
 style only while that revision is the current one, so an edit drops it until the next answer.
 Turning the setting off clears it. A server without a legend (no `full` support) is never asked.
+
+Built: **JS test runners by config, nested repositories, a short outline** (2026-12-06, from
+a field report by an agent working in a pnpm project with vitest and Playwright). A JS/TS
+test file goes to the runner whose config includes it (src/jsrunner.rs): vitest's
+`include`/`exclude`, Playwright's `testDir`/`testMatch`; a file no config takes is skipped
+rather than run with the wrong tool. The run goes through the project's package.json script
+for that runner (`pnpm run test <file>`, `pnpm run test:e2e <file>`) when there is one, so an
+env file loaded by dotenv or a build step comes along. vitest's "No test files found" counts
+as no test ran, not a failure. MCP `verify` and `test` take `root`, a folder in the git
+repository to use, for a session started above a nested repository or in a worktree; the
+language-server half of verify finds the repository from the changed files. `codeos symbols`
+prints an outline by default: declarations and the members of types and modules, with line
+ranges, without import bindings, locals or object-literal keys (302 lines to 31 on a 735-line
+TypeScript service); `--all` (MCP `all`) lists everything as before.

@@ -243,8 +243,13 @@ fn is_whole(path: &str, untracked: &[String]) -> bool {
 /// The server half, for the daemon: `a.positional` are the changed files (absolute), `a.base`
 /// the ref, `a.covered` the files the tests ran (relative to the git root).
 pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let top = std::fs::canonicalize(testcli::git(&cwd, &["rev-parse", "--show-toplevel"])?.trim()).map_err(|e| e.to_string())?;
+    // The repository of the changed files, which need not hold the working folder.
+    let first = a.positional.first().map(|f| full_path(f)).transpose()?;
+    let dir = match first.as_ref().and_then(|f| f.parent()) {
+        Some(d) => d.to_path_buf(),
+        None => std::env::current_dir().map_err(|e| e.to_string())?,
+    };
+    let top = std::fs::canonicalize(testcli::git(&dir, &["rev-parse", "--show-toplevel"])?.trim()).map_err(|e| e.to_string())?;
     let mut lsp = Lsp::default();
 
     // Files with a server that starts.
@@ -374,8 +379,8 @@ fn rel(path: &Path, top: &Path) -> String {
 // ---- running it ----
 
 /// Runs the tests here and asks the servers (the daemon, else `sessions`).
-pub fn run(base: Option<&str>, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
-    let (top, files) = testcli::changed_files(base)?;
+pub fn run(base: Option<&str>, dir: Option<&Path>, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
+    let (top, files) = testcli::changed_files(base, dir)?;
     if files.is_empty() {
         return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new() });
     }
@@ -521,7 +526,7 @@ pub fn cli(args: &[String]) -> i32 {
             }
         }
     }
-    match run(base.as_deref(), timeout, local, &mut Sessions::default()) {
+    match run(base.as_deref(), None, timeout, local, &mut Sessions::default()) {
         Ok(r) => {
             if as_json {
                 println!("{}", json(&r));

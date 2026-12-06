@@ -31,7 +31,9 @@ Usage:
                                                    Before editing a symbol: its docs, source,
                                                    types, callers and tests, within a token budget
                                                    (default 4000)
-  codeos symbols <file> [--json]                   The file's symbols, nested
+  codeos symbols <file> [--all] [--json]           The file's outline: declarations and the
+                                                   members of its types, with their lines
+                                                   (--all: every symbol, imports and locals too)
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
   codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
@@ -106,6 +108,8 @@ pub struct Args {
     /// --no-daemon: answer in this process.
     pub local: bool,
     pub query: Option<String>,
+    /// symbols: --all, every symbol the server lists instead of the outline.
+    pub all: bool,
     /// calls: --outgoing (what it calls) instead of who calls it.
     pub outgoing: bool,
     /// calls: --depth, levels of calls to follow.
@@ -122,7 +126,7 @@ pub struct Args {
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -130,6 +134,7 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
+            "--all" => out.all = true,
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
             "--base" => out.base = Some(it.next().ok_or("--base needs a git ref")?.clone()),
@@ -219,7 +224,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
         "verify" => crate::verify::lsp_part(sessions, a),
         "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "symbols" => match a.positional.as_slice() {
-            [file] => symbols(sessions, file, a.query.as_deref()),
+            [file] => symbols(sessions, file, a.query.as_deref(), a.all),
             _ => Err(format!("give one file\n\n{USAGE}")),
         },
         "diagnostics" if !a.positional.is_empty() => diagnostics(sessions, &a.positional),
@@ -290,6 +295,37 @@ struct Symbol {
     name: String,
     container: String,
     depth: usize,
+    /// The last line of its range (1-based), when the server gives one.
+    end: Option<usize>,
+}
+
+/// Kinds whose children are members worth listing in an outline: the methods and fields of a
+/// type, the items of a module or an impl block (rust-analyzer lists an impl as an object).
+fn holds_members(kind: &str) -> bool {
+    matches!(kind, "module" | "namespace" | "package" | "class" | "interface" | "enum" | "struct" | "object")
+}
+
+/// The outline: a symbol stays when it has no container, or its container is a kept type or
+/// module whose lines hold it, so locals and object-literal keys inside functions go. It works
+/// on trees (a child names its parent) and on flat lists (SymbolInformation's containerName).
+fn outline_of(list: Vec<Symbol>) -> Vec<Symbol> {
+    let mut kept: Vec<Symbol> = Vec::new();
+    for s in list {
+        let held = s.container.is_empty()
+            || kept.iter().any(|k| k.name == s.container && holds_members(k.kind) && k.place.line <= s.place.line && s.place.line <= k.end.unwrap_or(k.place.line));
+        if held {
+            kept.push(s);
+        }
+    }
+    kept
+}
+
+/// Whether line `line` (1-based) of `lines` is part of an import (TypeScript and Python servers
+/// list each name an import brings in): the statement it belongs to, the nearest line at or
+/// above it that is not indented, starts with import, from, or a re-export.
+fn in_import(lines: &[&str], line: usize) -> bool {
+    let head = lines[..line.min(lines.len())].iter().rev().find(|l| !l.is_empty() && !l.starts_with([' ', '\t', '}', ')']));
+    head.is_some_and(|h| ["import ", "import{", "from ", "export {", "export *", "export type {"].iter().any(|p| h.starts_with(p)))
 }
 
 /// DocumentSymbol trees (selectionRange, children) and flat SymbolInformation lists.
@@ -305,14 +341,17 @@ fn collect_symbols(session: &Session, file: &Path, texts: &mut Texts, list: &Val
         };
         let held = s["containerName"].as_str().map(str::to_string).unwrap_or_else(|| container.to_string());
         let place = texts.place(session, &path, &if start.is_null() { json!({ "line": 0, "character": 0 }) } else { start });
-        out.push(Symbol { place, kind: kind_name(&s["kind"]), name: name.clone(), container: held, depth });
+        let kind = kind_name(&s["kind"]);
+        let range = if s["location"].is_object() { &s["location"]["range"] } else { &s["range"] };
+        let end = range["end"]["line"].as_u64().map(|l| l as usize + 1).filter(|e| *e > place.line);
+        out.push(Symbol { place, kind, name: name.clone(), container: held, depth, end });
         if s["children"].is_array() {
             collect_symbols(session, file, texts, &s["children"], depth + 1, &name, out);
         }
     }
 }
 
-fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<Output, String> {
+fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>, all: bool) -> Result<Output, String> {
     let path = full_path(file)?;
     let session = sessions.for_path(&path)?;
     session.doc(&path)?;
@@ -323,7 +362,14 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<O
     };
     let mut texts = Texts::new(session);
     let mut list = Vec::new();
+    let outline = query.is_none() && !all;
     collect_symbols(session, &path, &mut texts, &result, 0, "", &mut list);
+    if outline {
+        let source = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines: Vec<&str> = source.lines().collect();
+        list.retain(|s| s.depth > 0 || !in_import(&lines, s.place.line));
+        list = outline_of(list);
+    }
     let text = list
         .iter()
         .map(|s| {
@@ -336,6 +382,9 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<O
             if !s.container.is_empty() && (query.is_some() || s.depth == 0) {
                 line.push_str(&format!("  (in {})", s.container));
             }
+            if let Some(end) = s.end {
+                line.push_str(&format!("  lines {}-{end}", s.place.line));
+            }
             line.push('\n');
             line
         })
@@ -344,7 +393,7 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>) -> Result<O
         "server": session.program,
         "symbols": list.iter().map(|s| json!({
             "name": s.name, "kind": s.kind, "container": s.container,
-            "path": s.place.path, "line": s.place.line, "column": s.place.column,
+            "path": s.place.path, "line": s.place.line, "column": s.place.column, "end_line": s.end,
         })).collect::<Vec<_>>(),
     });
     Ok(Output { text, json })
@@ -442,6 +491,37 @@ pub(crate) fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_outline_leaves_out_imports_locals_and_object_keys() {
+        let source = "import {\n  a,\n  b,\n} from \"x\";\nimport c from \"c\";\nexport type { D } from \"d\";\nconst e = 1;\nfunction f() {\n  const g = { h: 1 };\n}\n";
+        let lines: Vec<&str> = source.lines().collect();
+        assert!(in_import(&lines, 2) && in_import(&lines, 3) && in_import(&lines, 5) && in_import(&lines, 6));
+        assert!(!in_import(&lines, 7) && !in_import(&lines, 9));
+
+        let sym = |name: &str, kind: &'static str, container: &str, line: usize, end: Option<usize>| Symbol {
+            place: Place { path: "a.ts".into(), line, column: 1, text: String::new() },
+            kind,
+            name: name.into(),
+            container: container.into(),
+            depth: 0,
+            end,
+        };
+        let flat = vec![
+            sym("f", "function", "", 8, Some(10)),
+            sym("g", "variable", "f", 9, None),
+            sym("h", "property", "g", 9, None),
+            sym("P", "interface", "", 11, Some(14)),
+            sym("id", "property", "P", 12, None),
+            sym("impl P", "object", "", 15, Some(20)),
+            sym("run", "method", "impl P", 16, Some(19)),
+            sym("x", "variable", "run", 17, None),
+            // Same name as a kept type, but outside its lines: a local elsewhere.
+            sym("id", "property", "P", 30, None),
+        ];
+        let names: Vec<String> = outline_of(flat).into_iter().map(|s| format!("{}:{}", s.name, s.place.line)).collect();
+        assert_eq!(names, ["f:8", "P:11", "id:12", "impl P:15", "run:16"]);
+    }
 
     #[test]
     fn kinds_and_severities_have_names() {

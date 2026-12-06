@@ -81,6 +81,7 @@ mod query;
 mod syntax;
 mod testcli;
 mod testrun;
+mod jsrunner;
 mod tasks;
 mod toolbox;
 mod textobj;
@@ -116,7 +117,7 @@ Usage: codeos [PATH]
        codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
        codeos impact <file>:<line>:<column> [--depth N] [--json]
        codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
-       codeos symbols <file> [--query <text>] [--json]
+       codeos symbols <file> [--all] [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
        codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
        codeos lsp status | install <name>...

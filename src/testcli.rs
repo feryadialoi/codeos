@@ -268,7 +268,7 @@ fn nothing_ran(language: Language, output: &str, code: Option<i32>) -> bool {
         Language::Rust => output.contains("running 0 tests") && !output.lines().any(|l| l.starts_with("running ") && !l.starts_with("running 0 ")),
         Language::Go => output.contains("no tests to run") || output.contains("[no test files]"),
         Language::Python => code == Some(5) || output.contains("no tests ran"),
-        _ => output.contains("No tests found") || output.contains("0 pass\n") && output.contains("0 fail"),
+        _ => output.contains("No tests found") || output.contains("No test files found") || output.contains("0 pass\n") && output.contains("0 fail"),
     }
 }
 
@@ -346,11 +346,19 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// The git root and the changed files (paths inside it): uncommitted ones, and with `base`
-/// also everything changed since the merge base of `base` and HEAD.
-pub(crate) fn changed_files(base: Option<&str>) -> Result<(PathBuf, Vec<String>), String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let top = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"]).map_err(|_| "not inside a git repository".to_string())?.trim());
+/// The git root of `dir` (the working folder when None) and the changed files (paths inside
+/// it): uncommitted ones, and with `base` also everything changed since the merge base of
+/// `base` and HEAD.
+pub(crate) fn changed_files(base: Option<&str>, dir: Option<&Path>) -> Result<(PathBuf, Vec<String>), String> {
+    let cwd = match dir {
+        Some(d) => crate::cli::full_path(&d.to_string_lossy())?,
+        None => std::env::current_dir().map_err(|e| e.to_string())?,
+    };
+    let top = PathBuf::from(
+        git(&cwd, &["rev-parse", "--show-toplevel"])
+            .map_err(|_| format!("{} is not inside a git repository: run it in the repository, or give root (a folder in it)", cwd.display()))?
+            .trim(),
+    );
     let mut files = parse_porcelain(&git(&top, &["status", "--porcelain", "-z", "-uall"])?);
     if let Some(base) = base {
         let merge_base = git(&top, &["merge-base", base, "HEAD"])?;
@@ -450,8 +458,8 @@ impl Changed {
 }
 
 /// Runs the tests of the files changed in git, one run per distinct command.
-pub fn run_changed(base: Option<&str>, timeout: Duration) -> Result<Changed, String> {
-    let (top, files) = changed_files(base)?;
+pub fn run_changed(base: Option<&str>, dir: Option<&Path>, timeout: Duration) -> Result<Changed, String> {
+    let (top, files) = changed_files(base, dir)?;
     Ok(run_files(&top, &files, timeout))
 }
 
@@ -583,7 +591,7 @@ pub fn cli(args: &[String]) -> i32 {
             eprintln!("codeos test: --changed takes no file, and --base goes with --changed\n\n{USAGE}");
             return 2;
         }
-        return match run_changed(base.as_deref(), timeout) {
+        return match run_changed(base.as_deref(), None, timeout) {
             Ok(c) => {
                 if as_json {
                     println!("{}", changed_json(&c));
