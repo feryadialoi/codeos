@@ -354,6 +354,11 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
     let mut changed: Vec<(PathBuf, Sym)> = Vec::new();
     for path in &served {
         let shown = rel(path, &top);
+        // A test file's own functions (an `it(...)` callback, a Go TestX) are called by the
+        // test runner, not by code to test: no callers to check, and not counted for the cap.
+        if is_test_source(&shown) {
+            continue;
+        }
         let session = sessions.for_path(path)?;
         let doc = session.doc(path)?;
         let ranges = if is_whole(&shown, &untracked) { vec![(1, doc.len_lines().max(1))] } else { hunks.get(&shown).cloned().unwrap_or_default() };
@@ -443,6 +448,12 @@ pub fn name_in_line(line: &str, name: &str) -> Option<usize> {
         return None;
     }
     (0..=chars.len() - want.len()).find(|&i| chars[i..i + want.len()] == want[..] && (i == 0 || !word(chars[i - 1])) && chars.get(i + want.len()).is_none_or(|c| !word(*c)))
+}
+
+/// A test file by its name: JS/TS `.test.`/`.spec.`/`__tests__/`, Python `test_*.py`, Go
+/// `_test.go`.
+fn is_test_source(rel: &str) -> bool {
+    rel.ends_with("_test.go") || Language::detect(Path::new(rel)).is_some_and(|l| testcli::is_test_file(l, rel))
 }
 
 fn rel(path: &Path, top: &Path) -> String {
@@ -931,6 +942,18 @@ mod tests {
         let mut only = report(vec![], vec![]);
         only.tests.untested.push("a.go".into());
         assert!(only.passed() && text(&only, false).contains("1 file without tests"));
+    }
+
+    #[test]
+    fn test_files_are_known_by_their_names() {
+        assert!(is_test_source("tests/unit/nav-match.test.ts"));
+        assert!(is_test_source("tests/e2e/nav-active.spec.ts"));
+        assert!(is_test_source("src/__tests__/a.tsx"));
+        assert!(is_test_source("tests/test_api.py"));
+        assert!(is_test_source("store/store_test.go"));
+        assert!(!is_test_source("src/components/layout/page-header.tsx"));
+        assert!(!is_test_source("store/store.go"));
+        assert!(!is_test_source("src/verify.rs"));
     }
 
     #[test]
