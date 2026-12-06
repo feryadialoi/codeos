@@ -963,3 +963,18 @@ The walk goes up the importers breadth first, each file once, up to 5 imports fr
 file (it was one file between at first): a shared helper such as praja-ai's active.ts, used by
 about ten services that routes import, is 3 imports from its tests. A change to it alone now
 finds 46 related test files, run as 2 commands.
+
+Built: **code an e2e test reaches is not untested, tests' writes listed, runs stopped whole**
+(2026-12-06, the field report's third round). The same walk now runs on every verify, not only
+with `--related`: without the flag only the changed test files count as tests, so nothing new
+runs, but the page route a changed e2e spec opens and the changed files that route imports
+count as run. In praja-ai a kartu-kuning change listed 6 untested callers (the page and its
+download button) that the changed spec clicks. A function calling itself (a retry) is not
+listed as its own untested caller. verify notes the tracked files the test run modified
+(Playwright screenshots under docs/), so an agent checks them before `git add`; JSON
+`written_by_tests`. A test run is stopped as a tree (src/proctree.rs): the processes under it
+are found by parent links first, since Playwright starts its web servers in their own session,
+outside the run's process group; then SIGTERM, 5 s, SIGKILL. The run is in its own group, so a
+Ctrl-C or a closed terminal reaches codeos only: codeos catches SIGINT, SIGTERM and SIGHUP while
+a run goes, stops the tree, then exits. Before, a SIGHUP to `codeos test` left the test and a
+detached child running. The editor's test runs are stopped the same way.

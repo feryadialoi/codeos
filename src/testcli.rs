@@ -94,21 +94,28 @@ fn run_shell(command: &str, root: &Path, timeout: Duration) -> (Option<i32>, Str
         }
         s
     });
+    let running = crate::proctree::Running::start();
     let until = Instant::now() + timeout;
     let (code, timed_out) = loop {
         match child.try_wait() {
             Ok(Some(status)) => break (status.code(), false),
             Ok(None) if Instant::now() >= until => {
-                // The whole group: cargo, its test binary, a node worker.
-                let _ = Command::new("kill").args(["-TERM", &format!("-{}", child.id())]).status();
-                let _ = child.kill();
-                let _ = child.wait();
+                // The whole tree: cargo and its test binary, node and the servers it started.
+                crate::proctree::stop(&mut child);
                 break (None, true);
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                if let Some(sig) = crate::proctree::signaled() {
+                    // codeos was stopped (Ctrl-C, a closed terminal): the run goes with it.
+                    crate::proctree::stop(&mut child);
+                    std::process::exit(128 + sig);
+                }
+                std::thread::sleep(Duration::from_millis(50))
+            }
             Err(_) => break (None, false),
         }
     };
+    drop(running);
     (code, reader.join().unwrap_or_default(), timed_out)
 }
 

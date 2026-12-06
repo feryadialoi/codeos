@@ -42,8 +42,8 @@ pub struct TestRun {
 impl Drop for TestRun {
     fn drop(&mut self) {
         if let Some(c) = self.child.as_mut() {
-            let _ = c.kill();
-            let _ = c.wait();
+            // sh and everything under it, such as the servers a Playwright run started.
+            crate::proctree::stop(c);
         }
     }
 }

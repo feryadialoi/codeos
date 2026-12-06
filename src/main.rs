@@ -7,6 +7,7 @@ mod python;
 mod quickfix;
 mod pickers;
 mod pins;
+mod proctree;
 mod outline;
 mod impact;
 mod symedit;

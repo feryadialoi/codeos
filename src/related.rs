@@ -391,6 +391,24 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_e2e_spec_covers_the_page_it_opens_and_what_the_page_imports() {
+        // Without --related only the changed spec counts as a test: nothing new to run, but
+        // the page route and the changed component it imports are reached.
+        let root = project(&[
+            ("package.json", "{}"),
+            ("src/lib/api-client.ts", "export function downloadFile() {}"),
+            ("src/features/kartu/register.tsx", "import { downloadFile } from \"../../lib/api-client\";"),
+            ("src/routes/panel/kartu.tsx", "import { Register } from \"../../features/kartu/register\";"),
+            ("tests/e2e/kartu.spec.ts", "await page.goto(\"/panel/kartu\");"),
+        ]);
+        let changed: Vec<String> = ["src/lib/api-client.ts", "src/features/kartu/register.tsx", "tests/e2e/kartu.spec.ts"].iter().map(|s| s.to_string()).collect();
+        let r = find(&root, &changed, |f: &str| f == "tests/e2e/kartu.spec.ts");
+        assert!(r.tests.is_empty(), "{:?}", r.tests);
+        assert_eq!(r.reached, ["src/routes/panel/kartu.tsx"]);
+        assert_eq!(r.tested, ["src/features/kartu/register.tsx", "src/lib/api-client.ts"]);
+    }
+
+    #[test]
     fn import_forms() {
         let text = "import a from './a';\nimport { b } from \"./b.js\";\nexport * from './c';\nimport './d';\nconst e = await import('./e');\nconst f = require(\"./f\");\nimport type { G } from \"#/g\";";
         assert_eq!(specifiers(text), ["./a", "./b.js", "./c", "./d", "./e", "./f", "#/g"]);

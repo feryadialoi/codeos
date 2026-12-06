@@ -33,7 +33,12 @@ it prints one first line, VERIFY PASSED or VERIFY FAILED with the counts, then:
                     changed file with no test at all is listed as without tests (a warning)
   Shapes            the project's wanted outputs (codeos shape), each run and compared;
                     one that differs fails verify
-  Untested callers  changed functions with a caller in a file the tests did not run
+  Untested callers  changed functions with a caller in a file the tests did not run (a file
+                    a JS/TS test that ran imports, or the page route an e2e test opens by
+                    URL, and what that route imports, count as run)
+
+A note lists the tracked files the test run modified (screenshots, snapshots), to check
+before git add.
 
 --related also runs the JavaScript/TypeScript test files that import a changed source file,
 directly or through other source files, up to 5 imports away (relative imports and tsconfig
@@ -135,6 +140,9 @@ pub struct Report {
     /// With --related: the test files run because they import a changed file, directly or
     /// through other files.
     pub related: Vec<String>,
+    /// Tracked files the test run modified (screenshots, snapshots): not part of the change,
+    /// so not to be committed with it unless meant.
+    pub written: Vec<String>,
 }
 
 impl Report {
@@ -362,7 +370,9 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
         };
         for r in rows.iter().filter(|r| r.depth > 0) {
             let caller_path = rel(&root.join(&r.path), &top);
-            if !is_covered(&caller_path, &a.covered) {
+            // A function calling itself (a retry) is not a caller to test.
+            let itself = r.name == sym.name && caller_path == rel(path, &top);
+            if !itself && !is_covered(&caller_path, &a.covered) {
                 lsp.untested.push(Untested { function: sym.name.clone(), path: rel(path, &top), line: at_line, caller: r.name.clone(), caller_path, caller_line: r.line });
             }
         }
@@ -402,31 +412,52 @@ fn rel(path: &Path, top: &Path) -> String {
 
 // ---- running it ----
 
+/// Each tracked file that differs from the index, with when it was last written and its size.
+fn modified(top: &Path) -> HashMap<String, Option<(std::time::SystemTime, u64)>> {
+    let list = testcli::git(top, &["ls-files", "-m", "-z"]).unwrap_or_default();
+    list.split('\0')
+        .filter(|f| !f.is_empty())
+        .map(|f| (f.to_string(), std::fs::metadata(top.join(f)).ok().and_then(|m| Some((m.modified().ok()?, m.len())))))
+        .collect()
+}
+
+/// The tracked files modified between `before` and `after` the test run.
+fn written_by_run(before: &HashMap<String, Option<(std::time::SystemTime, u64)>>, after: &HashMap<String, Option<(std::time::SystemTime, u64)>>) -> Vec<String> {
+    let mut out: Vec<String> = after.iter().filter(|(f, stamp)| before.get(*f) != Some(*stamp)).map(|(f, _)| f.clone()).collect();
+    out.sort();
+    out
+}
+
 /// Runs the tests here and asks the servers (the daemon, else `sessions`).
 pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
     let (top, files) = testcli::changed_files(base, dir)?;
     if files.is_empty() {
-        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new(), related: Vec::new() });
+        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new(), related: Vec::new(), written: Vec::new() });
     }
-    // --related: also the tests that import a changed file; the files they reach it through
-    // count as run, and a changed file they reach is no longer without tests.
-    let related = if related {
+    // The JS/TS test files that run, and what they reach: through imports, and through the
+    // file routes their URLs name (an e2e test opening /panel/x runs that page). The files
+    // they reach count as run, so their callers are not listed as untested. Without
+    // --related only the changed test files count; with it, every test file that imports a
+    // changed file (up to 5 imports away) is also run.
+    let related = crate::related::find(&top, &files, |f| {
         // A test file counts when a runner's config includes it (a Playwright spec under
         // another config's folder is not run by `playwright test`).
-        crate::related::find(&top, &files, |f| {
-            let path = top.join(f);
-            let root = crate::cli::project_root(&path);
-            Language::detect(&path).is_some_and(|l| testcli::is_test_file(l, f)) && crate::jsrunner::runner_for(&root, path.strip_prefix(&root).unwrap_or(&path)).is_ok()
-        })
-    } else {
-        crate::related::Related::default()
-    };
+        let path = top.join(f);
+        let root = crate::cli::project_root(&path);
+        (related || files.iter().any(|c| c == f))
+            && Language::detect(&path).is_some_and(|l| testcli::is_test_file(l, f))
+            && crate::jsrunner::runner_for(&root, path.strip_prefix(&root).unwrap_or(&path)).is_ok()
+    });
     let mut to_run = files.clone();
     to_run.extend(related.tests.iter().cloned());
+    let before = modified(&top);
     let mut tests = testcli::run_files(&top, &to_run, timeout);
-    if !related.tests.is_empty() {
-        tests.untested.retain(|f| !related.tested.contains(f));
-        tests.files.extend(related.reached.iter().cloned());
+    let written = written_by_run(&before, &modified(&top));
+    tests.untested.retain(|f| !related.tested.contains(f));
+    for f in related.reached.iter().chain(&related.tested) {
+        if !tests.files.contains(f) {
+            tests.files.push(f.clone());
+        }
     }
     let mut list: Vec<String> = files.iter().filter(|f| Language::detect(Path::new(f)).and_then(lsp::spec_for).is_some()).map(|f| top.join(f).display().to_string()).collect();
     let mut lsp = Lsp::default();
@@ -451,7 +482,7 @@ pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Durat
     }
     // An unreadable shape is reported by `codeos shape check`; verify goes on without it.
     let shapes = crate::shape::check(&top, &[]).unwrap_or_default();
-    Ok(Report { files, lsp, tests, shapes, related: related.tests })
+    Ok(Report { files, lsp, tests, shapes, related: related.tests, written })
 }
 
 // ---- output ----
@@ -511,6 +542,12 @@ pub fn text(r: &Report) -> String {
     if !r.related.is_empty() {
         out.push_str(&format!("  (--related: also ran {}, which import a changed file)\n", r.related.join(", ")));
     }
+    if !r.written.is_empty() {
+        out.push_str(&format!("  (the test run modified {}: check before git add)\n", plural(r.written.len(), "tracked file", "tracked files")));
+        for f in &r.written {
+            out.push_str(&format!("    {f}\n"));
+        }
+    }
     if !r.shapes.is_empty() {
         out.push_str("\nShapes\n");
         out.push_str(&section(&crate::shape::text(&r.shapes)));
@@ -535,6 +572,7 @@ pub fn json(r: &Report) -> Value {
     v["tests"] = testcli::changed_json(&r.tests);
     v["shapes"] = crate::shape::json(&r.shapes)["shapes"].clone();
     v["related"] = json!(r.related);
+    v["written_by_tests"] = json!(r.written);
     v
 }
 
@@ -685,7 +723,7 @@ mod tests {
 
     fn report(diags: Vec<Diag>, tests: Vec<bool>) -> Report {
         let outcomes = tests.into_iter().map(outcome).collect();
-        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() }, shapes: Vec::new(), related: Vec::new() }
+        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() }, shapes: Vec::new(), related: Vec::new(), written: Vec::new() }
     }
 
     #[test]
@@ -716,7 +754,7 @@ mod tests {
         assert!(clean.starts_with("VERIFY PASSED  1 file, 0 errors, 0 warnings, 1 test run passed, 0 untested callers\n"));
         assert!(clean.contains("\nDiagnostics\n  (none)\n"));
         assert!(clean.contains("\nUntested callers\n  (none)\n"));
-        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![], related: vec![] };
+        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![], related: vec![], written: vec![] };
         assert_eq!(text(&nothing), "VERIFY PASSED  nothing changed\n");
     }
 
