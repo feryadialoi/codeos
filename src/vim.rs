@@ -4100,6 +4100,16 @@ mod tests {
     }
 
     #[test]
+    fn space_leader_works_in_source_control() {
+        let mut a = app("x\n", 0);
+        a.focus = crate::app::Focus::SourceControl;
+        keys(&mut a, " ");
+        assert_eq!(a.vim.as_ref().unwrap().pending, " ");
+        keys(&mut a, "F");
+        assert_eq!(a.palette.as_ref().map(|p| p.mode), Some(crate::palette::Mode::Search));
+    }
+
+    #[test]
     fn named_registers_mark_motions_and_gv() {
         let mut a = app("one\ntwo\nthree\nfour\n", 0);
         // "ayy keeps the line in a; a plain yank after it does not touch a.

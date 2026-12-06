@@ -2088,8 +2088,9 @@ impl App {
         // Without a file to type in (welcome screen, Explorer) plain letters are commands,
         // so they work in every terminal, whatever it keeps for itself.
         let no_editor = self.focus != Focus::SourceControl && (self.focus == Focus::Explorer || self.tabs.is_empty());
-        // In vim mode Space is the leader there too, with the same hint window.
-        if no_editor && let Some(v) = self.vim.as_mut() {
+        // In vim mode Space is the leader there too, with the same hint window, and in
+        // Source Control (which stages with s).
+        if (no_editor || self.focus == Focus::SourceControl) && let Some(v) = self.vim.as_mut() {
             if v.pending == " " {
                 v.pending.clear();
                 if let KeyCode::Char(c) = ev.code
@@ -2306,7 +2307,8 @@ impl App {
     }
 
     /// Keys the Explorer handles itself while it has focus.
-    /// Source Control's keys: move, Enter diff, s/Space stage or unstage, a stage all,
+    /// Source Control's keys: move, Enter diff, s stage or unstage (Space too outside vim
+    /// mode; in vim mode Space is the leader), a stage all,
     /// c commit, r refresh, Esc back to the Editor.
     fn scm_key(&mut self, chord: Chord) -> bool {
         // P (p with Shift) pushes; other keys take no modifier.

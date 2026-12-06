@@ -421,8 +421,9 @@ chooses directly. Verified: Rex answers `rgb:0d0d/1111/1717` (dark).
 Built: **Source Control**. `⌃⇧G` / `⌘⇧G` (vim `Space G`, View: Source Control) swaps the
 sidebar to a list of Staged and Changes from `git status`, titled with the branch; pressed
 there it returns to the Explorer. Keys: ↑↓/jk move, ⏎ or a click opens the file's diff in
-a tab (`git diff`, `--cached` for staged; a new file shows as all added), `s`/Space stages
-or unstages, `a` stages everything, `c` asks for a message and commits the staged files,
+a tab (`git diff`, `--cached` for staged; a new file shows as all added), `s` stages
+or unstages (Space too in default mode; in vim mode Space is the leader there, as in the
+Explorer, so `Space p` and the rest work from Source Control), `a` stages everything, `c` asks for a message and commits the staged files,
 `r` reads the status again. Diff tabs are views, not files: named like `a.rs (changes)`,
 colored by line (added green, removed red, hunks cyan), reused for the same file, and
 never unsaved. Discarding changes is left out on purpose: it destroys work and needs a
