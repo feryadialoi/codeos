@@ -46,7 +46,6 @@ pub enum Border {
     Square,
     Round,
     Double,
-    Heavy,
     Dashed,
     /// A square box whose four corners are this character (a decision: ◇).
     Corners(char),
@@ -323,11 +322,17 @@ fn layout(g: &Graph) -> Layout {
         }
         pieces.push(Piece { edge: k, upper: prev, lower: b, first: prev == a, last: true });
     }
+    // A side with more lines than room gets longer, so each line has its own row (going
+    // across) or column, with a space between.
+    for i in 0..g.nodes.len() {
+        let most = [true, false].map(|upper| pieces.iter().filter(|p| if upper { p.upper == i } else { p.lower == i }).count()).into_iter().max().unwrap_or(0);
+        items[i].wide = items[i].wide.max(2 * most + 1);
+    }
     // Going down, a label may sit right of the line into the end of the edge's first piece,
     // which comes in at about the middle: room for it after that item.
     if !across {
         for p in &pieces {
-            let w = text_width(&g.edges[p.edge].label);
+            let w = label_width(&g.edges[p.edge].label);
             if p.first && w > 0 {
                 let it = &mut items[p.lower];
                 it.after = it.after.max((w + 3).saturating_sub(it.wide / 2));
@@ -626,8 +631,28 @@ fn straighten_frames(g: &Graph, l: &mut Layout) {
                 let mut at = if end { hugs.iter().copied().max().unwrap_or(floor) } else { hugs.iter().copied().min().unwrap_or(floor) }.max(floor);
                 if end && !g.dir.across() {
                     // Room for "─ title ─" in the top side (going down) of the frame.
+                    // The title starts after any line that comes in through the top side
+                    // where the title would be.
                     let left = (0..l.items.len()).filter(|&i| l.items[i].kind == Kind::Side { cluster: c, end: false }).map(|i| l.items[i].at).max().unwrap_or(0);
-                    at = at.max(left + text_width(&g.clusters[c].title) + 5);
+                    let title = text_width(&g.clusters[c].title);
+                    let top = sides.iter().map(|&i| l.items[i].rank).min().unwrap_or(0);
+                    let mut lines_in: Vec<usize> = l
+                        .pieces
+                        .iter()
+                        .filter(|p| {
+                            let (u, w) = (&l.items[p.upper], &l.items[p.lower]);
+                            w.rank == top && chain(g, w.cluster).contains(&c) && !chain(g, u.cluster).contains(&c)
+                        })
+                        .map(|p| l.items[p.lower].at + l.items[p.lower].wide / 2)
+                        .collect();
+                    lines_in.sort();
+                    let mut from = left + 2;
+                    for x in lines_in {
+                        if x + 1 >= from && x < from + title + 3 {
+                            from = x + 2;
+                        }
+                    }
+                    at = at.max(from + title + 3);
                 }
                 for &i in &sides {
                     if l.items[i].at != at {
@@ -712,6 +737,8 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
     // the lower item, in a row of labels above the arrows: right of the line, or left when
     // another line or label is in the way. The column it starts at, by piece.
     let mut beside: HashMap<usize, usize> = HashMap::new();
+    // A track cut by frame sides: the stretch its label sits in, by piece.
+    let mut on_track: HashMap<usize, (usize, usize)> = HashMap::new();
     let mut label_room = vec![0usize; n_ranks];
     for r in 0..n_ranks.saturating_sub(1) {
         let mut ps: Vec<(usize, usize, usize)> = Vec::new();
@@ -722,12 +749,33 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
             .map(|k| enter[k])
             .chain(l.ranks[r + 1].iter().filter(|&&i| matches!(l.items[i].kind, Kind::Side { .. })).map(|&i| l.items[i].at))
             .collect();
+        // Frame sides the tracks of this gap cross: frames in both ranks.
+        let through: Vec<usize> = l.ranks[r + 1]
+            .iter()
+            .filter(|&&i| matches!(l.items[i].kind, Kind::Side { .. }) && l.ranks[r].iter().any(|&j| l.items[j].kind == l.items[i].kind))
+            .map(|&i| l.items[i].at)
+            .collect();
         let mut taken: Vec<(usize, usize)> = Vec::new();
         for &k in &into {
             let (a, b) = (leave[&k], enter[&k]);
-            let label = text_width(label_of(k));
+            let label = label_width(label_of(k));
+            let rows = label_of(k).lines().count();
             let (lo, hi) = (a.min(b), a.max(b));
-            if !across && label > 0 && (a == b || hi - lo < label + 6) {
+            // The longest stretch of the track between frame sides, for its label.
+            let mut cuts: Vec<usize> = through.iter().copied().filter(|&c| c > lo && c < hi).collect();
+            cuts.push(hi);
+            let mut stretch = (lo, lo);
+            let mut s = lo;
+            for c in cuts {
+                if c - s > stretch.1 - stretch.0 {
+                    stretch = (s, c);
+                }
+                s = c;
+            }
+            if label > 0 && stretch != (lo, hi) {
+                on_track.insert(k, stretch);
+            }
+            if !across && label > 0 && (a == b || stretch.1 - stretch.0 < label + 6 || rows > 1) {
                 let free = |x0: usize, x1: usize, taken: &[(usize, usize)]| {
                     !lines_at.iter().any(|&c| c != b && c + 1 >= x0 && c <= x1) && !taken.iter().any(|&(t0, t1)| t0 <= x1 + 1 && x0 <= t1 + 1)
                 };
@@ -736,7 +784,7 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
                 let at = if free(right.0, right.1, &taken) || b < label + 2 || !free(left.0, left.1, &taken) { right } else { left };
                 taken.push(at);
                 beside.insert(k, at.0);
-                label_room[r + 1] = 1;
+                label_room[r + 1] = label_room[r + 1].max(rows);
                 if a == b {
                     continue;
                 }
@@ -761,19 +809,41 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         }
         tracks[r] = rows.iter().map(|&h| (0, h)).collect();
     }
-    // The longest label of the pieces into each rank, for the room in front of it going across.
+    // Going across, each piece's text sits on one row above its line: the label and the end
+    // label of the lower end in front of the lower item, the end label of the upper end just
+    // after the upper item's frames. Room for both, in columns.
+    let ends_of = |k: usize| {
+        let p = l.pieces[k];
+        let e = &g.edges[p.edge];
+        let (top, bottom) = if l.flipped[p.edge] { (&e.to_label, &e.from_label) } else { (&e.from_label, &e.to_label) };
+        (if p.first { top.as_str() } else { "" }, if p.last { bottom.as_str() } else { "" })
+    };
+    let across_label = |k: usize| label_of(k).lines().collect::<Vec<_>>().join(" ");
+    let mut end_room = vec![0usize; n_ranks];
     if across {
         for (k, p) in l.pieces.iter().enumerate() {
             let r = l.items[p.lower].rank;
-            label_room[r] = label_room[r].max(text_width(label_of(k)) + 2);
+            let (top, bottom) = ends_of(k);
+            let (lw, bw) = (text_width(&across_label(k)), text_width(bottom));
+            let front = lw + bw + if lw > 0 && bw > 0 { 2 } else { 0 };
+            label_room[r] = label_room[r].max(if front > 0 { front + 2 } else { 0 });
+            if !top.is_empty() {
+                end_room[r] = end_room[r].max(text_width(top) + 2);
+            }
         }
     }
     // Where each rank starts along the ranks, and the gap layout before it:
-    // [stub][frames closing][tracks][frames opening][labels][arrow].
+    // [stub][frames closing][upper end labels][tracks][frames opening][labels][arrow].
+    // Going across, a frame keeps a column of space from what it holds.
+    let pad = usize::from(across);
     let mut start = vec![0usize; n_ranks];
     let mut deep = vec![0usize; n_ranks];
-    let mut gap_at = vec![(0usize, 0usize, 0usize); n_ranks];
+    // Per rank: where its tracks, opening frames, stub and upper end labels are.
+    let mut gap_at = vec![(0usize, 0usize, 0usize, 0usize); n_ranks];
     let mut at = opening(0).len();
+    if at > 0 {
+        at += pad;
+    }
     for r in 0..n_ranks {
         deep[r] = l.ranks[r].iter().map(|&i| l.items[i].deep).max().unwrap_or(1).max(1);
         if r > 0 {
@@ -781,18 +851,19 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
             let closes = closing(r - 1).len();
             let t = tracks[r - 1].len();
             let opens = opening(r).len();
-            let tracks_at = stub + 1 + closes;
+            let ends_at = stub + 1 + closes;
+            let tracks_at = ends_at + end_room[r];
             let opens_at = tracks_at + t;
             at = opens_at + opens + label_room[r] + 1;
-            gap_at[r] = (tracks_at, opens_at, stub);
+            gap_at[r] = (tracks_at, opens_at, stub, ends_at);
         }
         start[r] = at;
         at += deep[r];
     }
-    let end_of_all = at + closing(n_ranks - 1).len();
     // (along the ranks, along the order) to (x, y).
     let xy = |rank_pos: usize, order_pos: usize| if across { (rank_pos, order_pos) } else { (order_pos, rank_pos) };
-    // Frames.
+    // Frames; their titles are written last, so they keep off the lines that cross the frame.
+    let mut titles: Vec<(usize, usize, usize, usize)> = Vec::new();
     for (c, s) in span.iter().enumerate() {
         let Some((lo, hi)) = *s else { continue };
         let side = |end: bool| l.items.iter().find(|it| it.kind == Kind::Side { cluster: c, end }).map_or(0, |it| it.at);
@@ -805,27 +876,21 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         let close_at = if hi + 1 < n_ranks {
             gap_at[hi + 1].2 + 1 + closing(hi).iter().position(|&x| x == c).unwrap_or(0)
         } else {
-            start[hi] + deep[hi] + closing(hi).iter().position(|&x| x == c).unwrap_or(0)
+            start[hi] + deep[hi] + pad + closing(hi).iter().position(|&x| x == c).unwrap_or(0)
         };
         let cl = &g.clusters[c];
-        let style = cl.style;
         let (x0, y0) = xy(open_at, a);
         let (x1, y1) = xy(close_at, b);
-        canvas.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, cl.stroke, true, style);
-        if !cl.title.is_empty() {
-            let room = (x1 - x0).saturating_sub(4);
-            let title: String = fit(&cl.title, room);
-            canvas.text(x0 + 2, y0, &format!(" {title} "), style);
-        }
+        canvas.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, cl.stroke, true, cl.style);
+        titles.push((x0, x1, y0, c));
     }
-    let _ = end_of_all;
-    // Nodes.
+    // Nodes, as long as their item: a side with many lines may have grown.
+    let size = |it: &Item| if across { (it.deep, it.wide) } else { (it.wide, it.deep) };
     for it in &l.items {
         let Kind::Real(v) = it.kind else { continue };
-        let node = &g.nodes[v];
         let (x, y) = xy(start[it.rank], it.at);
-        let (w, h) = node.size();
-        draw_node(canvas, node, x, y, w, h);
+        let (w, h) = size(it);
+        draw_node(canvas, &g.nodes[v], x, y, w, h);
     }
     // Pieces.
     let rank_end = |i: usize| start[l.items[i].rank] + if matches!(l.items[i].kind, Kind::Real(_)) { l.items[i].deep } else { deep[l.items[i].rank] };
@@ -849,7 +914,7 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         // to just before the lower one.
         let from = rank_end(p.upper) - 1;
         let to = start[r] - 1;
-        let (tracks_at, _, _) = gap_at[r];
+        let (tracks_at, _, _, ends_at) = gap_at[r];
         let mut pts: Vec<(usize, usize)> = Vec::new();
         match track_of.get(&k) {
             Some(&t) if a != b => {
@@ -863,15 +928,16 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
             }
             _ => pts.extend([xy(from, a), xy(to, b)]),
         }
-        // The lower end of a dummy runs into its rank.
-        if !matches!(l.items[p.lower].kind, Kind::Real(_)) {
+        // Heads: the layout's lower end is the edge's `to` unless it was flipped.
+        let flipped = l.flipped[p.edge];
+        let (top_head, bottom_head) = if flipped { (e.head, e.tail) } else { (e.tail, e.head) };
+        // The lower end of a dummy runs into its rank, and an end with no head joins the
+        // lower item's frame.
+        if !matches!(l.items[p.lower].kind, Kind::Real(_)) || bottom_head == Head::None {
             let last = pts.len() - 1;
             pts[last] = xy(start[r], b);
         }
         canvas.path(&pts, e.stroke, true, line_style);
-        // Heads: the layout's lower end is the edge's `to` unless it was flipped.
-        let flipped = l.flipped[p.edge];
-        let (top_head, bottom_head) = if flipped { (e.head, e.tail) } else { (e.tail, e.head) };
         if p.first && top_head != Head::None {
             let (x, y) = xy(from + 1, a);
             canvas.set(x, y, glyph(top_head, if across { 'l' } else { 'u' }), line_style);
@@ -880,30 +946,39 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
             let (x, y) = xy(to, b);
             canvas.set(x, y, glyph(bottom_head, if across { 'r' } else { 'd' }), line_style);
         }
-        // End labels (cardinalities) beside the ends.
-        let (top_text, bottom_text) = if flipped { (&e.to_label, &e.from_label) } else { (&e.from_label, &e.to_label) };
-        if p.first && !top_text.is_empty() {
-            let (x, y) = if across { (from + 2, a.saturating_sub(1)) } else { (a + 2, from + 1) };
-            labels.push((x, y, top_text.clone()));
+        // End labels (cardinalities) beside the ends: going across on the row above the
+        // line, the upper one after the frames it leaves and the lower one just before the
+        // arrow; going down right of the line.
+        let (top_text, bottom_text) = ends_of(k);
+        if !top_text.is_empty() {
+            let (x, y) = if across { (ends_at, a.saturating_sub(1)) } else { (a + 2, from + 1) };
+            labels.push((x, y, top_text.to_string()));
         }
-        if p.last && !bottom_text.is_empty() {
-            let (x, y) = if across { (to.saturating_sub(text_width(bottom_text) + 1), b.saturating_sub(1)) } else { (b + 2, to) };
-            labels.push((x, y, bottom_text.clone()));
+        let bw = text_width(bottom_text);
+        if bw > 0 {
+            let (x, y) = if across { (to.saturating_sub(bw), b.saturating_sub(1)) } else { (b + 2, to) };
+            labels.push((x, y, bottom_text.to_string()));
         }
-        // The edge's label: in front of the lower end going across; going down, beside the
-        // line into the lower end, or on its track with a space each side.
-        let label = label_of(k);
-        if !label.is_empty() {
-            let w = text_width(label);
-            let (x, y, text) = if across {
-                (to.saturating_sub(w + 1), b.saturating_sub(1), label.to_string())
+        // The edge's label: in front of the lower end going across (before its end label);
+        // going down, beside the line into the lower end, or on its track with a space each
+        // side.
+        if !label_of(k).is_empty() {
+            if across {
+                let text = across_label(k);
+                let w = text_width(&text) + if bw > 0 { bw + 2 } else { 0 };
+                labels.push((to.saturating_sub(w), b.saturating_sub(1), text));
             } else if let Some(&x) = beside.get(&k) {
-                (x, to - 1, label.to_string())
+                // The lines of the label, the last right above the arrow.
+                let lines: Vec<&str> = label_of(k).lines().collect();
+                for (j, line) in lines.iter().enumerate() {
+                    labels.push((x, to - lines.len() + j, line.to_string()));
+                }
             } else {
-                let (lo, hi) = (a.min(b), a.max(b));
-                ((lo + hi + 1).saturating_sub(w + 2) / 2, tracks_at + track_of.get(&k).copied().unwrap_or(0), format!(" {label} "))
-            };
-            labels.push((x, y, text));
+                let label = label_of(k);
+                let (lo, hi) = on_track.get(&k).copied().unwrap_or((a.min(b), a.max(b)));
+                let w = text_width(label);
+                labels.push(((lo + hi + 1).saturating_sub(w + 2) / 2, tracks_at + track_of.get(&k).copied().unwrap_or(0), format!(" {label} ")));
+            }
         }
     }
     // Loops to itself.
@@ -911,7 +986,7 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         let e = &g.edges[k];
         let Some(it) = l.items.iter().find(|it| it.kind == Kind::Real(e.from)) else { continue };
         let (x, y) = xy(start[it.rank], it.at);
-        let (w, h) = g.nodes[e.from].size();
+        let (w, h) = size(it);
         if across {
             let (bx, by) = (x + w / 2, y + h);
             let lw = (w / 4).max(2);
@@ -934,15 +1009,43 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
     // Labels last, over the lines, moved along their row off any line that crosses them.
     for (x, y, text) in labels {
         let w = text_width(&text);
-        let fits = |x: usize, canvas: &Canvas| (x..x + w).all(|c| !crossing(canvas, c, y));
-        let x = (0..8).flat_map(|d| [x + d, x.saturating_sub(d)]).find(|&c| fits(c, canvas)).unwrap_or(x);
+        let fits = |x: usize, canvas: &Canvas| (x..x + w).all(|c| !canvas.upright(c, y) && !canvas.fixed(c, y));
+        let x = (0..12).flat_map(|d| [x + d, x.saturating_sub(d)]).find(|&c| fits(c, canvas)).unwrap_or(x);
         canvas.text(x, y, &text, g.label_style);
+    }
+    // Frame titles: in the top side, in the first stretch between lines that cross it where
+    // the whole title fits, else the widest stretch, cut to it.
+    for (x0, x1, y0, c) in titles {
+        let title = &g.clusters[c].title;
+        if title.is_empty() || x1 < x0 + 4 {
+            continue;
+        }
+        let crossed = |x: usize| canvas.upright(x, y0);
+        // Stretches (start, columns) of the top side with no line across.
+        let mut stretches: Vec<(usize, usize)> = Vec::new();
+        let mut x = x0 + 1;
+        while x < x1 {
+            let s = x;
+            while x < x1 && !crossed(x) {
+                x += 1;
+            }
+            if x > s {
+                stretches.push((s, x - s));
+            }
+            x += 1;
+        }
+        let need = text_width(title) + 4;
+        let Some(&(s, n)) = stretches.iter().find(|&&(_, n)| n >= need).or_else(|| stretches.iter().max_by_key(|&&(_, n)| n)) else { continue };
+        let room = n.saturating_sub(4);
+        if room >= 2 {
+            canvas.text(s + 1, y0, &format!(" {} ", fit(title, room)), g.clusters[c].style);
+        }
     }
 }
 
-/// Whether a vertical line passes the cell (a label written there would cut it).
-fn crossing(canvas: &Canvas, x: usize, y: usize) -> bool {
-    canvas.used(x, y.wrapping_sub(1)) && canvas.used(x, y + 1) && canvas.used(x, y)
+/// Columns of the widest line of a label (a label may have several lines).
+fn label_width(label: &str) -> usize {
+    label.lines().map(text_width).max().unwrap_or(0)
 }
 
 /// Text cut to `room` columns with an ellipsis.
@@ -985,7 +1088,6 @@ fn draw_node(canvas: &mut Canvas, node: &Node, x: usize, y: usize, w: usize, h: 
         Border::Square | Border::Corners(_) => (Stroke::Light, false),
         Border::Round => (Stroke::Light, true),
         Border::Double => (Stroke::Double, false),
-        Border::Heavy => (Stroke::Heavy, false),
         Border::Dashed => (Stroke::Dashed, true),
         Border::None => {
             canvas.clear(x, y, w, h);

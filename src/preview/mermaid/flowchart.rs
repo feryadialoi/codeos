@@ -862,7 +862,7 @@ mod tests {
     #[test]
     fn a_subgraph_is_a_frame_and_stands_for_its_first_node() {
         let out = plain("flowchart TD\n  subgraph one [Build stage]\n    a1 --> a2\n  end\n  start --> one");
-        assert!(out.iter().any(|l| l.contains("╭─ Build stage ─")), "{out:#?}");
+        assert!(out.iter().any(|l| l.contains("─ Build stage ─╮")), "{out:#?}");
         assert!(!out.iter().any(|l| l.contains("│ one │")), "{out:#?}");
         assert!(out.iter().position(|l| l.contains("start")) < out.iter().position(|l| l.contains("a1")), "{out:#?}");
     }

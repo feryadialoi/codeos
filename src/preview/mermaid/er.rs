@@ -256,25 +256,7 @@ pub fn render(src: &str, _width: usize) -> Result<Vec<Line<'static>>, String> {
             ..Edge::default()
         })
         .collect();
-    join_end_labels(&mut g);
     Ok(graph::draw(&g))
-}
-
-/// Going across, the graph writes an end label at the upper end of the layout one row above
-/// the line, where it runs into the edge label or the end label of an edge leaving the same
-/// row, and the one at the lower end in the same place as the edge label. So both end labels
-/// join the edge label, in the order they are drawn from left to right.
-fn join_end_labels(g: &mut Graph) {
-    let left_is_from = match g.dir {
-        Dir::Right => true,
-        Dir::Left => false,
-        _ => return,
-    };
-    for e in g.edges.iter_mut() {
-        let (first, last) = if left_is_from { (&mut e.from_label, &mut e.to_label) } else { (&mut e.to_label, &mut e.from_label) };
-        let parts = [std::mem::take(first), e.label.clone(), std::mem::take(last)];
-        e.label = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ");
-    }
 }
 
 #[cfg(test)]
@@ -337,11 +319,12 @@ mod tests {
     }
 
     #[test]
-    fn going_across_the_end_labels_join_the_edge_label() {
-        let out = plain("erDiagram\n  direction LR\n  CUSTOMER ||--o{ ORDER : places").join("\n");
-        assert!(out.contains("1 places 0..*"), "{out}");
-        let out = plain("erDiagram\n  direction RL\n  CUSTOMER ||--o{ ORDER : places").join("\n");
-        assert!(out.contains("0..* places 1"), "{out}");
+    fn going_across_each_end_label_sits_by_its_box() {
+        let out = plain("erDiagram\n  direction LR\n  CUSTOMER ||--o{ ORDER : places");
+        assert!(out[0].contains(" 1 ") && out[0].contains("places  0..*"), "{out:#?}");
+        assert!(out[0].find(" 1 ") < out[0].find("places"), "{out:#?}");
+        let out = plain("erDiagram\n  direction RL\n  CUSTOMER ||--o{ ORDER : places");
+        assert!(out[0].contains("0..*") && out[0].contains("places  1"), "{out:#?}");
     }
 
     #[test]

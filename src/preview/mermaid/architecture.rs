@@ -190,7 +190,7 @@ mod tests {
         let out = plain(src);
         let text = out.join("\n");
         assert!(text.contains("☁ API"), "{text}");
-        assert!(text.contains("│ ⛁ Database │"), "{text}");
+        assert!(text.contains("⛁ Database │"), "{text}");
         assert!(text.contains("│ ◫ Server ├"), "{text}");
         assert!(text.contains("▤ Storage"), "{text}");
         // The column a name starts at, in characters.

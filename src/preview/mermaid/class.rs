@@ -344,25 +344,7 @@ pub fn render(src: &str, _width: usize) -> Result<Vec<Line<'static>>, String> {
             g.edges.push(Edge { from: g.nodes.len() - 1, to: *t, stroke: Stroke::Dashed, ..Edge::default() });
         }
     }
-    join_end_labels(&mut g);
     Ok(graph::draw(&g))
-}
-
-/// Going across, the graph writes an end label at the upper end of the layout one row above
-/// the line, where it runs into the edge label or the end label of an edge leaving the same
-/// row, and the one at the lower end in the same place as the edge label. So both end labels
-/// join the edge label, in the order they are drawn from left to right.
-fn join_end_labels(g: &mut Graph) {
-    let left_is_from = match g.dir {
-        Dir::Right => true,
-        Dir::Left => false,
-        _ => return,
-    };
-    for e in g.edges.iter_mut() {
-        let (first, last) = if left_is_from { (&mut e.from_label, &mut e.to_label) } else { (&mut e.to_label, &mut e.from_label) };
-        let parts = [std::mem::take(first), e.label.clone(), std::mem::take(last)];
-        e.label = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ");
-    }
 }
 
 #[cfg(test)]

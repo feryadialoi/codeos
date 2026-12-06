@@ -62,15 +62,6 @@ impl Canvas {
         Canvas::default()
     }
 
-    pub fn height(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// The columns used: the last cell that is not empty, plus one.
-    pub fn width(&self) -> usize {
-        self.rows.iter().map(|r| r.iter().rposition(|c| c.ch != ' ' || c.mask != 0).map_or(0, |p| p + 1)).max().unwrap_or(0)
-    }
-
     fn cell(&mut self, x: usize, y: usize) -> &mut Cell {
         if self.rows.len() <= y {
             self.rows.resize_with(y + 1, Vec::new);
@@ -82,9 +73,14 @@ impl Canvas {
         &mut row[x]
     }
 
-    /// Whether the cell holds text or a line.
-    pub fn used(&self, x: usize, y: usize) -> bool {
-        self.rows.get(y).and_then(|r| r.get(x)).is_some_and(|c| c.fixed || c.mask != 0 || c.tail)
+    /// Whether the cell holds text or an arrow head.
+    pub fn fixed(&self, x: usize, y: usize) -> bool {
+        self.rows.get(y).and_then(|r| r.get(x)).is_some_and(|c| c.fixed || c.tail)
+    }
+
+    /// Whether a line goes up or down from the cell (text written there would cut it).
+    pub fn upright(&self, x: usize, y: usize) -> bool {
+        self.rows.get(y).and_then(|r| r.get(x)).is_some_and(|c| c.mask & (UP | DOWN) != 0)
     }
 
     /// A fixed character: text or an arrow head.
