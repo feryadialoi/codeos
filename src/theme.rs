@@ -319,6 +319,24 @@ pub fn choose(setting: &str) {
     set(setting);
 }
 
+/// Whether the background is light: the theme's own background, else the terminal's when it
+/// told, else the theme's name.
+pub fn light() -> bool {
+    let t = theme();
+    if let Some(Palette { bg: Color::Rgb(r, g, b), .. }) = &t.palette {
+        return luminance(*r as u16 * 257, *g as u16 * 257, *b as u16 * 257) > 0.5;
+    }
+    let bg = TERMINAL_BG.load(Ordering::Relaxed);
+    if bg != 0 {
+        let (r, g, b) = ((bg >> 16) & 0xff, (bg >> 8) & 0xff, bg & 0xff);
+        return luminance(r as u16 * 257, g as u16 * 257, b as u16 * 257) > 0.5;
+    }
+    if FOLLOWS_AUTO.load(Ordering::Relaxed) {
+        return AUTO.load(Ordering::Relaxed) == 2;
+    }
+    THEMES.get(CURRENT.load(Ordering::Relaxed) as usize).is_some_and(|t| t.0.ends_with("light"))
+}
+
 /// The background of the current line, a selected item and the sticky headers. A theme that
 /// follows the terminal ("dark", "light") has no background of its own, so a fixed color can
 /// be the opposite shade of the terminal's (a white bar on a dark terminal): when the terminal

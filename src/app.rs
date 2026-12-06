@@ -233,6 +233,10 @@ pub struct App {
     pub tasks: crate::tasks::State,
     /// The Python environment: this project's chosen interpreter and the status bar's text.
     pub pyenv: crate::pyenv::State,
+    /// How diff tabs are laid out (t in a diff tab switches), and whether the focused split's
+    /// diff was last drawn side by side.
+    pub diff_layout: crate::diffview::Layout,
+    pub diff_split_shown: bool,
     /// Zen mode (Space Z): the file alone, centered at `zen_width` columns.
     pub zen: bool,
     pub zen_width: u16,
@@ -347,6 +351,8 @@ impl App {
             db: Default::default(),
             tasks: Default::default(),
             pyenv: Default::default(),
+            diff_layout: Default::default(),
+            diff_split_shown: false,
             zen: false,
             zen_width: crate::toolbox::user_config().zen_width,
             maximized: false,
@@ -1796,6 +1802,15 @@ impl App {
                 self.lsp.inlay_asked.clear();
                 self.message = Some(if self.lsp.inlay_on { "Inlay hints on" } else { "Inlay hints off" }.into());
             }
+            Action::ToggleDiffLayout => {
+                self.diff_layout = self.diff_layout.toggled(self.diff_split_shown);
+                self.follow_cursor = true;
+                self.message = Some(match self.diff_layout {
+                    crate::diffview::Layout::Split => "Diffs side by side (t switches)",
+                    _ => "Diffs in one column (t switches)",
+                }
+                .into());
+            }
             Action::ToggleWrap => {
                 self.wrap = !self.wrap;
                 for e in self.tabs.iter_mut() {
@@ -1996,6 +2011,22 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, ev: KeyEvent) {
+        // A diff side by side: the cursor rests on one line of each row (see diffview::snap).
+        let diff_before = (self.focus == Focus::Editor && self.diff_split_shown)
+            .then(|| self.current().filter(|e| crate::diffview::is_view(e)).map(|e| e.line_of(e.cursor)))
+            .flatten();
+        self.key_dispatch(ev);
+        if let Some(before) = diff_before
+            && self.focus == Focus::Editor
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal)
+            && let Some(e) = self.editor()
+            && crate::diffview::is_view(e)
+        {
+            crate::diffview::snap(e, before, true);
+        }
+    }
+
+    fn key_dispatch(&mut self, ev: KeyEvent) {
         // lazygit's floating window takes every key until it quits.
         if let Some(t) = self.gitv.float.as_mut() {
             t.key(ev);
@@ -2169,6 +2200,16 @@ impl App {
             }
             && self.git_view_key(c)
         {
+            return;
+        }
+        // Any diff tab: t switches between side by side and one column.
+        if self.focus == Focus::Editor
+            && chord.mods == 0
+            && chord.key == KeyCode::Char('t')
+            && self.current().is_some_and(crate::diffview::is_view)
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+        {
+            self.run(Action::ToggleDiffLayout);
             return;
         }
         // A diff tab: s stages (or unstages) the hunk under the cursor.

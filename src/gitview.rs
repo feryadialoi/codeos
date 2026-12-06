@@ -393,7 +393,9 @@ impl App {
                 }
             },
             Done::Preview(key, title, text) => {
-                let lines = text.lines().take(2000).map(|l| crate::ui::diff_line(&l.replace('\t', "    "))).collect();
+                // Colored like a diff tab; wide enough for any pane (the pane cuts it).
+                let head: String = text.lines().take(2000).flat_map(|l| [l, "\n"]).collect();
+                let lines = crate::diffview::lines(&head, None, 400);
                 self.gitv.preview = Some((key, title, lines));
             }
             Done::Pr(d) => self.apply_pr_done(d),
@@ -769,7 +771,12 @@ pub(crate) mod tests {
         app.git_preview();
         settle(app);
         let (title, lines) = app.git_preview().unwrap();
-        (title.to_string(), lines.iter().map(|l| l.to_string()).collect())
+        (title.to_string(), lines.iter().map(|l| l.to_string().trim_end().to_string()).collect())
+    }
+
+    /// Whether a preview shows `text` as an added line (after its line numbers and sign).
+    pub(crate) fn shows_added(shown: &[String], text: &str) -> bool {
+        shown.iter().any(|l| l.ends_with(&format!("+ {text}")))
     }
 
     pub(crate) fn text(app: &App) -> String {
@@ -790,11 +797,11 @@ pub(crate) mod tests {
         keys(&mut a, "<c-n>");
         let (title, shown) = preview(&mut a);
         assert!(title.contains("a.txt"), "{title}");
-        assert!(shown.contains(&"+TWO".to_string()), "{shown:?}");
+        assert!(shows_added(&shown, "TWO"), "{shown:?}");
         // The oldest commit, before the rename, still shows its file.
         keys(&mut a, "<c-n>");
         let (_, shown) = preview(&mut a);
-        assert!(shown.contains(&"+one".to_string()), "{shown:?}");
+        assert!(shows_added(&shown, "one"), "{shown:?}");
         // Enter: the whole commit, on the file's diff.
         a.palette.as_mut().unwrap().top();
         keys(&mut a, "<cr>");

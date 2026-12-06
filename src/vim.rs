@@ -4100,6 +4100,28 @@ mod tests {
     }
 
     #[test]
+    fn j_and_k_move_by_row_in_a_diff_side_by_side() {
+        let mut a = app("x\n", 0);
+        let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,4 @@\n-let a = 1;\n-let b = 2;\n+let a = 3;\n+let b = 4;\n+let c = 5;\n x\n";
+        a.show_view("Compare main", diff, crate::gitview::View::Compare("main".into()), Some(0));
+        a.diff_split_shown = true;
+        let line = |a: &App| a.current().unwrap().line_of(a.current().unwrap().cursor);
+        // Rows: header lines, @@, (a 1 | a 3), (b 2 | b 4), ( | c 5), x.
+        keys(&mut a, "4j");
+        assert_eq!(line(&a), 6, "the first pair rests on its added line");
+        keys(&mut a, "j");
+        assert_eq!(line(&a), 7);
+        keys(&mut a, "j");
+        assert_eq!(line(&a), 8);
+        keys(&mut a, "j");
+        assert_eq!(line(&a), 9);
+        keys(&mut a, "k");
+        assert_eq!(line(&a), 8);
+        keys(&mut a, "kk");
+        assert_eq!(line(&a), 6);
+    }
+
+    #[test]
     fn space_leader_works_in_source_control() {
         let mut a = app("x\n", 0);
         a.focus = crate::app::Focus::SourceControl;
