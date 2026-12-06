@@ -129,7 +129,11 @@ TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL, pip requirements files), an
 JavaScript/TypeScript, HTML, Java, Swift, Bend and SQL (PostgreSQL): completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Call
 Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,
-highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. Sticky
+highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. With
+Bend 2 installed (`bend version` says 2 or later), Bend files are checked by `bend <file>
+--check-only` on open and save instead of bend-language-server, which reads only Bend 1: the
+first error shows at its place (in the imported file when it is there, and named on the first
+line of the file that imports it), and laws without a proof yet show as information. Sticky
 scroll pins the headers of the scopes (impl, function, class) you are inside at the top of the
 editor. Each test shows a dim `▶ Run  ⏵ Debug` after its header, to click, and its last result.
 `Space E` shows an Outline of the file's symbols beside the editor, as aerial: it follows the

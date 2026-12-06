@@ -1,6 +1,7 @@
 //! CodeOS: a code editor for the terminal.
 
 mod app;
+mod bendcheck;
 mod calls;
 mod pyenv;
 mod python;
@@ -169,6 +170,8 @@ fn main() -> io::Result<()> {
         Some("shape") => std::process::exit(shape::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
         Some("preview") => std::process::exit(preview::cli(&args[1..])),
+        // The Bend 2 checker CodeOS starts as Bend's language server (not in the usage).
+        Some("bend-check-server") => std::process::exit(bendcheck::serve()),
         Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
         Some("uninstall") => std::process::exit(uninstall::cli(&args[1..])),
         _ => {}

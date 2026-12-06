@@ -219,7 +219,7 @@ LSP language id are the server's name.
 | toml | TOML | taplo | `brew install taplo` |
 | java | Java | jdtls | `brew install jdtls` |
 | swift | Swift | sourcekit-lsp | Xcode command line tools |
-| bend | Bend | bend-language-server | `cargo install bend-language-server` |
+| bend | Bend | bend-language-server (Bend 1); with Bend 2, `codeos bend-check-server` (`src/bendcheck.rs`), which runs `bend <file> --check-only` on open and save and maps the first error to its file and place | `cargo install bend-language-server`; Bend 2 from bend-lang.com |
 | markdown | Markdown | marksman | `brew install marksman` |
 | sql | SQL | postgres-language-server | `brew install postgres-language-server` (or npm `@postgres-language-server/cli`) |
 

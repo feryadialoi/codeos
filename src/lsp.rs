@@ -337,6 +337,8 @@ pub fn which(program: &str) -> Option<PathBuf> {
         dirs.push(home.join("go/bin"));
         dirs.push(home.join(".cargo/bin"));
         dirs.push(home.join(".local/bin"));
+        // Bend 2's installer puts bend here.
+        dirs.push(home.join(".bend/bin"));
         let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
         dirs.push(data.join("nvim/mason/bin"));
     }
@@ -348,6 +350,13 @@ pub fn which(program: &str) -> Option<PathBuf> {
 pub fn command_for(spec: &Spec, overrides: &HashMap<String, Vec<String>>) -> Option<Vec<String>> {
     if let Some(cmd) = overrides.get(spec.name) {
         return (!cmd.is_empty()).then(|| cmd.clone());
+    }
+    // bend-language-server reads Bend 1: with Bend 2 or later, CodeOS checks with bend itself.
+    if spec.name == "bend"
+        && crate::bendcheck::major().is_some_and(|v| v >= 2)
+        && let Ok(exe) = std::env::current_exe()
+    {
+        return Some(vec![exe.to_string_lossy().into_owned(), "bend-check-server".into()]);
     }
     spec.commands
         .iter()
