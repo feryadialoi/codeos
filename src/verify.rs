@@ -22,7 +22,7 @@ use crate::testcli::{self, Changed};
 
 pub const USAGE: &str = "\
 Usage:
-  codeos verify [--base <ref>] [--related] [--timeout <seconds>] [--json] [--no-daemon]
+  codeos verify [--base <ref>] [--related] [--verbose] [--timeout <seconds>] [--json] [--no-daemon]
 
 The command to run after editing: is the change OK? For the files changed in git (uncommitted,
 staged and untracked; with --base <ref>, also everything since the merge base of <ref> and HEAD)
@@ -46,6 +46,11 @@ paths aliases), so
 the callers in those files are tested and not only listed. A test calling a URL
 (`/api/cases/${id}`) counts as importing the file route that serves it (a routes folder,
 or Next.js app or pages).
+
+The Tests section names each test run; the source files the tests reached (counted as run) are
+a count. Untested callers are grouped by changed function, with how many callers the tests did
+and did not reach, the first 5 of them shown. --verbose lists the changed files counted, the
+reached files and every untested caller.
 
 Exit code 0 when there are no errors and every test passed (warnings, files without tests and
 untested callers are listed but do not fail it), 1 otherwise, 2 for bad usage. Nothing changed: says so, exit 0.
@@ -75,6 +80,15 @@ pub struct Untested {
     pub caller_line: usize,
 }
 
+/// A changed function and how many of its callers are in files the tests ran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reached {
+    pub function: String,
+    pub path: String,
+    pub line: usize,
+    pub count: usize,
+}
+
 /// What the language servers had to say.
 #[derive(Debug, Default, PartialEq)]
 pub struct Lsp {
@@ -83,6 +97,10 @@ pub struct Lsp {
     /// Changed functions found, and how many of them were examined (capped at MAX_FUNCTIONS).
     pub functions: usize,
     pub examined: usize,
+    /// The changed functions past the cap, not examined: `name (path:line)`.
+    pub skipped: Vec<String>,
+    /// For each examined function with callers in files the tests ran: how many.
+    pub reached: Vec<Reached>,
     /// What could not be checked: a server that is not installed, a failed query.
     pub notes: Vec<String>,
 }
@@ -107,6 +125,8 @@ impl Lsp {
             })).collect::<Vec<_>>(),
             "functions": self.functions,
             "examined": self.examined,
+            "not_examined": self.skipped,
+            "reached_callers": self.reached.iter().map(|r| json!({ "function": r.function, "path": r.path, "line": r.line, "count": r.count })).collect::<Vec<_>>(),
             "notes": self.notes,
         })
     }
@@ -124,6 +144,13 @@ impl Lsp {
                 .collect(),
             functions: n(&v["functions"]),
             examined: n(&v["examined"]),
+            skipped: v["not_examined"].as_array().into_iter().flatten().map(s).collect(),
+            reached: v["reached_callers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| Reached { function: s(&r["function"]), path: s(&r["path"]), line: n(&r["line"]), count: n(&r["count"]) })
+                .collect(),
             notes: v["notes"].as_array().into_iter().flatten().map(s).collect(),
         }
     }
@@ -143,6 +170,9 @@ pub struct Report {
     /// Tracked files the test run modified (screenshots, snapshots): not part of the change,
     /// so not to be committed with it unless meant.
     pub written: Vec<String>,
+    /// Source files the tests reached (imported, or a page an e2e test opens), counted as run
+    /// for the callers; kept apart from the test runs themselves.
+    pub reached: Vec<String>,
 }
 
 impl Report {
@@ -345,6 +375,7 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
     }
     changed.sort_by(|a, b| (&a.0, a.1.start).cmp(&(&b.0, b.1.start)));
     lsp.functions = changed.len();
+    lsp.skipped = changed.iter().skip(MAX_FUNCTIONS).map(|(p, s)| format!("{} ({}:{})", s.name, rel(p, &top), s.name_line + 1)).collect();
     changed.truncate(MAX_FUNCTIONS);
     lsp.examined = changed.len();
 
@@ -368,13 +399,21 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
                 continue;
             }
         };
+        let mut reached = 0;
         for r in rows.iter().filter(|r| r.depth > 0) {
             let caller_path = rel(&root.join(&r.path), &top);
             // A function calling itself (a retry) is not a caller to test.
-            let itself = r.name == sym.name && caller_path == rel(path, &top);
-            if !itself && !is_covered(&caller_path, &a.covered) {
+            if r.name == sym.name && caller_path == rel(path, &top) {
+                continue;
+            }
+            if is_covered(&caller_path, &a.covered) {
+                reached += 1;
+            } else {
                 lsp.untested.push(Untested { function: sym.name.clone(), path: rel(path, &top), line: at_line, caller: r.name.clone(), caller_path, caller_line: r.line });
             }
+        }
+        if reached > 0 {
+            lsp.reached.push(Reached { function: sym.name.clone(), path: rel(path, &top), line: at_line, count: reached });
         }
     }
     lsp.untested.dedup();
@@ -432,7 +471,7 @@ fn written_by_run(before: &HashMap<String, Option<(std::time::SystemTime, u64)>>
 pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Duration, local: bool, sessions: &mut Sessions) -> Result<Report, String> {
     let (top, files) = testcli::changed_files(base, dir)?;
     if files.is_empty() {
-        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new(), related: Vec::new(), written: Vec::new() });
+        return Ok(Report { files, lsp: Lsp::default(), tests: Changed { files: Vec::new(), outcomes: Vec::new(), untested: Vec::new() }, shapes: Vec::new(), related: Vec::new(), written: Vec::new(), reached: Vec::new() });
     }
     // The JS/TS test files that run, and what they reach: through imports, and through the
     // file routes their URLs name (an e2e test opening /panel/x runs that page). The files
@@ -454,9 +493,10 @@ pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Durat
     let mut tests = testcli::run_files(&top, &to_run, timeout);
     let written = written_by_run(&before, &modified(&top));
     tests.untested.retain(|f| !related.tested.contains(f));
+    let mut reached: Vec<String> = Vec::new();
     for f in related.reached.iter().chain(&related.tested) {
-        if !tests.files.contains(f) {
-            tests.files.push(f.clone());
+        if !tests.files.contains(f) && !reached.contains(f) {
+            reached.push(f.clone());
         }
     }
     let mut list: Vec<String> = files.iter().filter(|f| Language::detect(Path::new(f)).and_then(lsp::spec_for).is_some()).map(|f| top.join(f).display().to_string()).collect();
@@ -465,7 +505,7 @@ pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Durat
         if let Some(b) = base {
             list.extend(["--base".to_string(), b.to_string()]);
         }
-        for c in &tests.files {
+        for c in tests.files.iter().chain(&reached) {
             list.extend(["--covered".to_string(), c.clone()]);
         }
         if local {
@@ -482,7 +522,7 @@ pub fn run(base: Option<&str>, dir: Option<&Path>, related: bool, timeout: Durat
     }
     // An unreadable shape is reported by `codeos shape check`; verify goes on without it.
     let shapes = crate::shape::check(&top, &[]).unwrap_or_default();
-    Ok(Report { files, lsp, tests, shapes, related: related.tests, written })
+    Ok(Report { files, lsp, tests, shapes, related: related.tests, written, reached })
 }
 
 // ---- output ----
@@ -526,10 +566,80 @@ fn section(body: &str) -> String {
     if body.is_empty() { "  (none)\n".to_string() } else { body.lines().map(|l| if l.is_empty() { "\n".to_string() } else { format!("  {l}\n") }).collect() }
 }
 
-pub fn text(r: &Report) -> String {
+/// Untested callers shown for one function before the rest are counted (all with --verbose).
+const CALLERS_SHOWN: usize = 5;
+
+/// The Tests section: the verdict of the runs, each run by name, the failures, then the source
+/// files the tests reached (counted as run) as a count, listed with --verbose.
+fn tests_text(r: &Report, verbose: bool) -> String {
+    let t = &r.tests;
+    let mut out = String::new();
+    if t.outcomes.is_empty() || (t.passed() && t.outcomes.iter().all(|o| o.no_tests)) {
+        out.push_str(&format!("{}\n", testcli::changed_summary(&t.outcomes, &[])));
+    } else {
+        let failed = t.outcomes.iter().filter(|o| !o.passed).count();
+        let seconds: f64 = t.outcomes.iter().map(|o| o.seconds).sum();
+        let runs = plural(t.outcomes.len(), "run", "runs");
+        out.push_str(&if failed == 0 { format!("PASSED {runs} in {seconds:.1} s\n") } else { format!("FAILED {failed} of {runs} in {seconds:.1} s\n") });
+        for o in &t.outcomes {
+            out.push_str(&format!("  {} {} in {:.1} s\n", if o.passed { "PASSED" } else { "FAILED" }, o.label, o.seconds));
+        }
+    }
+    if !t.untested.is_empty() {
+        out.push_str(&format!("Without tests (warning): {}\n", t.untested.join(", ")));
+    }
+    for o in t.outcomes.iter().filter(|o| !o.passed) {
+        out.push('\n');
+        out.push_str(&testcli::text(o));
+    }
+    if !r.reached.is_empty() {
+        let what = plural(r.reached.len(), "source file", "source files");
+        if verbose {
+            out.push_str(&format!("Reached by the tests, so counted as run: {what}\n"));
+            for f in &r.reached {
+                out.push_str(&format!("  {f}\n"));
+            }
+        } else {
+            out.push_str(&format!("Reached by the tests, so counted as run: {what} (--verbose lists them)\n"));
+        }
+    }
+    out
+}
+
+/// The Untested callers section, by changed function: how many callers the tests did not
+/// reach and how many they did, then the first few unreached (all with --verbose).
+fn callers_text(lsp: &Lsp, verbose: bool) -> String {
+    let mut out = String::new();
+    let mut seen: Vec<(&str, &str, usize)> = Vec::new();
+    for u in &lsp.untested {
+        let key = (u.function.as_str(), u.path.as_str(), u.line);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let callers: Vec<&Untested> = lsp.untested.iter().filter(|v| (v.function.as_str(), v.path.as_str(), v.line) == key).collect();
+        let reached = lsp.reached.iter().find(|r| (r.function.as_str(), r.path.as_str(), r.line) == key).map_or(0, |r| r.count);
+        let counts = if reached > 0 { format!("{} not reached, {reached} reached", callers.len()) } else { plural(callers.len(), "caller not reached", "callers not reached") };
+        out.push_str(&format!("{} ({}:{}): {counts}\n", u.function, u.path, u.line));
+        let shown = if verbose { callers.len() } else { CALLERS_SHOWN.min(callers.len()) };
+        for c in &callers[..shown] {
+            out.push_str(&format!("  {}:{}  {}\n", c.caller_path, c.caller_line, c.caller));
+        }
+        if shown < callers.len() {
+            out.push_str(&format!("  ... {} more (--verbose lists them)\n", callers.len() - shown));
+        }
+    }
+    out
+}
+
+pub fn text(r: &Report, verbose: bool) -> String {
     let mut out = format!("{}\n", headline(r));
     if r.files.is_empty() {
         return out;
+    }
+    if verbose {
+        out.push_str(&format!("\nChanged files ({})\n", r.files.len()));
+        out.push_str(&section(&r.files.iter().map(|f| format!("{f}\n")).collect::<String>()));
     }
     out.push_str("\nDiagnostics\n");
     let mut diags: String = r.lsp.diagnostics.iter().map(|d| format!("{}:{}:{}  {}  {}\n", d.path, d.line, d.column, d.severity, d.message)).collect();
@@ -538,7 +648,7 @@ pub fn text(r: &Report) -> String {
     }
     out.push_str(&section(&diags));
     out.push_str("\nTests\n");
-    out.push_str(&section(&testcli::changed_text(&r.tests)));
+    out.push_str(&section(&tests_text(r, verbose)));
     if !r.related.is_empty() {
         out.push_str(&format!("  (--related: also ran {}, which import a changed file)\n", r.related.join(", ")));
     }
@@ -553,10 +663,10 @@ pub fn text(r: &Report) -> String {
         out.push_str(&section(&crate::shape::text(&r.shapes)));
     }
     out.push_str("\nUntested callers\n");
-    let untested: String = r.lsp.untested.iter().map(|u| format!("{} ({}:{}) -> {}:{}  {}\n", u.function, u.path, u.line, u.caller_path, u.caller_line, u.caller)).collect();
-    out.push_str(&section(&untested));
+    out.push_str(&section(&callers_text(&r.lsp, verbose)));
     if r.lsp.functions > r.lsp.examined {
-        out.push_str(&format!("  (capped: callers of {} of {} changed functions examined)\n", r.lsp.examined, r.lsp.functions));
+        let which = if r.lsp.skipped.is_empty() { String::new() } else { format!("; not examined: {}", r.lsp.skipped.join(", ")) };
+        out.push_str(&format!("  (capped: callers of {} of {} changed functions examined{which})\n", r.lsp.examined, r.lsp.functions));
     }
     out
 }
@@ -573,6 +683,7 @@ pub fn json(r: &Report) -> Value {
     v["shapes"] = crate::shape::json(&r.shapes)["shapes"].clone();
     v["related"] = json!(r.related);
     v["written_by_tests"] = json!(r.written);
+    v["reached_files"] = json!(r.reached);
     v
 }
 
@@ -583,10 +694,12 @@ pub fn cli(args: &[String]) -> i32 {
     let mut base: Option<String> = None;
     let mut local = false;
     let mut related = false;
+    let mut verbose = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => as_json = true,
+            "--verbose" | "-v" => verbose = true,
             "--no-daemon" => local = true,
             "--related" => related = true,
             "--base" => match it.next() {
@@ -618,7 +731,7 @@ pub fn cli(args: &[String]) -> i32 {
             if as_json {
                 println!("{}", json(&r));
             } else {
-                print!("{}", text(&r));
+                print!("{}", text(&r, verbose));
             }
             if r.passed() { 0 } else { 1 }
         }
@@ -723,7 +836,7 @@ mod tests {
 
     fn report(diags: Vec<Diag>, tests: Vec<bool>) -> Report {
         let outcomes = tests.into_iter().map(outcome).collect();
-        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() }, shapes: Vec::new(), related: Vec::new(), written: Vec::new() }
+        Report { files: vec!["src/a.rs".into()], lsp: Lsp { diagnostics: diags, ..Lsp::default() }, tests: Changed { files: vec!["src/a.rs".into()], outcomes, untested: Vec::new() }, shapes: Vec::new(), related: Vec::new(), written: Vec::new(), reached: Vec::new() }
     }
 
     #[test]
@@ -744,18 +857,52 @@ mod tests {
         r.lsp.untested.push(Untested { function: "total".into(), path: "src/a.rs".into(), line: 3, caller: "main".into(), caller_path: "src/main.rs".into(), caller_line: 12 });
         r.lsp.functions = 25;
         r.lsp.examined = 20;
-        let t = text(&r);
+        let t = text(&r, false);
         assert!(t.starts_with("VERIFY FAILED  1 file, 1 error, 1 warning, 1 of 2 test runs failed, 1 untested caller\n"), "{t}");
         assert!(t.contains("\nDiagnostics\n  src/a.rs:4:9  error  mismatched types\n  src/a.rs:4:9  warning  mismatched types\n"));
         assert!(t.contains("\nTests\n  FAILED 1 of 2 runs"));
-        assert!(t.contains("\nUntested callers\n  total (src/a.rs:3) -> src/main.rs:12  main\n"));
+        assert!(t.contains("\nUntested callers\n  total (src/a.rs:3): 1 caller not reached\n    src/main.rs:12  main\n"), "{t}");
         assert!(t.contains("(capped: callers of 20 of 25 changed functions examined)"));
-        let clean = text(&report(vec![], vec![true]));
+        let clean = text(&report(vec![], vec![true]), false);
         assert!(clean.starts_with("VERIFY PASSED  1 file, 0 errors, 0 warnings, 1 test run passed, 0 untested callers\n"));
         assert!(clean.contains("\nDiagnostics\n  (none)\n"));
         assert!(clean.contains("\nUntested callers\n  (none)\n"));
-        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![], related: vec![], written: vec![] };
-        assert_eq!(text(&nothing), "VERIFY PASSED  nothing changed\n");
+        let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![], related: vec![], written: vec![], reached: vec![] };
+        assert_eq!(text(&nothing, false), "VERIFY PASSED  nothing changed\n");
+    }
+
+    #[test]
+    fn a_shared_function_shows_its_counts_and_the_first_callers_and_runs_are_named() {
+        let mut r = report(vec![], vec![true, true]);
+        r.tests.outcomes[0].label = "vitest tests/unit/nav-match.test.ts".into();
+        r.tests.outcomes[1].label = "playwright tests/e2e/nav-active.spec.ts".into();
+        r.reached = vec!["src/routes/a.tsx".into(), "src/components/sidebar.tsx".into()];
+        for i in 0..24 {
+            r.lsp.untested.push(Untested { function: "PageHeader".into(), path: "src/page-header.tsx".into(), line: 5, caller: format!("Page{i}"), caller_path: format!("src/routes/p{i}.tsx"), caller_line: 9 });
+        }
+        r.lsp.reached.push(Reached { function: "PageHeader".into(), path: "src/page-header.tsx".into(), line: 5, count: 12 });
+        r.lsp.functions = 21;
+        r.lsp.examined = 20;
+        r.lsp.skipped = vec!["formatDate (src/date.ts:3)".into()];
+        let t = text(&r, false);
+        // The runs by name; the reached files a count, not mixed into the runs.
+        assert!(t.contains("\nTests\n  PASSED 2 runs in 2.0 s\n    PASSED vitest tests/unit/nav-match.test.ts in 1.0 s\n    PASSED playwright tests/e2e/nav-active.spec.ts in 1.0 s\n"), "{t}");
+        assert!(t.contains("  Reached by the tests, so counted as run: 2 source files (--verbose lists them)\n"), "{t}");
+        assert!(!t.contains("src/routes/a.tsx"), "{t}");
+        // One function, its counts, 5 callers, the rest counted; the skipped function named.
+        assert!(t.contains("\nUntested callers\n  PageHeader (src/page-header.tsx:5): 24 not reached, 12 reached\n    src/routes/p0.tsx:9  Page0\n"), "{t}");
+        assert!(t.contains("    src/routes/p4.tsx:9  Page4\n    ... 19 more (--verbose lists them)\n"), "{t}");
+        assert!(!t.contains("Page5\n"), "{t}");
+        assert!(t.contains("(capped: callers of 20 of 21 changed functions examined; not examined: formatDate (src/date.ts:3))"), "{t}");
+        // --verbose: the changed files, the reached files and every caller.
+        let v = text(&r, true);
+        assert!(v.contains("\nChanged files (1)\n  src/a.rs\n"), "{v}");
+        assert!(v.contains("Reached by the tests, so counted as run: 2 source files\n    src/routes/a.tsx\n"), "{v}");
+        assert!(v.contains("Page23\n") && !v.contains("more (--verbose"), "{v}");
+        // JSON keeps them apart too, and the server half's fields round trip.
+        let j = json(&r);
+        assert_eq!(j["reached_files"][1], "src/components/sidebar.tsx");
+        assert_eq!(Lsp::from_json(&r.lsp.to_json()), r.lsp);
     }
 
     #[test]
@@ -763,11 +910,11 @@ mod tests {
         let mut r = report(vec![], vec![true]);
         r.shapes.push(crate::shape::Checked { name: "tasks".into(), command: "sh t.sh".into(), error: None, diff: vec![(3, '+', "  \"due\": \"x\"".into())], start: None });
         assert!(!r.passed());
-        let t = text(&r);
+        let t = text(&r, false);
         assert!(t.starts_with("VERIFY FAILED  1 file, 0 errors, 0 warnings, 1 test run passed, 1 of 1 shape differing, 0 untested callers\n"), "{t}");
         assert!(t.contains("\nShapes\n  SHAPE FAILED  1 of 1 differ\n"), "{t}");
         r.shapes[0].diff.clear();
-        assert!(r.passed() && text(&r).contains(", 1 shape matching,"));
+        assert!(r.passed() && text(&r, false).contains(", 1 shape matching,"));
     }
 
     #[test]
@@ -776,14 +923,14 @@ mod tests {
         r.files.push("shipping/shipping.go".into());
         r.tests.untested.push("shipping/shipping.go".into());
         assert!(r.passed());
-        let t = text(&r);
+        let t = text(&r, false);
         assert!(t.starts_with("VERIFY PASSED  2 files, 0 errors, 0 warnings, 1 test run passed, 1 file without tests, 0 untested callers\n"), "{t}");
         assert!(t.contains("Without tests (warning): shipping/shipping.go\n"), "{t}");
         assert_eq!(json(&r)["tests"]["untested_files"][0], "shipping/shipping.go");
         // Only an untested file: nothing ran, still not a failure.
         let mut only = report(vec![], vec![]);
         only.tests.untested.push("a.go".into());
-        assert!(only.passed() && text(&only).contains("1 file without tests"));
+        assert!(only.passed() && text(&only, false).contains("1 file without tests"));
     }
 
     #[test]
