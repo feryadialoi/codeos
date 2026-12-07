@@ -5557,6 +5557,26 @@ mod tests {
     }
 
     #[test]
+    fn find_in_project_starts_empty_after_esc() {
+        let mut a = app("x\n", 0);
+        keys(&mut a, " F");
+        keys(&mut a, "abc");
+        assert_eq!(a.palette.as_ref().map(|p| p.input.as_str()), Some("abc"));
+        // Esc leaves typing, a second Esc closes.
+        keys(&mut a, "<esc><esc>");
+        assert!(a.palette.is_none());
+        keys(&mut a, " F");
+        assert_eq!(a.palette.as_ref().map(|p| p.input.as_str()), Some(""));
+        // Space ; brings the last search back.
+        keys(&mut a, "<esc><esc>");
+        a.last_picker = None;
+        keys(&mut a, " F");
+        keys(&mut a, "abc<esc><esc>");
+        keys(&mut a, " ;");
+        assert_eq!(a.palette.as_ref().map(|p| p.input.as_str()), Some("abc"));
+    }
+
+    #[test]
     fn space_o_goes_between_source_control_and_its_diff() {
         use crate::app::Focus;
         let mut a = app("x\n", 0);

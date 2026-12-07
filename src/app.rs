@@ -998,8 +998,9 @@ impl App {
                 return;
             }
             Mode::Search => {
-                // The selected text, else the last search.
-                input = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n')).unwrap_or_else(|| self.search_query.clone());
+                // The selected text, else empty: Resume Last Picker (Space ;) brings back the
+                // last search.
+                input = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n')).unwrap_or_default();
                 self.search_items(&input)
             }
         };
