@@ -974,6 +974,10 @@ fn pinned_headers(editor: &mut Editor, height: usize, width: usize, follow: bool
         let top = editor.view_lines(1).first().copied().unwrap_or(0);
         let text = editor.file.text.line(top).to_string();
         let col = text.len() - text.trim_start().len();
+        // The Bend grammar reads Bend 1: Bend 2 definitions are found in the text.
+        if language == crate::syntax::Language::Bend && crate::syntax::bend2() {
+            return crate::bend2::headers(editor.file.text.to_string().as_bytes(), top);
+        }
         match editor.file.tree() {
             Some(tree) => crate::sticky::headers(language, tree, top, col, cap),
             None => Vec::new(),

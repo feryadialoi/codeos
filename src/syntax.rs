@@ -533,6 +533,10 @@ pub struct Symbol {
 /// The definitions in a parsed file with the bytes each covers, for the outline when no
 /// language server answers: name, kind, the definition's byte range, the name's first byte.
 pub fn definitions(language: Language, tree: &Tree, source: &[u8]) -> Vec<(String, String, std::ops::Range<usize>, usize)> {
+    // The Bend grammar reads Bend 1: Bend 2 definitions are found in the text.
+    if language == Language::Bend && bend2() {
+        return crate::bend2::definitions(source);
+    }
     let Some(query) = tags(language) else { return Vec::new() };
     let names = query.capture_names();
     let mut cursor = QueryCursor::new();
@@ -559,6 +563,9 @@ pub fn definitions(language: Language, tree: &Tree, source: &[u8]) -> Vec<(Strin
 
 /// The definitions in a parsed file, in file order.
 pub fn symbols(language: Language, tree: &Tree, source: &[u8]) -> Vec<Symbol> {
+    if language == Language::Bend && bend2() {
+        return crate::bend2::definitions(source).into_iter().map(|(name, kind, _, byte)| Symbol { name, kind, byte }).collect();
+    }
     let Some(query) = tags(language) else { return Vec::new() };
     let names = query.capture_names();
     let mut cursor = QueryCursor::new();
@@ -614,7 +621,7 @@ pub fn make_rules(source: &str) -> Vec<(usize, usize, String)> {
 }
 
 /// Whether the installed bend is version 2 or later, asked once.
-fn bend2() -> bool {
+pub fn bend2() -> bool {
     static BEND2: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *BEND2.get_or_init(|| crate::bendcheck::major().is_some_and(|v| v >= 2))
 }
