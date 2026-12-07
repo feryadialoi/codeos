@@ -628,6 +628,27 @@ pub fn draw(frame: &mut Frame, editor: &mut Editor, area: Rect, split: bool, fol
     }
     let digits = model.widest.max(1).to_string().len().max(3);
     let width = area.width as usize;
+    // Sideways, like the editor: the cursor's column stays in the code's columns.
+    if follow {
+        let col = editor.screen_col(editor.cursor);
+        let half = width.saturating_sub(1) / 2;
+        // The columns the code gets on the cursor's row, and the cursor's column in the code.
+        let (room, col) = match rows.get(cursor_row) {
+            Some(Row::One(_)) => (width.saturating_sub(2 * digits + 4), col.saturating_sub(1)),
+            Some(Row::Two(_, r)) => {
+                let side = if r.is_some() { width.saturating_sub(half + 1) } else { half };
+                (side.saturating_sub(digits + 3), col.saturating_sub(1))
+            }
+            _ => (width, col),
+        };
+        if col < room {
+            editor.scroll_col = 0;
+        } else if col < editor.scroll_col {
+            editor.scroll_col = col.saturating_sub(8);
+        } else if room > 0 && col + 1 > editor.scroll_col + room {
+            editor.scroll_col = col + 1 + 8 - room.min(col + 9);
+        }
+    }
     let left = editor.scroll_col;
     let p = palette(left, digits);
     let mut lines = Vec::with_capacity(height);
@@ -699,6 +720,33 @@ mod tests {
     use super::*;
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,4 +1,5 @@\n fn main() {\n-    let x = 1;\n+    let x = 2;\n+    let y = 3;\n     x\n }\n";
+
+    #[test]
+    fn a_long_line_scrolls_sideways_to_the_cursor() {
+        let long = format!("+    let s = \"{}END\";", "a".repeat(120));
+        let text = format!("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,2 @@\n fn main() {{}}\n{long}\n");
+        let mut file = crate::file::File::untitled();
+        file.text = ropey::Rope::from_str(&text);
+        file.language = Some(Language::Diff);
+        let mut editor = Editor::new(file);
+        // The cursor at the end of the long added line.
+        editor.set_cursor(editor.line_end(5));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 10)).unwrap();
+        for split in [false, true] {
+            editor.scroll_col = 0;
+            term.draw(|f| {
+                draw(f, &mut editor, f.area(), split, true, true);
+            })
+            .unwrap();
+            let buf = term.backend().buffer().clone();
+            let shown: String = (0..buf.area.height)
+                .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(editor.scroll_col > 0, "split {split}");
+            assert!(shown.contains("END"), "split {split}:\n{shown}");
+        }
+    }
 
     #[test]
     fn a_diff_parses_into_numbered_lines_and_pairs() {
