@@ -660,6 +660,7 @@ mod tests {
             sticky_scroll: true,
             test_lens: true,
             quality: Default::default(),
+            markdown_viewer: Vec::new(),
             spell: crate::spell::Scope::Markdown,
             persistent_undo: true,
         };

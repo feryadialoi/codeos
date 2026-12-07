@@ -27,6 +27,16 @@ impl App {
             self.message = Some("Markdown Preview: open a Markdown file first".into());
             return;
         };
+        if !self.markdown_viewer.is_empty() {
+            let unsaved = e.file.is_dirty();
+            let mut command = self.markdown_viewer.clone();
+            command.push(path.display().to_string());
+            self.run_outside = Some(command);
+            if unsaved {
+                self.message = Some(format!("{} shows the file as saved, not your unsaved changes", self.markdown_viewer[0]));
+            }
+            return;
+        }
         self.sync_panes();
         let tab = match self.tabs.iter().position(|t| t.file.preview.as_ref().is_some_and(|p| p.source == path)) {
             Some(i) => i,

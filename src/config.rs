@@ -40,6 +40,9 @@ pub struct Config {
     pub spell: crate::spell::Scope,
     /// `persistent_undo = false`: undo history is not kept after a file is closed.
     pub persistent_undo: bool,
+    /// `[markdown] viewer = "glow -p"`: the program Markdown: Open Preview runs on the file
+    /// instead of the built-in preview, given the terminal until it quits.
+    pub markdown_viewer: Vec<String>,
 }
 
 /// config.toml as CodeOS ships it: every setting, commented out at its default, with what it
@@ -62,6 +65,25 @@ fn python_table(table: &toml::Table, problems: &mut Vec<String>) -> Option<PathB
         Some(_) => {
             problems.push("python must be a table: [python] interpreter = \"...\"".into());
             None
+        }
+    }
+}
+
+/// `[markdown] viewer = "glow -p"` (or a list, `["mdos", "--term"]`): the command and its
+/// arguments, the file to go after them. Empty when it is not set.
+fn markdown_viewer(table: &toml::Table, problems: &mut Vec<String>) -> Vec<String> {
+    let Some(markdown) = table.get("markdown") else { return Vec::new() };
+    let Some(markdown) = markdown.as_table() else {
+        problems.push("markdown must be a table: [markdown] viewer = \"glow -p\"".into());
+        return Vec::new();
+    };
+    match markdown.get("viewer") {
+        None => Vec::new(),
+        Some(toml::Value::String(s)) => s.split_whitespace().map(String::from).collect(),
+        Some(toml::Value::Array(a)) if a.iter().all(toml::Value::is_str) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        Some(other) => {
+            problems.push(format!("[markdown] viewer = {other}: use a command such as \"glow -p\" or \"mdos --term\""));
+            Vec::new()
         }
     }
 }
@@ -198,7 +220,7 @@ impl Config {
     /// The settings in `text`, a config.toml read from `path` (named in problems).
     pub(crate) fn from_text(text: &str, path: &str) -> Config {
         let mut config =
-            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default() };
+            Config { icons: Icons::Nerd, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "auto".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default(), markdown_viewer: Vec::new() };
         match text.parse::<toml::Table>() {
             Ok(table) => {
                 match table.get("icons").and_then(|v| v.as_str()) {
@@ -266,6 +288,7 @@ impl Config {
                     Some(None) => config.problems.push("spell: use \"off\", \"markdown\" or \"comments\"".into()),
                 }
                 python_table(&table, &mut config.problems);
+                config.markdown_viewer = markdown_viewer(&table, &mut config.problems);
                 match table.get("mode").and_then(|v| v.as_str()) {
                     // Vim keys unless config.toml asks for the default (VS Code style) ones.
                     Some("vim") | None => {}
@@ -378,6 +401,16 @@ mod default_tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_markdown_viewer_is_a_command_or_a_list() {
+        assert_eq!(Config::from_text("[markdown]\nviewer = \"glow -p\"\n", "").markdown_viewer, ["glow", "-p"]);
+        assert_eq!(Config::from_text("[markdown]\nviewer = [\"mdos\", \"--term\"]\n", "").markdown_viewer, ["mdos", "--term"]);
+        assert!(Config::from_text("", "").markdown_viewer.is_empty());
+        let wrong = Config::from_text("[markdown]\nviewer = 3\n", "");
+        assert!(wrong.markdown_viewer.is_empty());
+        assert!(wrong.problems[0].starts_with("[markdown] viewer = 3"), "{:?}", wrong.problems);
     }
 
     #[test]

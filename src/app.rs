@@ -232,6 +232,10 @@ pub struct App {
     pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
     /// The path and the symbols around the cursor over the text (`breadcrumbs`).
     pub breadcrumbs: bool,
+    /// `[markdown] viewer`: the command Markdown: Open Preview runs instead of the built-in one.
+    pub markdown_viewer: Vec<String>,
+    /// A program to give the whole terminal to until it quits (main.rs runs it between frames).
+    pub run_outside: Option<Vec<String>>,
     /// The REST client's environment, named responses and requests in flight.
     pub http: crate::http::State,
     /// The database client's chosen connection, statement results and queries in flight.
@@ -310,6 +314,8 @@ impl App {
             test_lens: config.test_lens,
             spell: crate::spell::Spell::new(config.spell),
             persistent_undo: config.persistent_undo,
+            markdown_viewer: config.markdown_viewer.clone(),
+            run_outside: None,
             undo_tree: None,
             lens_cache: Default::default(),
             last_substitute: None,

@@ -109,7 +109,7 @@ mod tests {
         std::fs::write(&b, "beta line\n").unwrap();
         use crate::config::Config;
         use crate::icons::Icons;
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default(), spell: crate::spell::Scope::Markdown, persistent_undo: true };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, quality: Default::default(), spell: crate::spell::Scope::Markdown, persistent_undo: true, markdown_viewer: Vec::new() };
         let mut app = App::new(dir, Some(a), crate::keymap::Keymap::defaults(), Vec::new(), config);
         app.open(&b);
         app

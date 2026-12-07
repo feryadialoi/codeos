@@ -187,6 +187,11 @@ and ```openapi blocks (an OpenAPI or Swagger spec, JSON or YAML) as an index of 
 parameter tables and schema trees. The preview follows the text's cursor and redraws as you
 type; a wide diagram scrolls sideways. `codeos preview <file.md>` prints the same in a terminal.
 
+A Markdown viewer of your own can take its place: with `[markdown] viewer = "glow -p"` in
+config.toml, `Space v` runs that command on the file instead. A terminal viewer (`glow -p`,
+`mdos --term` for MarkdownOS in the terminal) gets the whole screen, kitty images included,
+and quitting it brings CodeOS back; an app (`mdos` opens the MarkdownOS window) just opens.
+
 **CSV and TSV:** each column in its own color, and `Space m` (`Ctrl+Alt+Q`) shows the file as a
 table: columns aligned, numbers to the right, the header row pinned, the cursor's row and
 cell marked. Moving works as in the text; `i` or any edit shows the text again.
