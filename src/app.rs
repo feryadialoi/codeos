@@ -117,6 +117,13 @@ pub struct App {
     /// The Source Control view and whether it shows in the sidebar instead of the Explorer.
     pub scm: crate::scm::Scm,
     pub show_scm: bool,
+    /// The side panel's sideways scroll, in columns: it follows the selected row when the
+    /// selection changes (which panel and row it last followed), and zh/zl or a sideways
+    /// wheel move it.
+    pub side_left: usize,
+    pub side_followed: Option<(bool, usize)>,
+    /// z typed in a side panel, waiting for h or l.
+    pub side_z: bool,
     /// Git: Toggle Blame, and each file's blame: its revision, when, and one entry per line.
     pub blame_on: bool,
     pub blame: std::collections::HashMap<PathBuf, (u64, std::time::Instant, Vec<crate::scm::Blame>)>,
@@ -314,6 +321,9 @@ impl App {
             ex: Default::default(),
             scm: Default::default(),
             show_scm: false,
+            side_left: 0,
+            side_followed: None,
+            side_z: false,
             blame_on: false,
             blame: Default::default(),
             saving: None,
@@ -2078,6 +2088,17 @@ impl App {
             self.help_key(chord, &ev);
             return;
         }
+        // q stops a macro being recorded wherever the focus went, not only in the file.
+        if chord.mods == 0
+            && chord.key == KeyCode::Char('q')
+            && self.palette.is_none()
+            && !(self.focus == Focus::Editor && !self.tabs.is_empty())
+            && self.focus != Focus::Terminal
+            && self.vim.as_ref().is_some_and(|v| v.macro_rec.is_some())
+        {
+            self.stop_macro();
+            return;
+        }
         // Spelling suggestions (z=) and the Undo Tree take the keys while they show.
         if self.palette.is_none() && (self.spell_popup_key(ev) || self.undo_tree_key(ev)) {
             return;
@@ -2397,7 +2418,39 @@ impl App {
     /// Source Control's keys: move, Enter diff, s stage or unstage (Space too outside vim
     /// mode; in vim mode Space is the leader), a stage all,
     /// c commit, r refresh, Esc back to the Editor.
+    /// zh and zl in a side panel: sideways by half its width, as vim scrolls a long line. True
+    /// when the key was part of one.
+    fn side_scroll_key(&mut self, chord: Chord) -> bool {
+        if chord.mods != 0 {
+            self.side_z = false;
+            return false;
+        }
+        if std::mem::take(&mut self.side_z) {
+            match chord.key {
+                KeyCode::Char('h') => self.side_scroll(-1),
+                KeyCode::Char('l') => self.side_scroll(1),
+                _ => {}
+            }
+            return true;
+        }
+        if chord.key == KeyCode::Char('z') {
+            self.side_z = true;
+            return true;
+        }
+        false
+    }
+
+    /// Moves the side panel sideways by half its width, left (-1) or right (1). Drawing keeps
+    /// it within the widest row.
+    pub fn side_scroll(&mut self, way: isize) {
+        let step = (self.layout.explorer.width as usize / 2).max(1);
+        self.side_left = if way < 0 { self.side_left.saturating_sub(step) } else { self.side_left + step };
+    }
+
     fn scm_key(&mut self, chord: Chord) -> bool {
+        if self.side_scroll_key(chord) {
+            return true;
+        }
         // P (p with Shift) pushes; other keys take no modifier.
         if chord.mods == SHIFT && chord.key == KeyCode::Char('p') {
             self.git_sync(true);
@@ -2442,6 +2495,9 @@ impl App {
     }
 
     fn explorer_key(&mut self, chord: Chord) -> bool {
+        if self.side_scroll_key(chord) {
+            return true;
+        }
         let last = self.explorer.rows.len().saturating_sub(1);
         // G arrives as g with Shift.
         if chord.mods == SHIFT && chord.key == KeyCode::Char('g') {
@@ -2669,6 +2725,16 @@ impl App {
             MouseEventKind::Up(_) => {
                 self.dragging = false;
                 self.resizing_explorer = false;
+            }
+            // Sideways over the side panel: a trackpad's sideways swipe, or the wheel with Shift.
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self.palette.is_none()
+                    && self.help.is_none()
+                    && self.layout.explorer.contains(at)
+                    && (shift || matches!(ev.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight)) =>
+            {
+                let back = matches!(ev.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollUp);
+                self.side_left = if back { self.side_left.saturating_sub(4) } else { self.side_left + 4 };
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };

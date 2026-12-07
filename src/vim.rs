@@ -1377,6 +1377,17 @@ impl App {
         }
     }
 
+    /// q while a macro records: keeps what was recorded under its register. The q that stops
+    /// is not part of the macro.
+    pub(crate) fn stop_macro(&mut self) {
+        let Some(vim) = self.vim.as_mut() else { return };
+        if let Some((reg, mut keys)) = vim.macro_rec.take() {
+            keys.pop();
+            vim.macros.insert(reg, keys);
+            self.message = Some(format!("Recorded @{reg}"));
+        }
+    }
+
     /// The letter after q, @, m, ' or `.
     fn vim_register(&mut self, w: char, c: char, count: usize) {
         let Some(vim) = self.vim.as_mut() else { return };
@@ -1714,12 +1725,7 @@ impl App {
         if !matches!(vim.mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock) {
             let digits = vim.pending.chars().all(|d| d.is_ascii_digit());
             if c == 'q' && vim.pending.is_empty() && vim.macro_rec.is_some() {
-                // The q that stops is not part of the macro.
-                if let Some((reg, mut keys)) = vim.macro_rec.take() {
-                    keys.pop();
-                    vim.macros.insert(reg, keys);
-                    self.message = Some(format!("Recorded @{reg}"));
-                }
+                self.stop_macro();
                 return true;
             }
             if matches!(c, 'q' | 'm') && vim.pending.is_empty() || c == '@' && digits {
@@ -4008,6 +4014,21 @@ mod tests {
         // Each choice is one undo step.
         a.editor().unwrap().undo();
         assert!(a.current().unwrap().file.text.to_string().contains("<<<<<<< HEAD\nx"));
+    }
+
+    #[test]
+    fn q_stops_a_recording_from_a_side_panel() {
+        use crate::app::Focus;
+        let mut a = app("a\nb\n", 0);
+        keys(&mut a, "qj");
+        assert!(a.vim.as_ref().unwrap().macro_rec.is_some());
+        // Focus moved to the Explorer while recording: q there stops it too.
+        a.show_explorer = true;
+        a.focus = Focus::Explorer;
+        keys(&mut a, "q");
+        assert!(a.vim.as_ref().unwrap().macro_rec.is_none());
+        assert_eq!(a.message.as_deref(), Some("Recorded @j"));
+        assert_eq!(a.focus, Focus::Explorer);
     }
 
     #[test]

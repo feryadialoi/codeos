@@ -327,6 +327,18 @@ pub(crate) fn code_lines(code: &[String], language: Option<crate::syntax::Langua
 
 // ---- Explorer ----------------------------------------------------------------------------
 
+/// The side panel's sideways scroll for this draw. When the selection moved (or the panel
+/// changed) it follows the selected row, so a name cut off at the edge shows whole; zh, zl and
+/// a sideways wheel move it in between. Kept within the widest row.
+fn side_left(app: &mut App, scm: bool, selected: usize, selected_width: usize, widest: usize, width: usize) -> u16 {
+    if app.side_followed != Some((scm, selected)) {
+        app.side_followed = Some((scm, selected));
+        app.side_left = selected_width.saturating_sub(width);
+    }
+    app.side_left = app.side_left.min(widest.saturating_sub(width));
+    app.side_left.min(u16::MAX as usize) as u16
+}
+
 fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Explorer && app.palette.is_none();
     let root = app.root.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_else(|| "/".into());
@@ -339,6 +351,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
     app.explorer.reveal_selected(if focused { height } else { 0 });
     let active = app.current().and_then(|e| e.file.path.clone());
     let mut lines = Vec::with_capacity(height);
+    let mut selected_width = 0;
     for (i, row) in app.explorer.rows.iter().enumerate().skip(app.explorer.scroll).take(height) {
         let icon = if row.dir { app.icons.folder(app.explorer.is_open(&row.path)) } else { app.icons.file(&row.path) };
         let is_active = active.as_deref() == Some(row.path.as_path());
@@ -369,12 +382,18 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
             spans.push(Span::styled(format!(" {}", s.letter()), Style::default().fg(c)));
         }
         let mut line = Line::from(spans);
-        if i == app.explorer.selected && focused {
-            line = line.style(Style::default().bg(crate::theme::row()));
+        if i == app.explorer.selected {
+            selected_width = line.width();
+            if focused {
+                line = line.style(Style::default().bg(crate::theme::row()));
+            }
         }
         lines.push(line);
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    let widest = lines.iter().map(Line::width).max().unwrap_or(0);
+    let selected = app.explorer.selected;
+    let left = side_left(app, false, selected, selected_width, widest, inner.width as usize);
+    frame.render_widget(Paragraph::new(lines).scroll((0, left)), inner);
 }
 
 fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -400,6 +419,7 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
     let scm = &mut app.scm;
     follow(&mut scm.scroll, &mut scm.shown, scm.selected, height);
     let mut lines = Vec::with_capacity(height + 1);
+    let mut selected_width = 0;
     for (i, row) in scm.rows.iter().enumerate().skip(scm.scroll).take(height) {
         let mut line = match row {
             Row::Header { staged, count } => Line::from(vec![Span::styled(
@@ -434,15 +454,21 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
                 ])
             }
         };
-        if i == scm.selected && focused {
-            line = line.style(Style::default().bg(crate::theme::row()));
+        if i == scm.selected {
+            selected_width = line.width();
+            if focused {
+                line = line.style(Style::default().bg(crate::theme::row()));
+            }
         }
         lines.push(line);
     }
     if scm.rows.len() <= 1 {
         lines.push(Line::styled("   Nothing changed", Style::default().fg(DIM)));
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    let widest = lines.iter().map(Line::width).max().unwrap_or(0);
+    let selected = scm.selected;
+    let left = side_left(app, true, selected, selected_width, widest, inner.width as usize);
+    frame.render_widget(Paragraph::new(lines).scroll((0, left)), inner);
     // The keys, on the last row.
     if inner.height > 2 {
         let hint = Rect { y: inner.y + inner.height - 1, height: 1, ..inner };
@@ -1347,6 +1373,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         left.push(Span::raw("  "));
         if let Some((reg, _)) = &vim.macro_rec {
             left.push(Span::styled(format!("recording @{reg}"), Style::default().fg(Color::Red).bold()));
+            left.push(Span::styled(" · q stops", Style::default().fg(DIM)));
             left.push(Span::raw("  "));
         }
     }
@@ -2168,6 +2195,40 @@ mod tests {
         assert!(reports_failure("--- fail: testretry (0.00s)"));
         assert!(reports_failure("thread 'x' panicked at src/csv.rs:9:5"));
         assert!(!reports_failure("ok  \tgithub.com/x/y\t0.01s"));
+    }
+
+    #[test]
+    fn the_explorer_scrolls_sideways_to_a_long_name() {
+        use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        let dir = std::env::temp_dir().join(format!("codeos-side-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = format!("{}_end.go", "customer_submission".repeat(4));
+        std::fs::write(dir.join("a.go"), "").unwrap();
+        std::fs::write(dir.join(&long), "").unwrap();
+        let mut app = App::new(dir.clone(), None, crate::keymap::Keymap::defaults(), Vec::new(), crate::config::Config::for_tests());
+        app.show_explorer = true;
+        app.focus = Focus::Explorer;
+        let screen = |app: &mut App| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 12)).unwrap();
+            term.draw(|f| draw(f, app)).unwrap();
+            let buf = term.backend().buffer().clone();
+            (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        // On a.go nothing moves; on the long name the panel follows it to its end.
+        screen(&mut app);
+        assert_eq!(app.side_left, 0);
+        let row = app.explorer.rows.iter().position(|r| r.name == long).unwrap();
+        app.explorer.selected = row;
+        assert!(screen(&mut app).contains("_end.go"));
+        assert!(app.side_left > 0);
+        // zh goes back to the start, zl forward again.
+        let before = app.side_left;
+        app.handle(Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE)));
+        app.handle(Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)));
+        screen(&mut app);
+        assert!(app.side_left < before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

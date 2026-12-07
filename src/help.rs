@@ -285,6 +285,7 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Home  End  g G", "First / last entry");
     row(&mut rows, "Esc", "Back to the Editor");
     row(&mut rows, "Ctrl+L  Space o", "To the open file (Ctrl+H from the first split comes back here)");
+    row(&mut rows, "zh  zl", "Scroll a long name sideways (also Shift+wheel or a sideways swipe; the panel follows the selected row on its own)");
     for (key, action) in crate::app::LETTERS {
         let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
         let what = if *key == 'q' { "Quit (welcome screen only)".to_string() } else { what.to_string() };
