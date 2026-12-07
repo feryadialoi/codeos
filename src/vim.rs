@@ -5577,6 +5577,20 @@ mod tests {
     }
 
     #[test]
+    fn find_in_file_starts_empty_after_esc() {
+        let mut a = app("foo bar foo\n", 0);
+        keys(&mut a, " f");
+        keys(&mut a, "foo");
+        assert_eq!(a.palette.as_ref().map(|p| p.input.as_str()), Some("foo"));
+        keys(&mut a, "<esc><esc>");
+        assert!(a.palette.is_none());
+        keys(&mut a, " f");
+        assert_eq!(a.palette.as_ref().map(|p| p.input.as_str()), Some(""));
+        // Opening it empty does not forget the last find.
+        assert_eq!(a.find_query, "foo");
+    }
+
+    #[test]
     fn space_o_goes_between_source_control_and_its_diff() {
         use crate::app::Focus;
         let mut a = app("x\n", 0);

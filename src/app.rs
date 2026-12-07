@@ -939,7 +939,9 @@ impl App {
             Mode::Settings => self.settings_items(),
             Mode::Find => {
                 let selected = self.current().and_then(|e| e.selected_text()).filter(|t| !t.contains('\n'));
-                input = selected.unwrap_or_else(|| self.find_query.clone());
+                // The selected text, else empty; n and N still repeat the last find until
+                // something is typed.
+                input = selected.unwrap_or_default();
                 self.find_origin = self.current().map(|e| e.selection().map_or(e.cursor, |s| s.0)).unwrap_or(0);
                 Vec::new()
             }
@@ -1016,7 +1018,8 @@ impl App {
         {
             p.selected = i;
         }
-        if mode == Mode::Find {
+        // An empty Find keeps the last query for n and N until something is typed.
+        if mode == Mode::Find && self.palette.as_ref().is_some_and(|p| !p.input.is_empty()) {
             self.find_live();
         }
     }
