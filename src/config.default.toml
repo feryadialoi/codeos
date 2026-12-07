@@ -180,6 +180,13 @@
 # [python]
 # interpreter = ".venv"
 #
+# A Markdown viewer of your own for Markdown: Open Preview (Space v) instead of the built-in
+# preview: the file goes after the command. A terminal viewer gets the whole screen until it
+# quits, then CodeOS comes back; an app (mdos opens the MarkdownOS window) just opens.
+#
+# [markdown]
+# viewer = "glow -p"        # or "mdos --term" (MarkdownOS in the terminal), or "mdos"
+#
 # Tasks of your own for the tasks list (Space .), next to the ones the project's files
 # define (package.json, Cargo.toml, go.mod, Makefile, justfile, Taskfile.yml). cwd is
 # relative to the project and may be left out.

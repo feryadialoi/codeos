@@ -3310,7 +3310,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.rs");
         std::fs::write(&path, text).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default() };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default(), markdown_viewer: Vec::new() };
         let mut app = App::new(dir, Some(path), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         app.editor().unwrap().set_cursor(cursor);
@@ -4014,6 +4014,27 @@ mod tests {
         // Each choice is one undo step.
         a.editor().unwrap().undo();
         assert!(a.current().unwrap().file.text.to_string().contains("<<<<<<< HEAD\nx"));
+    }
+
+    #[test]
+    fn space_v_runs_the_markdown_viewer_when_one_is_set() {
+        let mut a = app("x\n", 0);
+        let md = a.root.join("README.md");
+        std::fs::write(&md, "# Hi\n").unwrap();
+        a.open(&md);
+        a.markdown_viewer = vec!["glow".into(), "-p".into()];
+        keys(&mut a, " v");
+        let path = a.current().unwrap().file.path.clone().unwrap();
+        assert_eq!(a.run_outside, Some(vec!["glow".into(), "-p".into(), path.display().to_string()]));
+        assert!(path.ends_with("README.md"));
+        // No split: the viewer shows it, not the built-in preview.
+        assert_eq!(a.panes.len(), 1);
+        // Without a viewer, Space v opens the built-in preview as before.
+        a.run_outside = None;
+        a.markdown_viewer.clear();
+        keys(&mut a, " v");
+        assert!(a.run_outside.is_none());
+        assert_eq!(a.panes.len(), 2);
     }
 
     #[test]
@@ -4739,7 +4760,7 @@ mod tests {
         run(&["add", "a.rs"]);
         run(&["commit", "-q", "-m", "base"]);
         std::fs::write(dir.join("a.rs"), now).unwrap();
-        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default() };
+        let config = Config { icons: Icons::None, vim: true, lsp: Default::default(), problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default(), markdown_viewer: Vec::new() };
         let mut app = App::new(dir.clone(), Some(dir.join("a.rs")), Keymap::defaults(), Vec::new(), config);
         app.clipboard = crate::clipboard::Clipboard::memory();
         (app, dir)

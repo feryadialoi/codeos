@@ -280,6 +280,24 @@ fn main() -> io::Result<()> {
                 continue;
             }
             dirty = false;
+            if let Some(command) = app.run_outside.take() {
+                if enhanced {
+                    execute!(out, PopKeyboardEnhancementFlags)?;
+                }
+                execute!(out, DisableMouseCapture, DisableBracketedPaste, SetCursorStyle::DefaultUserShape)?;
+                ratatui::restore();
+                let said = run_outside(&command, &app.root);
+                term = ratatui::init();
+                if enhanced {
+                    execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
+                }
+                execute!(out, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::SteadyBar)?;
+                block = false;
+                term.clear()?;
+                if said.is_some() {
+                    app.message = said;
+                }
+            }
             term.draw(|frame| ui::draw(frame, &mut app))?;
             // A block cursor in vim Normal and Visual modes, a bar while typing.
             if app.block_cursor() != block {
@@ -300,6 +318,19 @@ fn main() -> io::Result<()> {
     let _ = out.flush();
     ratatui::restore();
     result
+}
+
+/// Runs `command` on the terminal itself, the editor's screen put away, until it quits: a
+/// terminal viewer (glow, mdos --term) draws as it would in a shell, kitty images included.
+/// What to tell when it could not run or failed.
+fn run_outside(command: &[String], cwd: &std::path::Path) -> Option<String> {
+    let (program, args) = command.split_first()?;
+    match std::process::Command::new(program).args(args).current_dir(cwd).status() {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(format!("{program} exited with {status}")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(format!("{program} is not installed")),
+        Err(e) => Some(format!("Can't run {program}: {e}")),
+    }
 }
 
 /// Where a crash's message is kept: the screen it was printed on is gone after the restart.
