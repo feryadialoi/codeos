@@ -1051,6 +1051,30 @@ fn inline_diagnostic(message: &str, free: usize) -> Option<String> {
     Some(out)
 }
 
+/// How far the indent guides of a blank line reach, in columns: the smaller indent of the
+/// nearest non-blank lines above and below it. Guides sit at columns below this.
+fn blank_guides(editor: &Editor, line: usize) -> usize {
+    // The indent of a line in columns, or None when it is blank.
+    let indent = |l: usize| {
+        let text = editor.file.text.line(l).to_string();
+        let text = text.trim_end_matches(['\n', '\r']);
+        let chars: Vec<char> = text.chars().collect();
+        let mut col = 0;
+        for (i, _, w) in crate::editor::clusters(text) {
+            if !matches!(chars[i], ' ' | '\t') {
+                return Some(col);
+            }
+            col += w;
+        }
+        None
+    };
+    // Far enough for any real gap between two lines of code.
+    const REACH: usize = 200;
+    let above = (line.saturating_sub(REACH)..line).rev().find_map(indent);
+    let below = (line + 1..editor.line_count().min(line + 1 + REACH)).find_map(indent);
+    above.zip(below).map_or(0, |(a, b)| a.min(b))
+}
+
 fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &[(usize, usize, u8, String)], ghost: Option<(usize, &str)>) -> Line<'static> {
     // Inlay hints only when nothing scrolls sideways or wraps (their columns are extra).
     let hints = if left == 0 && editor.wrap_width.is_none() { editor.line_hints(line) } else { Vec::new() };
@@ -1192,6 +1216,22 @@ fn render_line(editor: &Editor, line: usize, left: usize, width: usize, diags: &
         }
         col += w;
         byte += cluster.len();
+    }
+    // A blank line carries the guides of the code around it, so they run unbroken.
+    if leading && ghost.is_none() {
+        let theme = theme();
+        let guides = blank_guides(editor, line);
+        for x in col..guides.min(right) {
+            if x < left {
+                continue;
+            }
+            if x % indent_width == 0 {
+                push("│", Style::default().fg(theme.guides[(x / indent_width) % theme.guides.len()]), &mut out, &mut run);
+            } else {
+                push(" ", Style::default(), &mut out, &mut run);
+            }
+        }
+        col = col.max(guides);
     }
     if let Some((_, text)) = ghost.filter(|g| g.0 >= chars.len()) {
         push(text, ghost_style, &mut out, &mut run);
@@ -2128,6 +2168,22 @@ mod tests {
         assert!(reports_failure("--- fail: testretry (0.00s)"));
         assert!(reports_failure("thread 'x' panicked at src/csv.rs:9:5"));
         assert!(!reports_failure("ok  \tgithub.com/x/y\t0.01s"));
+    }
+
+    #[test]
+    fn a_blank_line_keeps_the_guides_around_it() {
+        let mut file = crate::file::File::untitled();
+        file.text = ropey::Rope::from_str("fn a() {\n    if x {\n        b();\n\n        c();\n    }\n\n}\n\nfn d() {}\n");
+        file.indent = crate::file::Indent::Spaces(4);
+        let editor = Editor::new(file);
+        let shown = |line: usize| render_line(&editor, line, 0, 40, &[], None).spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        // Between two lines at 8 columns: guides at 0 and 4.
+        assert_eq!(shown(3), "│   │   ");
+        // Between `}` at 4 and `}` at 0: none, like the closing line below it.
+        assert_eq!(shown(6), "");
+        // Between two top-level definitions: none.
+        assert_eq!(shown(8), "");
+        assert_eq!(shown(2), "│   │   b();");
     }
 
     #[test]
