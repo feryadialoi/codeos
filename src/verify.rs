@@ -838,7 +838,7 @@ mod tests {
     }
 
     fn outcome(passed: bool) -> Outcome {
-        Outcome { label: "l".into(), command: "cargo test".into(), passed, note: None, no_tests: false, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] }
+        Outcome { label: "l".into(), command: "cargo test".into(), passed, note: None, no_tests: false, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![], tests: vec![], skipped: 0 }
     }
 
     fn diag(severity: &str) -> Diag {

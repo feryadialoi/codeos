@@ -54,6 +54,68 @@ pub struct Outcome {
     pub summary: Option<String>,
     pub failures: Vec<Failure>,
     pub tail: Vec<String>,
+    /// Each test's own result, where the tool names them (go test -v, cargo test).
+    pub tests: Vec<TestResult>,
+    /// Tests that were skipped or ignored, so did not prove anything.
+    pub skipped: usize,
+}
+
+/// One test's result in a run: `status` is passed, failed or skipped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestResult {
+    pub name: String,
+    pub status: &'static str,
+}
+
+/// Each test's result, for the tools that print one line per test: `--- PASS: TestA` (go test
+/// -v, subtests included) and `test m::a ... ok` (cargo test).
+pub fn test_results(language: Language, output: &str) -> Vec<TestResult> {
+    let mut out = Vec::new();
+    for l in output.lines() {
+        let t = l.trim();
+        let found = match language {
+            Language::Go => [("--- PASS: ", "passed"), ("--- FAIL: ", "failed"), ("--- SKIP: ", "skipped")]
+                .iter()
+                .find_map(|(p, s)| t.strip_prefix(p).map(|rest| (rest.split_whitespace().next().unwrap_or("").to_string(), *s))),
+            Language::Rust => t.strip_prefix("test ").and_then(|rest| rest.split_once(" ... ")).map(|(name, res)| {
+                let s = if res.starts_with("ok") {
+                    "passed"
+                } else if res.starts_with("ignored") {
+                    "skipped"
+                } else {
+                    "failed"
+                };
+                (name.trim().to_string(), s)
+            }),
+            _ => None,
+        };
+        if let Some((name, status)) = found
+            && !name.is_empty()
+        {
+            out.push(TestResult { name, status });
+        }
+    }
+    out
+}
+
+/// How many tests were skipped: counted from the per-test results, or read from the summary
+/// of pytest, jest, vitest and bun ("2 skipped", "2 skip").
+pub fn skipped_count(output: &str, tests: &[TestResult]) -> usize {
+    if !tests.is_empty() {
+        return tests.iter().filter(|t| t.status == "skipped").count();
+    }
+    let mut most = 0;
+    for l in output.lines() {
+        let words: Vec<&str> = l.split(|c: char| c.is_whitespace() || c == ',' || c == '|').filter(|w| !w.is_empty()).collect();
+        for w in words.windows(2) {
+            if matches!(w[1].trim_end_matches(['.', ')']), "skipped" | "skip")
+                && let Ok(n) = w[0].trim_start_matches('(').parse::<usize>()
+            {
+                most = most.max(n);
+            }
+        }
+    }
+    most
 }
 
 /// `<file>[:<line>[:<col>]]`: the file and the 1-based line, if given.
@@ -322,7 +384,9 @@ fn run_command(language: Language, root: &Path, command: String, label: String, 
     let keep = if passed { 0 } else { 40 };
     let tail = all[all.len().saturating_sub(keep)..].to_vec();
     let no_tests = none && !timed_out && failures.is_empty();
-    Outcome { label, command, passed, note, no_tests, code, seconds, summary: summary(&output), failures, tail }
+    let tests = test_results(language, &output);
+    let skipped = skipped_count(&output, &tests);
+    Outcome { label, command, passed, note, no_tests, code, seconds, summary: summary(&output), failures, tail, tests, skipped }
 }
 
 /// The paths in `git status --porcelain -z` output that still exist after the change: a
@@ -571,6 +635,8 @@ pub fn to_json(o: &Outcome) -> Value {
         "seconds": (o.seconds * 10.0).round() / 10.0,
         "summary": o.summary,
         "failures": o.failures.iter().map(|f| json!({ "place": f.place, "message": f.message })).collect::<Vec<_>>(),
+        "tests": o.tests.iter().map(|t| json!({ "name": t.name, "status": t.status })).collect::<Vec<_>>(),
+        "skipped": o.skipped,
         "output": o.tail,
     })
 }
@@ -666,6 +732,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_test_result_is_read_with_skips() {
+        let go = "=== RUN   TestA\n--- PASS: TestA (0.00s)\n=== RUN   TestB\n    b_test.go:9: not on CI\n--- SKIP: TestB (0.00s)\n--- FAIL: TestC (0.01s)\n    --- PASS: TestC/sub (0.00s)\nFAIL\n";
+        let r = test_results(Language::Go, go);
+        let got: Vec<(&str, &str)> = r.iter().map(|t| (t.name.as_str(), t.status)).collect();
+        assert_eq!(got, [("TestA", "passed"), ("TestB", "skipped"), ("TestC", "failed"), ("TestC/sub", "passed")]);
+        assert_eq!(skipped_count(go, &r), 1);
+
+        let rust = "running 3 tests\ntest a::x ... ok\ntest a::y ... ignored, needs bend\ntest a::z ... FAILED\n\ntest result: FAILED. 1 passed; 1 failed; 1 ignored\n";
+        let r = test_results(Language::Rust, rust);
+        let got: Vec<(&str, &str)> = r.iter().map(|t| (t.name.as_str(), t.status)).collect();
+        assert_eq!(got, [("a::x", "passed"), ("a::y", "skipped"), ("a::z", "failed")]);
+
+        // Tools without a line per test: the summary's count.
+        assert_eq!(skipped_count("2 passed, 1 skipped in 0.03s\n", &[]), 1);
+        assert_eq!(skipped_count("Tests:       1 skipped, 4 passed, 5 total\n", &[]), 1);
+        assert_eq!(skipped_count(" 3 pass\n 2 skip\n 0 fail\n", &[]), 2);
+        assert_eq!(skipped_count("4 passed in 0.02s\n", &[]), 0);
+    }
+
+    #[test]
     fn targets_take_an_optional_line_and_column() {
         assert_eq!(target("src/a.rs:12"), ("src/a.rs".to_string(), Some(12)));
         assert_eq!(target("src/a.rs:12:5"), ("src/a.rs".to_string(), Some(12)));
@@ -730,7 +816,7 @@ mod tests {
 
     #[test]
     fn changed_summary_counts_runs() {
-        let o = |passed| Outcome { label: "l".into(), command: "c".into(), passed, note: None, no_tests: false, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![] };
+        let o = |passed| Outcome { label: "l".into(), command: "c".into(), passed, note: None, no_tests: false, code: Some(0), seconds: 1.0, summary: None, failures: vec![], tail: vec![], tests: vec![], skipped: 0 };
         let files = vec!["a.rs".to_string(), "b.rs".to_string()];
         assert_eq!(changed_summary(&[], &[]), "No changed files with tests");
         assert_eq!(changed_summary(&[o(true), o(true)], &files), "PASSED 2 runs in 2.0 s  (a.rs, b.rs)");
