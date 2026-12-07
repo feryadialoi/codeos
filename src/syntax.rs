@@ -613,6 +613,12 @@ pub fn make_rules(source: &str) -> Vec<(usize, usize, String)> {
     out
 }
 
+/// Whether the installed bend is version 2 or later, asked once.
+fn bend2() -> bool {
+    static BEND2: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BEND2.get_or_init(|| crate::bendcheck::major().is_some_and(|v| v >= 2))
+}
+
 /// Files larger than this are shown without colors, to keep typing fast.
 const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
 
@@ -633,6 +639,10 @@ pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
     }
     if language == Language::Http {
         return Some(crate::http::spans(source));
+    }
+    // The Bend grammar reads Bend 1; with Bend 2 installed, files are colored as Bend 2.
+    if language == Language::Bend && bend2() {
+        return Some(crate::bend2::spans(source));
     }
     let config = config(language)?;
     HIGHLIGHTER.with_borrow_mut(|highlighter| {

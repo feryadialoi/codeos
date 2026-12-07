@@ -1,6 +1,7 @@
 //! CodeOS: a code editor for the terminal.
 
 mod app;
+mod bend2;
 mod bendcheck;
 mod calls;
 mod pyenv;
