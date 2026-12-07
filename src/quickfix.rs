@@ -564,8 +564,10 @@ mod tests {
     #[test]
     fn ctrl_q_sends_find_in_project_results() {
         let mut a = app(&[("a.go", "héllo foo\n")]);
+        // Find in Project with foo typed.
+        let items = crate::palette::search_project(&a.root, "foo", 2000);
         a.search_query = "foo".into();
-        a.open_palette(crate::palette::Mode::Search);
+        a.palette = Some(crate::palette::Palette::new(crate::palette::Mode::Search, items, "foo".into()));
         a.quickfix_from_picker();
         assert!(a.palette.is_none());
         assert_eq!(a.quickfix.entries.len(), 1);
