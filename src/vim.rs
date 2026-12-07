@@ -5557,6 +5557,27 @@ mod tests {
     }
 
     #[test]
+    fn space_o_goes_between_source_control_and_its_diff() {
+        use crate::app::Focus;
+        let mut a = app("x\n", 0);
+        // Source Control is the side panel shown, its diff the open tab.
+        a.show_explorer = true;
+        a.show_scm = true;
+        a.focus = Focus::SourceControl;
+        keys(&mut a, " o");
+        assert_eq!(a.focus, Focus::Editor);
+        keys(&mut a, " o");
+        assert_eq!(a.focus, Focus::SourceControl);
+        assert!(a.show_scm);
+        // With the side panel hidden, Space o shows the Explorer as before.
+        a.focus = Focus::Editor;
+        a.show_explorer = false;
+        keys(&mut a, " o");
+        assert_eq!(a.focus, Focus::Explorer);
+        assert!(!a.show_scm);
+    }
+
+    #[test]
     fn ctrl_w_window_commands() {
         use crate::app::Focus;
         let mut a = app("x\n", 0);

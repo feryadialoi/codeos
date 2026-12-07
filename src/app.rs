@@ -1877,9 +1877,13 @@ impl App {
                 self.show_scm = false;
                 self.focus = Focus::Explorer;
             }
+            // Between the side panel and the file: Source Control when it is the side panel
+            // shown (to and from its diff tab), else the Explorer.
             Action::ToggleExplorerFocus => {
-                if self.focus == Focus::Explorer {
+                if matches!(self.focus, Focus::Explorer | Focus::SourceControl) {
                     self.run(Action::FocusEditor);
+                } else if self.show_scm && self.show_explorer {
+                    self.focus = Focus::SourceControl;
                 } else {
                     self.run(Action::FocusExplorer);
                 }

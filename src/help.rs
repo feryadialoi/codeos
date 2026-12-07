@@ -96,7 +96,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "]t  [t", "Next / previous TODO comment (TODO FIXME HACK WARN PERF NOTE TEST)");
     row(rows, "gl", "Show this line's diagnostics");
     row(rows, "Ctrl+H  Ctrl+L", "Focus left / right: Explorer | split | split");
-    row(rows, "Space o", "Toggle focus between the Explorer and the open file");
+    row(rows, "Space o", "Toggle focus between the Explorer (or Source Control, when shown) and the open file or diff");
     row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
     row(rows, "]]  [[", "Next / previous function or type");
     row(rows, "g;  g,", "Previous / next change");
