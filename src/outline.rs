@@ -192,6 +192,14 @@ fn from_tree(language: Language, tree: &tree_sitter::Tree, text: &Rope) -> Vec<R
     out
 }
 
+/// The symbols of a language colored by a lexer, which has no tree (Robot Framework, Gherkin).
+fn from_lexer(language: Language, text: &Rope) -> Vec<Raw> {
+    let source = text.to_string();
+    let c = |b: usize| text.byte_to_char(b.min(text.len_bytes()));
+    let found = crate::syntax::lexed_definitions(language, source.as_bytes()).unwrap_or_default();
+    found.into_iter().map(|(name, kind, r, at)| (name, kind, c(r.start), c(r.end), c(at))).collect()
+}
+
 fn closures_of(language: Language, tree: &tree_sitter::Tree, text: &Rope, source: &str) -> Vec<Raw> {
     let c = |b: usize| text.byte_to_char(b.min(text.len_bytes()));
     named_closures(language, tree, source).into_iter().map(|(name, a, b)| (name, "closure".to_string(), c(a), c(b), c(a))).collect()
@@ -246,7 +254,7 @@ impl App {
             let text = e.file.text.clone();
             let raw = match e.file.tree() {
                 Some(tree) => from_tree(language, tree, &text),
-                None => Vec::new(),
+                None => from_lexer(language, &text),
             };
             self.symbols.insert(path, FileSymbols { revision, from_lsp: false, list: nest(raw) });
         }

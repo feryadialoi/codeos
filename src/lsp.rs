@@ -112,6 +112,14 @@ pub const SPECS: &[Spec] = &[
         languages: &[Language::Sql],
         install: "brew install postgres-language-server || npm install -g @postgres-language-server/cli",
     },
+    Spec {
+        name: "robot",
+        // RobotCode: completion, hovers and Go to Definition of keywords and variables,
+        // and Robot's own errors. robotframework-lsp is the older server.
+        commands: &[&["robotcode", "language-server", "--stdio"], &["robotframework_ls"]],
+        languages: &[Language::Robot],
+        install: "uv tool install 'robotcode[languageserver]' || pipx install 'robotcode[languageserver]'",
+    },
 ];
 
 // ---- servers added in config.toml --------------------------------------------------------
@@ -390,6 +398,7 @@ pub fn language_id(language: Language) -> &'static str {
         Language::Toml => "toml",
         Language::Markdown => "markdown",
         Language::Sql => "sql",
+        Language::Robot => "robotframework",
         Language::Other(i) => user().languages.get(i as usize).map_or("plaintext", |l| l.name),
         _ => "plaintext",
     }

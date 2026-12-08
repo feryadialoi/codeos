@@ -48,6 +48,10 @@ pub enum Language {
     /// A MongoDB playground (.mongodb.js, .mongodb): JavaScript run by mongosh (src/db.rs),
     /// colored as JavaScript.
     MongoDb,
+    /// Robot Framework suites and resources (.robot, .resource), colored by `robot::spans`.
+    Robot,
+    /// Gherkin feature files (.feature), Karate's included, colored by `gherkin::spans`.
+    Gherkin,
     /// A language only a server in config.toml knows: an index into `lsp::user().languages`.
     Other(u8),
 }
@@ -105,6 +109,8 @@ impl Language {
             "tsv" => Language::Tsv,
             "http" | "rest" => Language::Http,
             "mongodb" => Language::MongoDb,
+            "robot" | "resource" => Language::Robot,
+            "feature" => Language::Gherkin,
             _ => return None,
         })
     }
@@ -140,6 +146,8 @@ impl Language {
             Language::Tsv => "TSV",
             Language::Http => "HTTP",
             Language::MongoDb => "MongoDB",
+            Language::Robot => "Robot Framework",
+            Language::Gherkin => "Gherkin",
             Language::Other(i) => crate::lsp::user().languages.get(i as usize).map_or("Other", |l| l.name),
         }
     }
@@ -167,6 +175,8 @@ impl Language {
             | Language::Dockerfile
             | Language::Makefile
             | Language::Http
+            | Language::Robot
+            | Language::Gherkin
             | Language::Bend => Some("#"),
             Language::Sql => Some("--"),
             Language::Requirements => Some("#"),
@@ -561,6 +571,19 @@ pub fn definitions(language: Language, tree: &Tree, source: &[u8]) -> Vec<(Strin
     out
 }
 
+/// A definition found in the text: name, kind, the bytes it covers, the byte of its name.
+pub type Definition = (String, String, std::ops::Range<usize>, usize);
+
+/// The definitions of a language colored by a lexer instead of a grammar, which has no
+/// tree: found in the text. None for other languages.
+pub fn lexed_definitions(language: Language, source: &[u8]) -> Option<Vec<Definition>> {
+    match language {
+        Language::Robot => Some(crate::robot::definitions(source)),
+        Language::Gherkin => Some(crate::gherkin::definitions(source)),
+        _ => None,
+    }
+}
+
 /// The definitions in a parsed file, in file order.
 pub fn symbols(language: Language, tree: &Tree, source: &[u8]) -> Vec<Symbol> {
     if language == Language::Bend && bend2() {
@@ -646,6 +669,12 @@ pub fn highlight(language: Language, source: &[u8]) -> Option<Vec<Span>> {
     }
     if language == Language::Http {
         return Some(crate::http::spans(source));
+    }
+    if language == Language::Robot {
+        return Some(crate::robot::spans(source));
+    }
+    if language == Language::Gherkin {
+        return Some(crate::gherkin::spans(source));
     }
     // The Bend grammar reads Bend 1; with Bend 2 installed, files are colored as Bend 2.
     if language == Language::Bend && bend2() {

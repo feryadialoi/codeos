@@ -125,8 +125,10 @@ removes); each project keeps its own. A quickfix list as in vim, filled by
 and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 
 **Code intelligence:** syntax highlighting with tree-sitter (Rust, Go, Python, JavaScript,
-TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL, pip requirements files), and language servers for Rust, Go, Python,
-JavaScript/TypeScript, HTML, Java, Swift, Bend and SQL (PostgreSQL): completion, diagnostics inline and in
+TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL, pip requirements files; Robot Framework
+and Gherkin/Karate `.feature` files by their own lexers, with tests, keywords and scenarios in the
+Outline), and language servers for Rust, Go, Python,
+JavaScript/TypeScript, HTML, Java, Swift, Bend, SQL (PostgreSQL) and Robot Framework (RobotCode): completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Call
 Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,
 highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. With
