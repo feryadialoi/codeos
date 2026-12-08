@@ -148,6 +148,65 @@ pub(crate) fn js_test(lines: &[&str], line: usize) -> Option<String> {
     None
 }
 
+/// Robot Framework on `files` through the project's Python, one test when `test` is given.
+/// Its output.xml, log.html and report.html go to a temporary folder, not the project.
+pub(crate) fn robot_command(root: &Path, files: &[String], test: Option<&str>) -> String {
+    let mut command = format!("{} -m robot --consolecolors off --console verbose --outputdir \"${{TMPDIR:-/tmp}}/codeos-robot\"", python_words(root));
+    if let Some(name) = test {
+        command.push_str(&format!(" --test {}", quote(name)));
+    }
+    for f in files {
+        command.push_str(&format!(" {}", quote(f)));
+    }
+    command
+}
+
+/// The project's Karate runner: the test class under src/test/java that runs Karate
+/// (`Runner.path(...)`, `@Karate.Test`), one that runs in parallel first. Its simple name.
+pub(crate) fn karate_runner(root: &Path) -> Option<String> {
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, found);
+            } else if p.extension().is_some_and(|x| x == "java") {
+                found.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root.join("src/test/java"), &mut files);
+    files.sort();
+    let mut runners: Vec<(bool, String)> = files
+        .iter()
+        .filter_map(|p| {
+            let text = std::fs::read_to_string(p).ok()?;
+            let karate = text.contains("com.intuit.karate") || text.contains("io.karatelabs");
+            let runs = text.contains("Runner.") || text.contains("Karate.Test") || text.contains("Karate.run");
+            let name = p.file_stem()?.to_string_lossy().into_owned();
+            (karate && runs).then(|| (!text.contains(".parallel("), name))
+        })
+        .collect();
+    runners.sort_by_key(|r| r.0);
+    runners.into_iter().next().map(|r| r.1)
+}
+
+/// Karate on `targets` (feature files, or `file:line` for one scenario): through Maven and
+/// the project's runner class, with karate.options naming the targets so the runner's own
+/// tags (`~@ignore`) still apply to whole files; else the standalone `karate` command.
+pub(crate) fn karate_command(root: &Path, targets: &[String]) -> Result<String, String> {
+    if root.join("pom.xml").is_file() {
+        let runner = karate_runner(root).ok_or("No Karate runner class in src/test/java: a JUnit test that calls Runner.path(...) or has @Karate.Test")?;
+        let mvn = if root.join("mvnw").is_file() { "./mvnw" } else { "mvn" };
+        return Ok(format!("{mvn} -q test -Dtest={runner} -Dsurefire.failIfNoSpecifiedTests=false -Dkarate.options={}", quote(&targets.join(" "))));
+    }
+    if crate::lsp::which("karate").is_some() {
+        return Ok(format!("karate {}", targets.iter().map(|t| quote(t)).collect::<Vec<_>>().join(" ")));
+    }
+    Err("Can't run Karate here: no pom.xml (Maven) in the project and no karate command on PATH".into())
+}
+
 /// The shell command that runs the tests, and a label for it. `rel` is the file's path
 /// inside `root`.
 pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: usize, scope: Scope) -> Result<(String, String), String> {
@@ -237,6 +296,26 @@ pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: us
                 Scope::File => Ok((make, file)),
             }
         }
+        Language::Robot => match scope {
+            Scope::Here => {
+                let (name, ..) = crate::robot::tests(text).into_iter().rev().find(|(_, first, last)| *first <= line && line <= *last).ok_or_else(none_here)?;
+                Ok((robot_command(root, std::slice::from_ref(&file), Some(&name)), name))
+            }
+            Scope::File => {
+                if crate::robot::tests(text).is_empty() {
+                    return Err(format!("No test cases or tasks in {file}"));
+                }
+                Ok((robot_command(root, std::slice::from_ref(&file), None), file))
+            }
+        },
+        Language::Gherkin => match scope {
+            Scope::Here => {
+                let (name, heading, _) = crate::gherkin::scenarios(text).into_iter().find(|(_, first, last)| *first <= line && line <= *last).ok_or_else(none_here)?;
+                // Karate runs the scenario whose heading is on that line, every Examples row of an outline.
+                Ok((karate_command(root, &[format!("{file}:{}", heading + 1)])?, name))
+            }
+            Scope::File => Ok((karate_command(root, std::slice::from_ref(&file))?, file)),
+        },
         other => Err(format!("Run Test does not know {} yet", other.name())),
     }
 }
