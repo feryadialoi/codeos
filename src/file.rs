@@ -332,6 +332,9 @@ impl File {
     pub fn symbols(&mut self) -> Vec<syntax::Symbol> {
         let Some(language) = self.language else { return Vec::new() };
         let source = self.text.to_string();
+        if let Some(found) = syntax::lexed_definitions(language, source.as_bytes()) {
+            return found.into_iter().map(|(name, kind, _, byte)| syntax::Symbol { name, kind, byte }).collect();
+        }
         match self.tree() {
             Some(tree) => syntax::symbols(language, tree, source.as_bytes()),
             None => Vec::new(),

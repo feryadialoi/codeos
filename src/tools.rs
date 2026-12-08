@@ -66,6 +66,7 @@ pub fn key(language: Language) -> String {
         Language::Cpp => "cpp".into(),
         Language::GoMod => "gomod".into(),
         Language::GoWork => "gowork".into(),
+        Language::Robot => "robot".into(),
         other => other.name().to_ascii_lowercase(),
     }
 }

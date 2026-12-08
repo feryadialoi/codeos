@@ -69,6 +69,9 @@ impl Icons {
             "cc" | "cpp" | "cxx" | "hpp" | "hh" => icon("\u{e61d}", 0xf34b7d),
             "java" => icon("\u{e738}", 0xcc3e44),
             "sql" => icon("\u{e706}", 0xdad8d8),
+            // Nerd Font's robot and checklist glyphs, in Robot Framework's and Cucumber's colors.
+            "robot" | "resource" => icon("\u{f06a9}", 0x00c0b5),
+            "feature" => icon("\u{f0756}", 0x23d96c),
             "swift" => icon("\u{e755}", 0xf05138),
             "lock" => icon("\u{f023}", 0x8a8f98),
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => icon("\u{f1c5}", 0xa074c4),

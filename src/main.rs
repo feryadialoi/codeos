@@ -51,6 +51,8 @@ mod terminal;
 mod mcp;
 mod csv;
 mod gowork;
+mod gherkin;
+mod robot;
 mod gitview;
 mod branches;
 mod lazygit;
