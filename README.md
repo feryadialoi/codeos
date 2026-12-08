@@ -26,7 +26,7 @@ the final say on what they change.
 |---|---|
 | 🎹 **Vim first, but approachable** | Full vim (operators, text objects, macros, registers, ex commands) with `Space` and a letter for every command, so no terminal steals a key. `mode = "default"` gives VS Code keys instead |
 | 🧠 **Language servers** | Completion, diagnostics, hover, go to definition, references, call hierarchy, rename, quick fix, inlay hints and semantic colors for Rust, Go, Python, TypeScript, Java, Swift, HTML, Markdown, SQL and any server you add |
-| 🧪 **Run and debug tests** | `▶ Run` and `⏵ Debug` on every test, results in a panel, breakpoints, stepping and variables (cargo, go, pytest, jest, vitest, bun) |
+| 🧪 **Run and debug tests** | `▶ Run` and `⏵ Debug` on every test, results in a panel, breakpoints, stepping and variables (cargo, go, pytest, jest, vitest, bun, Robot Framework, Karate) |
 | 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
 | 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
 | 👀 **Review Agent Work** | Accept or reject an agent's changes hunk by hunk, and comment on a hunk for the agent to fix |
@@ -243,8 +243,12 @@ yarn by the lockfile), cargo build, test, run, clippy and each `[[bin]]`, Go bui
 the status bar shows it running, then its exit code and time. Task: Rerun Last runs it again.
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
-vitest, Playwright, bun), and debug them with breakpoints, stepping, the call stack and variables
-(lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python).
+vitest, Playwright, bun, Robot Framework, Karate), and debug them with breakpoints, stepping, the call stack and variables
+(lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python). Robot tests run with
+`python -m robot` in the project's Python (reports go to `$TMPDIR/codeos-robot`, not the
+project); Karate scenarios run through Maven and the project's runner class (the JUnit test
+calling `Runner.path(...)` or `@Karate.Test`) with `-Dkarate.options=<file>:<line>`, so a whole
+file keeps the runner's tags, or with the `karate` command where there is no pom.xml.
 
 **Git:** change markers in the gutter, hunk preview, stage and reset, a Source Control view
 (diff, stage, commit, discard, pull, push), blame, merge conflict resolution (zdiff3), and

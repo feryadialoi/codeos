@@ -1,5 +1,5 @@
 //! `codeos test`: runs the test at a position, or a file's tests, with the project's own tool
-//! (cargo, go, pytest, jest, vitest, bun), and answers what an agent needs: passed or failed,
+//! (cargo, go, pytest, jest, vitest, bun, robot, Karate), and answers what an agent needs: passed or failed,
 //! where each failure is (`path:line`) with its message, and a short output tail. The command
 //! is the one the editor's Run Test builds, so both always agree on what "this test" means.
 
@@ -21,14 +21,16 @@ Usage:
   codeos test --changed [--base <ref>] [--json] [--timeout <seconds>]
                                                              The tests of the files changed in git
 
-Runs it with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and
+Runs it with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test, robot,
+Karate through Maven and the project's runner class, or the karate command) and
 prints PASSED or FAILED, each failure as path:line with its message, and the output's tail
 when something failed. Exit code 0 when the tests passed, 1 when not (or none ran), 2 for bad
 usage. --timeout defaults to 600 seconds.
 
 --changed runs the tests of the files changed in git (uncommitted, staged and untracked; with
 --base <ref>, also everything since the merge base of <ref> and HEAD): a test file runs its
-tests, a Rust source file runs its module's tests, a Go file runs its whole package once.
+tests, a Rust source file runs its module's tests, a Go file runs its whole package once,
+Robot suites and Karate feature files of a project run together in one run.
 Other source files, deleted files and unknown languages are skipped. It prints one summary
 line, then each failing run. Exit code 0 when all passed or nothing ran, 1 when any failed.";
 
@@ -70,6 +72,9 @@ pub struct TestResult {
 /// Each test's result, for the tools that print one line per test: `--- PASS: TestA` (go test
 /// -v, subtests included) and `test m::a ... ok` (cargo test).
 pub fn test_results(language: Language, output: &str) -> Vec<TestResult> {
+    if language == Language::Robot {
+        return robot_results(output).into_iter().map(|(name, status, _)| TestResult { name: name.to_string(), status }).collect();
+    }
     let mut out = Vec::new();
     for l in output.lines() {
         let t = l.trim();
@@ -96,6 +101,48 @@ pub fn test_results(language: Language, output: &str) -> Vec<TestResult> {
         }
     }
     out
+}
+
+/// Robot Framework's tests in its console output: `Name    | PASS |` (FAIL, SKIP), each with
+/// the message lines under it up to the next rule. A suite's own line is the same but has
+/// its count (`3 tests, 1 passed, 1 failed`) under it, so it is left out.
+fn robot_results(output: &str) -> Vec<(&str, &'static str, Vec<&str>)> {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_end();
+        let Some((name, status)) = [("| PASS |", "passed"), ("| FAIL |", "failed"), ("| SKIP |", "skipped")].iter().find_map(|(mark, s)| t.strip_suffix(mark).map(|n| (n.trim(), *s))) else {
+            continue;
+        };
+        let message: Vec<&str> = lines[i + 1..].iter().take_while(|m| !m.starts_with("-----") && !m.starts_with("=====")).copied().collect();
+        let suite = message.first().is_some_and(|m| {
+            let mut w = m.split_whitespace();
+            w.next().is_some_and(|n| n.parse::<usize>().is_ok()) && matches!(w.next(), Some("test," | "tests," | "task," | "tasks,"))
+        });
+        if !suite && !name.is_empty() {
+            out.push((name, status, message));
+        }
+    }
+    out
+}
+
+/// Where Karate says a failure is: `classpath:demo/math.feature:9` or a path from the
+/// project, as `path:line` from the project root.
+fn karate_place(at: &str, root: &Path) -> Option<String> {
+    let (file, line) = at.trim().rsplit_once(':')?;
+    line.parse::<usize>().ok()?;
+    if !file.ends_with(".feature") {
+        return None;
+    }
+    let file = match file.strip_prefix("classpath:") {
+        Some(rel) => ["src/test/java", "src/test/resources", "src/main/java", "src/main/resources"]
+            .iter()
+            .map(|d| format!("{d}/{rel}"))
+            .find(|p| root.join(p).is_file())
+            .unwrap_or_else(|| rel.to_string()),
+        None => file.to_string(),
+    };
+    Some(format!("{file}:{line}"))
 }
 
 /// How many tests were skipped: counted from the per-test results, or read from the summary
@@ -287,6 +334,40 @@ pub fn failures(language: Language, output: &str, root: &Path) -> Vec<Failure> {
                 out.push(Failure { place, message });
             }
         }
+        Language::Robot => {
+            // The place is the test's name here; `locate_robot` turns it into path:line.
+            for (name, status, message) in robot_results(output) {
+                if status == "failed" {
+                    out.push(Failure { place: name.to_string(), message: message.iter().map(|m| m.trim_end().to_string()).filter(|m| !m.is_empty()).collect() });
+                }
+            }
+        }
+        Language::Gherkin => {
+            // >>> failed features:
+            // match failed: EQUALS ... (message lines)
+            // classpath:demo/math.feature:9
+            // <<<
+            let mut inside = false;
+            let mut message: Vec<String> = Vec::new();
+            for l in &lines {
+                let t = l.trim_end();
+                if t.starts_with(">>> failed features:") {
+                    inside = true;
+                    continue;
+                }
+                if !inside {
+                    continue;
+                }
+                if t == "<<<" {
+                    break;
+                }
+                match karate_place(t, root) {
+                    Some(place) => out.push(Failure { place, message: std::mem::take(&mut message) }),
+                    None if !t.trim().is_empty() => message.push(t.to_string()),
+                    None => {}
+                }
+            }
+        }
         _ => {
             // jest / vitest / bun: a message, then a stack with (path:line:col) or at path:line:col.
             let mut message: Vec<String> = Vec::new();
@@ -316,6 +397,10 @@ pub fn failures(language: Language, output: &str, root: &Path) -> Vec<Failure> {
 
 /// The tool's own summary line, if it printed one.
 fn summary(output: &str) -> Option<String> {
+    // Karate's totals: `scenarios:    3 | passed:     2 | failed: 1`, the last one printed.
+    if let Some(l) = output.lines().rev().map(str::trim).find(|l| l.starts_with("scenarios:") && l.contains("| passed:")) {
+        return Some(l.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
     let starts = ["test result:", "Tests:", "Ran ", " Test Files", "Test Files"];
     output
         .lines()
@@ -337,6 +422,9 @@ fn nothing_ran(language: Language, output: &str, code: Option<i32>) -> bool {
         Language::Rust => output.contains("running 0 tests") && !output.lines().any(|l| l.starts_with("running ") && !l.starts_with("running 0 ")),
         Language::Go => output.contains("no tests to run") || output.contains("[no test files]"),
         Language::Python => code == Some(5) || output.contains("no tests ran"),
+        Language::Robot => output.contains("contains no tests"),
+        // A line with no scenario on it runs nothing and passes.
+        Language::Gherkin => summary(output).is_some_and(|s| s.starts_with("scenarios: 0 ")),
         _ => output.contains("No tests found") || output.contains("No test files found") || output.contains("0 pass\n") && output.contains("0 fail"),
     }
 }
@@ -358,7 +446,26 @@ pub fn run(file: &str, line: Option<usize>, timeout: Duration) -> Result<Outcome
             e
         }
     })?;
-    Ok(run_command(language, &root, command, label, timeout))
+    let mut outcome = run_command(language, &root, command, label, timeout);
+    if language == Language::Robot {
+        locate_robot(&mut outcome, &root, &[rel.to_string_lossy().into_owned()]);
+    }
+    Ok(outcome)
+}
+
+/// Robot names a failed test but not its file: finds each name in `files` (paths in `root`)
+/// and makes the place `path:line` of the test's name.
+fn locate_robot(o: &mut Outcome, root: &Path, files: &[String]) {
+    let tests: Vec<(String, String, usize)> = files
+        .iter()
+        .filter_map(|f| Some((f, std::fs::read_to_string(root.join(f)).ok()?)))
+        .flat_map(|(f, text)| crate::robot::tests(&text).into_iter().map(move |(name, line, _)| (f.clone(), name, line)))
+        .collect();
+    for failure in &mut o.failures {
+        if let Some((f, _, line)) = tests.iter().find(|(_, name, _)| *name == failure.place) {
+            failure.place = format!("{f}:{}", line + 1);
+        }
+    }
 }
 
 /// Runs a built test command in `root` and reads its output.
@@ -472,6 +579,7 @@ pub fn plan(files: &[PathBuf]) -> Vec<Planned> {
     // JS/TS test files of one runner in one project run together: one command, so a build
     // step in the project's script (vite build before Playwright) happens once.
     let mut js: Vec<(PathBuf, crate::jsrunner::Runner, Language, Vec<String>)> = Vec::new();
+    let mut suites: Vec<(PathBuf, Language, Vec<String>)> = Vec::new();
     for path in files {
         let Some(language) = Language::detect(path) else { continue };
         let root = crate::cli::project_root(path);
@@ -485,6 +593,18 @@ pub fn plan(files: &[PathBuf]) -> Vec<Planned> {
             match js.iter_mut().find(|(r, k, _, _)| *r == root && *k == runner) {
                 Some((_, _, _, list)) => list.push(shown),
                 None => js.push((root, runner, language, vec![shown])),
+            }
+            continue;
+        }
+        // Robot suites and feature files of one project run together too: one robot run, one
+        // Maven start. A Robot file with no tests (a resource, only keywords) is skipped.
+        if matches!(language, Language::Robot | Language::Gherkin) {
+            if language == Language::Robot && std::fs::read_to_string(path).map_or(true, |t| crate::robot::tests(&t).is_empty()) {
+                continue;
+            }
+            match suites.iter_mut().find(|(r, l, _)| *r == root && *l == language) {
+                Some((_, _, list)) => list.push(shown),
+                None => suites.push((root, language, vec![shown])),
             }
             continue;
         }
@@ -508,6 +628,12 @@ pub fn plan(files: &[PathBuf]) -> Vec<Planned> {
     }
     for (root, runner, language, files) in js {
         let command = crate::jsrunner::command_many(&root, runner, &files);
+        let label = if files.len() == 1 { files[0].clone() } else { format!("{} test files", files.len()) };
+        runs.push(Planned { root, command, label, language, files });
+    }
+    for (root, language, files) in suites {
+        let command = if language == Language::Robot { Ok(testrun::robot_command(&root, &files, None)) } else { testrun::karate_command(&root, &files) };
+        let Ok(command) = command else { continue };
         let label = if files.len() == 1 { files[0].clone() } else { format!("{} test files", files.len()) };
         runs.push(Planned { root, command, label, language, files });
     }
@@ -560,7 +686,10 @@ pub(crate) fn run_files(top: &Path, files: &[String], timeout: Duration) -> Chan
     let mut outcomes = Vec::new();
     let mut untested = Vec::new();
     for p in plan(&paths) {
-        let o = run_command(p.language, &p.root, p.command, p.label, timeout);
+        let mut o = run_command(p.language, &p.root, p.command, p.label, timeout);
+        if p.language == Language::Robot {
+            locate_robot(&mut o, &p.root, &p.files);
+        }
         if o.no_tests {
             untested.extend(p.files.iter().filter(|f| !untested.contains(*f)).cloned().collect::<Vec<_>>());
             continue;
@@ -811,6 +940,84 @@ mod tests {
         assert_eq!(commands[..2], ["cargo test 'a::'", "go test ./shop -v"]);
         assert!(commands[2].ends_with(" -m pytest -q 'test_util.py'"), "{}", commands[2]);
         assert_eq!(runs[1].files, ["shop/a.go", "shop/b_test.go"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const ROBOT_OUT: &str = "==============================================================================\nLogin                                                                         \n==============================================================================\nAdds                                                                  | PASS |\n------------------------------------------------------------------------------\nWrong Sum                                                             | FAIL |\nsum is off: 2 != 3\n------------------------------------------------------------------------------\nLater                                                                 | SKIP |\nnot ready\n------------------------------------------------------------------------------\nLogin                                                                 | FAIL |\n3 tests, 1 passed, 1 failed, 1 skipped\n==============================================================================\nOutput:  /tmp/codeos-robot/output.xml\n";
+
+    #[test]
+    fn robot_results_failures_and_summary() {
+        let r = test_results(Language::Robot, ROBOT_OUT);
+        let got: Vec<(&str, &str)> = r.iter().map(|t| (t.name.as_str(), t.status)).collect();
+        assert_eq!(got, [("Adds", "passed"), ("Wrong Sum", "failed"), ("Later", "skipped")]);
+        assert_eq!(skipped_count(ROBOT_OUT, &r), 1);
+        let f = failures(Language::Robot, ROBOT_OUT, Path::new("/p"));
+        assert_eq!(f, [Failure { place: "Wrong Sum".into(), message: vec!["sum is off: 2 != 3".into()] }]);
+        assert_eq!(summary(ROBOT_OUT).as_deref(), Some("3 tests, 1 passed, 1 failed, 1 skipped"));
+        assert!(nothing_ran(Language::Robot, "[ ERROR ] Suite 'Login' contains no tests matching name 'Nope'.\n", Some(252)));
+        assert!(!nothing_ran(Language::Robot, ROBOT_OUT, Some(1)));
+
+        // The test's name becomes its place in the file.
+        let dir = std::env::temp_dir().join(format!("codeos-robot-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("tests/login.robot"), "*** Test Cases ***\nAdds\n    Log    1\n\nWrong Sum\n    Log    2\n").unwrap();
+        let mut o = run_command(Language::Robot, &dir, format!("printf '%s' {}", testrun::quote(ROBOT_OUT)), "x".into(), Duration::from_secs(10));
+        locate_robot(&mut o, &dir, &["tests/login.robot".into()]);
+        assert_eq!(o.failures[0].place, "tests/login.robot:5");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn karate_failures_point_at_the_feature_line() {
+        let out = "scenarios:  2 | passed:  1 | failed:  1 | time: 0.0436\nKarate version: 1.5.1\n======================================================\nelapsed:   1.27 | threads:    2 | thread time: 0.05 \nfeatures:     2 | skipped:    0 | efficiency: 0.02\nscenarios:    3 | passed:     2 | failed: 1\n======================================================\n>>> failed features:\nmatch failed: EQUALS\n  $ | not equal | match failed for name: 'n' (MAP:MAP)\n  {\"n\":1}\n  {\"n\":2}\n\nclasspath:demo/math.feature:9\n<<<\n[ERROR] Tests run: 1, Failures: 1\n";
+        let dir = std::env::temp_dir().join(format!("codeos-karate-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src/test/java/demo")).unwrap();
+        std::fs::write(dir.join("src/test/java/demo/math.feature"), "Feature: m\n").unwrap();
+        let f = failures(Language::Gherkin, out, &dir);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].place, "src/test/java/demo/math.feature:9");
+        assert_eq!(f[0].message[0], "match failed: EQUALS");
+        assert_eq!(f[0].message.len(), 4);
+        assert_eq!(summary(out).as_deref(), Some("scenarios: 3 | passed: 2 | failed: 1"));
+        assert!(nothing_ran(Language::Gherkin, "scenarios:    0 | passed:     0 | failed: 0\n", Some(0)));
+        assert!(!nothing_ran(Language::Gherkin, out, Some(1)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn robot_and_karate_commands_and_plans() {
+        let dir = std::env::temp_dir().join(format!("codeos-suites-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src/test/java/demo")).unwrap();
+        std::fs::create_dir_all(dir.join("robot")).unwrap();
+        std::fs::write(dir.join("pom.xml"), "<project/>").unwrap();
+        std::fs::write(dir.join("src/test/java/demo/Helper.java"), "class Helper {}").unwrap();
+        std::fs::write(dir.join("src/test/java/demo/OneTest.java"), "import com.intuit.karate.junit5.Karate;\nclass OneTest { @Karate.Test Karate t() { return Karate.run(\"a\"); } }").unwrap();
+        std::fs::write(dir.join("src/test/java/demo/AllTest.java"), "import com.intuit.karate.Runner;\nclass AllTest { void t() { Runner.path(\"classpath:demo\").parallel(4); } }").unwrap();
+        let feature = "Feature: f\n  Background:\n    * def a = 1\n  Scenario: one\n    * match a == 1\n";
+        std::fs::write(dir.join("src/test/java/demo/a.feature"), feature).unwrap();
+        std::fs::write(dir.join("src/test/java/demo/b.feature"), feature).unwrap();
+        let suite = "*** Test Cases ***\nIt Works\n    Log    1\n";
+        std::fs::write(dir.join("robot/a.robot"), suite).unwrap();
+        std::fs::write(dir.join("robot/keys.resource"), "*** Keywords ***\nK\n    Log    1\n").unwrap();
+
+        // The runner that runs in parallel is the one to use.
+        assert_eq!(testrun::karate_runner(&dir).as_deref(), Some("AllTest"));
+        let rel = Path::new("src/test/java/demo/a.feature");
+        let (here, label) = testrun::command(Language::Gherkin, &dir, rel, feature, 4, Scope::Here).unwrap();
+        assert_eq!(here, "mvn -q test -Dtest=AllTest -Dsurefire.failIfNoSpecifiedTests=false -Dkarate.options='src/test/java/demo/a.feature:4'");
+        assert_eq!(label, "one");
+        assert!(testrun::command(Language::Gherkin, &dir, rel, feature, 2, Scope::Here).is_err(), "the Background is no scenario");
+        let (r, label) = testrun::command(Language::Robot, &dir, Path::new("robot/a.robot"), suite, 2, Scope::Here).unwrap();
+        assert!(r.ends_with(" -m robot --consolecolors off --console verbose --outputdir \"${TMPDIR:-/tmp}/codeos-robot\" --test 'It Works' 'robot/a.robot'"), "{r}");
+        assert_eq!(label, "It Works");
+        assert!(testrun::command(Language::Robot, &dir, Path::new("robot/keys.resource"), "*** Keywords ***\nK\n", 0, Scope::File).is_err());
+
+        let files: Vec<PathBuf> = ["src/test/java/demo/a.feature", "src/test/java/demo/b.feature", "robot/a.robot", "robot/keys.resource"].iter().map(|f| dir.join(f)).collect();
+        let runs = plan(&files);
+        let commands: Vec<&str> = runs.iter().map(|r| r.command.as_str()).collect();
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        assert!(commands[0].ends_with("'src/test/java/demo/a.feature src/test/java/demo/b.feature'"), "{}", commands[0]);
+        assert!(commands[1].ends_with(" 'robot/a.robot'"), "{}", commands[1]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -349,10 +349,27 @@ pub fn definitions(source: &[u8]) -> Vec<(String, String, Range<usize>, usize)> 
     out
 }
 
+/// The scenarios of a feature (Scenario, Scenario Outline, Example; not Background), for
+/// Run Test: name, heading line and last line (from 0).
+pub fn scenarios(source: &str) -> Vec<(String, usize, usize)> {
+    let line_of = |byte: usize| source[..byte.min(source.len())].matches('\n').count();
+    definitions(source.as_bytes())
+        .into_iter()
+        .filter(|(_, kind, _, at)| kind == "function" && !source[*at..].starts_with("Background:"))
+        .map(|(name, _, range, at)| (name, line_of(at), line_of(range.end.saturating_sub(1).max(at))))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::syntax::name_of;
+
+    #[test]
+    fn scenarios_leave_out_the_background() {
+        let src = "Feature: F\n  Background:\n    * def a = 1\n  Scenario: one\n    * print 1\n\n  Scenario Outline: two <n>\n    * print 2\n    Examples:\n      | n |\n      | 1 |\n";
+        assert_eq!(scenarios(src), [("one".to_string(), 3, 4), ("two <n>".to_string(), 6, 10)]);
+    }
 
     fn colored(src: &str) -> Vec<(&str, &'static str)> {
         spans(src.as_bytes()).iter().map(|s| (&src[s.start..s.end], name_of(s.highlight))).collect()

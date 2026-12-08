@@ -282,10 +282,53 @@ pub fn definitions(source: &[u8]) -> Vec<(String, String, Range<usize>, usize)> 
     out
 }
 
+/// The tests and tasks of a suite, for Run Test: name, first line and last line (from 0),
+/// the last being the last non-blank line of its steps. Keywords are not tests.
+pub fn tests(source: &str) -> Vec<(String, usize, usize)> {
+    let mut out: Vec<(String, usize, usize)> = Vec::new();
+    let mut in_tests = false;
+    // Whether the last entry is still open (its steps may follow).
+    let mut open = false;
+    for (n, (_, line)) in lines(source).enumerate() {
+        if line.starts_with('*') {
+            let name = line.trim_matches(|c: char| c == '*' || c.is_whitespace()).to_ascii_lowercase();
+            in_tests = matches!(name.as_str(), "test cases" | "test case" | "tasks" | "task");
+            open = false;
+            continue;
+        }
+        if !in_tests || line.trim().is_empty() {
+            continue;
+        }
+        let first = cells(line).into_iter().next();
+        let starts = !line.starts_with([' ', '\t']) && first.as_ref().is_some_and(|c| !line[c.clone()].starts_with('#') && &line[c.clone()] != "...");
+        match first {
+            Some(cell) if starts => {
+                out.push((line[cell].to_string(), n, n));
+                open = true;
+            }
+            _ if open => {
+                if let Some(last) = out.last_mut() {
+                    last.2 = n;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::syntax::name_of;
+
+    #[test]
+    fn tests_are_found_in_test_and_task_sections_only() {
+        let found = super::tests(SUITE);
+        assert_eq!(found, [("Valid Login".to_string(), 8, 14)]);
+        assert!(super::tests("*** Keywords ***\nK\n    Log    x\n").is_empty());
+        assert_eq!(super::tests("*** Tasks ***\nA\n    Log    1\n\nB\n    Log    2\n"), [("A".to_string(), 1, 2), ("B".to_string(), 4, 5)]);
+    }
 
     fn colored(src: &str) -> Vec<(&str, &'static str)> {
         spans(src.as_bytes()).iter().map(|s| (&src[s.start..s.end], name_of(s.highlight))).collect()

@@ -74,6 +74,11 @@ pub fn test_marks(language: Language, lines: &[&str]) -> Vec<TestMark> {
         let list = if language == Language::Sql { crate::db::statements(&text) } else { crate::db::mongo_blocks(&text) };
         return list.into_iter().map(|s| TestMark { lens_line: s.first, decl_line: s.first, name: s.text }).collect();
     }
+    if language == Language::Robot || language == Language::Gherkin {
+        let text = lines.join("\n");
+        let list = if language == Language::Robot { crate::robot::tests(&text) } else { crate::gherkin::scenarios(&text) };
+        return list.into_iter().map(|(name, line, _)| TestMark { lens_line: line, decl_line: line, name }).collect();
+    }
     if language == Language::Makefile {
         let text = lines.join("\n");
         let rules = crate::syntax::make_rules(&text);
@@ -194,7 +199,8 @@ impl App {
                 });
                 ("▶ Run", result)
             }
-            _ => return pieces(self.lens_status(tab, &mark.name), language != Some(Language::Makefile)),
+            // No debugger for a make target, a Robot test or a Karate scenario.
+            _ => return pieces(self.lens_status(tab, &mark.name), !matches!(language, Some(Language::Makefile | Language::Robot | Language::Gherkin))),
         };
         let plain = |t: &str, click| Piece { text: t.to_string(), click, color: None };
         let mut out = vec![plain("  ", None), plain(label, Some(Click::Run))];
