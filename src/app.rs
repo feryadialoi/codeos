@@ -213,6 +213,8 @@ pub struct App {
     /// The file the picker's preview pane shows, read once.
     pub preview: palette::PreviewCache,
     dragging: bool,
+    /// Where a drag in the text started, for Alt+drag's column (block) selection.
+    drag_from: usize,
     /// The side panel's width when the user changed it (drag or command), remembered across runs.
     pub explorer_width: Option<u16>,
     /// The side panel's border is being dragged.
@@ -353,6 +355,7 @@ impl App {
             palette_origin: None,
             preview: palette::PreviewCache::default(),
             dragging: false,
+            drag_from: 0,
             explorer_width: None,
             resizing_explorer: false,
             script: crate::script::Script::new(),
@@ -1952,7 +1955,7 @@ impl App {
             Action::Paste => {
                 let (text, whole) = self.clipboard.paste();
                 if let Some(e) = self.editor() {
-                    e.each(|e| e.paste(&text, whole));
+                    e.paste_each(&text, whole);
                 }
             }
             Action::ToggleComment => {
@@ -2057,7 +2060,8 @@ impl App {
         } else if self.focus == Focus::Editor
             && let Some(e) = self.editor()
         {
-            e.each(|e| e.insert_text(text));
+            // One line per cursor when the text has as many lines as there are cursors.
+            e.paste_each(text, false);
             self.follow_cursor = true;
         }
     }
@@ -2701,7 +2705,15 @@ impl App {
                     self.lens_click(line, click);
                 } else if self.layout.text.contains(at) {
                     self.focus = Focus::Editor;
+                    // A new click ends a selection made before, vim's Visual mode included.
+                    if !shift && self.vim.as_ref().is_some_and(|v| matches!(v.mode, crate::vim::Mode::Visual | crate::vim::Mode::VisualLine | crate::vim::Mode::VisualBlock)) {
+                        self.vim_escape();
+                    }
+                    if let Some(e) = self.editor() {
+                        e.single_cursor();
+                    }
                     self.click_text(at, shift);
+                    self.drag_from = self.current().map_or(0, |e| e.anchor.unwrap_or(e.cursor));
                     self.dragging = true;
                 }
             }
@@ -2716,6 +2728,14 @@ impl App {
                     ev.row.clamp(text.y, text.bottom().saturating_sub(1)),
                 );
                 self.click_text(clamped, true);
+                // Alt+drag selects a block: one selection per line, the same columns.
+                let block = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::ALT);
+                let (from, to) = (self.drag_from, self.current().map_or(0, |e| e.cursor));
+                if self.vim.is_some() {
+                    self.vim_mouse_select(from, to, block);
+                } else if block && let Some(e) = self.editor() {
+                    e.column_select(from, to);
+                }
                 if ev.row < text.y {
                     self.scroll(-1);
                 } else if ev.row >= text.bottom() {

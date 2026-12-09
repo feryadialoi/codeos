@@ -143,10 +143,16 @@ impl Editor {
     /// never moves a cursor that has not had its turn. Cursors already done move by however
     /// much the text grew or shrank. The whole run undoes as one step.
     pub fn each(&mut self, mut step: impl FnMut(&mut Editor)) {
+        self.each_indexed(|e, _| step(e));
+    }
+
+    /// `each`, telling `step` which cursor it runs for: 0 for the first in the file.
+    pub fn each_indexed(&mut self, mut step: impl FnMut(&mut Editor, usize)) {
         if self.extra.is_empty() {
-            step(self);
+            step(self, 0);
             return;
         }
+        let count = self.extra.len() + 1;
         let main = Cursor { cursor: self.cursor, anchor: self.anchor, want_col: self.want_col };
         let mut all: Vec<(Cursor, bool)> = self.extra.drain(..).map(|c| (c, false)).collect();
         all.push((main, true));
@@ -158,7 +164,7 @@ impl Editor {
             self.want_col = c.want_col;
             self.in_batch = i > 0;
             let before = self.len() as isize;
-            step(self);
+            step(self, count - 1 - i);
             let delta = self.len() as isize - before;
             if delta != 0 {
                 let shift = |x: usize| (x as isize + delta).max(0) as usize;
@@ -232,6 +238,34 @@ impl Editor {
         self.want_col = None;
         self.last_change = Change::None;
         true
+    }
+
+    /// A column (block) selection from `from` to `to`, as Alt+drag makes it: on every line
+    /// between them, the same columns selected, each its own cursor. Lines too short to
+    /// reach the left column are left out. The main cursor is on `to`'s line.
+    pub fn column_select(&mut self, from: usize, to: usize) {
+        let col = |e: &Editor, p: usize| p - e.line_start(e.line_of(p));
+        let (from_col, to_col) = (col(self, from), col(self, to));
+        let (left, right) = (from_col.min(to_col), from_col.max(to_col));
+        let (first, last) = (self.line_of(from.min(to)), self.line_of(from.max(to)));
+        let main_line = self.line_of(to);
+        self.extra.clear();
+        for line in first..=last {
+            let (start, end) = (self.line_start(line), self.line_end(line));
+            if line != main_line && end - start < left {
+                continue;
+            }
+            let (a, b) = (start + left.min(end - start), start + right.min(end - start));
+            // The cursor is on the side the pointer moved to.
+            let (anchor, cursor) = if to_col >= from_col { (a, b) } else { (b, a) };
+            if line == main_line {
+                self.anchor = Some(anchor);
+                self.cursor = cursor;
+            } else {
+                self.extra.push(Cursor { cursor, anchor: Some(anchor), want_col: None });
+            }
+        }
+        self.last_change = Change::None;
     }
 
     /// Adds a cursor on the line above or below the main one.
@@ -1412,6 +1446,29 @@ impl Editor {
     }
 
     /// Pastes text; a whole line copied without a selection goes above the cursor's line.
+    /// The clipboard's text split one part per cursor, when there are several cursors and
+    /// as many lines as cursors (what copying several selections gives): None otherwise.
+    pub fn parts_for_cursors(&self, text: &str) -> Option<Vec<String>> {
+        if self.extra.is_empty() {
+            return None;
+        }
+        let text = text.replace("\r\n", "\n");
+        let parts: Vec<String> = text.strip_suffix('\n').unwrap_or(&text).split('\n').map(String::from).collect();
+        (parts.len() == self.extra.len() + 1).then_some(parts)
+    }
+
+    /// Paste at every cursor: each cursor gets its own line when the text has one line per
+    /// cursor, else every cursor gets all of it.
+    pub fn paste_each(&mut self, text: &str, whole_line: bool) {
+        match self.parts_for_cursors(text) {
+            Some(parts) => self.each_indexed(|e, i| {
+                let part = if whole_line { format!("{}\n", parts[i]) } else { parts[i].clone() };
+                e.paste(&part, whole_line);
+            }),
+            None => self.each(|e| e.paste(text, whole_line)),
+        }
+    }
+
     pub fn paste(&mut self, text: &str, whole_line: bool) {
         if whole_line && self.selection().is_none() {
             self.begin(Change::Other);
