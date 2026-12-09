@@ -2616,6 +2616,16 @@ impl App {
                 self.spell_mark(k == 'g');
                 false
             }
+            // Sideways by half the view, as in the Explorer: zh and zH left, zl and zL right.
+            Kind::Z(k @ ('h' | 'H' | 'l' | 'L')) => {
+                let (height, width) = (self.layout.text.height as usize, self.layout.text.width as usize);
+                let half = (width / 2).max(1) as isize;
+                if let Some(e) = self.editor() {
+                    e.scroll_sideways(if matches!(k, 'h' | 'H') { -half } else { half }, height, width);
+                }
+                self.follow_cursor = false;
+                false
+            }
             Kind::Z(k) => {
                 let height = self.layout.text.height as usize;
                 if let Some(e) = self.editor() {

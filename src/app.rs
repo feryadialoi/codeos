@@ -2788,6 +2788,21 @@ impl App {
                 let back = matches!(ev.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollUp);
                 self.side_left = if back { self.side_left.saturating_sub(4) } else { self.side_left + 4 };
             }
+            // Sideways over a split, the same way; the cursor stays where it is.
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self.palette.is_none()
+                    && self.help.is_none()
+                    && (shift || matches!(ev.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight))
+                    && let Some(&(rect, k)) = self.layout.panes.iter().find(|(r, _)| r.contains(at)) =>
+            {
+                let back = matches!(ev.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollUp);
+                if let Some(e) = self.panes.get(k).copied().and_then(|t| self.tabs.get_mut(t)) {
+                    e.scroll_sideways(if back { -4 } else { 4 }, rect.height as usize, rect.width as usize);
+                }
+                if k == self.pane {
+                    self.follow_cursor = false;
+                }
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let lines = if ev.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
                 if let Some(h) = self.help.as_mut() {

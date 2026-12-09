@@ -335,6 +335,7 @@ editor, so `Cmd+C`, `Cmd+V` and `Cmd+D` keep working there.
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
 | `s` + characters + label | Jump labels (as flash.nvim): every match on screen gets a one or two letter label, type it to jump; works after `d c > < gc g~` (`ds ab` then the label deletes to there) and in Visual; `Enter` takes the nearest, `Esc` stops. `cl` changes one character |
 | `Ctrl+d Ctrl+u Ctrl+f Ctrl+e Ctrl+y`, `zz zt zb` | Scroll (`Ctrl+b` stays Show/Hide Explorer) |
+| `zh zl` (`zH zL`), a sideways swipe or `Shift`+wheel | Scroll the editor sideways by half its width (the swipe and wheel by 4 columns), up to the end of the longest line in view; the cursor stays where it is |
 | `Ctrl+o Ctrl+i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
 | `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
@@ -442,7 +443,7 @@ there).
 | vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `c` comments on it for the agent, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
 | `Alt+1` `Alt+2` `Alt+3` `Alt+0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `Alt+Enter` keeps the part the cursor is in |
 | `F7` / `Shift+F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
-| `Ctrl+Alt+B` / `Cmd+Alt+B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit |
+| `Ctrl+Alt+B` / `Cmd+Alt+B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit. On from the start; `blame = false` in config.toml (or Settings) starts with it off |
 | vim `Space L`, "Git: File History", "Git: Log" | The file's commits (following renames), or the repository's, in a picker whose preview is the selected commit's diff; Enter opens the whole commit in a tab: its message, the files it changed (Enter on one jumps to its diff) and every diff (Enter on a line opens the file there) |
 | vim `Space V`, "Git: Branches..." | Branches, local then remote, the current one marked, with their last commit's age and a preview of their log: Enter switches (refused, naming the files, when uncommitted changes would be overwritten; nothing is stashed or discarded for you), `Ctrl+N` makes a branch of the typed name, `Ctrl+D` (or `dd` in Normal mode) deletes one after asking. Open files reload after a switch |
 | "Git: Stash Changes...", "Git: Stash List..." | Stash every change (new files too) with a message; the list previews each stash's diff: Enter applies, `p` pops, `dd` drops after asking |

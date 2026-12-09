@@ -241,6 +241,7 @@ fn main() -> io::Result<()> {
     let arg = open.clone();
     let mut app = App::new(root, open, keymap, problems, config);
     app.breadcrumbs = config::flag("breadcrumbs", true);
+    app.blame_on = config::flag("blame", true);
     app.script_init(&config::dir().join("init.lua"));
     // Last time's tabs, then the file asked for in front.
     app.restore_session();
