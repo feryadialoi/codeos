@@ -99,6 +99,9 @@ codeos src/main.rs  # open a file
 Language servers install with `codeos lsp install <language>`; `codeos lsp status` shows
 which are there.
 
+Hands-on tutorials for every feature, from editing to debugging, Git and agents, are in
+[docs/tutorial](docs/tutorial/README.md).
+
 ## 🧰 Features
 
 **Editing:** multi-cursor (`Cmd+D`, add cursor above and below), syntax-aware Expand
