@@ -22,11 +22,12 @@ pub struct Annotations {
 }
 
 /// What the prompt is for: the file (relative to the repository), the first line (from 1) and
-/// the lines' text.
+/// the lines' text, with the lines above and below them.
 pub struct Pending {
     file: String,
     first: usize,
     lines: Vec<String>,
+    around: (Option<String>, Option<String>),
 }
 
 /// One annotation as the editor draws it, on the line (from 0) it is on now.
@@ -103,12 +104,14 @@ impl App {
             Some((a, b)) => (e.line_of(a), e.line_of(if b > a && b == e.line_start(e.line_of(b)) { b - 1 } else { b })),
             None => (e.line_of(e.cursor), e.line_of(e.cursor)),
         };
-        let lines: Vec<String> = (first..=last).map(|l| e.file.text.line(l).to_string().trim_end_matches(['\n', '\r']).to_string()).collect();
+        let text_of = |l: usize| e.file.text.line(l).to_string().trim_end_matches(['\n', '\r']).to_string();
+        let lines: Vec<String> = (first..=last).map(text_of).collect();
+        let around = (first.checked_sub(1).map(text_of), (last + 1 < e.file.text.len_lines()).then(|| text_of(last + 1)));
         let Some(file) = self.repo_path(&path) else {
             self.message = Some("This file is outside the repository".into());
             return;
         };
-        self.annotating = Some(Pending { file, first: first + 1, lines });
+        self.annotating = Some(Pending { file, first: first + 1, lines, around });
         self.palette = Some(Palette::new(Mode::Annotate, Vec::new(), String::new()));
     }
 
@@ -125,7 +128,7 @@ impl App {
         }
         let Some(a) = self.annotations.as_ref().filter(|a| !a.dir.as_os_str().is_empty()) else { return };
         let (dir, label) = (a.dir.clone(), a.label.clone());
-        self.message = Some(match comments::annotate(&dir, &label, &p.file, p.first, &p.lines, text) {
+        self.message = Some(match comments::annotate(&dir, &label, &p.file, p.first, &p.lines, p.around, text) {
             Ok(id) => format!("Annotation #{id} saved: the agent reads it with codeos review comments"),
             Err(e) => format!("Annotation not saved: {e}"),
         });

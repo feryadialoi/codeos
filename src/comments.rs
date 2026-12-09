@@ -36,6 +36,9 @@ pub struct Comment {
     /// An annotation, written on lines in the editor (Space N) rather than on a hunk in a
     /// review: its last line. `hunk` then holds the lines themselves, `line` the first.
     pub end: Option<usize>,
+    /// An annotation's neighbors when written: the line above its first and the line below
+    /// its last, to find its place again once the agent has rewritten its own lines.
+    pub around: (Option<String>, Option<String>),
 }
 
 impl Comment {
@@ -52,6 +55,7 @@ impl Comment {
             "id": self.id, "file": self.file, "line": self.line, "end": self.end, "hunk": self.hunk,
             // As a string: JSON numbers lose a u64's last digits in some readers.
             "key": self.key.to_string(), "text": self.text, "done": self.done, "reply": self.reply, "at": self.at,
+            "above": self.around.0, "below": self.around.1,
         })
     }
 
@@ -67,6 +71,7 @@ impl Comment {
             reply: v["reply"].as_str().map(String::from),
             at: v["at"].as_u64().unwrap_or(0),
             end: v["end"].as_u64().map(|e| e as usize),
+            around: (v["above"].as_str().map(String::from), v["below"].as_str().map(String::from)),
         })
     }
 }
@@ -124,13 +129,14 @@ pub fn add(dir: &Path, label: &str, file: &str, hunk: &[String], key: u64, text:
     let mut all = load(dir, label);
     let id = all.iter().map(|c| c.id).max().unwrap_or(0) + 1;
     let line = hunk.first().map_or(1, |h| new_line(h));
-    all.push(Comment { id, file: file.to_string(), line, hunk: hunk.to_vec(), key, text: text.to_string(), done: false, reply: None, at: now(), end: None });
+    all.push(Comment { id, file: file.to_string(), line, hunk: hunk.to_vec(), key, text: text.to_string(), done: false, reply: None, at: now(), end: None, around: (None, None) });
     save(dir, label, &all)?;
     Ok(id)
 }
 
-/// Adds an annotation on lines `first..=first + lines.len() - 1` (from 1) of `file`; its id.
-pub fn annotate(dir: &Path, label: &str, file: &str, first: usize, lines: &[String], text: &str) -> std::io::Result<u32> {
+/// Adds an annotation on lines `first..=first + lines.len() - 1` (from 1) of `file`, with the
+/// lines above and below them (`around`); its id.
+pub fn annotate(dir: &Path, label: &str, file: &str, first: usize, lines: &[String], around: (Option<String>, Option<String>), text: &str) -> std::io::Result<u32> {
     let mut all = load(dir, label);
     let id = all.iter().map(|c| c.id).max().unwrap_or(0) + 1;
     let end = first + lines.len().max(1) - 1;
@@ -145,6 +151,7 @@ pub fn annotate(dir: &Path, label: &str, file: &str, first: usize, lines: &[Stri
         reply: None,
         at: now(),
         end: Some(end),
+        around,
     });
     save(dir, label, &all)?;
     Ok(id)
@@ -161,20 +168,35 @@ pub fn remove(dir: &Path, label: &str, remove: impl Fn(&Comment) -> bool) -> std
     Ok(gone)
 }
 
-/// The line (from 0) an annotation is on now: where its lines still are, the nearest copy of
-/// them if the file moved them, or where they were written. `line` gives the file's lines.
+/// The line (from 0) an annotation is on now, `line` giving the file's lines: where its lines
+/// still are, else the nearest copy of them (the file moved them), else under the nearest copy
+/// of the line that was above them, or over the line that was below them (the agent rewrote
+/// them), else where they were written.
 pub fn annotation_line(c: &Comment, count: usize, line: impl Fn(usize) -> String) -> usize {
     let at = c.line.saturating_sub(1);
-    let matches = |start: usize| start + c.hunk.len() <= count && c.hunk.iter().enumerate().all(|(i, l)| line(start + i).trim_end() == l.trim_end());
+    let last = count.saturating_sub(1);
+    let same = |i: usize, l: &str| i < count && line(i).trim_end() == l.trim_end();
+    let matches = |start: usize| c.hunk.iter().enumerate().all(|(i, l)| same(start + i, l));
     if c.hunk.is_empty() || matches(at) {
-        return at.min(count.saturating_sub(1));
+        return at.min(last);
     }
-    (1..count)
-        .flat_map(|d| [at.checked_sub(d), Some(at + d)])
-        .flatten()
-        .find(|&s| matches(s))
-        .unwrap_or(at)
-        .min(count.saturating_sub(1))
+    // Starts to try, nearest to where it was written first.
+    let near = || std::iter::once(Some(at)).chain((1..count).flat_map(|d| [at.checked_sub(d), Some(at + d)])).flatten().filter(|&s| s < count);
+    if let Some(s) = near().find(|&s| matches(s)) {
+        return s;
+    }
+    if let Some(above) = c.around.0.as_deref().filter(|l| !l.trim().is_empty())
+        && let Some(s) = near().find(|&s| s > 0 && same(s - 1, above))
+    {
+        return s;
+    }
+    let n = c.hunk.len().max(1);
+    if let Some(below) = c.around.1.as_deref().filter(|l| !l.trim().is_empty())
+        && let Some(s) = near().find(|&s| same(s + n, below))
+    {
+        return s;
+    }
+    at.min(last)
 }
 
 /// The label Review Agent Work gives the work in `worktree`: its branch, or the folder's name
@@ -362,8 +384,9 @@ mod tests {
     fn annotations_list_their_lines_and_follow_them_when_they_move() {
         let dir = std::env::temp_dir().join(format!("codeos-annotations-{}", std::process::id()));
         let lines = vec!["let a = 1;".to_string(), "let b = 2;".into()];
-        assert_eq!(annotate(&dir, "main", "src/a.rs", 3, &lines, "use one let").unwrap(), 1);
-        assert_eq!(annotate(&dir, "main", "src/a.rs", 7, &lines[..1], "why 1?").unwrap(), 2);
+        let around = (Some("fn f() {".to_string()), Some("}".to_string()));
+        assert_eq!(annotate(&dir, "main", "src/a.rs", 3, &lines, around, "use one let").unwrap(), 1);
+        assert_eq!(annotate(&dir, "main", "src/a.rs", 7, &lines[..1], (None, None), "why 1?").unwrap(), 2);
         let all = load(&dir, "main");
         assert_eq!((all[0].place(), all[1].place()), ("src/a.rs:3-4".to_string(), "src/a.rs:7".to_string()));
         let t = text("main", &all.iter().collect::<Vec<_>>());
@@ -371,8 +394,13 @@ mod tests {
         // The lines moved down two: the annotation follows; gone: it stays where it was.
         let file = ["x", "y", "z", "w", "let a = 1;", "let b = 2;", "v"];
         assert_eq!(annotation_line(&all[0], file.len(), |i| file[i].to_string()), 4);
+        // Rewritten by the agent, with a line added above: under the line that was above.
+        let rewritten = ["x", "// f", "fn f() {", "let (a, b) = (1, 2);", "}"];
+        assert_eq!(annotation_line(&all[0], rewritten.len(), |i| rewritten[i].to_string()), 3);
+        // Nothing to go by: where it was written.
         let other = ["x", "y", "z", "w", "q"];
         assert_eq!(annotation_line(&all[0], other.len(), |i| other[i].to_string()), 2);
+        assert_eq!(annotation_line(&all[1], other.len(), |i| other[i].to_string()), 4);
         assert_eq!(remove(&dir, "main", |c| c.id == 1).unwrap(), 1);
         assert_eq!(load(&dir, "main").len(), 1);
         std::fs::remove_dir_all(dir).ok();
