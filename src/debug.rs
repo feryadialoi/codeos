@@ -389,17 +389,22 @@ impl App {
                     d.end("the debugger stopped".into());
                 }
             }
-            Event::Message(m) => match m["type"].as_str() {
-                Some("response") => self.debug_response(&m),
-                Some("event") => self.debug_dap_event(&m),
-                // A request from the adapter (runInTerminal): not supported, say so.
-                Some("request") => {
-                    if let Some(c) = d.client.as_mut() {
-                        c.refuse(&m);
-                    }
+            Event::Message(m) => {
+                if let Some(c) = d.client.as_mut() {
+                    c.sync_if_asked(&m);
                 }
-                _ => {}
-            },
+                match m["type"].as_str() {
+                    Some("response") => self.debug_response(&m),
+                    Some("event") => self.debug_dap_event(&m),
+                    // A request from the adapter (runInTerminal): not supported, say so.
+                    Some("request") => {
+                        if let Some(c) = d.client.as_mut() {
+                            c.refuse(&m);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         if let Some(d) = self.debug.as_mut()
             && d.output.len() > 2000

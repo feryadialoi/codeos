@@ -294,6 +294,7 @@ pub fn run(o: &Options) -> Result<Report, String> {
             Event::Built(_) => continue,
             Event::Message(m) => m,
         };
+        s.client.sync_if_asked(&m);
         match (m["type"].as_str(), m["event"].as_str()) {
             (Some("response"), _) if m["request_seq"].as_i64() == Some(launch_seq) && m["success"] == false => {
                 let msg = m["body"]["error"]["format"].as_str().or_else(|| m["message"].as_str()).unwrap_or("failed");
