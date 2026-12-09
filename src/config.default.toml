@@ -80,6 +80,10 @@
 # (folder › file › function › closure); a click on a part lists what is beside it.
 # breadcrumbs = true
 
+# true: the cursor's line shows who last changed it, when, and the commit's title, in a
+# git repository. Git: Toggle Blame turns it off or on until the next start.
+# blame = true
+
 # Spell check: "markdown" checks Markdown and git commit messages, "comments" also the
 # comments and strings in code, "off" nothing. ]s [s move between misspelled words, z=
 # suggests, zg adds a word to spell.txt next to this file, zw marks one wrong.

@@ -441,6 +441,7 @@ mod default_tests {
         assert!(!flag_in("breadcrumbs = false\n", "breadcrumbs", true));
         assert!(flag_in("breadcrumbs = 1\n", "breadcrumbs", true));
         assert!(flag_in(&uncommented(), "breadcrumbs", true));
+        assert!(flag_in(&uncommented(), "blame", false), "the shipped blame default is on");
     }
 
     #[test]

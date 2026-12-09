@@ -1606,6 +1606,20 @@ impl Editor {
         }
     }
 
+    /// Scrolls `cols` columns sideways in a view of `height` lines and about `width` columns,
+    /// no further than shows the end of the longest line in view. Wrapped text has nothing
+    /// to the side.
+    pub fn scroll_sideways(&mut self, cols: isize, height: usize, width: usize) {
+        if self.wrap_width.is_some() {
+            return;
+        }
+        let longest = self.view_lines(height).into_iter().map(|l| self.screen_col(self.line_end(l))).max().unwrap_or(0);
+        let max = (longest + 1).saturating_sub(width / 2);
+        let moved = self.scroll_col.saturating_add_signed(cols);
+        // To the right it stops at `max`, or where it already was when further.
+        self.scroll_col = if cols > 0 { moved.min(max.max(self.scroll_col)) } else { moved };
+    }
+
     pub fn scroll_by(&mut self, lines: isize) {
         self.scroll_line = if lines < 0 {
             self.back(self.scroll_line, lines.unsigned_abs())
@@ -1623,6 +1637,22 @@ pub fn text_width(s: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrolls_sideways_up_to_the_longest_line_in_view() {
+        let mut e = editor(&format!("short\n{}\n", "x".repeat(100)));
+        e.scroll_sideways(40, 10, 40);
+        assert_eq!(e.scroll_col, 40);
+        // It stops where the longest line's end is half the view in: 101 - 20.
+        e.scroll_sideways(400, 10, 40);
+        assert_eq!(e.scroll_col, 81);
+        e.scroll_sideways(-100, 10, 40);
+        assert_eq!(e.scroll_col, 0);
+        // Wrapped text has nothing to the side.
+        e.wrap_width = Some(40);
+        e.scroll_sideways(10, 10, 40);
+        assert_eq!(e.scroll_col, 0);
+    }
 
     #[test]
     fn brackets_and_quotes_close() {

@@ -1,0 +1,301 @@
+# 11. The CLI and MCP server for AI agents
+
+In this tutorial you will learn to run the `codeos` commands that give a coding agent answers from the language server, register the MCP server with your agents, and install the agent skills.
+
+The commands work in a terminal, without the editor. Run them from the project folder. The full reference is [docs/agents.md](../agents.md).
+
+## 1. Learn the position format
+
+Most commands take a position: `<file>:<line>:<column>`.
+
+- Lines and columns count from 1.
+- A column counts characters, not bytes.
+- Point at any character of the name.
+- The file can be relative to the current folder.
+
+Output is one result per line, `path:line:column  text`, so it reads like `grep -n`. Add `--json` to any query to get one JSON object with an `"ok"` field.
+
+To find exact positions in a file, list its symbols first:
+
+```
+$ codeos symbols src/review.rs
+src/review.rs:23:1  struct Source
+src/review.rs:26:5  field label  (in Source)
+```
+
+Add `--query <text>` to search the whole project:
+
+```
+$ codeos symbols src/review.rs --query open_review
+src/review.rs:275:12  function open_review  (in App)
+```
+
+The first query in a project starts a background daemon that keeps the language server loaded, so later queries answer fast. Run `codeos lsp warm .` to start it ahead of time, and `codeos lsp stop` to stop it.
+
+## 2. Find definitions, references and types
+
+Run `codeos def` to see where a symbol is defined:
+
+```
+$ codeos def src/review.rs:248:32
+src/review.rs:82:8  pub fn sources(top: &Path) -> Vec<Source> {
+```
+
+Run `codeos refs` to see every use of it:
+
+```
+$ codeos refs src/review.rs:175:8
+src/review.rs:175:8  pub fn hunk_key(rel: &str, hunk: &[String]) -> u64 {
+src/review.rs:184:5  hunk_key(&f.rel, &f.header)
+```
+
+Run `codeos hover` to see its type and docs, as Markdown:
+
+```
+$ codeos hover src/review.rs:175:8
+```
+
+## 3. See who calls a function
+
+Run `codeos calls` on a function:
+
+```
+$ codeos calls src/testrun.rs:55:4
+src/testrun.rs:55:4  declared
+src/testrun.rs:70:26    rust_test
+src/testrun.rs:85:26    go_test
+```
+
+Add `--outgoing` to see what it calls instead. Add `--depth 2` or `--depth 3` to go more levels.
+
+## 4. Check what a change will touch
+
+Before you change a function, run `codeos impact`. You see its callers, the tests that reach it with the command that runs each, and the files that use it:
+
+```
+$ codeos impact src/csv.rs:42:8
+Callers
+  src/csv.rs:42:8  parse
+  src/ui.rs:310:21    draw_csv
+Tests
+  src/csv.rs:210  splits_quoted_fields  cargo test 'splits_quoted_fields'
+Files
+  src/csv.rs  6 refs
+  src/ui.rs  2 refs
+```
+
+Before you edit a function you do not know, run `codeos context`. It gives the symbol, its docs, its source, its types, its callers and its tests in one answer:
+
+```
+$ codeos context src/csv.rs:82:8 --budget 500
+```
+
+`--budget` is the size of the answer in tokens (default 4000). What does not fit is listed at the end under a Cut heading.
+
+## 5. Check for errors
+
+Run `codeos diagnostics` on one or more files:
+
+```
+$ codeos diagnostics src/main.rs web/app.ts
+src/main.rs:3:18  error E0308  mismatched types [rustc]
+```
+
+The command exits 0 whatever it finds. With `--json`, read the `errors` field.
+
+## 6. Verify a change
+
+After an edit, run `codeos verify`. It checks the files changed in git: their diagnostics, their tests, and the changed functions that have callers no test ran.
+
+```
+$ codeos verify
+VERIFY FAILED  2 files, 1 error, 0 warnings, 1 of 1 test run failed, 1 untested caller
+
+Diagnostics
+  src/lib.rs:3:7  error  cannot add `&str` to `i32`
+```
+
+Add `--base main` to also check everything since the branch split from `main`. The exit code is 0 only when there are no errors and every test passed.
+
+## 7. Rename a symbol
+
+Run `codeos rename` with the position and the new name:
+
+```
+$ codeos rename src/editor.rs:200:12 word_around
+Renamed word_at → word_around with rust-analyzer: 4 edits in 2 files
+  src/editor.rs    3
+  src/language.rs  1
+Not renamed: 1 mentions the language server does not track
+  README.md:12  `word_at`
+```
+
+Add `--dry-run` to see the edits without changing files.
+
+To move or rename a file and update `mod` lines and imports, run `codeos mv <from> <to>`.
+
+## 8. Edit a symbol by name
+
+`codeos edit` changes a whole symbol by its name, not by matching text. The symbol is a name path such as `parse`, `Table::row_of` or `tests::parse_works`. The text comes from `--text-file` or from stdin.
+
+Replace a function:
+
+```
+$ codeos edit replace src/lib.rs add < new_add.txt
+src/lib.rs:25-28  replaced function add
+Diagnostics: 1 errors, 0 warnings
+src/lib.rs:26:9  error E0425  cannot find value `undefined_name` in this scope [rustc]
+```
+
+Add a function after or before another one:
+
+```
+$ codeos edit insert-after src/lib.rs add --text-file sub.txt
+$ codeos edit insert-before src/lib.rs add --text-file setup.txt
+```
+
+Rename a parameter of a function, in every file:
+
+```
+$ codeos edit rename-param src/lib.rs add a left
+```
+
+Each edit prints the file's diagnostics after the edit.
+
+## 9. Run a test
+
+Run `codeos test` with a line inside a test:
+
+```
+$ codeos test src/lib.rs:14
+FAILED fails in 0.1 s  (cargo test 'fails')
+  src/lib.rs:14:9  assertion `left == right` failed
+        left: 6000
+       right: 6001
+```
+
+Without a line, every test in the file runs. `codeos test --changed` runs the tests of the files changed in git. The exit code is 0 when the tests passed and 1 when not.
+
+## 10. Look inside a running test
+
+Run `codeos debug` with a breakpoint and the test to run. At each hit you see the call stack and the local variables:
+
+```
+$ codeos debug --break src/lib.rs:11 --when "line > 1000" --run src/lib.rs:21
+Debugged test totals_the_cart: 1 hit, the program exited with code 0
+
+Hit 1: breakpoint 1.1 at src/lib.rs:11 in shop::total
+  stack:
+    src/lib.rs:11  shop::total
+    src/lib.rs:26  shop::tests::totals_the_cart
+  locals:
+    sum: long = 600
+    line: long = 5400
+```
+
+`--when` stops only when the expression is true. `--hits` sets how many hits are recorded (default 3). The debuggers are lldb-dap (Rust, C, C++, Swift), dlv (Go) and debugpy (Python).
+
+## 11. Show the output you want with shapes
+
+A shape is a command and the output you want from it.
+
+1. Run `codeos shape new tasks -- sh .codeos/shapes/tasks.sh`. CodeOS saves what the command prints as `.codeos/shapes/tasks.out`.
+2. Edit `tasks.out` into the output you want. Write `{{any}}` for text that changes on every run.
+3. Run `codeos shape check`. You see each difference: `+` a line the output should have, `-` a line it should not have.
+
+That difference is the agent's task. The agent changes the code until `codeos shape check` passes. `codeos verify` runs the shapes too.
+
+## 12. Register the MCP server
+
+`codeos mcp` serves the same answers as MCP tools, for agents that call tools instead of running commands.
+
+1. Run `codeos mcp install`. It registers the server with each agent it finds: Claude Code, Codex, agy, opencode and pi.
+2. To register it with some agents only, run `codeos mcp install --agents "claude pi"`.
+3. Run `codeos mcp tools` to list the tools.
+
+The install script registers the server for you, and `codeos update` refreshes the registration with the skills and the Claude Code plugin. The install script prints a line that starts with `MCP server,` for each agent. Pass `--no-mcp` to the install script to skip it.
+
+| MCP tool | Same as |
+|---|---|
+| `definition`, `refs`, `hover` | `codeos def`, `refs`, `hover` |
+| `calls`, `impact`, `context` | `codeos calls`, `impact`, `context` |
+| `symbols`, `diagnostics` | `codeos symbols`, `diagnostics` |
+| `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
+| `shape_check` | `codeos shape check` |
+| `rename`, `move` | `codeos rename`, `mv` |
+| `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param` |
+| `review_comments`, `review_done` | `codeos review comments`, `review done` |
+
+## 13. Answer review comments and annotations
+
+When you review an agent's work in CodeOS and leave comments, or annotate lines with `Space N` (see [10. Agents: review and annotations](10-agents-review-and-annotations.md)), the agent reads them from its checkout:
+
+```
+$ codeos review comments
+#1 a.txt:2-3 (open)
+  make these upper case
+  on these lines:
+    TWO
+    three
+```
+
+The agent makes the change, then marks the comment done with a reply:
+
+```
+$ codeos review done 1 "THREE now"
+```
+
+`--all` lists done comments too. `--branch <name>` reads another branch's comments, and `-C <dir>` runs as if in `<dir>`.
+
+## 14. Install the agent skills
+
+CodeOS has three skills that teach an agent these commands:
+
+| Skill | Teaches the agent to |
+|---|---|
+| `codeos-code-intel` | Use `codeos refs`, `calls`, `impact`, `context`, `def`, `hover`, `symbols`, `diagnostics`, `verify`, `rename`, `test` and `debug` instead of grep |
+| `codeos-review-handoff` | Work in its own worktree and branch, report work for Review Agent Work, and answer review comments and annotations |
+| `codeos-theme-creator` | Make a CodeOS color theme with `codeos theme new` and `codeos theme check` |
+
+In Claude Code, install them as a plugin:
+
+```
+/plugin install codeos --marketplace feryadialoi/codeos
+```
+
+Or from a shell:
+
+```
+$ claude plugin marketplace add feryadialoi/codeos
+$ claude plugin install codeos@codeos
+```
+
+In Claude Code the skills are named `codeos:codeos-code-intel`, `codeos:codeos-review-handoff` and `codeos:codeos-theme-creator`. `claude plugin update codeos@codeos` updates them.
+
+Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install script copies the skills there when `~/.agents` exists, and installs the Claude Code plugin when the `claude` command is there. Pass `--no-skill` to skip the skills.
+
+## Commands in this tutorial
+
+| Command | Action |
+|---|---|
+| `codeos symbols <file> [--query <text>]` | A file's symbols, or a project-wide search |
+| `codeos def <file>:<line>:<col>` | Where the symbol is defined |
+| `codeos refs <file>:<line>:<col>` | Every reference to the symbol |
+| `codeos hover <file>:<line>:<col>` | Its type and docs |
+| `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` | Who calls the function, or what it calls |
+| `codeos impact <file>:<line>:<col> [--depth N]` | Callers, tests and files that depend on it |
+| `codeos context <file>:<line>:<col> [--budget N]` | Everything about the symbol in one answer |
+| `codeos diagnostics <file>...` | Errors and warnings |
+| `codeos verify [--base <ref>]` | Is the change OK |
+| `codeos rename <file>:<line>:<col> <new_name> [--dry-run]` | Rename in every file |
+| `codeos mv <from> <to>` | Move a file and update references |
+| `codeos edit replace\|insert-after\|insert-before <file> <symbol> [--text-file F]` | Edit a symbol by name |
+| `codeos edit rename-param <file> <symbol> <param> <new_name>` | Rename a parameter |
+| `codeos test <file>[:<line>]`, `codeos test --changed` | Run tests |
+| `codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>]` | Stack and variables at a line |
+| `codeos shape new <name> -- <command>`, `codeos shape check` | Wanted output, and the difference |
+| `codeos lsp warm .`, `codeos lsp stop` | Start or stop the daemon |
+| `codeos mcp install [--agents LIST]`, `codeos mcp tools` | Register the MCP server, list its tools |
+| `codeos review comments`, `codeos review done <id> [reply]` | Read and answer review comments |
+
+Back: [10. Agents: review and annotations](10-agents-review-and-annotations.md).

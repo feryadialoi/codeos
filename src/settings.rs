@@ -15,6 +15,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("inline_diagnostics", "Inline diagnostics"),
     ("sticky_scroll", "Sticky scroll"),
     ("breadcrumbs", "Breadcrumbs"),
+    ("blame", "Git blame on the cursor's line"),
     ("inlay_hints", "Inlay hints"),
     ("highlight_references", "Highlight references"),
     ("semantic_highlighting", "Semantic highlighting"),
@@ -42,6 +43,7 @@ impl App {
             "inline_diagnostics" => on(self.inline_diagnostics),
             "sticky_scroll" => on(self.sticky_scroll),
             "breadcrumbs" => on(self.breadcrumbs),
+            "blame" => on(self.blame_on),
             "inlay_hints" => on(self.lsp.inlay_on),
             "highlight_references" => on(self.lsp.refs.on),
             "semantic_highlighting" => on(self.lsp.semantic_on),
@@ -125,6 +127,10 @@ impl App {
             "semantic_highlighting" => self.set_semantic(next == "true"),
             "sticky_scroll" => self.sticky_scroll = next == "true",
             "breadcrumbs" => self.breadcrumbs = next == "true",
+            "blame" => {
+                self.blame_on = next == "true";
+                self.blame.clear();
+            }
             "test_lens" => self.test_lens = next == "true",
             "spell" => self.spell.set_scope(crate::spell::Scope::parse(next).unwrap_or(crate::spell::Scope::Off)),
             "persistent_undo" => self.persistent_undo = next == "true",
