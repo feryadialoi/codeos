@@ -1,6 +1,6 @@
 ---
 name: codeos-review-handoff
-description: Leave coding work so its owner can review and accept it hunk by hunk in the CodeOS editor (Review Agent Work, Space A), and act on their review comments (codeos review comments, review done). Use when doing a code change in a git repository whose owner uses CodeOS, when working in a git worktree or as a delegated or parallel agent, when reporting finished work for review, and when the person says they reviewed or commented on the work.
+description: Leave coding work so its owner can review and accept it hunk by hunk in the CodeOS editor (Review Agent Work, Space A), and act on their review comments (codeos review comments, review done). Use when doing a code change in a git repository whose owner uses CodeOS, when working in a git worktree or as a delegated or parallel agent, when reporting finished work for review, and when the person says they reviewed, commented on or annotated the work, or left annotations on lines in CodeOS (Space N).
 ---
 
 # Handing work to a person who reviews in CodeOS
@@ -75,6 +75,17 @@ codeos review done 1 "added const TAX; total uses it"
 done before its change is made, and don't argue in the reply: if you disagree, say so in one
 line and leave it to the person. When none are open, tell the person the comments are
 addressed and the work is ready for another look.
+
+## Annotations
+
+The person can also annotate lines of any file while they read it in CodeOS (`Space N` on a
+line or a Visual selection), for the agent working in that same checkout. Annotations are
+review comments on the checked-out branch, so the same commands read and answer them:
+`codeos review comments` lists each one as `#<id> <file>:<first>-<last>` with the lines it
+is about. Read them when the person says they annotated something, and before starting
+work in a checkout they have open. Do what each one asks, then `codeos review done <id>
+"<what changed>"`: the reply shows after the annotated lines in their editor. The lines may
+have moved since they were written; find them by their text.
 
 When the person says the work is taken, the worktree can go:
 `git worktree remove <path>` and `git branch -D <branch>`, only when they ask.

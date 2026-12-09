@@ -1,5 +1,6 @@
 //! CodeOS: a code editor for the terminal.
 
+mod annotate;
 mod app;
 mod bend2;
 mod bendcheck;

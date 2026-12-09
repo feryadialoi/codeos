@@ -27,6 +27,8 @@ pub enum Mode {
     Commit,
     /// A comment for the agent on a hunk in Review Agent Work.
     ReviewComment,
+    /// An annotation for the agent on the cursor's line or the selected lines (Space N).
+    Annotate,
     /// Replace in Project's second step: the replacement, Find in Project's matches listed.
     ProjectReplace,
     /// Preferences: Settings; Enter changes the selected one.
@@ -101,6 +103,7 @@ impl Mode {
             Mode::RenamePath => "Rename / Move",
             Mode::Commit => "Commit",
             Mode::ReviewComment => "Comment for the agent",
+            Mode::Annotate => "Annotation for the agent",
             Mode::ProjectReplace => "Replace in Project",
             Mode::Settings => "Settings",
             Mode::Buffers => "Open Editors",
@@ -152,6 +155,7 @@ impl Mode {
             Mode::RenamePath => "New path",
             Mode::Commit => "Commit message (Enter commits the staged files)",
             Mode::ReviewComment => "What should change in this hunk (Enter saves it for the agent)",
+            Mode::Annotate => "What should the agent do with these lines (Enter saves it for the agent)",
             Mode::ProjectReplace => "Replace with (Enter shows the count, Enter again replaces)",
             Mode::Settings => "Filter settings   (Enter changes one, saved to config.toml)",
             Mode::Buffers => "Switch to an open editor",

@@ -530,6 +530,7 @@ pub const LEADER: &[(char, Action)] = &[
     ('f', Action::Find),
     (',', Action::GoToOpenEditor),
     ('A', Action::ReviewAgentWork),
+    ('N', Action::AnnotateLines),
     ('C', Action::PickTheme),
     ('P', Action::CommandPalette),
     (' ', Action::CommandPalette),
@@ -3321,6 +3322,11 @@ impl App {
             Kind::Operator(op, _) => self.vim_visual_operator(op),
             // Space / comments the selected lines, like gc.
             Kind::Leader('/') => self.vim_visual_operator('g'),
+            // Space N annotates the selected lines for the agent.
+            Kind::Leader('N') => {
+                self.annotate_prompt();
+                self.vim_escape();
+            }
             Kind::VisualS(ch) => self.vim_visual_surround(ch),
             Kind::Flash(_, first) => self.flash_start(None, first, vcursor),
             Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
