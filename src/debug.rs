@@ -116,6 +116,20 @@ pub(crate) fn plan(language: Language, root: &Path, path: &Path, text: &str, lin
             }
             Ok(plan)
         }
+        Language::Robot => {
+            // The test the line is in, or the whole file. RobotCode runs Robot with its own
+            // Python; the project's libraries come from its environment through PYTHONPATH,
+            // as for the language server. Reports go where Run Test puts them.
+            let test = crate::robot::tests(text).into_iter().find(|(_, first, last)| *first <= line && line <= *last).map(|(name, _, _)| name);
+            let args: Vec<String> = test.iter().flat_map(|n| ["--test".to_string(), n.clone()]).collect();
+            let env: serde_json::Map<String, Value> = crate::lsp::server_env("robot", root).into_iter().map(|(k, v)| (k, json!(v))).collect();
+            let out = std::env::temp_dir().join("codeos-robot");
+            Ok(Plan {
+                label: test.map_or_else(|| rel.display().to_string(), |n| format!("test {n}")),
+                build: None,
+                launch: json!({ "cwd": cwd, "target": path, "args": args, "env": env, "console": "internalConsole", "outputDir": out, "outputMessages": false }),
+            })
+        }
         other => Err(format!("Debugging {} is not supported yet", other.name())),
     }
 }
@@ -543,6 +557,27 @@ pub type Breakpoints = std::collections::BTreeMap<PathBuf, BTreeSet<usize>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_robot_test_is_debugged_alone_with_the_projects_libraries() {
+        let root = std::env::temp_dir().join(format!("codeos-robot-debug-{}", std::process::id()));
+        let site = root.join(".venv/lib/python3.12/site-packages");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(root.join(".venv/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        std::fs::create_dir_all(root.join(".venv/bin")).unwrap();
+        std::fs::write(root.join(".venv/bin/python"), "").unwrap();
+        let suite = "*** Test Cases ***\nFirst\n    Log    1\n\nSecond\n    Log    2\n";
+        let file = root.join("a.robot");
+        let p = plan(Language::Robot, &root, &file, suite, 5).unwrap();
+        assert_eq!(p.label, "test Second");
+        assert_eq!(p.launch["args"], json!(["--test", "Second"]));
+        assert_eq!(p.launch["target"], json!(file));
+        assert!(p.launch["env"]["PYTHONPATH"].as_str().unwrap().starts_with(&site.to_string_lossy().to_string()), "{}", p.launch);
+        // Outside a test: the whole suite.
+        let p = plan(Language::Robot, &root, &file, suite, 0).unwrap();
+        assert_eq!((p.label.as_str(), p.launch["args"].clone()), ("a.robot", json!([])));
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn plans_a_test_or_the_program() {

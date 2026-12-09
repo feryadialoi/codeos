@@ -199,8 +199,9 @@ impl App {
                 });
                 ("▶ Run", result)
             }
-            // No debugger for a make target, a Robot test or a Karate scenario.
-            _ => return pieces(self.lens_status(tab, &mark.name), !matches!(language, Some(Language::Makefile | Language::Robot | Language::Gherkin))),
+            // No debugger for a make target or a Karate scenario; a Robot test is debugged
+            // through RobotCode.
+            _ => return pieces(self.lens_status(tab, &mark.name), !matches!(language, Some(Language::Makefile | Language::Gherkin))),
         };
         let plain = |t: &str, click| Piece { text: t.to_string(), click, color: None };
         let mut out = vec![plain("  ", None), plain(label, Some(Click::Run))];
