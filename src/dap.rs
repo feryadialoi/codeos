@@ -199,6 +199,15 @@ impl Client {
 }
 
 impl Client {
+    /// RobotCode holds the run after an event marked `synced` (robotStarted, robotEnded and
+    /// the like) until the client sends `robot/sync`, or for 15 s: a Robot test with a few
+    /// keywords then takes minutes. Sent at once for each such event.
+    pub fn sync_if_asked(&mut self, m: &Value) {
+        if m["type"] == "event" && m["body"]["synced"] == true {
+            self.send("robot/sync", json!({}));
+        }
+    }
+
     /// Answers a request the adapter sent (runInTerminal and the like): not supported.
     pub fn refuse(&mut self, request: &Value) {
         self.seq += 1;
