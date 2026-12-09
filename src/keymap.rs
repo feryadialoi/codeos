@@ -94,6 +94,8 @@ actions! {
     GoToFile = "go.toFile", "Go to File...";
     GoToOpenEditor = "go.toOpenEditor", "Go to Open Editor...";
     ReviewAgentWork = "git.reviewAgentWork", "Git: Review Agent Work...";
+    AnnotateLines = "agent.annotate", "Agent: Annotate Lines...";
+    RemoveAnnotations = "agent.removeAnnotations", "Agent: Remove Annotations on Line";
     FileHistory = "git.fileHistory", "Git: File History";
     GitLog = "git.log", "Git: Log";
     CompareWithBranch = "git.compareWithBranch", "Git: Compare with Branch...";

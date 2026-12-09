@@ -636,6 +636,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let inline_on = app.inline_diagnostics;
     let sticky_on = app.sticky_scroll;
     let lens_marks = app.lens_marks(tab);
+    let notes = app.annotations_shown(tab);
     let mut lens_pieces: Vec<Vec<crate::lens::Piece>> = lens_marks.iter().map(|m| app.lens_pieces(tab, m)).collect();
     let mut lens_hits: Vec<(Rect, usize, crate::lens::Click)> = Vec::new();
     // Breakpoints and the line the debugger stopped on, for this tab's file.
@@ -866,6 +867,25 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
                     }
                 }
             }
+            // Annotations for the agent: on their first line, the text (and the agent's reply
+            // once it answered); the other lines they are about get a dim bar.
+            if k == segments - 1 && folded.is_none() {
+                for n in notes.iter().filter(|n| n.line == line) {
+                    let room = w.saturating_sub(shown.width());
+                    let lines = if n.lines > 1 { format!(" ({} lines)", n.lines) } else { String::new() };
+                    let (body, style) = match (&n.reply, n.done) {
+                        (Some(r), _) => (format!("  ✓ #{} {}{lines} → {r}", n.id, n.text), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)),
+                        (None, true) => (format!("  ✓ #{} {}{lines}", n.id, n.text), Style::default().fg(DIM).add_modifier(Modifier::ITALIC)),
+                        (None, false) => (format!("  ◆ #{} {}{lines}", n.id, n.text), Style::default().fg(theme().strong).add_modifier(Modifier::ITALIC)),
+                    };
+                    if room > 4 {
+                        shown.spans.push(Span::styled(cut_to(&body, room), style));
+                    }
+                }
+                if notes.iter().any(|n| n.line < line && line < n.line + n.lines) && w > shown.width() + 3 {
+                    shown.spans.push(Span::styled("  ┊", Style::default().fg(DIM)));
+                }
+            }
             // The line's worst diagnostic, in the room the text leaves.
             if k == segments - 1
                 && let Some((sev, message)) = inline.get(&line)
@@ -1052,6 +1072,25 @@ fn severity_color(severity: u8) -> Color {
 
 /// A diagnostic's message for the end of a line: two spaces, a marker and the first line of
 /// the message, cut with an ellipsis to fit `free` columns. None when it would not fit.
+/// `text` cut to `room` columns, ending in … when cut.
+fn cut_to(text: &str, room: usize) -> String {
+    if crate::editor::text_width(text) <= room {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = crate::editor::text_width(c.encode_utf8(&mut [0; 4]));
+        if used + w + 1 > room {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
 fn inline_diagnostic(message: &str, free: usize) -> Option<String> {
     const LEAD: &str = "  ● ";
     let room = free.checked_sub(crate::editor::text_width(LEAD))?;

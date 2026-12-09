@@ -158,6 +158,10 @@ pub struct App {
     pub gitv: crate::gitview::State,
     /// The review and hunk a comment is being typed for.
     pub(crate) review_commenting: Option<(String, crate::review::Pick)>,
+    /// The checked-out branch's annotations for the agent (annotate.rs), read once git is.
+    pub(crate) annotations: Option<crate::annotate::Annotations>,
+    /// The lines an annotation is being typed for.
+    pub(crate) annotating: Option<crate::annotate::Pending>,
     /// The theme setting when Color Theme opened, put back by Esc.
     pub(crate) theme_before: Option<String>,
     /// The `:` prompt's history and the other state of the ex commands.
@@ -325,6 +329,8 @@ impl App {
             reviews: std::collections::HashMap::new(),
             gitv: Default::default(),
             review_commenting: None,
+            annotations: None,
+            annotating: None,
             theme_before: None,
             ex: Default::default(),
             scm: Default::default(),
@@ -524,6 +530,13 @@ impl App {
         // Git's index: staging or a commit in a terminal shows in Source Control.
         let index_dir = self.git.index_dir();
         dirs.extend(index_dir.clone());
+        // Annotations: read once git is, then again when the agent answers one (its comments
+        // file changes) or another branch is checked out.
+        if self.annotations.is_none() && self.git.top.is_some() {
+            self.annotations_load();
+        }
+        let notes_dir = self.annotations_dir();
+        dirs.extend(notes_dir.clone());
         self.watcher.set_dirs(dirs);
         self.watcher.set_project(&self.explorer.root);
         if let Some(e) = self.watcher.error.take() {
@@ -552,6 +565,12 @@ impl App {
             // come and go with every git command.
             let git_files: Vec<PathBuf> = index_dir.iter().flat_map(|d| [real(&d.join("index")), real(&d.join("HEAD"))]).collect();
             let in_git = |p: &PathBuf| index_dir.as_ref().is_some_and(|d| p.starts_with(d) || real(p).starts_with(real(d)));
+            let head = real(&index_dir.clone().unwrap_or_default().join("HEAD"));
+            let notes_changed = notes_dir.as_ref().is_some_and(|d| changes.iter().any(|p| real(p).starts_with(real(d))));
+            if all || notes_changed || changes.iter().any(|p| real(p) == head) {
+                self.annotations_load();
+                tree = true;
+            }
             if all || changes.iter().any(|p| !in_git(p) || git_files.contains(&real(p))) {
                 // Source Control's read refreshes git's status too.
                 if self.show_scm {
@@ -1013,7 +1032,7 @@ impl App {
                 return;
             }
             // Opened by `c` in a review tab, which knows the hunk.
-            Mode::ReviewComment => return,
+            Mode::ReviewComment | Mode::Annotate => return,
             Mode::ProjectReplace => {
                 self.replace_in_project();
                 return;
@@ -1300,6 +1319,11 @@ impl App {
                 let input = palette.input.clone();
                 self.palette = None;
                 self.review_comment(&input);
+            }
+            Mode::Annotate => {
+                let input = palette.input.clone();
+                self.palette = None;
+                self.annotate(&input);
             }
             Mode::Line => {
                 let input = palette.input.trim_start_matches(':').to_string();
@@ -1762,6 +1786,8 @@ impl App {
             Action::GoToFile => self.open_palette(Mode::Files),
             Action::GoToOpenEditor => self.open_palette(Mode::Buffers),
             Action::PickTheme => self.open_palette(Mode::Themes),
+            Action::AnnotateLines => self.annotate_prompt(),
+            Action::RemoveAnnotations => self.annotations_remove_here(),
             Action::ReviewAgentWork => {
                 if self.git.top.is_none() {
                     self.message = Some("Not a Git repository".into());

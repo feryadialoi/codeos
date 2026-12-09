@@ -6,6 +6,10 @@
 //! and comments never show up in a diff. The agent reads them with `codeos review comments`
 //! (or the `review_comments` MCP tool) from its own worktree and answers with `codeos review
 //! done <id> [reply]`; the reply shows in the review.
+//!
+//! Annotations are the same comments written on lines of any file in the editor (Space N),
+//! on the branch the person has checked out: an agent working in that checkout reads them
+//! the same way, and its reply shows after the lines.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,12 +33,23 @@ pub struct Comment {
     pub reply: Option<String>,
     /// Seconds since 1970.
     pub at: u64,
+    /// An annotation, written on lines in the editor (Space N) rather than on a hunk in a
+    /// review: its last line. `hunk` then holds the lines themselves, `line` the first.
+    pub end: Option<usize>,
 }
 
 impl Comment {
+    /// Where it is: `file:line`, or `file:first-last` for an annotation on several lines.
+    pub fn place(&self) -> String {
+        match self.end.filter(|&e| e > self.line) {
+            Some(end) => format!("{}:{}-{end}", self.file, self.line),
+            None => format!("{}:{}", self.file, self.line),
+        }
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
-            "id": self.id, "file": self.file, "line": self.line, "hunk": self.hunk,
+            "id": self.id, "file": self.file, "line": self.line, "end": self.end, "hunk": self.hunk,
             // As a string: JSON numbers lose a u64's last digits in some readers.
             "key": self.key.to_string(), "text": self.text, "done": self.done, "reply": self.reply, "at": self.at,
         })
@@ -51,6 +66,7 @@ impl Comment {
             done: v["done"].as_bool().unwrap_or(false),
             reply: v["reply"].as_str().map(String::from),
             at: v["at"].as_u64().unwrap_or(0),
+            end: v["end"].as_u64().map(|e| e as usize),
         })
     }
 }
@@ -108,9 +124,57 @@ pub fn add(dir: &Path, label: &str, file: &str, hunk: &[String], key: u64, text:
     let mut all = load(dir, label);
     let id = all.iter().map(|c| c.id).max().unwrap_or(0) + 1;
     let line = hunk.first().map_or(1, |h| new_line(h));
-    all.push(Comment { id, file: file.to_string(), line, hunk: hunk.to_vec(), key, text: text.to_string(), done: false, reply: None, at: now() });
+    all.push(Comment { id, file: file.to_string(), line, hunk: hunk.to_vec(), key, text: text.to_string(), done: false, reply: None, at: now(), end: None });
     save(dir, label, &all)?;
     Ok(id)
+}
+
+/// Adds an annotation on lines `first..=first + lines.len() - 1` (from 1) of `file`; its id.
+pub fn annotate(dir: &Path, label: &str, file: &str, first: usize, lines: &[String], text: &str) -> std::io::Result<u32> {
+    let mut all = load(dir, label);
+    let id = all.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    let end = first + lines.len().max(1) - 1;
+    all.push(Comment {
+        id,
+        file: file.to_string(),
+        line: first,
+        hunk: lines.to_vec(),
+        key: 0,
+        text: text.to_string(),
+        done: false,
+        reply: None,
+        at: now(),
+        end: Some(end),
+    });
+    save(dir, label, &all)?;
+    Ok(id)
+}
+
+/// Removes the comments `remove` picks; how many went.
+pub fn remove(dir: &Path, label: &str, remove: impl Fn(&Comment) -> bool) -> std::io::Result<usize> {
+    let all = load(dir, label);
+    let kept: Vec<Comment> = all.iter().filter(|c| !remove(c)).cloned().collect();
+    let gone = all.len() - kept.len();
+    if gone > 0 {
+        save(dir, label, &kept)?;
+    }
+    Ok(gone)
+}
+
+/// The line (from 0) an annotation is on now: where its lines still are, the nearest copy of
+/// them if the file moved them, or where they were written. `line` gives the file's lines.
+pub fn annotation_line(c: &Comment, count: usize, line: impl Fn(usize) -> String) -> usize {
+    let at = c.line.saturating_sub(1);
+    let matches = |start: usize| start + c.hunk.len() <= count && c.hunk.iter().enumerate().all(|(i, l)| line(start + i).trim_end() == l.trim_end());
+    if c.hunk.is_empty() || matches(at) {
+        return at.min(count.saturating_sub(1));
+    }
+    (1..count)
+        .flat_map(|d| [at.checked_sub(d), Some(at + d)])
+        .flatten()
+        .find(|&s| matches(s))
+        .unwrap_or(at)
+        .min(count.saturating_sub(1))
 }
 
 /// The label Review Agent Work gives the work in `worktree`: its branch, or the folder's name
@@ -132,14 +196,14 @@ pub fn text(label: &str, list: &[&Comment]) -> String {
     let mut out = String::new();
     for c in list {
         let state = if c.done { "done" } else { "open" };
-        out.push_str(&format!("#{} {}:{} ({state})\n", c.id, c.file, c.line));
+        out.push_str(&format!("#{} {} ({state})\n", c.id, c.place()));
         for l in c.text.lines() {
             out.push_str(&format!("  {l}\n"));
         }
         if let Some(r) = &c.reply {
             out.push_str(&format!("  reply: {r}\n"));
         }
-        out.push_str("  on this hunk:\n");
+        out.push_str(if c.end.is_some() { "  on these lines:\n" } else { "  on this hunk:\n" });
         for l in c.hunk.iter().take(40) {
             out.push_str(&format!("    {l}\n"));
         }
@@ -159,7 +223,9 @@ Usage (from the agent's worktree or branch checkout):
                                               person sees in the review
   Options: --branch <name> for another branch, -C <dir> to run as if in <dir>
 
-The person writes them in CodeOS's Review Agent Work (Space A, then c on a hunk).";
+The person writes them in CodeOS's Review Agent Work (Space A, then c on a hunk), or as
+annotations on lines of any file (Space N, on a line or a Visual selection), which list as
+file:first-last with the lines they are about.";
 
 pub struct Where {
     dir: PathBuf,
@@ -289,6 +355,26 @@ mod tests {
         assert_eq!(open.len(), 1);
         let t = text("fix/x", &open);
         assert!(t.starts_with("#2 src/b.rs:4 (open)\n  rename this\n  on this hunk:\n    @@ -4 +4,2 @@\n"), "{t}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn annotations_list_their_lines_and_follow_them_when_they_move() {
+        let dir = std::env::temp_dir().join(format!("codeos-annotations-{}", std::process::id()));
+        let lines = vec!["let a = 1;".to_string(), "let b = 2;".into()];
+        assert_eq!(annotate(&dir, "main", "src/a.rs", 3, &lines, "use one let").unwrap(), 1);
+        assert_eq!(annotate(&dir, "main", "src/a.rs", 7, &lines[..1], "why 1?").unwrap(), 2);
+        let all = load(&dir, "main");
+        assert_eq!((all[0].place(), all[1].place()), ("src/a.rs:3-4".to_string(), "src/a.rs:7".to_string()));
+        let t = text("main", &all.iter().collect::<Vec<_>>());
+        assert!(t.starts_with("#1 src/a.rs:3-4 (open)\n  use one let\n  on these lines:\n    let a = 1;\n    let b = 2;\n"), "{t}");
+        // The lines moved down two: the annotation follows; gone: it stays where it was.
+        let file = ["x", "y", "z", "w", "let a = 1;", "let b = 2;", "v"];
+        assert_eq!(annotation_line(&all[0], file.len(), |i| file[i].to_string()), 4);
+        let other = ["x", "y", "z", "w", "q"];
+        assert_eq!(annotation_line(&all[0], other.len(), |i| other[i].to_string()), 2);
+        assert_eq!(remove(&dir, "main", |c| c.id == 1).unwrap(), 1);
+        assert_eq!(load(&dir, "main").len(), 1);
         std::fs::remove_dir_all(dir).ok();
     }
 }

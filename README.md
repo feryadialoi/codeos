@@ -283,6 +283,7 @@ the final say over what lands in your checkout.
 | Agent | All of the above as tools | `codeos mcp` (registered by `codeos mcp install`) |
 | You | Accept or reject an agent's changes hunk by hunk | `Space A`: Review Agent Work |
 | Both | You comment on a hunk (`c`); the agent reads it, fixes it, and replies | `codeos review comments`, `codeos review done <id> "reply"` |
+| Both | You annotate a line or selected lines of any file; the agent reads them the same way, and its reply shows after the lines | `Space N`, "Agent: Annotate Lines"; `codeos review comments` |
 | Both | Skills that teach agents these, and theme making | The `codeos` Claude Code plugin, or [skills/](skills) |
 
 ```
@@ -432,6 +433,7 @@ there).
 | `Ctrl+Shift+G` / `Cmd+Shift+G`, vim `Space G` | Source Control: Enter diff, `s` stage or unstage, `a` stage all, `c` commit, `d` discard (asks, keeps a copy in the Trash), `p` pull, `P` push. Files show as a tree of folders: `h`/`l` or Enter close and open a folder, `s` on a folder stages or unstages all of it. "Source Control: View as Tree or List" switches to a flat list |
 | `s`, `d`, Enter in a diff tab | Stage (or unstage) the hunk under the cursor; discard it (asks first, keeps a copy in the Trash); Enter opens the file at that line |
 | `t` in a diff, "View: Diff Side by Side or One Column" | Every diff (Source Control, a commit, Compare with Branch, Review Agent Work, a pull request) shows removed lines on red and added lines on green, in their syntax colors, with the changed words brighter and old and new line numbers. Side by side (old left, new right) when the window is 160 columns or wider, one column otherwise; `t` switches |
+| vim `Space N` (on a line or a Visual selection), "Agent: Annotate Lines" | An annotation for the agent working in this checkout, on the line or the selected lines. It is shown after its first line (`◆ #3 ...`, with `┊` on the rest), saved as a review comment on the checked-out branch, so the agent reads it with `codeos review comments` or the `review_comments` MCP tool and answers with `review done`. The reply shows in its place (`✓ #3 ... → reply`) as soon as the agent writes it. It follows its lines when they move. "Agent: Remove Annotations on Line" takes them away |
 | vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `c` comments on it for the agent, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
 | `Alt+1` `Alt+2` `Alt+3` `Alt+0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `Alt+Enter` keeps the part the cursor is in |
 | `F7` / `Shift+F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |

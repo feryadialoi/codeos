@@ -192,7 +192,7 @@ fn tools() -> Value {
         },
         {
             "name": "review_comments",
-            "description": "The person's review comments on this branch's work, written in CodeOS's Review Agent Work: each with its number, file and line, the comment, and the hunk it is about. Check after reporting work for review, and when the person says they left comments. Fix each, then mark it with review_done.",
+            "description": "The person's review comments on this branch's work: those written on a hunk in CodeOS's Review Agent Work, and annotations written on lines of any file in the editor (listed as file:first-last). Each has its number, place, the comment, and the hunk or lines it is about. Check after reporting work for review, when the person says they left comments or annotations, and before starting work in a checkout they edit in CodeOS. Do each, then mark it with review_done.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -204,7 +204,7 @@ fn tools() -> Value {
         },
         {
             "name": "review_done",
-            "description": "Marks a review comment done once its change is made, with an optional reply the person sees under it in the review.",
+            "description": "Marks a review comment or annotation done once its change is made, with an optional reply the person sees under it in the review, or after the annotated lines in the editor.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

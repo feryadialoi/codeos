@@ -552,6 +552,7 @@ mod tests {
             done,
             reply: reply.map(String::from),
             at: 0,
+            end: None,
         };
         let on_five = note(1, hunk_key("a.rs", five), false, None);
         // The agent changed that hunk since: its comment moves to the heading, with the reply.
