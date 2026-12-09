@@ -118,7 +118,17 @@ pub const SPECS: &[Spec] = &[
         // and Robot's own errors. robotframework-lsp is the older server.
         commands: &[&["robotcode", "language-server", "--stdio"], &["robotframework_ls"]],
         languages: &[Language::Robot],
-        install: "uv tool install 'robotcode[languageserver]' || pipx install 'robotcode[languageserver]'",
+        // With the debugger and runner too, so Debug Test works from the same install.
+        install: "uv tool install 'robotcode[languageserver,debugger,runner]' || pipx install 'robotcode[languageserver,debugger,runner]'",
+    },
+    Spec {
+        name: "karate",
+        // Built into codeos (karate_ls.rs), as Karate has no language server: Go to
+        // Definition of read and call paths, variables and karate-config.js keys, hovers,
+        // completion, references, and paths or tags that lead nowhere.
+        commands: &[&["codeos", "karate-server"]],
+        languages: &[Language::Gherkin],
+        install: "true",
     },
 ];
 
@@ -254,6 +264,36 @@ fn python_settings(root: &Path) -> Value {
     })
 }
 
+/// What a server's process needs in its environment (the Robot debugger's too). RobotCode runs from its own tool
+/// environment (uv tool, pipx), where the libraries the project's tests import
+/// (RequestsLibrary, Browser, SeleniumLibrary) are not: the project environment's
+/// site-packages go on PYTHONPATH, so their keywords are found instead of reported missing.
+pub(crate) fn server_env(name: &str, root: &Path) -> Vec<(String, String)> {
+    if name != "robot" {
+        return Vec::new();
+    }
+    let Some(venv) = crate::python::project_env(root).venv.filter(|v| v.is_dir()) else { return Vec::new() };
+    let Some(site) = site_packages(&venv) else { return Vec::new() };
+    let old = std::env::var_os("PYTHONPATH").unwrap_or_default();
+    let joined = std::env::join_paths(std::iter::once(site).chain(std::env::split_paths(&old))).unwrap_or(old);
+    vec![("PYTHONPATH".into(), joined.to_string_lossy().into_owned())]
+}
+
+/// A virtual environment's site-packages: lib/pythonX.Y/site-packages, or Lib/site-packages
+/// on Windows.
+fn site_packages(venv: &Path) -> Option<PathBuf> {
+    let windows = venv.join("Lib").join("site-packages");
+    if windows.is_dir() {
+        return Some(windows);
+    }
+    std::fs::read_dir(venv.join("lib"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path().join("site-packages"))
+        .filter(|p| p.is_dir())
+        .min()
+}
+
 /// tsserver's own names for the same hints, which typescript-language-server takes as
 /// initialize preferences.
 fn ts_hints() -> Value {
@@ -366,6 +406,12 @@ pub fn command_for(spec: &Spec, overrides: &HashMap<String, Vec<String>>) -> Opt
     {
         return Some(vec![exe.to_string_lossy().into_owned(), "bend-check-server".into()]);
     }
+    // Karate's server is this binary.
+    if spec.name == "karate"
+        && let Ok(exe) = std::env::current_exe()
+    {
+        return Some(vec![exe.to_string_lossy().into_owned(), "karate-server".into()]);
+    }
     spec.commands
         .iter()
         .find(|c| which(c[0]).is_some() && (c[0] != "tsc" || tsc_major().is_some_and(|v| v >= 7)))
@@ -399,6 +445,7 @@ pub fn language_id(language: Language) -> &'static str {
         Language::Markdown => "markdown",
         Language::Sql => "sql",
         Language::Robot => "robotframework",
+        Language::Gherkin => "karate",
         Language::Other(i) => user().languages.get(i as usize).map_or("plaintext", |l| l.name),
         _ => "plaintext",
     }
@@ -687,6 +734,7 @@ impl Server {
         let program = which(&command[0]).unwrap_or_else(|| PathBuf::from(&command[0]));
         let mut child = Command::new(program)
             .args(&command[1..])
+            .envs(server_env(spec.name, root))
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

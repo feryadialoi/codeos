@@ -1,6 +1,6 @@
 ---
 name: codeos-code-intel
-description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, hover, symbols, diagnostics, verify, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift or HTML code and the codeos binary on PATH.
+description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, hover, symbols, diagnostics, verify, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework or Karate (.feature) code and the codeos binary on PATH.
 ---
 
 # Code answers from the language server (codeos)

@@ -25,14 +25,14 @@ const HEADINGS: &[&str] = &[
 const STEPS: &[&str] = &["Given ", "When ", "Then ", "And ", "But ", "* "];
 
 /// Karate's step verbs.
-const VERBS: &[&str] = &[
+pub(crate) const VERBS: &[&str] = &[
     "def", "set", "remove", "replace", "text", "json", "string", "xml", "xmlstring", "yaml", "csv", "copy", "table", "bytes", "match", "assert", "print",
     "call", "callonce", "eval", "configure", "url", "path", "param", "params", "header", "headers", "cookie", "cookies", "form", "multipart", "soap",
     "method", "status", "request", "retry", "listen", "doc", "driver", "robot", "if",
 ];
 
 /// Verbs whose next word is a variable they set.
-const SETTERS: &[&str] = &["def", "set", "remove", "replace", "text", "json", "string", "xml", "xmlstring", "yaml", "csv", "copy", "table", "bytes"];
+pub(crate) const SETTERS: &[&str] = &["def", "set", "remove", "replace", "text", "json", "string", "xml", "xmlstring", "yaml", "csv", "copy", "table", "bytes"];
 
 /// Words after a Karate verb that belong to it: `match each`, `form field`, `retry until` ...
 const VERB_WORDS: &[&str] = &["each", "field", "fields", "file", "files", "entity", "action", "until"];
@@ -41,7 +41,7 @@ const VERB_WORDS: &[&str] = &["each", "field", "fields", "file", "files", "entit
 const MATCH_WORDS: &[&str] = &["contains", "!contains", "only", "any", "deep", "within"];
 
 /// Names Karate gives values in every scenario.
-const BUILTINS: &[&str] = &[
+pub(crate) const BUILTINS: &[&str] = &[
     "karate", "driver", "response", "responseStatus", "responseHeaders", "responseCookies", "responseTime", "responseBytes", "responseType",
     "requestTimeStamp", "__arg", "__loop", "__row", "__num", "this",
 ];

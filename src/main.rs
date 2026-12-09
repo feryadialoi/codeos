@@ -80,6 +80,7 @@ mod file;
 mod help;
 mod highlight;
 mod icons;
+mod karate_ls;
 mod keymap;
 mod lens;
 mod language;
@@ -176,6 +177,7 @@ fn main() -> io::Result<()> {
         Some("preview") => std::process::exit(preview::cli(&args[1..])),
         // The Bend 2 checker CodeOS starts as Bend's language server (not in the usage).
         Some("bend-check-server") => std::process::exit(bendcheck::serve()),
+        Some("karate-server") => std::process::exit(karate_ls::serve()),
         Some("update") => std::process::exit(update::cli(&args[1..], VERSION)),
         Some("uninstall") => std::process::exit(uninstall::cli(&args[1..])),
         _ => {}

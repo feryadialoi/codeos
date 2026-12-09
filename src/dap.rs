@@ -27,6 +27,11 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter { name: "dlv", languages: &[Language::Go], install: "go install github.com/go-delve/delve/cmd/dlv@latest" },
     Adapter { name: "debugpy", languages: &[Language::Python], install: "python3 -m pip install --user debugpy" },
+    Adapter {
+        name: "robotcode",
+        languages: &[Language::Robot],
+        install: "uv tool install --force 'robotcode[languageserver,debugger,runner]'",
+    },
 ];
 
 pub fn adapter_for(language: Language) -> Option<&'static Adapter> {
@@ -61,6 +66,12 @@ pub fn command(adapter: &Adapter, root: &std::path::Path) -> Option<(Vec<String>
                 return None;
             };
             Some((vec![python, "-m".into(), "debugpy.adapter".into()], false))
+        }
+        "robotcode" => {
+            // RobotCode's debug launcher; installed without its debugger extra it has none.
+            let path = crate::lsp::which("robotcode")?;
+            let has = Command::new(&path).args(["debug-launch", "--help"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            has.then(|| (vec![path.to_string_lossy().into_owned(), "debug-launch".into(), "--stdio".into()], false))
         }
         _ => None,
     }

@@ -128,7 +128,11 @@ and edited in one go with `:cdo` and `:cfdo` (one undo step per file).
 TypeScript, TSX, JSON, YAML, TOML, Shell, Bend, SQL, pip requirements files; Robot Framework
 and Gherkin/Karate `.feature` files by their own lexers, with tests, keywords and scenarios in the
 Outline), and language servers for Rust, Go, Python,
-JavaScript/TypeScript, HTML, Java, Swift, Bend, SQL (PostgreSQL) and Robot Framework (RobotCode): completion, diagnostics inline and in
+JavaScript/TypeScript, HTML, Java, Swift, Bend, SQL (PostgreSQL), Robot Framework (RobotCode,
+which also finds the keywords of libraries installed in the project's `.venv`) and Karate (a
+server built into codeos: Go to Definition of `read('...')` and `call read('...@tag')` paths,
+variables and `karate-config.js` keys, completion of verbs, variables, paths and tags, hovers,
+callers of a feature, and paths or tags that lead nowhere): completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Call
 Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,
 highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. With
@@ -244,7 +248,8 @@ the status bar shows it running, then its exit code and time. Task: Rerun Last r
 
 **Run and debug:** run the test at the cursor or the file's tests (cargo, go, pytest, jest,
 vitest, Playwright, bun, Robot Framework, Karate), and debug them with breakpoints, stepping, the call stack and variables
-(lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python). Robot tests run with
+(lldb-dap for Rust, C, C++ and Swift; dlv for Go; debugpy for Python; RobotCode's debugger for
+Robot Framework, with breakpoints on keyword lines and `${variables}` in scope). Robot tests run with
 `python -m robot` in the project's Python (reports go to `$TMPDIR/codeos-robot`, not the
 project); Karate scenarios run through Maven and the project's runner class (the JUnit test
 calling `Runner.path(...)` or `@Karate.Test`) with `-Dkarate.options=<file>:<line>`, so a whole
