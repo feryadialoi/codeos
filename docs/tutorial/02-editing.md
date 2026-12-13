@@ -33,6 +33,7 @@ With several cursors (from `gn`, `gj` or `gk`), vim Normal mode keys act at ever
 | `y` | Copy |
 | `p` `P` | Paste |
 | `h` `j` `k` `l` `w` `b` `0` `^` `$` | Move |
+| `v` | Turn the cursors into one Visual Block (see section 5) |
 
 Try it:
 
@@ -41,13 +42,13 @@ Try it:
 3. Press `A`, type `;`, press `Esc`. Every line with a cursor ends in `;`.
 4. Press `Esc` again. You are back to one cursor.
 
-Any other key first goes back to one cursor and then runs as usual. `gn`, `gj` and `gk` keep the cursors you have and add one more.
+Any other key first goes back to one cursor and then runs as usual. `gn`, `gj` and `gk` keep the cursors you have and add one more. `v` turns them into a block.
 
 ## 4. Copy and paste with one part per cursor
 
 When you copy with several cursors or a block, each cursor keeps its own part.
 
-1. Press `gj` twice for a cursor on each of three lines, then `v`. The cursors become one Visual Block. Press `e` to grow it to the end of the word.
+1. Press `gj` twice for a cursor on each of three lines, then `v` and `e`. You have a block over the first word of each line (see section 5).
 2. Press `y`. The clipboard holds one word per line.
 3. Press `gj` twice again, then `A` and `Esc`. You now have a cursor at the end of each of the three lines.
 4. Press `p`. Each line gets its own word back.
@@ -56,15 +57,42 @@ The rule: when the pasted text has as many lines as there are cursors, each curs
 
 ## 5. Select a block of columns
 
-**With keys (vim):** add a cursor on each line with `gj` or `gk` (`3gj` adds three), press `v` to turn the cursors into one block, move to cover the columns (`e`, `w`, `$`), then:
+A block is the same columns on several lines. In vim mode you make one in three steps: stack cursors with `gj` or `gk`, press `v`, then move. From there the block works the way a single cursor's selection does.
+
+Put these lines in a file:
+
+```
+one = 1
+two = 2
+six = 6
+```
+
+1. Put the cursor on the `o` of `one`.
+2. Press `gj` twice. You see three cursors, one on each line. (`2gj` does the same in one go. `gk` stacks upward.)
+3. Press `v`. The status bar shows `V-BLOCK`. The three cursors are now one block, one column wide.
+4. Press `e`. The block grows to the end of the word on every line: `one`, `two` and `six` are selected.
+5. Press `c`, type `num`, press `Esc`. You see:
+
+   ```
+   num = 1
+   num = 2
+   num = 6
+   ```
+
+6. Press `Esc`, `u` to undo, and `gg` to go back to the first line. Then press `gj` twice, `v`, `I`, type `// ` and press `Esc`. Every line now starts with `// `.
+
+What works on the block:
 
 | Key | Does |
 |---|---|
+| `h` `l` `w` `e` `b` `$` | Grow or shrink the block sideways (`$` reaches every line's end, even on lines of different lengths) |
+| `j` `k` | Add or drop a line at the bottom |
 | `d` `c` `y` | Delete, change, copy the same columns of every line |
 | `I` `A` | Type before or after the block on every line |
 | `~` `>` `<` | Switch case, indent, outdent |
+| `Esc` | Leave the block |
 
-`Esc` leaves the block. vim's `Ctrl+v` also starts a block.
+`v` with only one cursor stays vim's ordinary Visual mode, which selects characters. `V` selects whole lines. vim's `Ctrl+v` also starts a block, at the one cursor.
 
 **With the mouse:** hold `Alt` and drag. You get one selection per line, in the same columns. In vim mode this is a Visual Block, so `y`, `d` and `c` work on it. A plain drag (no `Alt`) gives an ordinary selection, which is Visual mode in vim.
 
@@ -152,7 +180,7 @@ Format Document is `Space =` (vim) or `Shift+Alt+F` (default). With `format_on_s
 | Add next match | `gn` | `Cmd+D` / `Ctrl+D` |
 | Add cursor below, above | `gj`, `gk` (`3gj`: three) | `Ctrl+Alt+↓`, `Ctrl+Alt+↑` |
 | Back to one cursor | `Esc` (twice after typing) | |
-| Visual Block | `gj` or `gk`, then `v` | |
+| Visual Block | `gj` or `gk`, then `v` (one cursor: `v` is plain Visual) | |
 | Block selection with the mouse | `Alt`+drag | `Alt`+drag |
 | Expand, shrink selection | `af` `ic` `aa` text objects in Visual | `Alt+↑`, `Alt+↓` |
 | Surround | `ys` `yss` `cs` `ds`, Visual `S` | |
