@@ -9,7 +9,7 @@ In this tutorial you learn how to run tests from the editor, read their results,
 3. Click `▶ Run` to run that test. Click `⏵ Debug` to debug it.
 4. After a run, the lens also shows the test's last result.
 
-Turn the lenses off with `test_lens = false` in `config.toml`, or in Settings (`Cmd+,` / `Ctrl+,`).
+Turn the lenses off with `test_lens = false` in `config.toml`, or in Settings (`Space ,` in vim, `Cmd+,` / `Ctrl+,` in default mode).
 
 Test runners CodeOS knows: cargo, go, pytest, jest, vitest, Playwright, `bun test` in Bun projects, Robot Framework and Karate. For Python projects see [15. Python](15-python.md), for Robot Framework [16. Robot Framework](16-robot-framework.md), and for Karate [17. Karate](17-karate.md).
 
@@ -25,7 +25,7 @@ Test runners CodeOS knows: cargo, go, pytest, jest, vitest, Playwright, `bun tes
 2. Press `Space T` (vim) or `Shift+F7` (default).
 3. Every test in the file runs, and the output goes to the Test Results panel.
 
-To run the last run again, press `Ctrl+F7`, or run **Test: Rerun Last Run** from the Command Palette.
+To run the last run again, press `Space !` (vim) or `Ctrl+F7` (default), or run **Test: Rerun Last Run** from the Command Palette.
 
 ## 4. Read the Test Results panel
 
@@ -101,7 +101,7 @@ When the session ends, the badge shows `ended` and why. Press `Esc` to close the
 |---|---|---|
 | Run the test at the cursor | `Space t` | `F7` |
 | Run the file's tests | `Space T` | `Shift+F7` |
-| Rerun the last run | `Ctrl+F7` | `Ctrl+F7` |
+| Rerun the last run | `Space !` | `Ctrl+F7` |
 | Toggle breakpoint | `Space B`, click a line number | `Ctrl+F8`, click a line number |
 | Start debugging, continue | `Space D`, `F5` | `F5` |
 | Step over | `F10` | `F10` |

@@ -2,28 +2,28 @@
 
 In this tutorial you edit with several cursors, grow a selection by syntax, wrap text in brackets and quotes, use snippets, and walk the undo history.
 
-Open any source file to follow along. See [Getting started](01-getting-started.md) for the two key modes.
+Open any source file to follow along. See [Getting started](01-getting-started.md) for the two key modes. The vim keys here need no Cmd or Ctrl. On a Mac, `Alt` is the `Option` key.
 
 ## 1. Add a cursor at the next match
 
 1. Put the cursor on a word, for example a variable name.
-2. Press `Cmd+D` (default mode: `Cmd+D` or `Ctrl+D`). The word is selected.
-3. Press it again. The next match of the word gets a selection and a cursor too.
-4. Type a new name. You see the text change at every cursor.
+2. Press `gn` (vim Normal mode). The word is selected.
+3. Press `gn` again. The next match of the word gets a selection and a cursor too.
+4. Press `c`, type a new name, press `Esc`. You see the text change at every cursor.
 
-In vim mode, `Cmd+D` works in Normal and Insert mode. `Ctrl+D` in vim Normal mode scrolls half a page instead, so use `Cmd+D` (it needs a terminal with the kitty keyboard protocol).
+In default mode the key is `Cmd+D` or `Ctrl+D`, and you type the new name straight away.
 
 ## 2. Add a cursor above or below
 
-1. Press `Cmd+Alt+↓` or `Ctrl+Alt+↓`. A second cursor appears on the line below.
-2. Press it again for more lines. `Cmd+Alt+↑` or `Ctrl+Alt+↑` adds one above.
-3. Type. The text goes in at every cursor.
+1. Press `gj` (vim Normal mode). A second cursor appears on the line below.
+2. Press `gj` again for more lines, or put a count first: `3gj` adds three. `gk` adds one above.
+3. Press `A`, type `;`, press `Esc`. Every line with a cursor ends in `;`.
 
-These keys work in both modes.
+In default mode the keys are `Ctrl+Alt+↓` and `Ctrl+Alt+↑`. `Cmd+Alt+↓` and `Cmd+Alt+↑` work too, but Rex keeps them for itself.
 
 ## 3. Use several cursors in vim Normal mode
 
-With several cursors (from `Cmd+D` or add cursor above and below), vim Normal mode keys act at every cursor:
+With several cursors (from `gn`, `gj` or `gk`), vim Normal mode keys act at every cursor:
 
 | Keys | At every cursor |
 |---|---|
@@ -36,33 +36,35 @@ With several cursors (from `Cmd+D` or add cursor above and below), vim Normal mo
 
 Try it:
 
-1. Press `Cmd+D` three times on a word that appears three times.
+1. Press `gn` three times on a word that appears three times.
 2. Press `c`, type a new word, press `Esc`. The cursors stay after `Esc`.
 3. Press `A`, type `;`, press `Esc`. Every line with a cursor ends in `;`.
 4. Press `Esc` again. You are back to one cursor.
 
-Any other key first goes back to one cursor and then runs as usual.
+Any other key first goes back to one cursor and then runs as usual. `gn`, `gj` and `gk` keep the cursors you have and add one more.
 
 ## 4. Copy and paste with one part per cursor
 
 When you copy with several cursors or a block, each cursor keeps its own part.
 
-1. Press `Ctrl+v` to start Visual Block, `jj` to cover three lines, `e` to the end of the word.
+1. Press `gB` to start Visual Block, `jj` to cover three lines, `e` to the end of the word.
 2. Press `y`. The clipboard holds one word per line.
-3. Press `Ctrl+v`, `jj`, `$`, then `A` and `Esc`. You now have a cursor at the end of each of the three lines.
+3. Press `gB`, `jj`, `$`, then `A` and `Esc`. You now have a cursor at the end of each of the three lines.
 4. Press `p`. Each line gets its own word back.
 
-The rule: when the pasted text has as many lines as there are cursors, each cursor gets one line. Otherwise every cursor gets all of it. A terminal paste (`Cmd+V`) over several selections follows the same rule.
+The rule: when the pasted text has as many lines as there are cursors, each cursor gets one line. Otherwise every cursor gets all of it. A terminal paste over several selections follows the same rule.
 
 ## 5. Select a block of columns
 
-**With keys (vim):** press `Ctrl+v`, move to cover the columns, then:
+**With keys (vim):** press `gB`, move to cover the columns, then:
 
 | Key | Does |
 |---|---|
 | `d` `c` `y` | Delete, change, copy the same columns of every line |
 | `I` `A` | Type before or after the block on every line |
 | `~` `>` `<` | Switch case, indent, outdent |
+
+From Visual mode (`v`), `gB` turns the selection into a block. `gB` in a block leaves it.
 
 **With the mouse:** hold `Alt` and drag. You get one selection per line, in the same columns. In vim mode this is a Visual Block, so `y`, `d` and `c` work on it. A plain drag (no `Alt`) gives an ordinary selection, which is Visual mode in vim.
 
@@ -109,7 +111,7 @@ Try it:
 
 Snippets come from the language server and from your own TOML files. They show in the completion list.
 
-1. In Insert mode (or default mode), type the start of a snippet's prefix. The completion list opens. `Ctrl+Space` opens it by hand.
+1. In Insert mode (or default mode), type the start of a snippet's prefix. The completion list opens. In default mode `Ctrl+Space` also opens it by hand.
 2. Choose with `↑` `↓`, accept with `Enter` or `Tab`.
 3. The cursor goes to the first tabstop. Type, then press `Tab` for the next one and `Shift+Tab` for the one before. `Esc` ends the snippet.
 
@@ -128,7 +130,7 @@ body = "fn ${1:name}(${2}) {\n\t$0\n}"
 | Does | Vim mode | Default mode |
 |---|---|---|
 | Undo | `u` | `Cmd+Z` / `Ctrl+Z` |
-| Redo | `Ctrl+R` | `Cmd+Shift+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` |
+| Redo | `U` | `Cmd+Shift+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` |
 
 Undo is a tree. If you undo and then make a new edit, the old branch is kept.
 
@@ -147,16 +149,16 @@ Format Document is `Space =` (vim) or `Shift+Alt+F` (default). With `format_on_s
 
 | Does | Vim mode | Default mode |
 |---|---|---|
-| Add next match | `Cmd+D` | `Cmd+D` / `Ctrl+D` |
-| Add cursor above, below | `Cmd+Alt+↑` `Cmd+Alt+↓` (`Ctrl+Alt+↑` `Ctrl+Alt+↓`) | same |
+| Add next match | `gn` | `Cmd+D` / `Ctrl+D` |
+| Add cursor below, above | `gj`, `gk` (`3gj`: three) | `Ctrl+Alt+↓`, `Ctrl+Alt+↑` |
 | Back to one cursor | `Esc` (twice after typing) | |
-| Visual Block | `Ctrl+v` | |
+| Visual Block | `gB` | |
 | Block selection with the mouse | `Alt`+drag | `Alt`+drag |
 | Expand, shrink selection | `af` `ic` `aa` text objects in Visual | `Alt+↑`, `Alt+↓` |
 | Surround | `ys` `yss` `cs` `ds`, Visual `S` | |
-| Completion | `Ctrl+Space` (Insert) | `Ctrl+Space` |
+| Completion | opens as you type in Insert mode | opens as you type, `Ctrl+Space` |
 | Next, previous tabstop | `Tab`, `Shift+Tab` | `Tab`, `Shift+Tab` |
-| Undo, redo | `u`, `Ctrl+R` | `Cmd+Z`, `Cmd+Shift+Z` |
+| Undo, redo | `u`, `U` | `Cmd+Z`, `Cmd+Shift+Z` |
 | Older, newer text state | `g-`, `g+` | |
 | Undo Tree | `Space u` | **View: Undo Tree** |
 | Format Document | `Space =` | `Shift+Alt+F` |

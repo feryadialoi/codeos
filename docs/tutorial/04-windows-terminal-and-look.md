@@ -7,23 +7,24 @@ In this tutorial you split the editor, work in the Explorer and the terminal pan
 1. Open a file.
 2. Press `Space \` (vim) or `Ctrl+\` / `Cmd+\` (default). You see a second split to the right.
 3. Move between splits with `Space l` and `Space h` (vim) or `F6` and `Shift+F6` (default).
-4. `Ctrl+H` and `Ctrl+L` move left and right across the Explorer and each split, in both modes.
+4. `gw h` and `gw l` (vim) move left and right across the Explorer and each split. `Ctrl+H` and `Ctrl+L` do the same in both modes.
 5. Close the current split with `Space c` (vim), or run **View: Close Split**.
 
 To split and open a file in one step (vim), type `:vs src/lib.rs` or `:sp src/lib.rs`. The path is from the project folder.
 
 ## 2. Use vim's window commands
 
-In vim mode, press `Ctrl+W` and then one key:
+In vim mode, press `gw` and then one key. vim's `Ctrl+W` works the same way.
 
 | Keys | Does |
 |---|---|
-| `Ctrl+W h`, `Ctrl+W l` | Focus left / right (Explorer, splits) |
-| `Ctrl+W w` | Next window, wrapping (the Explorer when shown) |
-| `Ctrl+W v`, `Ctrl+W s` | Split the editor |
-| `Ctrl+W q`, `Ctrl+W c` | Close the split (the editor when there is one) |
-| `Ctrl+W o` | Close the other splits |
-| `Ctrl+W m` | Maximize the split; again restores the others |
+| `gw h`, `gw l` | Focus left / right (Explorer, splits) |
+| `gw w` | Next window, wrapping (the Explorer when shown) |
+| `gw v`, `gw s` | Split the editor |
+| `gw q`, `gw c` | Close the split (the editor when there is one) |
+| `gw o` | Close the other splits |
+| `gw m` | Maximize the split; again restores the others |
+| `gw j` | Into the test results panel below (`Esc` comes back) |
 
 ## 3. Work in the Explorer
 
@@ -79,7 +80,7 @@ Tabs in the panel:
 
 **Maximize a split:**
 
-1. With two or more splits open, press `Ctrl+W m` (vim), or run **View: Maximize Split**.
+1. With two or more splits open, press `gw m` (vim), or run **View: Maximize Split**.
 2. The focused split fills the editor area.
 3. Run it again to bring the other splits back as they were.
 
@@ -181,11 +182,11 @@ After you edit the file:
 
 | Does | Vim mode | Default mode |
 |---|---|---|
-| Split Editor | `Space \`, `Ctrl+W v` | `Ctrl+\` / `Cmd+\` |
+| Split Editor | `Space \`, `gw v` | `Ctrl+\` / `Cmd+\` |
 | Next, previous split | `Space l`, `Space h` | `F6`, `Shift+F6` |
-| Focus left, right | `Ctrl+H`, `Ctrl+L`, `Ctrl+W h`, `Ctrl+W l` | `Ctrl+H`, `Ctrl+L` |
-| Close Split | `Space c`, `Ctrl+W q` | **View: Close Split** |
-| Close other splits | `Ctrl+W o` | |
+| Focus left, right | `gw h`, `gw l` | `Ctrl+H`, `Ctrl+L` |
+| Close Split | `Space c`, `gw q` | **View: Close Split** |
+| Close other splits | `gw o` | |
 | Show/Hide Explorer | `Space e` | `Cmd+B` / `Ctrl+B` |
 | Focus Explorer | `Space o` | `Cmd+Shift+E` / `Ctrl+Shift+E` |
 | Explorer sideways | `zh`, `zl`, sideways swipe, `Shift`+wheel | same |
@@ -193,7 +194,7 @@ After you edit the file:
 | New terminal tab | ``Ctrl+Shift+` `` | ``Ctrl+Shift+` `` |
 | Switch terminal tab | `Ctrl+PgDn`, `Ctrl+PgUp` | same |
 | Zen Mode | `Space Z` | **View: Zen Mode** |
-| Maximize Split | `Ctrl+W m` | **View: Maximize Split** |
+| Maximize Split | `gw m` | **View: Maximize Split** |
 | Color Theme | `Space C` | **Preferences: Color Theme...** |
 | Word wrap | `Space z` | `Alt+Z` |
 | Reload init.lua, run a line of Lua | `:source`, `:lua <code>` | |

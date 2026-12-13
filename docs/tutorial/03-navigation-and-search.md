@@ -22,7 +22,7 @@ Related pickers:
 
 | Picker | Vim mode | Default mode |
 |---|---|---|
-| Go to Open Editor | `Space ,` or `Space b` | Command Palette: **Go to Open Editor...** |
+| Go to Open Editor | `Space b` | Command Palette: **Go to Open Editor...** |
 | Open Recent (files from any project) | `Space O` | `Ctrl+R` |
 
 ## 2. Go to a symbol in the file
@@ -114,8 +114,10 @@ Scroll down inside a long function. Its header (and the impl or class it is in) 
 Big moves (`G`, `%`, `n`, marks, `H` `M` `L` and more) are saved in a jump list, across files. These keys are vim mode keys.
 
 1. Press `gg` to go to the top of the file, then `G` to go to the bottom.
-2. Press `Ctrl+o`. You are back at the top.
-3. Press `Ctrl+i` (or `Tab`). You are at the bottom again.
+2. Press `[j`. You are back at the top.
+3. Press `]j` (or `Tab`). You are at the bottom again.
+
+`Ctrl+o` and `Ctrl+i` do the same, as in vim.
 
 Other ways back:
 
@@ -130,12 +132,10 @@ Other ways back:
 
 | Keys (vim) | Does |
 |---|---|
-| `Ctrl+d` `Ctrl+u` | Half a page down / up |
-| `Ctrl+f` | A page down |
-| `Ctrl+e` `Ctrl+y` | One line down / up |
+| `zj` `zk` | Half a page down / up (a count goes further: `2zj` is a page) |
 | `zz` `zt` `zb` | Put the cursor's line in the middle / at the top / at the bottom |
 
-In default mode use `PgUp` `PgDn` and the mouse wheel. In vim mode `Ctrl+b` stays Show/Hide Explorer, not page up.
+vim's `Ctrl+d` `Ctrl+u`, `Ctrl+f` (a page down) and `Ctrl+e` `Ctrl+y` (one line) work too. In default mode use `PgUp` `PgDn` and the mouse wheel.
 
 ## 15. Scroll sideways
 
@@ -157,7 +157,7 @@ The Explorer scrolls sideways in the same way. See [Windows, terminal and look](
 | Go to File | `Space p` | `Cmd+P` / `Ctrl+P` |
 | Go to Symbol in File | `Space s`, `@` in Go to File | `Cmd+Shift+O` / `Ctrl+Shift+O` |
 | Go to Line | `:` number, `Space g` | `Ctrl+G` |
-| Go to Open Editor | `Space ,`, `Space b` | **Go to Open Editor...** |
+| Go to Open Editor | `Space b` | **Go to Open Editor...** |
 | Open Recent | `Space O` | `Ctrl+R` |
 | Find in File | `Space f`, `/` | `Cmd+F` / `Ctrl+F` |
 | Next, previous match | `n`, `N` | `Cmd+G` / `F3`, `Shift+F3` |
@@ -168,6 +168,6 @@ The Explorer scrolls sideways in the same way. See [Windows, terminal and look](
 | Outline | `Space E` | **View: Outline** |
 | Fold, unfold | `zc`, `zo`, `za` | `Cmd+Alt+[`, `Cmd+Alt+]` |
 | Fold all, unfold all | `zM`, `zR` | **Fold All**, **Unfold All** |
-| Jump back, forward | `Ctrl+o`, `Ctrl+i` | **Go to Jump List...** |
-| Scroll half a page | `Ctrl+d`, `Ctrl+u` | `PgDn`, `PgUp` (a full page) |
+| Jump back, forward | `[j`, `]j` | **Go to Jump List...** |
+| Scroll half a page | `zj`, `zk` | `PgDn`, `PgUp` (a full page) |
 | Scroll sideways | `zh` `zl` (`zH` `zL`), sideways swipe, `Shift`+wheel | sideways swipe, `Shift`+wheel |

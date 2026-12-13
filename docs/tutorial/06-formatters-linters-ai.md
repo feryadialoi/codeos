@@ -27,7 +27,7 @@ CodeOS runs the language's own formatter when it is installed. If none is instal
 
 ## 3. Format on save
 
-1. Open Settings with `Cmd+,` / `Ctrl+,`.
+1. Open Settings with `Space ,` (vim) or `Cmd+,` / `Ctrl+,` (default).
 2. Find format on save, press `Enter` to turn it on. CodeOS writes the line to `config.toml` for you.
 
 Or write it yourself:
@@ -113,7 +113,7 @@ When it is on, the text of the file around the cursor is sent to the Anthropic A
 |---|---|---|
 | Format Document | `Space =` | `Shift+Alt+F` |
 | Save (formats first with `format_on_save`) | `Space w` | `Cmd+S` |
-| Settings | `Cmd+,` / `Ctrl+,` | `Cmd+,` / `Ctrl+,` |
+| Settings | `Space ,` | `Cmd+,` / `Ctrl+,` |
 | Line diagnostics (names the linter) | `gl` | Command Palette |
 | Problems | `Space x` | `F8` |
 | Take AI suggestion | `Tab` | `Tab` |

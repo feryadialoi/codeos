@@ -45,7 +45,7 @@ Press `p` and type part of a file name. Press `Enter` to open it.
 
 CodeOS has two key modes. Vim mode is the default.
 
-**Vim mode** (`mode = "vim"`): vim's Normal, Insert and Visual modes. Every command is also on `Space` (the leader key), so no `Cmd` key is needed. This matters in terminals such as Rex and iTerm2, which keep `Cmd` for themselves.
+**Vim mode** (`mode = "vim"`): vim's Normal, Insert and Visual modes. Every command is also on `Space` (the leader key), `g` or `z`, so no `Cmd` or `Ctrl` key is needed. This matters in terminals such as Rex and iTerm2, which keep `Cmd` and some `Ctrl` keys for themselves. The tutorials show these plain keys for vim mode.
 
 1. Press `i` and type some text.
 2. Press `Esc` to go back to Normal mode.
@@ -58,7 +58,7 @@ CodeOS has two key modes. Vim mode is the default.
 2. Press `Cmd+S` (or `Ctrl+S`) to save.
 3. Press `Cmd+W` (or `Ctrl+W`) to close the editor.
 
-`Cmd` keys need a terminal that sends them with the kitty keyboard protocol (kitty, Ghostty, WezTerm). Every `Cmd` key also works with `Ctrl`.
+`Cmd` keys need a terminal that sends them with the kitty keyboard protocol (kitty, Ghostty, WezTerm). Every `Cmd` key also works with `Ctrl`. On a Mac, `Alt` in these tutorials is the `Option` key.
 
 To switch modes:
 
@@ -94,7 +94,7 @@ Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
 **From inside CodeOS:**
 
-1. Press `Cmd+,` or `Ctrl+,`, or run **Preferences: Settings** in the Command Palette.
+1. Press `Space ,` (vim) or `Cmd+,` / `Ctrl+,` (default), or run **Preferences: Settings** in the Command Palette.
 2. Move to a setting (theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons).
 3. Press `Enter` to change it. CodeOS saves the line to `config.toml` for you.
 
@@ -161,5 +161,5 @@ To remove CodeOS, run `codeos uninstall`. It lists what it removes and asks firs
 | Type, back to Normal | `i`, `Esc` | (always typing) |
 | Save | `Space w`, `:w` | `Cmd+S` / `Ctrl+S` |
 | Close Editor | `Space q`, `:q` | `Cmd+W` / `Ctrl+W` |
-| Settings | `Cmd+,` / `Ctrl+,` | `Cmd+,` / `Ctrl+,` |
+| Settings | `Space ,` | `Cmd+,` / `Ctrl+,` |
 | Switch key mode | Command Palette: **Vim Mode: Toggle** | Command Palette: **Vim Mode: Toggle** |

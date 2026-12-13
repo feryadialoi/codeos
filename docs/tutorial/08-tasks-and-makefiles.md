@@ -56,7 +56,7 @@ Start CodeOS again and press `Space .`. You see `serve docs` in the list, next t
 2. You see a dim `▶ Run` after each target. Makefile targets have no `⏵ Debug`.
 3. Click `▶ Run` on a target. CodeOS runs `make <target>` in the file's folder, and the output shows in the Test Results panel.
 4. Or put the cursor on a target and press `Space t` (vim) or `F7` (default). This does the same.
-5. Press `Ctrl+F7` to run it again.
+5. Press `Space !` (vim) or `Ctrl+F7` (default) to run it again.
 
 Targets also show in Go to Symbol: press `Space s` (vim) or `Cmd+Shift+O` (default) and type part of a target name to jump to it.
 
@@ -71,5 +71,5 @@ See [7. Run and debug](07-run-and-debug.md) for the Test Results panel.
 | Run the last task again | Command Palette: **Task: Rerun Last** | Command Palette: **Task: Rerun Last** |
 | Command Palette | `Space Space` | `Cmd+Shift+P`, `F1` |
 | Run the Makefile target at the cursor | `Space t` | `F7` |
-| Run it again | `Ctrl+F7` | `Ctrl+F7` |
+| Run it again | `Space !` | `Ctrl+F7` |
 | Go to Symbol (targets) | `Space s` | `Cmd+Shift+O` |

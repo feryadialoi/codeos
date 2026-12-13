@@ -115,10 +115,10 @@ RobotCode runs from its own tool environment, where your project's libraries are
 In `tests/login.robot`:
 
 1. Put the cursor on `Open Api Session` and press `gd` (vim) or `F12` (default). `resources/common.resource` opens at the keyword.
-2. Go back with `Ctrl+o` (vim).
+2. Go back with `[j` (vim).
 3. Put the cursor on `GET On Session` and press `K` (vim) or `F9` (default). You see the keyword's documentation from RequestsLibrary.
 4. Put the cursor on `${BASE_URL}` in the resource file and press `gr` (vim) or `Shift+F12` (default). You see every use of the variable.
-5. Start typing a keyword name and press `Ctrl+Space`. You see keywords from the libraries and resources the file imports.
+5. Start typing a keyword name (in Insert mode). The completion list opens; in default mode `Ctrl+Space` also opens it. You see keywords from the libraries and resources the file imports.
 6. Change `Status Should Be` to `Status Should Bee` and save. You see an error under the line. Press `gl` (vim) to read it, `]d` and `[d` to move between problems, or `Space x` (vim) / `F8` (default) to see all problems. Change it back.
 
 See [Code intelligence](05-code-intelligence.md) for more about these keys.
@@ -135,7 +135,7 @@ See [Code intelligence](05-code-intelligence.md) for more about these keys.
 
    In a uv project, `python` is `uv run python`.
 4. The result shows next to the test's lens.
-5. Press `Space T` (vim) or `Shift+F7` (default) to run every test in the file. Press `Ctrl+F7` to run the last run again.
+5. Press `Space T` (vim) or `Shift+F7` (default) to run every test in the file. Press `Space !` (vim) or `Ctrl+F7` (default) to run the last run again.
 
 Robot writes `output.xml`, `log.html` and `report.html` to `$TMPDIR/codeos-robot`, not to your project. Open `log.html` from there in a browser to read the full log.
 
@@ -163,15 +163,15 @@ See [Run and debug](07-run-and-debug.md) for more about the debugger.
 | `Space p` | `Cmd+P` | Go to File |
 | `Space s` | `Cmd+Shift+O` | Go to Symbol in File |
 | `gd` | `F12` | Go to Definition |
-| `Ctrl+o` | | Back to where you were |
+| `[j` | | Back to where you were |
 | `K` | `F9` | Hover |
 | `gr` | `Shift+F12` | Find All References |
-| `Ctrl+Space` | `Ctrl+Space` | Completion |
+| typing (Insert mode) | typing, `Ctrl+Space` | Completion |
 | `gl`, `]d`, `[d` | | Line diagnostics, next and previous problem |
 | `Space x` | `F8` | Problems |
 | `Space t` | `F7` | Run the test at the cursor |
 | `Space T` | `Shift+F7` | Run the file's tests |
-| | `Ctrl+F7` | Rerun the last run |
+| `Space !` | `Ctrl+F7` | Rerun the last run |
 | `Space B` | `Ctrl+F8` | Set or clear a breakpoint |
 | `Space D` | `F5` | Debug the test at the cursor; continue |
 | | `F10`, `F11`, `Shift+F11` | Step over, into, out |

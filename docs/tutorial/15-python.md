@@ -95,7 +95,7 @@ Formatting with ruff or black, and linting with ruff, use the same Python. See [
 4. The Test Results panel opens below with the output. CodeOS runs `python -m pytest -q 'tests/test_cart.py::test_add'` with the project's Python (through `uv run python` in a uv project).
 5. Put the cursor in `test_wrong` and press `Space t` again. The test inside a class runs as `tests/test_cart.py::TestCart::test_wrong`, and it fails.
 6. Press `Space T` (vim) or `Shift+F7` (default) to run every test in the file.
-7. Press `Ctrl+F7` to run the last run again.
+7. Press `Space !` (vim) or `Ctrl+F7` (default) to run the last run again.
 
 The last result shows next to each test's lens. If pytest is not installed in the environment, the Test Results panel says how to install it: `uv add --dev pytest` in a uv project, or the environment's `python -m pip install pytest`.
 
@@ -125,7 +125,7 @@ Press `Space j` (vim) or ``Ctrl+` `` (default) to open the terminal panel. The p
 | `Space Space` | `Cmd+Shift+P`, `F1` | Command Palette (Python: Select Interpreter...) |
 | `Space t` | `F7` | Run the test at the cursor |
 | `Space T` | `Shift+F7` | Run the file's tests |
-| | `Ctrl+F7` | Rerun the last run |
+| `Space !` | `Ctrl+F7` | Rerun the last run |
 | `Space B` | `Ctrl+F8` | Set or clear a breakpoint |
 | `Space D` | `F5` | Debug the test at the cursor or the file; continue |
 | | `F10`, `F11`, `Shift+F11` | Step over, into, out |

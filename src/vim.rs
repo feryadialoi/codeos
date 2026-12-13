@@ -399,6 +399,11 @@ fn parse(text: &str) -> Parsed {
                         MotionParse::Yes(m) => done(Kind::Operator('g', Target::Motion(m))),
                     }
                 }
+                // gw then a key: the window commands of ⌃W, without Ctrl.
+                'w' => match s.get(i + 1) {
+                    Some(&k) => done(Kind::Window(k)),
+                    None => Parsed::Need,
+                },
                 other => done(Kind::G(other)),
             }
         }
@@ -427,7 +432,7 @@ fn parse(text: &str) -> Parsed {
             None => Parsed::Need,
         },
         's' => done(Kind::Flash(None, None)),
-        'x' | 'X' | 'D' | 'C' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
+        'x' | 'X' | 'D' | 'C' | 'S' | 'Y' | 'p' | 'P' | 'J' | 'u' | 'U' | '~' | 'i' | 'a' | 'I' | 'A' | 'o'
         | 'O' | 'v' | 'V' | 'n' | 'N' | 'K' | '*' | '#' | '.' | ':' | '/' | '?' | 'R' | '&' => done(Kind::Simple(c)),
         _ => match parse_motion(c, &s, &mut i) {
             MotionParse::Need => Parsed::Need,
@@ -528,7 +533,8 @@ pub const LEADER: &[(char, Action)] = &[
     ('p', Action::GoToFile),
     // Find in File: Space / became Toggle Comment; Space F is Find in Project.
     ('f', Action::Find),
-    (',', Action::GoToOpenEditor),
+    (',', Action::OpenSettings),
+    ('!', Action::RerunTest),
     ('A', Action::ReviewAgentWork),
     ('N', Action::AnnotateLines),
     ('C', Action::PickTheme),
@@ -623,10 +629,20 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 (",", "Next change"),
                 ("-", "Older text state (undo tree)"),
                 ("+", "Newer text state (undo tree)"),
+                ("n", "Add a cursor at the next match"),
+                ("j", "Add a cursor below"),
+                ("k", "Add a cursor above"),
+                ("B", "Visual Block"),
+                ("w", "Window: then h l w v s q c o m"),
+                ("1", "Conflict: keep yours"),
+                ("2", "Conflict: keep theirs"),
+                ("3", "Conflict: keep both"),
+                ("0", "Conflict: keep the base"),
+                ("Enter", "Conflict: keep the part the cursor is in"),
             ]),
         )),
-        "\u{17}" => Some((
-            "Ctrl+W",
+        "\u{17}" | "gw" => Some((
+            if pending.ends_with('w') { "gw" } else { "Ctrl+W" },
             list(&[
                 ("h", "Focus left (Explorer or split)"),
                 ("l", "Focus right"),
@@ -645,6 +661,10 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("z", "Line to middle"),
                 ("t", "Line to top"),
                 ("b", "Line to bottom"),
+                ("j", "Half a page down"),
+                ("k", "Half a page up"),
+                ("h", "Scroll left"),
+                ("l", "Scroll right"),
                 ("a", "Toggle fold"),
                 ("c", "Fold"),
                 ("o", "Unfold"),
@@ -1586,9 +1606,6 @@ impl App {
             return false;
         }
         if ctrl {
-            let visual = matches!(vim.mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock);
-            let half = (self.layout.text.height as usize / 2).max(1) as isize;
-            let vcursor = vim.vcursor;
             // ⌃W then ⌃H, ⌃L, ⌃W ...: the same window commands.
             if vim.pending.ends_with(WINDOW)
                 && let KeyCode::Char(k) = ev.code
@@ -1609,25 +1626,8 @@ impl App {
                     }
                 }
                 KeyCode::Char('d') | KeyCode::Char('u') => {
-                    let lines = if ev.code == KeyCode::Char('d') { half } else { -half };
                     vim.pending.clear();
-                    let mut moved = None;
-                    if let Some(e) = self.editor() {
-                        if visual {
-                            e.set_cursor(vcursor);
-                        }
-                        e.scroll_by(lines);
-                        let target = e.vertical_target(lines);
-                        e.set_cursor(target);
-                        moved = Some(target);
-                    }
-                    if visual
-                        && let (Some(t), Some(v)) = (moved, self.vim.as_mut())
-                    {
-                        v.vcursor = t;
-                    }
-                    self.vim_sync();
-                    self.vim_settle();
+                    self.vim_half_page(ev.code == KeyCode::Char('d'));
                 }
                 KeyCode::Char('[') | KeyCode::Char('c') => {
                     self.vim_escape();
@@ -1675,25 +1675,7 @@ impl App {
                     vim.pending.clear();
                     self.vim_jump(false);
                 }
-                KeyCode::Char('v') => {
-                    // ⌃v: Visual Block from Normal or another Visual mode; again leaves it.
-                    let mode = vim.mode;
-                    if mode == Mode::VisualBlock {
-                        self.vim_escape();
-                    } else {
-                        let pos = self.current().map_or(0, |e| e.cursor);
-                        if let Some(v) = self.vim.as_mut() {
-                            if mode == Mode::Normal {
-                                v.visual_anchor = pos;
-                                v.vcursor = pos;
-                            }
-                            v.pending.clear();
-                            v.mode = Mode::VisualBlock;
-                            v.block_eol = false;
-                        }
-                        self.vim_sync();
-                    }
-                }
+                KeyCode::Char('v') => self.vim_block_toggle(),
                 _ => return false,
             }
             self.follow_cursor = true;
@@ -1788,6 +1770,13 @@ impl App {
                 }
             }
         } else {
+            // A g command after several cursors (vim_multi lets g wait): only gn, gj and gk
+            // keep them.
+            if !matches!(command.kind, Kind::G('n' | 'j' | 'k'))
+                && self.current().is_some_and(|e| !e.extra.is_empty() || e.selection().is_some())
+            {
+                self.vim_single_cursor();
+            }
             let change = is_change(command.kind);
             let enters_insert = self.vim_normal(command);
             let vim = self.vim.as_mut().unwrap();
@@ -2226,18 +2215,73 @@ impl App {
                 });
                 self.vim_multi_settle();
             }
+            // g and a count wait: gn, gj and gk (2gj too) add a cursor and keep the others.
+            // Any other command after them goes back to one cursor when it runs.
+            'g' | '1'..='9' => return false,
             _ => {
                 // Back to one cursor, and the key runs as usual.
-                if let Some(e) = self.editor() {
-                    e.single_cursor();
-                    e.anchor = None;
-                }
-                self.vim_settle();
+                self.vim_single_cursor();
                 return false;
             }
         }
         self.follow_cursor = true;
         true
+    }
+
+    /// ⌃d and ⌃u, also zj and zk: half a page down or up, the cursor moving with the view
+    /// (in Visual mode the selection grows with it).
+    fn vim_half_page(&mut self, down: bool) {
+        let Some(vim) = self.vim.as_ref() else { return };
+        let visual = matches!(vim.mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock);
+        let vcursor = vim.vcursor;
+        let half = (self.layout.text.height as usize / 2).max(1) as isize;
+        let lines = if down { half } else { -half };
+        let mut moved = None;
+        if let Some(e) = self.editor() {
+            if visual {
+                e.set_cursor(vcursor);
+            }
+            e.scroll_by(lines);
+            let target = e.vertical_target(lines);
+            e.set_cursor(target);
+            moved = Some(target);
+        }
+        if visual
+            && let (Some(t), Some(v)) = (moved, self.vim.as_mut())
+        {
+            v.vcursor = t;
+        }
+        self.vim_sync();
+        self.vim_settle();
+    }
+
+    /// ⌃v and gB: Visual Block from Normal or another Visual mode; again leaves it.
+    fn vim_block_toggle(&mut self) {
+        let Some(mode) = self.vim.as_ref().map(|v| v.mode) else { return };
+        if mode == Mode::VisualBlock {
+            self.vim_escape();
+            return;
+        }
+        let pos = self.current().map_or(0, |e| e.cursor);
+        if let Some(v) = self.vim.as_mut() {
+            if mode == Mode::Normal {
+                v.visual_anchor = pos;
+                v.vcursor = pos;
+            }
+            v.pending.clear();
+            v.mode = Mode::VisualBlock;
+            v.block_eol = false;
+        }
+        self.vim_sync();
+    }
+
+    /// Back to one cursor, as any key but the multi-cursor ones does first.
+    fn vim_single_cursor(&mut self) {
+        if let Some(e) = self.editor() {
+            e.single_cursor();
+            e.anchor = None;
+        }
+        self.vim_settle();
     }
 
     /// Every cursor on a character, as Normal mode keeps them: none past a line's end.
@@ -2530,6 +2574,13 @@ impl App {
                 self.spell_jump(dir == ']', n);
                 false
             }
+            // [j ]j: back and forward in the jump list, as ⌃o and ⌃i.
+            Kind::Bracket(dir, 'j') => {
+                for _ in 0..n.max(1) {
+                    self.vim_jump(dir == '[');
+                }
+                false
+            }
             Kind::Bracket(dir, k) => {
                 if k == 'x' && !self.jump_conflict(dir == ']') {
                     self.message = Some("No merge conflicts in this file".into());
@@ -2599,6 +2650,31 @@ impl App {
                     'x' => self.vim_open_url(pos),
                     ';' | ',' => self.vim_change_step(k == ';', n.max(1)),
                     '-' | '+' => self.undo_time(k == '+', n.max(1)),
+                    // Several cursors without ⌘ or Ctrl: gn adds the next match (⌘D), gj and
+                    // gk a cursor below and above.
+                    'n' | 'j' | 'k' => {
+                        let action = match k {
+                            'n' => Action::AddNextMatch,
+                            'j' => Action::AddCursorBelow,
+                            _ => Action::AddCursorAbove,
+                        };
+                        for _ in 0..n.max(1) {
+                            self.run(action);
+                        }
+                    }
+                    'B' => self.vim_block_toggle(),
+                    // A merge conflict: g1 yours, g2 theirs, g3 both, g0 the base, g⏎ the part
+                    // the cursor is in (the ⌥ keys of conflict.rs).
+                    '1' => self.run(Action::ConflictYours),
+                    '2' => self.run(Action::ConflictTheirs),
+                    '3' => self.run(Action::ConflictBoth),
+                    '0' => self.run(Action::ConflictBase),
+                    '\r' => {
+                        let kept = self.resolve_conflict(None);
+                        if !kept {
+                            self.message = Some("The cursor is not in a merge conflict".into());
+                        }
+                    }
                     _ => {}
                 }
                 false
@@ -2614,6 +2690,13 @@ impl App {
             }
             Kind::Z(k @ ('g' | 'w')) => {
                 self.spell_mark(k == 'g');
+                false
+            }
+            // zj zk: half a page down and up, as ⌃d and ⌃u.
+            Kind::Z(k @ ('j' | 'k')) => {
+                for _ in 0..n.max(1) {
+                    self.vim_half_page(k == 'j');
+                }
                 false
             }
             // Sideways by half the view, as in the Explorer: zh and zH left, zl and zL right.
@@ -2755,6 +2838,16 @@ impl App {
                 if let Some(e) = self.editor() {
                     for _ in 0..n {
                         e.undo();
+                    }
+                    e.anchor = None;
+                }
+                false
+            }
+            // U: redo, as ⌃R, so no key needs Ctrl.
+            'U' => {
+                if let Some(e) = self.editor() {
+                    for _ in 0..n {
+                        e.redo();
                     }
                     e.anchor = None;
                 }
@@ -3340,6 +3433,10 @@ impl App {
             Kind::VisualS(ch) => self.vim_visual_surround(ch),
             Kind::Flash(_, first) => self.flash_start(None, first, vcursor),
             Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
+            // gB turns the selection into a block (or a block back off); zj zk scroll and
+            // grow it, as ⌃v, ⌃d and ⌃u do.
+            Kind::G('B') => self.vim_block_toggle(),
+            Kind::Z(k @ ('j' | 'k')) => self.vim_half_page(k == 'j'),
             Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Window(_) | Kind::Replace(_) => {
                 self.vim_escape();
                 self.vim_normal(command);
@@ -4293,6 +4390,86 @@ mod tests {
     }
 
     #[test]
+    fn plain_keys_add_cursors_without_cmd_or_ctrl() {
+        // gn adds the next match, as ⌘D, and keeps the cursors it already made.
+        let mut a = app("let name = 1;\nf(name);\ng(name, name);\n", 4);
+        keys(&mut a, "gngngngn");
+        assert_eq!(a.current().unwrap().extra.len(), 3);
+        keys(&mut a, "cid<esc>");
+        assert_eq!(text(&a), "let id = 1;\nf(id);\ng(id, id);\n");
+        // Any other g command goes back to one cursor first.
+        keys(&mut a, "gg");
+        assert!(a.current().unwrap().extra.is_empty());
+        // gj gk add a cursor below and above; a count adds that many.
+        let mut a = app("a\nb\nc\nd\n", 0);
+        keys(&mut a, "gj");
+        assert_eq!(a.current().unwrap().extra.len(), 1);
+        keys(&mut a, "2gj");
+        assert_eq!(a.current().unwrap().extra.len(), 3);
+        keys(&mut a, "A;<esc>");
+        assert_eq!(text(&a), "a;\nb;\nc;\nd;\n");
+        let mut a = app("a\nb\nc\n", 4);
+        keys(&mut a, "gkI-<esc>");
+        assert_eq!(text(&a), "a\n-b\n-c\n");
+    }
+
+    #[test]
+    fn gb_is_visual_block_from_normal_and_from_visual() {
+        let mut a = app("one = 1\ntwo = 2\nsix = 6\n", 0);
+        keys(&mut a, "gBjjey");
+        assert_eq!(a.clipboard.paste().0, "one\ntwo\nsix");
+        // From Visual it keeps the selection's start; gB again leaves the block.
+        keys(&mut a, "vjegB");
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::VisualBlock);
+        keys(&mut a, "y");
+        assert_eq!(a.clipboard.paste().0, "one\ntwo");
+        keys(&mut a, "gBgB");
+        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+    }
+
+    #[test]
+    fn plain_keys_redo_scroll_and_jump() {
+        // U redoes, as ⌃R.
+        let mut a = app("abc\n", 0);
+        keys(&mut a, "xxuu");
+        assert_eq!(text(&a), "abc\n");
+        keys(&mut a, "U");
+        assert_eq!(text(&a), "bc\n");
+        keys(&mut a, "U");
+        assert_eq!(text(&a), "c\n");
+        // zj zk: half a page down and up, as ⌃d ⌃u.
+        let src: String = (0..40).map(|i| format!("{i}\n")).collect();
+        let mut a = app(&src, 0);
+        keys(&mut a, "<c-d>");
+        let half = a.current().unwrap().line_of(cursor(&a));
+        assert!(half > 0);
+        let mut a = app(&src, 0);
+        keys(&mut a, "zj");
+        let line = |a: &App| a.current().unwrap().line_of(cursor(a));
+        assert_eq!(line(&a), half);
+        keys(&mut a, "zk");
+        assert_eq!(line(&a), 0);
+        // [j ]j: back and forward in the jump list, as ⌃o ⌃i.
+        keys(&mut a, "G");
+        let last = line(&a);
+        keys(&mut a, "[j");
+        assert_eq!(line(&a), 0);
+        keys(&mut a, "]j");
+        assert_eq!(line(&a), last);
+    }
+
+    #[test]
+    fn plain_keys_resolve_merge_conflicts() {
+        let text_ = "a\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> b\nmid\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n";
+        let mut a = app(text_, 0);
+        keys(&mut a, "jg2");
+        assert_eq!(text(&a), "a\ntheirs\nmid\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n");
+        // g Enter keeps the part the cursor is in: line 7 is y, in theirs.
+        keys(&mut a, "7Gg<cr>");
+        assert_eq!(text(&a), "a\ntheirs\nmid\ny\n");
+    }
+
+    #[test]
     fn copy_and_paste_with_several_cursors_give_each_its_own_part() {
         let src = "one = 1\ntwo = 2\nsix = 6\n";
         let mut a = app(src, 0);
@@ -4906,7 +5083,7 @@ mod tests {
         let b = a.root.join("b.rs");
         std::fs::write(&b, "fn b() {}\n").unwrap();
         a.open(&b);
-        keys(&mut a, " ,");
+        keys(&mut a, " b");
         let p = a.palette.as_ref().unwrap();
         assert_eq!(p.mode, crate::palette::Mode::Buffers);
         let labels: Vec<&str> = p.items.iter().map(|i| i.label.as_str()).collect();
@@ -4920,10 +5097,14 @@ mod tests {
     }
 
     #[test]
-    fn leader_comma_is_in_the_hint_window() {
-        assert_eq!(leader_action(','), Some(Action::GoToOpenEditor));
+    fn leader_comma_is_settings_and_bang_reruns() {
+        assert_eq!(leader_action(','), Some(Action::OpenSettings));
+        assert_eq!(leader_action('!'), Some(Action::RerunTest));
+        // Go to Open Editor stays on Space b.
+        assert_eq!(leader_action('b'), Some(Action::GoToOpenEditor));
         let (_, rows) = follow_ups(" ").unwrap();
-        assert!(rows.iter().any(|(k, w)| k == "," && w == "Go to Open Editor"));
+        assert!(rows.iter().any(|(k, _)| k == ","));
+        assert!(rows.iter().any(|(k, _)| k == "!"));
     }
 
     #[test]
@@ -5990,6 +6171,29 @@ mod tests {
         let tabs = a.tabs.len();
         keys(&mut a, "<c-w>c");
         assert_eq!(a.tabs.len(), tabs - 1);
+    }
+
+    #[test]
+    fn gw_window_commands_need_no_ctrl() {
+        use crate::app::Focus;
+        let mut a = app("x\n", 0);
+        with_split(&mut a);
+        keys(&mut a, "gw");
+        assert_eq!(a.vim.as_ref().unwrap().pending, "gw");
+        assert_eq!(follow_ups("gw").unwrap().0, "gw");
+        keys(&mut a, "h");
+        assert!(a.vim.as_ref().unwrap().pending.is_empty());
+        assert_eq!(a.pane, 0);
+        keys(&mut a, "gwh");
+        assert_eq!(a.focus, Focus::Explorer);
+        keys(&mut a, "<c-l>");
+        keys(&mut a, "gwo");
+        assert_eq!(a.panes.len(), 1);
+        keys(&mut a, "gwv");
+        a.sync_panes();
+        assert_eq!(a.panes.len(), 2);
+        keys(&mut a, "gwq");
+        assert_eq!(a.panes.len(), 1);
     }
 
     #[test]
