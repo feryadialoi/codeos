@@ -30,6 +30,7 @@ the final say on what they change.
 | 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
 | 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
 | 👀 **Review Agent Work** | Accept or reject an agent's changes hunk by hunk, and comment on a hunk for the agent to fix |
+| 🔔 **Inbox** | One window with what needs you (approvals, agent work to review, failed tasks), what your FleetOS agents are doing and what they finished, live, on `Space P` |
 | 📝 **Markdown and CSV** | Markdown read rendered (tables, task boxes, highlighted code blocks) and CSV as an aligned table, both on `Space m`, still editable; a Markdown Preview beside the text (`Space v`) that draws Mermaid, C4 and OpenAPI blocks as text diagrams |
 | 🎨 **Themes and Lua** | Bundled themes that follow your terminal, your own theme files, remappable keys and `init.lua` |
 
@@ -262,6 +263,18 @@ file keeps the runner's tags, or with the `karate` command where there is no pom
 (diff, stage, commit, discard, pull, push), blame, merge conflict resolution (zdiff3), and
 Review Agent Work.
 
+**Inbox:** `Space P` opens a window over the editor with what waits on you (FleetOS
+approvals only you may answer, agent worktrees and branches with changes to review, tasks
+that failed), what agents are working on and what they finished today, each as one sentence.
+The selected item shows in full beside the list (the whole command, the file and its change,
+why the agent asks, the task it is for), and the bottom bar names only the keys that work on
+it: `y` Allow, `n` Deny, `a` Allow for this task, or Enter to open the review, watch a
+worker's screen or read a result. It shows every project, each item named by its repo, and
+`Esc` closes it. It follows
+FleetOS's events and git's refs, never a timer, and the status bar shows `2 need you · Space P`
+while it is closed.
+the pane is closed.
+
 **Everywhere else:** a terminal panel with tabs, Split Editor, file icons (Nerd Fonts),
 color themes with a live preview, remappable keys, and Lua config in `init.lua`.
 
@@ -290,6 +303,7 @@ the final say over what lands in your checkout.
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |
 | Agent | All of the above as tools | `codeos mcp` (registered by `codeos mcp install`) |
 | You | Accept or reject an agent's changes hunk by hunk | `Space A`: Review Agent Work |
+| You | What needs you, what runs and what finished: answer FleetOS approvals, open agent work to review, attach to a worker | `Space P`: the Inbox |
 | Both | You comment on a hunk (`c`); the agent reads it, fixes it, and replies | `codeos review comments`, `codeos review done <id> "reply"` |
 | Both | You annotate a line or selected lines of any file; the agent reads them the same way, and its reply shows after the lines | `Space N`, "Agent: Annotate Lines"; `codeos review comments` |
 | Both | Skills that teach agents these, and theme making | The `codeos` Claude Code plugin, or [skills/](skills) |
@@ -447,6 +461,7 @@ there).
 | `t` in a diff, "View: Diff Side by Side or One Column" | Every diff (Source Control, a commit, Compare with Branch, Review Agent Work, a pull request) shows removed lines on red and added lines on green, in their syntax colors, with the changed words brighter and old and new line numbers. Side by side (old left, new right) when the window is 160 columns or wider, one column otherwise; `t` switches |
 | vim `Space N` (on a line or a Visual selection), "Agent: Annotate Lines" | An annotation for the agent working in this checkout, on the line or the selected lines. It is shown after its first line (`◆ #3 ...`, with `┊` on the rest), saved as a review comment on the checked-out branch, so the agent reads it with `codeos review comments` or the `review_comments` MCP tool and answers with `review done`. The reply shows in its place (`✓ #3 ... → reply`) as soon as the agent writes it. It follows its lines when they move. "Agent: Remove Annotations on Line" takes them away |
 | vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `c` comments on it for the agent, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
+| vim `Space P`, "View: Inbox" | The Inbox over the editor: what needs you (FleetOS approvals only you may answer, agent worktrees and branches with changes to review, failed tasks), what agents work on and what they finished today. `y` allows, `a` allows for the rest of the task, `n` denies; Enter opens the review, watches a working agent's screen (`fleetos attach`) or shows a finished task's result; every project shows, each item named by its repo; `Esc` closes it |
 | `Alt+1` `Alt+2` `Alt+3` `Alt+0` (vim `g1` `g2` `g3` `g0`) in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `Alt+Enter` (vim `g Enter`) keeps the part the cursor is in |
 | `F7` / `Shift+F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `Ctrl+Alt+B` / `Cmd+Alt+B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit. On from the start; `blame = false` in config.toml (or Settings) starts with it off |

@@ -234,6 +234,8 @@ pub struct App {
     /// The Outline panel (src/outline.rs), and the symbols of the files on screen, with when
     /// the language server was last asked for each.
     pub outline: crate::outline::Outline,
+    /// The Inbox (Space P, src/attention.rs): what needs you, floating over the editor.
+    pub attention: crate::attention::Attention,
     pub symbols: std::collections::HashMap<PathBuf, crate::outline::FileSymbols>,
     pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
     /// The path and the symbols around the cursor over the text (`breadcrumbs`).
@@ -369,6 +371,7 @@ impl App {
             last_picker: None,
             pins: Default::default(),
             outline: Default::default(),
+            attention: Default::default(),
             symbols: Default::default(),
             symbols_asked: Default::default(),
             breadcrumbs: true,
@@ -537,12 +540,16 @@ impl App {
         }
         let notes_dir = self.annotations_dir();
         dirs.extend(notes_dir.clone());
+        // The Inbox's: git's refs (agent commits, worktrees) and FleetOS's folder.
+        dirs.extend(self.attention_dirs());
         self.watcher.set_dirs(dirs);
+        self.attention_watching();
         self.watcher.set_project(&self.explorer.root);
         if let Some(e) = self.watcher.error.take() {
             self.message = Some(e);
         }
         let changes = self.watcher.changes();
+        let changes = self.attention_changes(changes);
         let mut tree = false;
         if !changes.is_empty() {
             self.lsp_files_changed(&changes);
@@ -1851,6 +1858,7 @@ impl App {
             Action::NewTerminal => self.new_terminal(),
             Action::KillTerminal => self.kill_terminal(),
             Action::ShowSourceControl => self.toggle_scm(),
+            Action::ShowAttention => self.toggle_attention(),
             Action::ToggleBlame => self.toggle_blame(),
             Action::GitPull => self.git_sync(false),
             Action::GitPush => self.git_sync(true),
@@ -2116,6 +2124,11 @@ impl App {
         }
         let chord = Chord::from_event(&ev);
         self.message = None;
+        // The Inbox floats over everything and takes every key while open.
+        if self.attention.open {
+            self.attention_key(chord);
+            return;
+        }
         // A popup closes on any key; Esc does nothing else.
         if self.popup.take().is_some() && ev.code == KeyCode::Esc {
             return;
@@ -2599,6 +2612,11 @@ impl App {
     fn mouse(&mut self, ev: MouseEvent) {
         // Nothing under lazygit's floating window is clicked through it.
         if self.gitv.float.is_some() {
+            return;
+        }
+        // Nor under the Inbox: it takes the wheel and clicks while open.
+        if self.attention.open {
+            self.attention_mouse(ev);
             return;
         }
         let at = Position::new(ev.column, ev.row);

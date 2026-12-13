@@ -1,6 +1,6 @@
 # 10. Agents: review and annotations
 
-In this tutorial you will learn to review a coding agent's work hunk by hunk, leave comments for the agent, and annotate lines for the agent that works in your checkout.
+In this tutorial you will learn to review a coding agent's work hunk by hunk, leave comments for the agent, annotate lines for the agent that works in your checkout, and see in one pane what your agents need from you.
 
 You need a git repository. For the review part, the agent works in its own git worktree or branch (for example `git worktree add -b fix/login ../app-login`). The agent's side of these steps is in [11. The CLI and MCP server for AI agents](11-ai-agent-cli-and-mcp.md).
 
@@ -113,6 +113,38 @@ TWO  ✓ #1 make these upper case (2 lines) → THREE now
 
 The status bar says `Removed 1 annotation`. If there is none on the line, you see `No annotation on this line`.
 
+## 8. See what needs you in the Inbox
+
+The Inbox is one window with what waits on you, what agents are working on and what they finished today. It reads [FleetOS](https://github.com/feryadialoi/fleetos) when its daemon runs, and the worktrees and branches Review Agent Work shows.
+
+1. Press `Space P` in vim mode, or run "View: Inbox" in the Command Palette. The Inbox opens over the editor, like lazygit's window. The Explorer and your files stay as they were underneath.
+2. The list on the left has three groups. Each item is one sentence, with the repo it is in at the right (`~` when the agent works in your home folder). It shows every project, wherever you opened CodeOS:
+   - **Needs you**: `claude.shop wants to run a command`, `claude.shop asks you something`, `agent/receipts has 2 changes to review`, `claude.shop failed: no Slack token`.
+   - **Working now**: `claude.fix-hover is working`, with how long it has been at it.
+   - **Finished today**: `claude.shop finished: all 12 tests pass`, with how long ago.
+3. Move with `j` and `k` (or the arrow keys, the mouse wheel, or a click on an item). The selected item shows in full on the right (under the list in a narrow window), so you can decide without opening anything:
+   - an approval: the whole command, or the file and what changes in it, why the agent wants it, the folder it works in and the task it is for;
+   - a review: where the changes are (a worktree or a branch), its last commit, and the task and result of the worker that made it;
+   - a task: what it is doing now, or its whole result when it has finished, with its task and check.
+4. The bottom bar shows only the keys that work on the selected item, in words:
+   - an approval: `y Allow`, `n Deny`, `a Allow for this task` (the same tool is allowed for the rest of that task). The line above the keys says `Allowed`, `Allowed for this task` or `Denied` once FleetOS has it.
+   - a review: `Enter Open the review`. The Inbox closes and Review Agent Work opens on that worktree or branch (sections 1 and 2).
+   - a working task: `Enter Watch its screen`. The Inbox closes and the worker's own screen opens in a floating window (`fleetos attach`). `Ctrl-]` closes it and leaves the worker running.
+   - a finished task: `Enter Open the full result`. Its prompt, check and result open in a read-only tab, and a failure you opened moves from Needs you to Finished today.
+5. Press `Esc` (or `q`, or `Space P` again) to close it.
+
+While the Inbox is closed, the status bar shows `2 need you · Space P` whenever something waits on you.
+
+Things to know:
+
+- Nothing is checked on a timer. FleetOS tells CodeOS about each event, and the file watcher sees agent commits, new branches and new worktrees. Items change in place, so the one you selected stays selected.
+- A task's repo is its git remote; for a task without one, the folder its agent works in.
+- Changes to review come from the repo CodeOS is open in.
+- A task and the branch its worker works on are one item: working while the task runs, then a review when it finishes with changes left.
+- A branch with no worktree shows only when its last commit is less than 7 days old or a FleetOS task names it.
+- When FleetOS is not running, the Inbox says so and shows only the git items. It picks FleetOS up again as soon as its daemon starts.
+- When the list is longer than the window, its last line says how many items are out of sight.
+
 ## Keys in this tutorial
 
 | Vim key | Default key or palette | Action |
@@ -125,6 +157,10 @@ The status bar says `Removed 1 annotation`. If there is none on the line, you se
 | `r` | same | In the review: read the agent's work again |
 | `Space N` | "Agent: Annotate Lines..." | Annotate the line or the selected lines |
 | | "Agent: Remove Annotations on Line" | Remove the annotations on the cursor's line |
+| `Space P` | "View: Inbox" | Open or close the Inbox |
+| `y` / `Y` / `n` | same | In the pane: allow, allow for the rest of the task, or deny an approval |
+| `Enter` | same | In the pane: open the review, attach to the worker, or show the task's result |
+| `a` | same | In the pane: this project's tasks or every project's |
 
 | Command (agent side) | MCP tool | Action |
 |---|---|---|

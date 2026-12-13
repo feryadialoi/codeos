@@ -149,6 +149,20 @@ fn raw_diff(top: &Path, source: &Source, base: &str) -> String {
     }
 }
 
+/// The keys of a source's hunks (`hunk_key`), for counting what is left to review.
+pub fn hunks_of(top: &Path, source: &Source) -> Vec<u64> {
+    let Some(base) = base_of(top, source) else { return Vec::new() };
+    let mut out = Vec::new();
+    for f in split(&raw_diff(top, source, &base)) {
+        // A file with no hunks (binary, or only made) is decided as one, by its header.
+        if f.hunks.is_empty() {
+            out.push(header_key(&f));
+        }
+        out.extend(f.hunks.iter().map(|(_, h)| hunk_key(&f.rel, h)));
+    }
+    out
+}
+
 /// Splits a multi-file diff into files and hunks, with the line each starts on. Lines before
 /// the first `diff --git` (the review's heading) belong to no file.
 pub fn split(text: &str) -> Vec<FileDiff> {
