@@ -122,13 +122,20 @@ The Attention pane is one list of what waits on you, what agents are doing and w
    - **NEEDS YOU**: approvals only you may answer (`◆` with the worker and what it wants to run), agent worktrees and branches with hunks you have not reviewed (`◆ review 7 hunks`), and FleetOS tasks that failed since you last looked (`✗`).
    - **RUNNING**: FleetOS tasks at work (`●`), with the worker's last tool call or what it said, and how long ago it started.
    - **DONE TODAY**: tasks that finished in the last day (`✓` done, `✗` failed, `–` cancelled).
-3. Move with `j` and `k`, then act on the row:
+3. Move with `j` and `k`. Under the list, the **DETAIL** box shows the selected row in full, so you can decide without opening anything:
+   - an approval: who asks, the folder it works in, the whole command or question (not the cut one in the row), and the task and branch it is for;
+   - a review row: how many hunks are left, the worktree or branch, its last commit, and the task and result of the worker that made it;
+   - a task: its worker and state, the prompt, what it is doing now, and its check and result.
+
+   The keys for the row stay on the box's last line. When the text is longer than the box, it ends with `… more, Enter shows all`.
+4. Act on the row:
    - On an approval, press `y` to allow it, `Y` to allow the same tool for the rest of the task, or `n` to deny it. The status bar says `Allowed`, `Allowed for this task` or `Denied`.
+   - On an approval, Enter opens the whole request in a tab, for one too long for the box. Answer it in the pane.
    - On a review row, press Enter. Review Agent Work opens on that worktree or branch (sections 1 and 2).
    - On a running task, press Enter to watch the worker's own screen in a floating window (`fleetos attach`). `Ctrl-]` closes it and leaves the worker running.
    - On a finished task, press Enter. Its prompt, check and result open in a read-only tab.
-4. Press `a` to show the running and done tasks of every project, not only this one. Rows that need you always come from every project.
-5. Press `q` to hide the pane, or `Esc` to go back to the file.
+5. Press `a` to show the running and done tasks of every project, not only this one. Rows that need you always come from every project.
+6. Press `q` to hide the pane, or `Esc` to go back to the file.
 
 Without the pane open, the status bar shows `◆ 2 need you` while something waits on you.
 

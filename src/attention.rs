@@ -294,6 +294,86 @@ impl Attention {
     }
 }
 
+/// One part of the detail box: a dim label and its text.
+pub type Detail = Vec<(&'static str, String)>;
+
+impl Attention {
+    /// Everything known about a row, for the detail box under the list: enough to decide
+    /// without opening anything.
+    pub fn detail(&self, row: &Row, cx: &Ctx) -> Detail {
+        let mut out: Detail = Vec::new();
+        let task_lines = |out: &mut Detail, t: &Task| {
+            if !t.prompt.trim().is_empty() {
+                out.push(("Task", t.prompt.trim().to_string()));
+            }
+            if !t.branch.is_empty() {
+                out.push(("Branch", t.branch.clone()));
+            }
+        };
+        let place = |worker: &str| self.workers.get(worker).map(|w| if w.worktree.is_empty() { w.cwd.clone() } else { w.worktree.clone() }).filter(|p| !p.is_empty());
+        match row {
+            Row::Approve { id, worker, tool, detail } => {
+                let a = self.approvals.iter().find(|a| &a.request_id == id);
+                let full = a.map(|a| a.full.clone()).filter(|f| !f.trim().is_empty()).unwrap_or_else(|| detail.clone());
+                out.push(("Who", worker.clone()));
+                if let Some(p) = place(worker) {
+                    out.push(("In", p));
+                }
+                if tool == "request_approval" {
+                    out.push(("Asks", full));
+                } else {
+                    out.push(("Wants", tool.clone()));
+                    out.push(("Runs", full));
+                }
+                if let Some(t) = a.and_then(|a| self.tasks.get(&a.task)) {
+                    task_lines(&mut out, t);
+                }
+                out.push(("Keys", "y allow · Y allow for the rest of the task · n deny".into()));
+            }
+            Row::Review { label, hunks, note, when } => {
+                out.push(("Review", format!("{hunks} hunk{} left in {label}", if *hunks == 1 { "" } else { "s" })));
+                out.push(("From", note.clone()));
+                if *when > 0 {
+                    out.push(("Last commit", crate::scm::ago(cx.now - when)));
+                }
+                if let Some(t) = self.tasks.values().filter(|t| &t.branch == label).max_by_key(|t| t.updated) {
+                    out.push(("By", t.worker.clone()));
+                    task_lines(&mut out, t);
+                    if !t.result.trim().is_empty() {
+                        out.push(("Result", t.result.trim().to_string()));
+                    }
+                }
+                out.push(("Keys", "Enter reviews it hunk by hunk".into()));
+            }
+            Row::Task { id, worker, state, .. } => {
+                let t = self.tasks.get(id);
+                out.push(("Worker", format!("{worker} · {state}")));
+                if let Some(p) = place(worker) {
+                    out.push(("In", p));
+                }
+                if let Some(t) = t {
+                    task_lines(&mut out, t);
+                    if !t.finished()
+                        && let Some(d) = self.doing.get(id)
+                    {
+                        out.push(("Doing", d.clone()));
+                    }
+                    if !t.check.trim().is_empty() {
+                        out.push(("Check", t.check.trim().to_string()));
+                    }
+                    if !t.result.trim().is_empty() {
+                        out.push(("Result", t.result.trim().to_string()));
+                    }
+                }
+                let enter = if t.is_some_and(Task::finished) { "Enter opens the whole result in a tab" } else { "Enter attaches to the worker's screen" };
+                out.push(("Keys", enter.into()));
+            }
+            Row::Header(..) | Row::Note(_) => {}
+        }
+        out
+    }
+}
+
 fn canon(p: &str) -> PathBuf {
     canon_path(Path::new(p))
 }
@@ -480,7 +560,7 @@ impl App {
         changed
     }
 
-    fn attention_decided(&self) -> HashMap<String, HashSet<u64>> {
+    pub(crate) fn attention_decided(&self) -> HashMap<String, HashSet<u64>> {
         self.reviews.iter().map(|(k, s)| (k.clone(), s.decided.clone())).collect()
     }
 
@@ -564,9 +644,28 @@ impl App {
     /// Enter on a row.
     fn attention_open(&mut self, row: Row) {
         match row {
-            Row::Approve { worker, tool, detail, .. } => {
-                let what = if tool == "request_approval" { format!("{worker} asks: {detail}") } else { format!("{worker} wants {tool}: {detail}") };
-                self.message = Some(format!("{what} · y allow · Y allow for this task · n deny"));
+            row @ Row::Approve { .. } => {
+                // The whole request in a tab, for one too long for the box; y n stay in the pane.
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                let decided = self.attention_decided();
+                let parts = self.attention.detail(&row, &Ctx { now, root: &self.root, decided: &decided });
+                let mut text = String::from("# Approval\n");
+                for (label, body) in parts.iter().filter(|(l, _)| *l != "Keys") {
+                    text.push_str(&format!("\n## {label}\n\n{body}\n"));
+                }
+                text.push_str("\nAnswer in the Attention pane (Space P): y allow, Y allow for the rest of the task, n deny.\n");
+                let file = File::view("Approval".into(), Rope::from_str(&text), Some(crate::syntax::Language::Markdown));
+                match self.tabs.iter().position(|e| e.file.path.is_none() && e.file.name() == "Approval") {
+                    Some(i) => {
+                        self.tabs[i] = Editor::new(file);
+                        self.active = i;
+                    }
+                    None => {
+                        self.tabs.push(Editor::new(file));
+                        self.active = self.tabs.len() - 1;
+                    }
+                }
+                self.follow_cursor = true;
             }
             Row::Review { label, .. } => {
                 let Some(top) = self.git.top.clone() else { return };
@@ -644,16 +743,29 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let block = card(Line::from(title).bold(), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let at = app.attention.place(&rows);
+    // Under the list, the selected row in full: what is asked, by whom, for which task.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let detail = {
+        let decided = app.attention_decided();
+        at.map(|i| app.attention.detail(&rows[i], &Ctx { now, root: &app.root, decided: &decided })).unwrap_or_default()
+    };
+    let (inner, detail_area) = if detail.is_empty() || inner.height < 12 {
+        (inner, None)
+    } else {
+        // The list keeps its rows (and the hint) up to half the pane; the detail takes the rest.
+        let list = (rows.len() as u16 + 2).clamp(5, inner.height / 2);
+        let [top, bottom] = ratatui::layout::Layout::vertical([ratatui::layout::Constraint::Length(list), ratatui::layout::Constraint::Min(1)]).areas(inner);
+        (top, Some(bottom))
+    };
     app.layout.explorer = inner;
     let height = inner.height.saturating_sub(1) as usize;
-    let at = app.attention.place(&rows);
     if let Some(i) = at {
         app.attention.selected_at = i;
     }
     let a = &mut app.attention;
     follow(&mut a.scroll, &mut a.shown, at.unwrap_or(0), height);
     a.scroll = a.scroll.min(rows.len().saturating_sub(1));
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let width = inner.width as usize;
     let mut lines = Vec::with_capacity(height);
     for (i, row) in rows.iter().enumerate().skip(a.scroll).take(height) {
@@ -668,6 +780,80 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         let hint = Rect { y: inner.y + inner.height - 1, height: 1, ..inner };
         frame.render_widget(Paragraph::new(Line::styled(" ⏎ open  y/Y/n answer  a all", Style::default().fg(DIM))), hint);
     }
+    if let Some(area) = detail_area {
+        draw_detail(frame, &detail, area);
+    }
+}
+
+/// `text` in lines of at most `width` columns, broken between words (a word too long for a
+/// line is broken where it must be).
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(4);
+    let mut out = Vec::new();
+    for para in text.lines() {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            let mut word = word.to_string();
+            if !line.is_empty() && line.width() + 1 + word.width() > width {
+                out.push(std::mem::take(&mut line));
+            }
+            while word.width() > width {
+                let cut: String = word.chars().scan(0, |w, c| {
+                    *w += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                    (*w <= width).then_some(c)
+                }).collect();
+                let rest = word[cut.len()..].to_string();
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                out.push(cut);
+                word = rest;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(&word);
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// The detail box: each part as a dim label over its text, wrapped to the pane with its
+/// indent kept; the keys stay on the last row, however long the rest is.
+fn draw_detail(frame: &mut Frame, detail: &Detail, area: Rect) {
+    let rule = "─".repeat(area.width.saturating_sub(10) as usize);
+    let text_width = area.width.saturating_sub(4) as usize;
+    let strong = Style::default().fg(crate::theme::theme().strong);
+    let mut lines = vec![Line::styled(format!(" DETAIL {rule}"), Style::default().fg(DIM))];
+    let keys = detail.iter().find(|(l, _)| *l == "Keys").map(|(_, k)| wrap(k, area.width.saturating_sub(2) as usize)).unwrap_or_default();
+    let room = (area.height as usize).saturating_sub(if keys.is_empty() { 0 } else { keys.len() + 1 });
+    let mut cut = false;
+    for (label, body) in detail.iter().filter(|(l, _)| *l != "Keys") {
+        let wrapped = wrap(body, text_width);
+        // A short part sits beside its label; a long one under it.
+        if label.len() + 2 + wrapped.first().map_or(0, |l| l.width()) <= text_width && wrapped.len() == 1 {
+            lines.push(Line::from(vec![Span::styled(format!(" {label}  "), Style::default().fg(DIM)), Span::styled(wrapped[0].clone(), strong)]));
+        } else {
+            lines.push(Line::styled(format!(" {label}"), Style::default().fg(DIM)));
+            lines.extend(wrapped.into_iter().map(|l| Line::styled(format!("   {l}"), strong)));
+        }
+        if lines.len() > room {
+            cut = true;
+            break;
+        }
+    }
+    if cut || lines.len() > room {
+        lines.truncate(room.saturating_sub(1));
+        lines.push(Line::styled("   … more, Enter shows all", Style::default().fg(DIM)));
+    }
+    if !keys.is_empty() {
+        while lines.len() < (area.height as usize).saturating_sub(keys.len()) {
+            lines.push(Line::raw(""));
+        }
+        lines.extend(keys.into_iter().map(|k| Line::styled(format!(" {k}"), Style::default().fg(Color::Yellow))));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// How long ago, short: 12m, 3h, 2d.
@@ -769,6 +955,40 @@ mod tests {
     }
 
     #[test]
+    fn the_detail_says_enough_to_answer() {
+        let now = 100_000;
+        let mut a = pane();
+        a.tasks.insert("t".into(), Task { prompt: "Release CodeOS 0.4.52".into(), branch: "feat/x".into(), ..task("t", "here", "awaiting_approval", now) });
+        a.approvals.push(Approval {
+            request_id: "q".into(),
+            worker: "here".into(),
+            task: "t".into(),
+            tool: "Bash".into(),
+            detail: "git push…".into(),
+            full: "git push origin feat/x --force-with-lease".into(),
+            approvals: "human".into(),
+        });
+        let r = rows(&a, now);
+        let d = a.detail(&r[1], &Ctx { now, root: Path::new("/p/codeos"), decided: &HashMap::new() });
+        let get = |k: &str| d.iter().find(|(l, _)| *l == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("Runs"), Some("git push origin feat/x --force-with-lease"), "the whole command, not the cut one");
+        assert_eq!(get("Wants"), Some("Bash"));
+        assert_eq!(get("In"), Some("/p/codeos"));
+        assert_eq!(get("Task"), Some("Release CodeOS 0.4.52"));
+        assert_eq!(get("Branch"), Some("feat/x"));
+        // An agent's question is shown as it asked it.
+        let ask = Row::Approve { id: "z".into(), worker: "w".into(), tool: "request_approval".into(), detail: "Deploy now?".into() };
+        let d = a.detail(&ask, &Ctx { now, root: Path::new("/p/codeos"), decided: &HashMap::new() });
+        assert!(d.contains(&("Asks", "Deploy now?".to_string())));
+    }
+
+    #[test]
+    fn long_text_wraps_between_words_with_long_words_broken() {
+        assert_eq!(wrap("git push origin feat/attention-pane", 16), ["git push origin", "feat/attention-p", "ane"]);
+        assert_eq!(wrap("one two\n\nthree", 20), ["one two", "", "three"]);
+    }
+
+    #[test]
     fn remotes_compare_by_owner_and_repo() {
         assert_eq!(repo_key("git@github.com:Me/CodeOS.git"), "me/codeos");
         assert_eq!(repo_key("https://github.com/me/codeos/"), "me/codeos");
@@ -784,7 +1004,7 @@ mod tests {
         a.tasks.insert("f".into(), Task { result: "NOT DONE: no Slack token".into(), ..task("f", "here", "failed", now - 30) });
         a.tasks.insert("o".into(), task("o", "there", "running", now - 10));
         a.tasks.insert("old".into(), task("old", "here", "done", now - 2 * DAY));
-        a.approvals.push(Approval { request_id: "q1".into(), worker: "there".into(), task: "o".into(), tool: "Bash".into(), detail: "git push".into(), approvals: "human".into() });
+        a.approvals.push(Approval { request_id: "q1".into(), worker: "there".into(), task: "o".into(), tool: "Bash".into(), detail: "git push".into(), approvals: "human".into(), ..Approval::default() });
         a.approvals.push(Approval { request_id: "q2".into(), worker: "here".into(), task: "r".into(), approvals: "supervisor".into(), ..Approval::default() });
         a.doing.insert("r".into(), "Bash: cargo test".into());
         let r = rows(&a, now);

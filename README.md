@@ -265,7 +265,9 @@ Review Agent Work.
 
 **Attention pane:** `Space P` shows in the side panel what waits on you (FleetOS approvals
 only you may answer, agent worktrees and branches with hunks to review, tasks that failed),
-what is running and what finished today. `y` `Y` `n` answer an approval, Enter opens the
+what is running and what finished today. A detail box under the list shows the selected row
+in full (the whole command or question, who asks, the task it is for), so `y` `Y` `n` are an
+informed answer. Enter opens the
 review, attaches to the worker or shows the result, `a` shows every project. It follows
 FleetOS's events and git's refs, never a timer, and the status bar shows `◆ 2 need you` while
 the pane is closed.

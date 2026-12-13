@@ -110,6 +110,8 @@ pub struct Approval {
     pub task: String,
     pub tool: String,
     pub detail: String,
+    /// The whole request: the full command or tool input, or the question and its detail.
+    pub full: String,
     /// `human` when only a person may answer, else `supervisor`.
     pub approvals: String,
 }
@@ -124,6 +126,7 @@ impl Approval {
             task: s("task"),
             tool: s("tool"),
             detail: s("detail"),
+            full: s("full"),
             approvals: s("approvals"),
         })
     }
