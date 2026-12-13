@@ -76,8 +76,6 @@ The Command Palette lists every command with its key.
 2. Type part of a command name, for example `theme`.
 3. Use `↑` `↓` to choose and `Enter` to run it.
 
-`Space P` also opens the Command Palette in vim mode.
-
 When you do not know a key, look for the command here. The tutorials name commands in **bold** so you can find them in the palette.
 
 ## 5. See every key with the keys overlay
@@ -155,7 +153,7 @@ To remove CodeOS, run `codeos uninstall`. It lists what it removes and asks firs
 | Does | Vim mode | Default mode |
 |---|---|---|
 | Go to File | `Space p` | `Cmd+P` / `Ctrl+P` |
-| Command Palette | `Space Space`, `Space P` | `Cmd+Shift+P` / `Ctrl+Shift+P`, `F1` |
+| Command Palette | `Space Space` | `Cmd+Shift+P` / `Ctrl+Shift+P`, `F1` |
 | Keys overlay | `?`, `Space ?` | `F10` |
 | Keymaps picker | `Space K` | Command Palette: **Help: Keymaps...** |
 | Type, back to Normal | `i`, `Esc` | (always typing) |

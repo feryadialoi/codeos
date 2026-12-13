@@ -25,7 +25,7 @@ Hands-on walkthroughs of every CodeOS feature. Each one has steps to follow in t
 | Tutorial | What you learn |
 |---|---|
 | [9. Git](09-git.md) | Gutter markers, hunks, Source Control, blame, history, branches, merge conflicts |
-| [10. Agents: review and annotations](10-agents-review-and-annotations.md) | Review an agent's work, and leave notes on lines for an agent to answer |
+| [10. Agents: review and annotations](10-agents-review-and-annotations.md) | Review an agent's work, leave notes on lines for an agent to answer, and see what needs you in the Attention pane |
 | [11. The CLI and MCP server for AI agents](11-ai-agent-cli-and-mcp.md) | `codeos refs`, `def`, `verify`, `test`, `debug` and the rest, the MCP server, the plugin skills |
 
 ## Files and languages

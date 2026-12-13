@@ -46,9 +46,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let main = if app.show_explorer && body.width > 40 && !zen {
         // Dragged or set wider by the user, it still leaves the editor 20 columns.
-        let width = app.explorer_width.unwrap_or((body.width / 4).clamp(24, 40)).clamp(crate::app::EXPLORER_MIN, body.width - 20);
+        // The Attention pane's rows carry a name and what it is doing: it starts wider.
+        let fit = if app.attention.open { (body.width / 3).clamp(36, 56) } else { (body.width / 4).clamp(24, 40) };
+        let width = app.explorer_width.unwrap_or(fit).clamp(crate::app::EXPLORER_MIN, body.width - 20);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
-        if app.show_scm {
+        if app.attention.open {
+            crate::attention::draw(frame, app, left);
+        } else if app.show_scm {
             draw_scm(frame, app, left);
         } else {
             draw_explorer(frame, app, left);
@@ -1416,6 +1420,13 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             left.push(Span::raw("  "));
         }
     }
+    // What waits on you (Space P shows it), so nobody has to go and look; first, so a
+    // narrow window cuts the branch before it.
+    let needed = app.attention_needed();
+    if needed > 0 {
+        left.push(Span::styled(format!("◆ {needed} need you"), Style::default().fg(Color::Yellow).bold()));
+        left.push(Span::raw("   "));
+    }
     if let Some(branch) = &app.branch {
         left.push(Span::styled(format!("{} {branch}", app.icons.branch()), Style::default().fg(Color::Magenta)));
         left.push(Span::raw("   "));
@@ -1986,7 +1997,11 @@ fn draw_float(frame: &mut Frame, app: &mut App) {
     let area = crate::lazygit::float_rect(frame.area());
     let Some(t) = app.gitv.float.as_mut() else { return };
     frame.render_widget(Clear, area);
-    let block = card(Line::from(" lazygit ").bold(), true).title(Line::from(" q quits and closes it ").right_aligned().fg(DIM));
+    let (title, hint) = match app.gitv.float_title.as_str() {
+        "" => ("lazygit".to_string(), " q quits and closes it "),
+        t => (t.to_string(), " Ctrl-] detaches and closes it "),
+    };
+    let block = card(Line::from(format!(" {title} ")).bold(), true).title(Line::from(hint).right_aligned().fg(DIM));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     draw_screen(frame, t, inner, true);
