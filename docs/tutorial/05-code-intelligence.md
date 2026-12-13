@@ -87,7 +87,7 @@ For the whole workspace, press `Space X` (vim). A picker lists every diagnostic 
 
 1. Put the cursor on a name that is used, for example a function call.
 2. Press `gd` (vim) or `F12` (default). The file of the definition opens at that line.
-3. Press `Ctrl+o` (vim) to go back to where you were. `Ctrl+i` goes forward again.
+3. Press `[j` (vim) to go back to where you were. `]j` goes forward again.
 4. On an interface or trait method, press `gi` (vim) or `Cmd+F12` / `Ctrl+F12` (default) for Go to Implementation.
 5. On a variable, press `gy` (vim) for Go to Type Definition. In the default keys, run **Go to Type Definition** from the Command Palette.
 
@@ -116,7 +116,7 @@ For the whole workspace, press `Space X` (vim). A picker lists every diagnostic 
 
 These two work without a key.
 
-- Inlay hints: the types and parameter names the server infers are shown in the code, dim. Turn them off with `inlay_hints = false` in `config.toml`, in Settings (`Cmd+,` / `Ctrl+,`), or for now with **View: Toggle Inlay Hints** in the Command Palette.
+- Inlay hints: the types and parameter names the server infers are shown in the code, dim. Turn them off with `inlay_hints = false` in `config.toml`, in Settings (`Space ,` in vim, `Cmd+,` / `Ctrl+,` in default mode), or for now with **View: Toggle Inlay Hints** in the Command Palette.
 - Highlight references: when the cursor is on a symbol, its other uses in the view are highlighted. Turn this off with `highlight_references = false`.
 
 Semantic highlighting (`semantic_highlighting = true`, the default) draws the server's colors (type, parameter, macro) over the grammar's colors.
@@ -158,8 +158,8 @@ To color brackets by how deep they nest, set `rainbow_brackets = true`. `()`, `[
 
 | Action | Vim | Default |
 |---|---|---|
-| Completion | typing, `Ctrl+Space` | typing, `Ctrl+Space` |
-| Parameter hints | `(` or `,`, `Shift+Ctrl+Space` | `(` or `,`, `Shift+Ctrl+Space` |
+| Completion | typing (Insert mode) | typing, `Ctrl+Space` |
+| Parameter hints | `(` or `,` (Insert mode) | `(` or `,`, `Shift+Ctrl+Space` |
 | Line diagnostics | `gl` | Command Palette |
 | Next / previous diagnostic | `]d` `[d` | Command Palette |
 | Next / previous error | `]e` `[e` | |
@@ -175,4 +175,4 @@ To color brackets by how deep they nest, set `rainbow_brackets = true`. `()`, `[
 | Quick Fix | `Space a` | `Cmd+.`, `Ctrl+.`, `Alt+Enter` |
 | Next / previous TODO | `]t` `[t` | Command Palette |
 | TODO list | `Space Y` | Command Palette |
-| Back / forward | `Ctrl+o` `Ctrl+i` | |
+| Back / forward | `[j` `]j` | |

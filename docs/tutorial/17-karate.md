@@ -160,7 +160,7 @@ It finds the project as the nearest folder with `pom.xml`, `build.gradle` or `bu
 1. In `users.feature`, put the cursor inside `'classpath:api/common/auth.feature@login'`.
 2. Press `gd` (vim) or `F12` (default).
 3. `auth.feature` opens at the scenario tagged `@login`.
-4. Press `Ctrl+o` (vim) to go back.
+4. Press `[j` (vim) to go back.
 
 The same works for:
 
@@ -188,9 +188,9 @@ Hover on a variable shows the line that sets it. Hover on a name Karate sets (su
 
 ## 7. Completion
 
-Completion opens as you type, or with `Ctrl+Space`.
+Completion opens as you type. In default mode `Ctrl+Space` also opens it.
 
-1. On a new step line, type `* ` and press `Ctrl+Space`. You see Karate's verbs: `def`, `match`, `url`, `path`, `method`, `status` ...
+1. On a new step line, in Insert mode, type `* d`. You see Karate's verbs that start with `d`, such as `def`. With nothing typed after `* `, `Ctrl+Space` lists them all: `def`, `match`, `url`, `path`, `method`, `status` ...
 2. In a step, type the start of a name. You see the file's variables, the keys from `karate-config.js`, and Karate's own names.
 3. Type `* def user = read('` and you see the files and folders next to the current file. Type `classpath:` inside the quotes to see the classpath folders. Folders end with `/`. Files that Karate reads (`.feature`, `.json`, `.js`, `.csv`, `.yaml`, `.txt`, `.xml` and more) are offered.
 4. Type `call read('classpath:api/common/auth.feature@` and you see the tags of that file, such as `login`.
@@ -231,7 +231,7 @@ On a variable, `gr` (or `Shift+F12`) lists its uses in the current file.
 
    `:14` is the line of the scenario heading. With a `mvnw` file in the project, `./mvnw` runs instead of `mvn`.
 4. Press `Space T` (vim) or `Shift+F7` (default) to run the whole file. A whole file keeps the runner's own tags (such as `~@ignore`).
-5. Press `Ctrl+F7` to run the last run again.
+5. Press `Space !` (vim) or `Ctrl+F7` (default) to run the last run again.
 
 In a `Scenario Outline`, every row of `Examples:` runs.
 
@@ -245,12 +245,12 @@ From a shell, `codeos test src/test/java/api/users/users.feature` runs the file 
 |---|---|---|
 | `Space p` | `Cmd+P` | Go to File |
 | `gd` | `F12` | Go to Definition (path, variable, config key) |
-| `Ctrl+o` | | Back to where you were |
+| `[j` | | Back to where you were |
 | `K` | `F9` | Hover |
-| `Ctrl+Space` | `Ctrl+Space` | Completion |
+| typing (Insert mode) | typing, `Ctrl+Space` | Completion |
 | `gr` | `Shift+F12` | Find All References (callers on the `Feature:` line) |
 | `gl`, `]d`, `[d` | | Line diagnostics, next and previous problem |
 | `Space x` | `F8` | Problems |
 | `Space t` | `F7` | Run the scenario at the cursor |
 | `Space T` | `Shift+F7` | Run the file |
-| | `Ctrl+F7` | Rerun the last run |
+| `Space !` | `Ctrl+F7` | Rerun the last run |

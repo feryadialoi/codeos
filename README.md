@@ -104,7 +104,7 @@ Hands-on tutorials for every feature, from editing to debugging, Git and agents,
 
 ## 🧰 Features
 
-**Editing:** multi-cursor (`Cmd+D`, add cursor above and below), syntax-aware Expand
+**Editing:** multi-cursor (`Cmd+D` or vim `gn`, add cursor above and below with vim `gk` `gj`), syntax-aware Expand
 Selection, Move, Duplicate and Delete Line, Toggle Comment, auto-indent, folding, word wrap,
 snippets with tabstops (`Tab` / `Shift+Tab`, from the language server or your own TOML files),
 system clipboard (OSC 52 over SSH), and full vim: operators and text objects, Visual Block,
@@ -267,7 +267,7 @@ color themes with a live preview, remappable keys, and Lua config in `init.lua`.
 
 **Zen and maximize:** `Space Z` shows the file alone (no Explorer, tabs, status bar, line
 numbers or breadcrumbs) with its text centered at `zen_width = 100` columns; opening a panel
-ends it. `Ctrl+W m` (View: Maximize Split) lets the focused split fill the editor area, and again
+ends it. `gw m` or `Ctrl+W m` (View: Maximize Split) lets the focused split fill the editor area, and again
 brings the other splits back as they were.
 
 ## 🤖 For AI agents
@@ -327,23 +327,26 @@ themselves, which is why vim mode puts every command on `Space`.
 
 Vim mode is the default. Turn it off with `mode = "default"` in `config.toml`, Keys in
 Settings, or **Vim Mode: Toggle** in the Command Palette. Insert mode is the ordinary
-editor, so `Cmd+C`, `Cmd+V` and `Cmd+D` keep working there.
+editor, so `Cmd+C`, `Cmd+V` and `Cmd+D` keep working there. Every Normal mode command has a key
+without `Cmd` or `Ctrl` (Rex and iTerm2 keep some of those for themselves); vim's `Ctrl` keys
+work too.
 
 | Key | Action |
 |---|---|
-| `Space p`, `Space Space`, `Space s`, `Space ,` or `Space b` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
+| `Space p`, `Space Space`, `Space s`, `Space b` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
 | `Space /`, `Space e`, `Space o`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Show/Hide Explorer, Focus Explorer (or Source Control, when it is shown) or back to the file or diff, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
-| `i a I A o O`, `v V Ctrl+v`, `Esc` | Type, select (characters, lines, a block), back to Normal |
-| `Ctrl+v` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
+| `i a I A o O`, `v V gB` (or `Ctrl+v`), `Esc` | Type, select (characters, lines, a block), back to Normal |
+| `gn`, `gj` `gk` (`3gj`) | Several cursors: add one at the next match (as `Cmd+D`), below, above; `i a I A c s d x y p P` and `h j k l w b 0 ^ $` then act at every cursor, `Esc` goes back to one |
+| `gB` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
 | `s` + characters + label | Jump labels (as flash.nvim): every match on screen gets a one or two letter label, type it to jump; works after `d c > < gc g~` (`ds ab` then the label deletes to there) and in Visual; `Enter` takes the nearest, `Esc` stops. `cl` changes one character |
-| `Ctrl+d Ctrl+u Ctrl+f Ctrl+e Ctrl+y`, `zz zt zb` | Scroll (`Ctrl+b` stays Show/Hide Explorer) |
+| `zj zk`, `zz zt zb` (`Ctrl+d Ctrl+u Ctrl+f Ctrl+e Ctrl+y`) | Scroll half a page down / up; put the line in the middle, top, bottom (`Ctrl+b` stays Show/Hide Explorer) |
 | `zh zl` (`zH zL`), a sideways swipe or `Shift`+wheel | Scroll the editor sideways by half its width (the swipe and wheel by 4 columns), up to the end of the longest line in view; the cursor stays where it is |
-| `Ctrl+o Ctrl+i` (or Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
+| `[j ]j` (`Ctrl+o Ctrl+i`, Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
 | `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
 | `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a` in `ys` and `S`; after `ds` and `cs` a letter starts jump labels); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
-| `x D C S r R J gJ ~ p P gp gP u Ctrl+R .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, repeat (Visual changes too, on a same-size region) |
+| `x D C S r R J gJ ~ p P gp gP u U .` | Edits (R types over), paste (`gp` leaves the cursor after it), undo, redo (also `Ctrl+R`), repeat (Visual changes too, on a same-size region) |
 | `g- g+`, `Space u` | Undo is a tree: an edit after undo keeps the old branch. `g-` `g+` walk the states by time across branches; the Undo Tree panel lists them with their age and change, `j k` preview, `Enter` keeps, `Esc` goes back. With `persistent_undo` (on by default) the history is saved on save and close and comes back when the file opens with the same text |
 | `g~ gu gU` + move (`gUiw`, `guu`), `Ctrl+a Ctrl+x` | Change case; add to or take from the number at the cursor |
 | `"a` before `y d c p` (`"ayy`, `"ap`, `"A` appends) | Named registers; without one, the system clipboard |
@@ -353,7 +356,7 @@ editor, so `Cmd+C`, `Cmd+V` and `Cmd+D` keep working there.
 | `/ n N * #`, `:` | Find, the `:` prompt (Up and Down walk its history; Visual `:` starts with `:'<,'>`) |
 | `gf`, `gx`, `]]` `[[`, `g;` `g,` | Open the file under the cursor (`path:line` jumps to the line), open the URL, next / previous function or type, previous / next change |
 | Insert: `Ctrl+W`, `Ctrl+U`, `Ctrl+H`, `Ctrl+R {reg}`, `Ctrl+O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
-| `Ctrl+W` then `h l w v s q c o` | Windows (see Windows, files and settings) |
+| `gw` (or `Ctrl+W`) then `h l w v s q c o m` | Windows (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
 | `]t [t`, `Space Y` | Next / previous TODO comment; every TODO, FIXME, HACK, WARN, PERF, NOTE and TEST in the project |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
@@ -422,7 +425,7 @@ there).
 
 | Key | Action |
 |---|---|
-| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, Playwright, `bun test` in Bun projects), or the Makefile target; `Shift+F7` (`Space T`) the file's tests, `Ctrl+F7` rerun |
+| `F7`, vim `Space t` | Run the test at the cursor (cargo, go, pytest, jest, vitest, Playwright, `bun test` in Bun projects), or the Makefile target; `Shift+F7` (`Space T`) the file's tests, `Ctrl+F7` (`Space !`) rerun |
 | `F5`, vim `Space D` | Debug the test at the cursor or the program; `F5` again continues |
 | `Ctrl+F8`, or a click on a line number | Set or clear a breakpoint |
 | `F10` / `F11` / `Shift+F11`, `Shift+F5` | Step over / into / out, stop |
@@ -444,7 +447,7 @@ there).
 | `t` in a diff, "View: Diff Side by Side or One Column" | Every diff (Source Control, a commit, Compare with Branch, Review Agent Work, a pull request) shows removed lines on red and added lines on green, in their syntax colors, with the changed words brighter and old and new line numbers. Side by side (old left, new right) when the window is 160 columns or wider, one column otherwise; `t` switches |
 | vim `Space N` (on a line or a Visual selection), "Agent: Annotate Lines" | An annotation for the agent working in this checkout, on the line or the selected lines. It is shown after its first line (`◆ #3 ...`, with `┊` on the rest), saved as a review comment on the checked-out branch, so the agent reads it with `codeos review comments` or the `review_comments` MCP tool and answers with `review done`. The reply shows in its place (`✓ #3 ... → reply`) as soon as the agent writes it. It follows its lines when they move. "Agent: Remove Annotations on Line" takes them away |
 | vim `Space A`, "Git: Review Agent Work" | Review what an agent changed in another worktree or an unmerged branch, as one diff since it split off (uncommitted and new files too): `a` accepts the hunk into your files, `x` rejects it, `c` comments on it for the agent, `A` / `X` the whole file, `]c` `[c` move, `r` reads it again. Nothing is staged or committed, and the agent's worktree is never touched |
-| `Alt+1` `Alt+2` `Alt+3` `Alt+0` in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `Alt+Enter` keeps the part the cursor is in |
+| `Alt+1` `Alt+2` `Alt+3` `Alt+0` (vim `g1` `g2` `g3` `g0`) in a merge conflict | Keep yours, theirs, both, or the base (zdiff3); `Alt+Enter` (vim `g Enter`) keeps the part the cursor is in |
 | `F7` / `Shift+F7`, vim `]x` `[x` in a file with conflicts | Next or previous conflict |
 | `Ctrl+Alt+B` / `Cmd+Alt+B`, vim `gb` | Toggle Blame: the cursor line's author, age and commit. On from the start; `blame = false` in config.toml (or Settings) starts with it off |
 | vim `Space L`, "Git: File History", "Git: Log" | The file's commits (following renames), or the repository's, in a picker whose preview is the selected commit's diff; Enter opens the whole commit in a tab: its message, the files it changed (Enter on one jumps to its diff) and every diff (Enter on a line opens the file there) |
@@ -459,7 +462,7 @@ there).
 | Key | Action |
 |---|---|
 | `Ctrl+\`, vim `Space \` | Split Editor; `F6` / `Shift+F6` (vim `Space l` / `Space h`) move between splits; `Ctrl+H` / `Ctrl+L` move left / right across Explorer, split, split |
-| vim `Ctrl+W` then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
+| vim `gw` (or `Ctrl+W`) then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
 | vim `:vs file` (`:sp file`) | Split the editor and open the file in the new split (path from the project folder) |
 | ``Ctrl+` `` / `Cmd+J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `Esc` in the Terminal panel | Back to the editor, the panel stays open (at the shell's prompt; while a program such as vim or fzf runs, Esc is its key) |
@@ -469,7 +472,7 @@ there).
 | Drag the Explorer's right border | Resize the Explorer (also "View: Widen Explorer" / "View: Narrow Explorer" in the palette, `explorer.widen` / `explorer.narrow` for keybindings.toml); the width is remembered |
 | `Alt+Z`, vim `Space z` | Toggle word wrap |
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
-| `Cmd+,` / `Ctrl+,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |
+| `Cmd+,` / `Ctrl+,`, vim `Space ,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |
 
 ## 🧠 Language servers
 

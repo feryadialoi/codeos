@@ -95,7 +95,9 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "]d  [d  ]e  [e", "Next / previous diagnostic, error (a count steps that many)");
     row(rows, "]t  [t", "Next / previous TODO comment (TODO FIXME HACK WARN PERF NOTE TEST)");
     row(rows, "gl", "Show this line's diagnostics");
-    row(rows, "Ctrl+H  Ctrl+L", "Focus left / right: Explorer | split | split");
+    row(rows, "Space h  Space l", "Focus left / right: Explorer | split | split (also Ctrl+H Ctrl+L)");
+    row(rows, "[j  ]j", "Back / forward in the jump list (also Ctrl+O Ctrl+I, Tab)");
+    row(rows, "g1  g2  g3  g0", "In a merge conflict: keep yours, theirs, both, the base (g Enter: the part the cursor is in)");
     row(rows, "Space o", "Toggle focus between the Explorer (or Source Control, when shown) and the open file or diff");
     row(rows, "gf  gx", "Open the file (path:line) / the URL under the cursor");
     row(rows, "]]  [[", "Next / previous function or type");
@@ -103,14 +105,20 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "]s  [s", "Next / previous misspelled word (spell setting: Markdown, commit messages, comments)");
     row(rows, "z=  zg  zw", "Spelling suggestions (1-9 or Enter picks); add the word to spell.txt; mark it wrong");
 
-    heading(rows, "Vim: Windows (Ctrl+W)");
-    row(rows, "Ctrl+W h  Ctrl+W l", "Focus left / right (Explorer, splits)");
-    row(rows, "Ctrl+W w", "Next window, wrapping (the Explorer when shown)");
-    row(rows, "Ctrl+W v  Ctrl+W s", "Split the editor");
+    heading(rows, "Vim: Windows (gw, or Ctrl+W, then a key)");
+    row(rows, "gw h  gw l", "Focus left / right (Explorer, splits)");
+    row(rows, "gw w", "Next window, wrapping (the Explorer when shown)");
+    row(rows, "gw v  gw s", "Split the editor");
     row(rows, ":vs file  :sp file", "Split the editor and open the file there (path from the project root)");
-    row(rows, "Ctrl+W q  Ctrl+W c", "Close the split (the editor when there is one)");
-    row(rows, "Ctrl+W o", "Close the other splits");
-    row(rows, "Ctrl+W m", "Maximize the split; again restores the others");
+    row(rows, "gw q  gw c", "Close the split (the editor when there is one)");
+    row(rows, "gw o", "Close the other splits");
+    row(rows, "gw m", "Maximize the split; again restores the others");
+
+    heading(rows, "Vim: Several Cursors");
+    row(rows, "gn", "Add a cursor at the next match of the word (also Cmd+D)");
+    row(rows, "gj  gk", "Add a cursor below / above (also Ctrl+Alt+↓ ↑)");
+    row(rows, "i a I A c s d x y p P", "Act at every cursor; h j k l w b 0 ^ $ move them all");
+    row(rows, "Esc", "Back to one cursor");
 
     heading(rows, "Vim: Modes");
     row(rows, "i  a", "Type before / after the cursor");
@@ -135,7 +143,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, ";  ,", "Repeat the last f t F T, forward / back");
     row(rows, "s + chars + label", "Jump to a match on screen by its label (also after d c > <, and in Visual; Enter: the nearest)");
     row(rows, "Enter  +", "First character of the next line");
-    row(rows, "Ctrl+D  Ctrl+U", "Half a page down / up");
+    row(rows, "zj  zk", "Half a page down / up (also Ctrl+D Ctrl+U)");
     row(rows, "zz  zt  zb", "Scroll the line to the middle / top / bottom");
     row(rows, "gt  gT", "Next / previous tab");
     row(rows, "3j  5w ...", "A number repeats a move");
@@ -154,7 +162,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "J", "Join the next line onto this one");
     row(rows, "~", "Switch upper / lower case");
     row(rows, "p  P", "Paste after / before (lines go below / above)");
-    row(rows, "u  Ctrl+R", "Undo, redo");
+    row(rows, "u  U", "Undo, redo (also Ctrl+R)");
     row(rows, "g-  g+", "Older / newer text state, across undo branches");
     row(rows, "Space u", "Undo Tree: j k preview a state, Enter keeps it, Esc goes back");
     row(rows, ".", "Repeat the last change");
@@ -176,6 +184,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
     row(rows, "~  u  U", "Switch case, lower case, upper case");
     row(rows, "p", "Replace the selection with the clipboard");
     row(rows, "o", "Jump to the other end of the selection");
+    row(rows, "gB", "Visual Block: the same columns on every line (also Ctrl+V, Alt+drag); I A type on every line");
     row(rows, "iw  i( ...", "Select a text object");
 
     heading(rows, "Vim: Find");
@@ -201,7 +210,7 @@ fn vim_rows(rows: &mut Vec<Row>) {
 
     heading(rows, "Test Results Panel");
     row(rows, "Mouse wheel", "Scroll the output (the panel does not need focus)");
-    row(rows, "Click  Ctrl+W j", "Focus the panel");
+    row(rows, "Click  gw j", "Focus the panel");
     row(rows, "j  k  Ctrl+D  Ctrl+U", "Scroll a line / half a page");
     row(rows, "g  G", "Top / bottom of the output");
     row(rows, "Esc  Ctrl+W k", "Back to the editor (the panel stays)");

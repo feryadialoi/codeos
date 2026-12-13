@@ -102,7 +102,7 @@ To start with blame off, set this in `~/.config/codeos/config.toml`:
 blame = false
 ```
 
-You can also change "blame" in Settings (`Cmd+,` or `Ctrl+,`). Settings writes the line to config.toml for you.
+You can also change "blame" in Settings (`Space ,` in vim, `Cmd+,` or `Ctrl+,` in default mode). Settings writes the line to config.toml for you.
 
 ## 9. File History and Log
 
@@ -134,13 +134,13 @@ git config merge.conflictstyle zdiff3
 2. Press `]x` to go to the next conflict and `[x` to go to the previous one. In default mode, press `F7` and `Shift+F7`.
 3. Put the cursor in the conflict and choose what to keep:
 
-| Key | Keeps |
-|---|---|
-| `Alt+1` | Yours |
-| `Alt+2` | Theirs |
-| `Alt+3` | Both |
-| `Alt+0` | The base (needs `diff3` or `zdiff3`) |
-| `Alt+Enter` | The part the cursor is in |
+| Vim key | Default key | Keeps |
+|---|---|---|
+| `g1` | `Alt+1` | Yours |
+| `g2` | `Alt+2` | Theirs |
+| `g3` | `Alt+3` | Both |
+| `g0` | `Alt+0` | The base (needs `diff3` or `zdiff3`) |
+| `g Enter` | `Alt+Enter` | The part the cursor is in |
 
 Each choice is one undo step.
 
@@ -166,6 +166,6 @@ CodeOS does not let you commit while files are still under MERGE CHANGES.
 | | "Git: Log" | The repository's commits |
 | `Space V` | "Git: Branches..." | Branches |
 | `]x` `[x` | `F7` / `Shift+F7` | Next or previous conflict |
-| `Alt+1` `Alt+2` `Alt+3` `Alt+0` | same | Keep yours, theirs, both, the base |
+| `g1` `g2` `g3` `g0` | `Alt+1` `Alt+2` `Alt+3` `Alt+0` | Keep yours, theirs, both, the base |
 
 Next: [10. Agents: review and annotations](10-agents-review-and-annotations.md). See also [11. The CLI and MCP server for AI agents](11-ai-agent-cli-and-mcp.md).
