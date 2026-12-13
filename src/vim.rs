@@ -399,9 +399,12 @@ fn parse(text: &str) -> Parsed {
                         MotionParse::Yes(m) => done(Kind::Operator('g', Target::Motion(m))),
                     }
                 }
-                // gw then a key: the window commands of ⌃W, without Ctrl.
+                // gw then a key: the window commands of ⌃W that have no Space key (Space \ h l
+                // c split, move and close): w next window, o close the others, m maximize,
+                // j into the panel below.
                 'w' => match s.get(i + 1) {
-                    Some(&k) => done(Kind::Window(k)),
+                    Some(&k @ ('w' | 'o' | 'm' | 'j')) => done(Kind::Window(k)),
+                    Some(_) => Parsed::Bad,
                     None => Parsed::Need,
                 },
                 other => done(Kind::G(other)),
@@ -538,7 +541,6 @@ pub const LEADER: &[(char, Action)] = &[
     ('A', Action::ReviewAgentWork),
     ('N', Action::AnnotateLines),
     ('C', Action::PickTheme),
-    ('P', Action::CommandPalette),
     (' ', Action::CommandPalette),
     ('o', Action::ToggleExplorerFocus),
     ('s', Action::GoToSymbol),
@@ -632,8 +634,7 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("n", "Add a cursor at the next match"),
                 ("j", "Add a cursor below"),
                 ("k", "Add a cursor above"),
-                ("B", "Visual Block"),
-                ("w", "Window: then h l w v s q c o m"),
+                ("w", "Window: then w o m j (Space \\ h l c for the rest)"),
                 ("1", "Conflict: keep yours"),
                 ("2", "Conflict: keep theirs"),
                 ("3", "Conflict: keep both"),
@@ -641,8 +642,17 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
                 ("Enter", "Conflict: keep the part the cursor is in"),
             ]),
         )),
-        "\u{17}" | "gw" => Some((
-            if pending.ends_with('w') { "gw" } else { "Ctrl+W" },
+        "gw" => Some((
+            "gw",
+            list(&[
+                ("w", "Next window"),
+                ("o", "Close the other splits"),
+                ("m", "Maximize the split (again: restore)"),
+                ("j", "Into the panel below"),
+            ]),
+        )),
+        "\u{17}" => Some((
+            "Ctrl+W",
             list(&[
                 ("h", "Focus left (Explorer or split)"),
                 ("l", "Focus right"),
@@ -1690,9 +1700,14 @@ impl App {
                 self.vim_escape();
                 return true;
             }
-            // Tab is ⌃i in terminals without the kitty keyboard protocol: jump forward.
+            // Tab and Shift+Tab: forward and back in the jump list, as ⌃i and ⌃o (Tab is ⌃i in
+            // terminals without the kitty keyboard protocol). << outdents.
             KeyCode::Tab if mods.is_empty() => {
                 self.vim_jump(false);
+                return true;
+            }
+            KeyCode::BackTab => {
+                self.vim_jump(true);
                 return true;
             }
             KeyCode::Enter => '\r',
@@ -2215,6 +2230,22 @@ impl App {
                 });
                 self.vim_multi_settle();
             }
+            // v on cursors stacked with gj or gk: one Visual Block over all of them, from the
+            // cursor farthest from the main one to the main one, so moves grow it as usual and
+            // y d c I A act on the block.
+            'v' if !selections => {
+                let Some(e) = self.current() else { return false };
+                let main = e.cursor;
+                let first = e.extra.iter().map(|c| c.cursor).fold(main, usize::min);
+                let last = e.extra.iter().map(|c| c.cursor).fold(main, usize::max);
+                let anchor = if main == first { last } else { first };
+                if let Some(e) = self.editor() {
+                    e.single_cursor();
+                    e.anchor = None;
+                    e.set_cursor(main);
+                }
+                self.vim_start_block(Some((anchor, main)));
+            }
             // g and a count wait: gn, gj and gk (2gj too) add a cursor and keep the others.
             // Any other command after them goes back to one cursor when it runs.
             'g' | '1'..='9' => return false,
@@ -2255,18 +2286,25 @@ impl App {
         self.vim_settle();
     }
 
-    /// ⌃v and gB: Visual Block from Normal or another Visual mode; again leaves it.
+    /// ⌃v: Visual Block from Normal or another Visual mode; again leaves it.
     fn vim_block_toggle(&mut self) {
         let Some(mode) = self.vim.as_ref().map(|v| v.mode) else { return };
         if mode == Mode::VisualBlock {
             self.vim_escape();
             return;
         }
+        // From Normal the block starts at the cursor; from Visual it keeps the selection's ends.
         let pos = self.current().map_or(0, |e| e.cursor);
+        self.vim_start_block((mode == Mode::Normal).then_some((pos, pos)));
+    }
+
+    /// Enters Visual Block, from `anchor` to `cursor` when given, else over the current
+    /// Visual selection's ends.
+    fn vim_start_block(&mut self, ends: Option<(usize, usize)>) {
         if let Some(v) = self.vim.as_mut() {
-            if mode == Mode::Normal {
-                v.visual_anchor = pos;
-                v.vcursor = pos;
+            if let Some((anchor, cursor)) = ends {
+                v.visual_anchor = anchor;
+                v.vcursor = cursor;
             }
             v.pending.clear();
             v.mode = Mode::VisualBlock;
@@ -2574,13 +2612,6 @@ impl App {
                 self.spell_jump(dir == ']', n);
                 false
             }
-            // [j ]j: back and forward in the jump list, as ⌃o and ⌃i.
-            Kind::Bracket(dir, 'j') => {
-                for _ in 0..n.max(1) {
-                    self.vim_jump(dir == '[');
-                }
-                false
-            }
             Kind::Bracket(dir, k) => {
                 if k == 'x' && !self.jump_conflict(dir == ']') {
                     self.message = Some("No merge conflicts in this file".into());
@@ -2662,7 +2693,6 @@ impl App {
                             self.run(action);
                         }
                     }
-                    'B' => self.vim_block_toggle(),
                     // A merge conflict: g1 yours, g2 theirs, g3 both, g0 the base, g⏎ the part
                     // the cursor is in (the ⌥ keys of conflict.rs).
                     '1' => self.run(Action::ConflictYours),
@@ -3433,9 +3463,7 @@ impl App {
             Kind::VisualS(ch) => self.vim_visual_surround(ch),
             Kind::Flash(_, first) => self.flash_start(None, first, vcursor),
             Kind::Ys(..) | Kind::Cs(..) | Kind::Ds(_) => self.vim_escape(),
-            // gB turns the selection into a block (or a block back off); zj zk scroll and
-            // grow it, as ⌃v, ⌃d and ⌃u do.
-            Kind::G('B') => self.vim_block_toggle(),
+            // zj zk scroll and grow the selection, as ⌃d and ⌃u do.
             Kind::Z(k @ ('j' | 'k')) => self.vim_half_page(k == 'j'),
             Kind::Leader(_) | Kind::G(_) | Kind::Z(_) | Kind::Bracket(..) | Kind::Window(_) | Kind::Replace(_) => {
                 self.vim_escape();
@@ -4414,17 +4442,24 @@ mod tests {
     }
 
     #[test]
-    fn gb_is_visual_block_from_normal_and_from_visual() {
-        let mut a = app("one = 1\ntwo = 2\nsix = 6\n", 0);
-        keys(&mut a, "gBjjey");
-        assert_eq!(a.clipboard.paste().0, "one\ntwo\nsix");
-        // From Visual it keeps the selection's start; gB again leaves the block.
-        keys(&mut a, "vjegB");
+    fn v_on_stacked_cursors_is_a_visual_block() {
+        let src = "one = 1\ntwo = 2\nsix = 6\n";
+        // gj gj, then v: a block over the three cursors; e grows it, y copies one word a line.
+        let mut a = app(src, 0);
+        keys(&mut a, "gjgjv");
         assert_eq!(a.vim.as_ref().unwrap().mode, Mode::VisualBlock);
-        keys(&mut a, "y");
-        assert_eq!(a.clipboard.paste().0, "one\ntwo");
-        keys(&mut a, "gBgB");
-        assert_eq!(a.vim.as_ref().unwrap().mode, Mode::Normal);
+        keys(&mut a, "ey");
+        assert_eq!(a.clipboard.paste().0, "one\ntwo\nsix");
+        // The same block edits as a single cursor's: c changes every line, I types before it.
+        keys(&mut a, "gjgjvecx<esc>");
+        assert_eq!(text(&a), "x = 1\nx = 2\nx = 6\n");
+        let mut a = app(src, 0);
+        keys(&mut a, "gjgjvI-<esc>");
+        assert_eq!(text(&a), "-one = 1\n-two = 2\n-six = 6\n");
+        // Cursors added upward with gk make the same block.
+        let mut a = app(src, 16);
+        keys(&mut a, "gkgkvey");
+        assert_eq!(a.clipboard.paste().0, "one\ntwo\nsix");
     }
 
     #[test]
@@ -4449,12 +4484,13 @@ mod tests {
         assert_eq!(line(&a), half);
         keys(&mut a, "zk");
         assert_eq!(line(&a), 0);
-        // [j ]j: back and forward in the jump list, as ⌃o ⌃i.
+        // Shift+Tab and Tab: back and forward in the jump list, as ⌃o ⌃i.
+        use ratatui::crossterm::event::Event;
         keys(&mut a, "G");
         let last = line(&a);
-        keys(&mut a, "[j");
+        a.handle(Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
         assert_eq!(line(&a), 0);
-        keys(&mut a, "]j");
+        a.handle(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
         assert_eq!(line(&a), last);
     }
 
@@ -6175,24 +6211,22 @@ mod tests {
 
     #[test]
     fn gw_window_commands_need_no_ctrl() {
-        use crate::app::Focus;
         let mut a = app("x\n", 0);
         with_split(&mut a);
         keys(&mut a, "gw");
         assert_eq!(a.vim.as_ref().unwrap().pending, "gw");
         assert_eq!(follow_ups("gw").unwrap().0, "gw");
-        keys(&mut a, "h");
+        keys(&mut a, "o");
         assert!(a.vim.as_ref().unwrap().pending.is_empty());
-        assert_eq!(a.pane, 0);
-        keys(&mut a, "gwh");
-        assert_eq!(a.focus, Focus::Explorer);
-        keys(&mut a, "<c-l>");
-        keys(&mut a, "gwo");
         assert_eq!(a.panes.len(), 1);
+        // Split, move and close have Space keys (Space \ h l c), so gw does not take them.
         keys(&mut a, "gwv");
         a.sync_panes();
+        assert_eq!(a.panes.len(), 1);
+        keys(&mut a, " \\");
+        a.sync_panes();
         assert_eq!(a.panes.len(), 2);
-        keys(&mut a, "gwq");
+        keys(&mut a, "gwo");
         assert_eq!(a.panes.len(), 1);
     }
 

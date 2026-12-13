@@ -115,7 +115,7 @@ RobotCode runs from its own tool environment, where your project's libraries are
 In `tests/login.robot`:
 
 1. Put the cursor on `Open Api Session` and press `gd` (vim) or `F12` (default). `resources/common.resource` opens at the keyword.
-2. Go back with `[j` (vim).
+2. Go back with `Shift+Tab` (vim).
 3. Put the cursor on `GET On Session` and press `K` (vim) or `F9` (default). You see the keyword's documentation from RequestsLibrary.
 4. Put the cursor on `${BASE_URL}` in the resource file and press `gr` (vim) or `Shift+F12` (default). You see every use of the variable.
 5. Start typing a keyword name (in Insert mode). The completion list opens; in default mode `Ctrl+Space` also opens it. You see keywords from the libraries and resources the file imports.
@@ -163,7 +163,7 @@ See [Run and debug](07-run-and-debug.md) for more about the debugger.
 | `Space p` | `Cmd+P` | Go to File |
 | `Space s` | `Cmd+Shift+O` | Go to Symbol in File |
 | `gd` | `F12` | Go to Definition |
-| `[j` | | Back to where you were |
+| `Shift+Tab` | | Back to where you were |
 | `K` | `F9` | Hover |
 | `gr` | `Shift+F12` | Find All References |
 | typing (Insert mode) | typing, `Ctrl+Space` | Completion |

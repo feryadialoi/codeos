@@ -335,14 +335,14 @@ work too.
 |---|---|
 | `Space p`, `Space Space`, `Space s`, `Space b` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
 | `Space /`, `Space e`, `Space o`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Show/Hide Explorer, Focus Explorer (or Source Control, when it is shown) or back to the file or diff, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
-| `i a I A o O`, `v V gB` (or `Ctrl+v`), `Esc` | Type, select (characters, lines, a block), back to Normal |
-| `gn`, `gj` `gk` (`3gj`) | Several cursors: add one at the next match (as `Cmd+D`), below, above; `i a I A c s d x y p P` and `h j k l w b 0 ^ $` then act at every cursor, `Esc` goes back to one |
-| `gB` then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
+| `i a I A o O`, `v V` (`Ctrl+v`), `Esc` | Type, select (characters, lines, a block), back to Normal |
+| `gn`, `gj` `gk` (`3gj`) | Several cursors: add one at the next match (as `Cmd+D`), below, above; `i a I A c s d x y p P` and `h j k l w b 0 ^ $` then act at every cursor, `v` turns them into one Visual Block, `Esc` goes back to one |
+| `gj` or `gk`, `v`, then `d c y I A ~ > <` | Visual Block: act on the same columns of every line; `I`, `A`, `c` type on all of them |
 | `h j k l w b e ge 0 ^ $ g_ _ - \| gg G H M L { } % f t ; ,` | Moves, with counts (`3j`) |
 | `s` + characters + label | Jump labels (as flash.nvim): every match on screen gets a one or two letter label, type it to jump; works after `d c > < gc g~` (`ds ab` then the label deletes to there) and in Visual; `Enter` takes the nearest, `Esc` stops. `cl` changes one character |
 | `zj zk`, `zz zt zb` (`Ctrl+d Ctrl+u Ctrl+f Ctrl+e Ctrl+y`) | Scroll half a page down / up; put the line in the middle, top, bottom (`Ctrl+b` stays Show/Hide Explorer) |
 | `zh zl` (`zH zL`), a sideways swipe or `Shift`+wheel | Scroll the editor sideways by half its width (the swipe and wheel by 4 columns), up to the end of the longest line in view; the cursor stays where it is |
-| `[j ]j` (`Ctrl+o Ctrl+i`, Tab), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
+| `Shift+Tab Tab` (`Ctrl+o Ctrl+i`), ``` `` ``` | Back and forward through jumps (G, %, n, marks, H M L ...), across files |
 | `d c y > < gc` + move or `iw i" i( ap it at ...` | Operators (`dd`, `ciw`, `3>>`, `gcc`, `dit`) |
 | `af if`, `ac ic`, `aa ia` | Function, class (struct, impl, interface, type) and argument text objects from the syntax tree (`daf`, `cia`, `yic`); a count or `af` again in Visual takes the one around it |
 | `ys{move}{c}`, `yss{c}`, `cs{old}{new}`, `ds{c}`, Visual `S{c}` | Surround with `( [ { < " '` or `` ` `` (`b r B a` in `ys` and `S`; after `ds` and `cs` a letter starts jump labels); an opening bracket adds spaces; `t` works in `cs` and `ds` for tags |
@@ -356,7 +356,7 @@ work too.
 | `/ n N * #`, `:` | Find, the `:` prompt (Up and Down walk its history; Visual `:` starts with `:'<,'>`) |
 | `gf`, `gx`, `]]` `[[`, `g;` `g,` | Open the file under the cursor (`path:line` jumps to the line), open the URL, next / previous function or type, previous / next change |
 | Insert: `Ctrl+W`, `Ctrl+U`, `Ctrl+H`, `Ctrl+R {reg}`, `Ctrl+O {cmd}` | Delete a word / to line start / a character, put in a register, run one Normal command |
-| `gw` (or `Ctrl+W`) then `h l w v s q c o m` | Windows (see Windows, files and settings) |
+| `Space \ h l c`, `gw w o m j` (or `Ctrl+W` then `h l w v s q c o m`) | Windows: split, move, close; next window, close the others, maximize, the panel below (see Windows, files and settings) |
 | `]d [d`, `]e [e`, `gl` | Next / previous diagnostic or error (wraps, takes a count); the line's diagnostics in a popup |
 | `]t [t`, `Space Y` | Next / previous TODO comment; every TODO, FIXME, HACK, WARN, PERF, NOTE and TEST in the project |
 | `]c [c`, `Space i`, `Space S`, `Space U` | Next / previous git change; preview, stage, or reset the hunk (reset is undoable and not saved) |
@@ -462,7 +462,7 @@ there).
 | Key | Action |
 |---|---|
 | `Ctrl+\`, vim `Space \` | Split Editor; `F6` / `Shift+F6` (vim `Space l` / `Space h`) move between splits; `Ctrl+H` / `Ctrl+L` move left / right across Explorer, split, split |
-| vim `gw` (or `Ctrl+W`) then `h l w v s q c o` | Windows: move, next, split, close the split (or the editor), close the other splits |
+| vim `Space \ h l c`, `gw w o m` (or `Ctrl+W` then `h l w v s q c o`) | Windows: split, move, close the split (or the editor); next window, close the other splits, maximize |
 | vim `:vs file` (`:sp file`) | Split the editor and open the file in the new split (path from the project folder) |
 | ``Ctrl+` `` / `Cmd+J`, vim `Space j` | Terminal panel: open and focus, or hide (the shell keeps running) |
 | `Esc` in the Terminal panel | Back to the editor, the panel stays open (at the shell's prompt; while a program such as vim or fzf runs, Esc is its key) |

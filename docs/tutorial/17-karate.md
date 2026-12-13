@@ -160,7 +160,7 @@ It finds the project as the nearest folder with `pom.xml`, `build.gradle` or `bu
 1. In `users.feature`, put the cursor inside `'classpath:api/common/auth.feature@login'`.
 2. Press `gd` (vim) or `F12` (default).
 3. `auth.feature` opens at the scenario tagged `@login`.
-4. Press `[j` (vim) to go back.
+4. Press `Shift+Tab` (vim) to go back.
 
 The same works for:
 
@@ -245,7 +245,7 @@ From a shell, `codeos test src/test/java/api/users/users.feature` runs the file 
 |---|---|---|
 | `Space p` | `Cmd+P` | Go to File |
 | `gd` | `F12` | Go to Definition (path, variable, config key) |
-| `[j` | | Back to where you were |
+| `Shift+Tab` | | Back to where you were |
 | `K` | `F9` | Hover |
 | typing (Insert mode) | typing, `Ctrl+Space` | Completion |
 | `gr` | `Shift+F12` | Find All References (callers on the `Feature:` line) |

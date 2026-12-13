@@ -114,8 +114,8 @@ Scroll down inside a long function. Its header (and the impl or class it is in) 
 Big moves (`G`, `%`, `n`, marks, `H` `M` `L` and more) are saved in a jump list, across files. These keys are vim mode keys.
 
 1. Press `gg` to go to the top of the file, then `G` to go to the bottom.
-2. Press `[j`. You are back at the top.
-3. Press `]j` (or `Tab`). You are at the bottom again.
+2. Press `Shift+Tab`. You are back at the top.
+3. Press `Tab`. You are at the bottom again.
 
 `Ctrl+o` and `Ctrl+i` do the same, as in vim.
 
@@ -168,6 +168,6 @@ The Explorer scrolls sideways in the same way. See [Windows, terminal and look](
 | Outline | `Space E` | **View: Outline** |
 | Fold, unfold | `zc`, `zo`, `za` | `Cmd+Alt+[`, `Cmd+Alt+]` |
 | Fold all, unfold all | `zM`, `zR` | **Fold All**, **Unfold All** |
-| Jump back, forward | `[j`, `]j` | **Go to Jump List...** |
+| Jump back, forward | `Shift+Tab`, `Tab` | **Go to Jump List...** |
 | Scroll half a page | `zj`, `zk` | `PgDn`, `PgUp` (a full page) |
 | Scroll sideways | `zh` `zl` (`zH` `zL`), sideways swipe, `Shift`+wheel | sideways swipe, `Shift`+wheel |
