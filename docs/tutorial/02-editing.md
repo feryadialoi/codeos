@@ -47,16 +47,16 @@ Any other key first goes back to one cursor and then runs as usual. `gn`, `gj` a
 
 When you copy with several cursors or a block, each cursor keeps its own part.
 
-1. Press `gB` to start Visual Block, `jj` to cover three lines, `e` to the end of the word.
+1. Press `gj` twice for a cursor on each of three lines, then `v`. The cursors become one Visual Block. Press `e` to grow it to the end of the word.
 2. Press `y`. The clipboard holds one word per line.
-3. Press `gB`, `jj`, `$`, then `A` and `Esc`. You now have a cursor at the end of each of the three lines.
+3. Press `gj` twice again, then `A` and `Esc`. You now have a cursor at the end of each of the three lines.
 4. Press `p`. Each line gets its own word back.
 
 The rule: when the pasted text has as many lines as there are cursors, each cursor gets one line. Otherwise every cursor gets all of it. A terminal paste over several selections follows the same rule.
 
 ## 5. Select a block of columns
 
-**With keys (vim):** press `gB`, move to cover the columns, then:
+**With keys (vim):** add a cursor on each line with `gj` or `gk` (`3gj` adds three), press `v` to turn the cursors into one block, move to cover the columns (`e`, `w`, `$`), then:
 
 | Key | Does |
 |---|---|
@@ -64,7 +64,7 @@ The rule: when the pasted text has as many lines as there are cursors, each curs
 | `I` `A` | Type before or after the block on every line |
 | `~` `>` `<` | Switch case, indent, outdent |
 
-From Visual mode (`v`), `gB` turns the selection into a block. `gB` in a block leaves it.
+`Esc` leaves the block. vim's `Ctrl+v` also starts a block.
 
 **With the mouse:** hold `Alt` and drag. You get one selection per line, in the same columns. In vim mode this is a Visual Block, so `y`, `d` and `c` work on it. A plain drag (no `Alt`) gives an ordinary selection, which is Visual mode in vim.
 
@@ -152,7 +152,7 @@ Format Document is `Space =` (vim) or `Shift+Alt+F` (default). With `format_on_s
 | Add next match | `gn` | `Cmd+D` / `Ctrl+D` |
 | Add cursor below, above | `gj`, `gk` (`3gj`: three) | `Ctrl+Alt+↓`, `Ctrl+Alt+↑` |
 | Back to one cursor | `Esc` (twice after typing) | |
-| Visual Block | `gB` | |
+| Visual Block | `gj` or `gk`, then `v` | |
 | Block selection with the mouse | `Alt`+drag | `Alt`+drag |
 | Expand, shrink selection | `af` `ic` `aa` text objects in Visual | `Alt+↑`, `Alt+↓` |
 | Surround | `ys` `yss` `cs` `ds`, Visual `S` | |

@@ -87,7 +87,7 @@ For the whole workspace, press `Space X` (vim). A picker lists every diagnostic 
 
 1. Put the cursor on a name that is used, for example a function call.
 2. Press `gd` (vim) or `F12` (default). The file of the definition opens at that line.
-3. Press `[j` (vim) to go back to where you were. `]j` goes forward again.
+3. Press `Shift+Tab` (vim) to go back to where you were. `Tab` goes forward again.
 4. On an interface or trait method, press `gi` (vim) or `Cmd+F12` / `Ctrl+F12` (default) for Go to Implementation.
 5. On a variable, press `gy` (vim) for Go to Type Definition. In the default keys, run **Go to Type Definition** from the Command Palette.
 
@@ -175,4 +175,4 @@ To color brackets by how deep they nest, set `rainbow_brackets = true`. `()`, `[
 | Quick Fix | `Space a` | `Cmd+.`, `Ctrl+.`, `Alt+Enter` |
 | Next / previous TODO | `]t` `[t` | Command Palette |
 | TODO list | `Space Y` | Command Palette |
-| Back / forward | `[j` `]j` | |
+| Back / forward | `Shift+Tab` `Tab` | |
