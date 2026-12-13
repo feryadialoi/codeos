@@ -29,8 +29,6 @@ pub enum Focus {
     Outline,
     /// The Test Results panel under the editors: its output scrolls.
     TestResults,
-    /// The Attention pane in the side panel (src/attention.rs).
-    Attention,
 }
 
 /// The narrowest the side panel can be dragged.
@@ -236,7 +234,7 @@ pub struct App {
     /// The Outline panel (src/outline.rs), and the symbols of the files on screen, with when
     /// the language server was last asked for each.
     pub outline: crate::outline::Outline,
-    /// The Attention pane (Space P, src/attention.rs).
+    /// The Inbox (Space P, src/attention.rs): what needs you, floating over the editor.
     pub attention: crate::attention::Attention,
     pub symbols: std::collections::HashMap<PathBuf, crate::outline::FileSymbols>,
     pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
@@ -542,7 +540,7 @@ impl App {
         }
         let notes_dir = self.annotations_dir();
         dirs.extend(notes_dir.clone());
-        // The Attention pane's: git's refs (agent commits, worktrees) and FleetOS's folder.
+        // The Inbox's: git's refs (agent commits, worktrees) and FleetOS's folder.
         dirs.extend(self.attention_dirs());
         self.watcher.set_dirs(dirs);
         self.attention_watching();
@@ -899,7 +897,7 @@ impl App {
     pub fn focus_left(&mut self) {
         self.sync_panes();
         match self.focus {
-            Focus::Explorer | Focus::SourceControl | Focus::Attention => {}
+            Focus::Explorer | Focus::SourceControl => {}
             // From the Outline to the split beside it.
             Focus::Outline => self.focus_pane(self.panes.len().saturating_sub(1)),
             _ if self.pane > 0 => self.focus_pane(self.pane - 1),
@@ -911,7 +909,7 @@ impl App {
     pub fn focus_right(&mut self) {
         self.sync_panes();
         match self.focus {
-            Focus::Explorer | Focus::SourceControl | Focus::Attention => self.run(Action::FocusEditor),
+            Focus::Explorer | Focus::SourceControl => self.run(Action::FocusEditor),
             _ if self.pane + 1 < self.panes.len() => self.focus_pane(self.pane + 1),
             Focus::Editor if self.outline.open => self.focus = Focus::Outline,
             _ => {}
@@ -921,7 +919,7 @@ impl App {
     /// Ctrl+W w: the next window, wrapping; the Explorer counts only when it is shown.
     pub fn focus_cycle(&mut self) {
         self.sync_panes();
-        if matches!(self.focus, Focus::Explorer | Focus::SourceControl | Focus::Attention) {
+        if matches!(self.focus, Focus::Explorer | Focus::SourceControl) {
             self.run(Action::FocusEditor);
         } else if self.pane + 1 < self.panes.len() {
             self.focus_pane(self.pane + 1);
@@ -1934,16 +1932,13 @@ impl App {
             Action::FocusExplorer => {
                 self.show_explorer = true;
                 self.show_scm = false;
-                self.attention.open = false;
                 self.focus = Focus::Explorer;
             }
             // Between the side panel and the file: Source Control when it is the side panel
             // shown (to and from its diff tab), else the Explorer.
             Action::ToggleExplorerFocus => {
-                if matches!(self.focus, Focus::Explorer | Focus::SourceControl | Focus::Attention) {
+                if matches!(self.focus, Focus::Explorer | Focus::SourceControl) {
                     self.run(Action::FocusEditor);
-                } else if self.attention.open && self.show_explorer {
-                    self.focus = Focus::Attention;
                 } else if self.show_scm && self.show_explorer {
                     self.focus = Focus::SourceControl;
                 } else {
@@ -2129,6 +2124,11 @@ impl App {
         }
         let chord = Chord::from_event(&ev);
         self.message = None;
+        // The Inbox floats over everything and takes every key while open.
+        if self.attention.open {
+            self.attention_key(chord);
+            return;
+        }
         // A popup closes on any key; Esc does nothing else.
         if self.popup.take().is_some() && ev.code == KeyCode::Esc {
             return;
@@ -2224,10 +2224,10 @@ impl App {
         }
         // Without a file to type in (welcome screen, Explorer) plain letters are commands,
         // so they work in every terminal, whatever it keeps for itself.
-        let no_editor = !matches!(self.focus, Focus::SourceControl | Focus::Attention) && (self.focus == Focus::Explorer || self.tabs.is_empty());
+        let no_editor = self.focus != Focus::SourceControl && (self.focus == Focus::Explorer || self.tabs.is_empty());
         // In vim mode Space is the leader there too, with the same hint window, and in
         // Source Control (which stages with s).
-        if (no_editor || matches!(self.focus, Focus::SourceControl | Focus::Attention)) && let Some(v) = self.vim.as_mut() {
+        if (no_editor || self.focus == Focus::SourceControl) && let Some(v) = self.vim.as_mut() {
             if v.pending == " " {
                 v.pending.clear();
                 if let KeyCode::Char(c) = ev.code
@@ -2343,7 +2343,7 @@ impl App {
             && self.palette.is_none()
             && chord.key == KeyCode::Char(':')
             && chord.mods & (CTRL | ALT | CMD) == 0
-            && matches!(self.focus, Focus::Quickfix | Focus::Outline | Focus::TestResults | Focus::SourceControl | Focus::Explorer | Focus::Attention)
+            && matches!(self.focus, Focus::Quickfix | Focus::Outline | Focus::TestResults | Focus::SourceControl | Focus::Explorer)
         {
             self.run(Action::GoToLine);
             return;
@@ -2353,10 +2353,6 @@ impl App {
             return;
         }
         if self.focus == Focus::Quickfix && self.quickfix_key(chord) {
-            self.confirm = None;
-            return;
-        }
-        if self.focus == Focus::Attention && self.attention_key(chord) {
             self.confirm = None;
             return;
         }
@@ -2618,6 +2614,11 @@ impl App {
         if self.gitv.float.is_some() {
             return;
         }
+        // Nor under the Inbox: it takes the wheel and clicks while open.
+        if self.attention.open {
+            self.attention_mouse(ev);
+            return;
+        }
         let at = Position::new(ev.column, ev.row);
         let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
         match ev.kind {
@@ -2679,16 +2680,6 @@ impl App {
                     self.active = i;
                     self.focus = Focus::Editor;
                     self.follow_cursor = true;
-                } else if self.attention.open && self.layout.explorer.contains(at) {
-                    // The Attention pane: a click selects the row and opens it.
-                    self.focus = Focus::Attention;
-                    let i = self.attention.scroll + (ev.row - self.layout.explorer.y) as usize;
-                    let rows = self.attention_rows();
-                    if let Some(key) = rows.get(i).and_then(crate::attention::Row::key) {
-                        self.attention.selected = Some(key);
-                        self.attention.selected_at = i;
-                        self.attention_key(crate::keymap::Chord { mods: 0, key: KeyCode::Enter });
-                    }
                 } else if self.show_scm && self.layout.explorer.contains(at) {
                     // Source Control: a click selects the file and opens its diff.
                     self.focus = Focus::SourceControl;
@@ -2869,11 +2860,7 @@ impl App {
                 } else if self.layout.explorer.contains(at) {
                     // The side panel shows Source Control or the Explorer.
                     let height = self.layout.explorer.height as usize;
-                    if self.attention.open {
-                        let len = self.attention_rows().len();
-                        let a = &mut self.attention;
-                        a.scroll = crate::ui::wheel_scroll(a.scroll, lines, len, height.saturating_sub(1));
-                    } else if self.show_scm {
+                    if self.show_scm {
                         let s = &mut self.scm;
                         s.scroll = crate::ui::wheel_scroll(s.scroll, lines, s.rows.len(), height.saturating_sub(1));
                     } else {

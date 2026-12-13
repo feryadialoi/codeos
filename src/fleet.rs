@@ -1,4 +1,4 @@
-//! FleetOS, read live for the Attention pane (src/attention.rs): its tasks, the approvals
+//! FleetOS, read live for the Inbox (src/attention.rs): its tasks, the approvals
 //! waiting on a person, and what each worker is doing.
 //!
 //! fleetosd answers JSON-RPC 2.0, one JSON object per line, on `$FLEETOS_HOME/fleetosd.sock`

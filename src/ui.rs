@@ -46,13 +46,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let main = if app.show_explorer && body.width > 40 && !zen {
         // Dragged or set wider by the user, it still leaves the editor 20 columns.
-        // The Attention pane's rows carry a name and what it is doing: it starts wider.
-        let fit = if app.attention.open { (body.width / 3).clamp(36, 56) } else { (body.width / 4).clamp(24, 40) };
-        let width = app.explorer_width.unwrap_or(fit).clamp(crate::app::EXPLORER_MIN, body.width - 20);
+        let width = app.explorer_width.unwrap_or((body.width / 4).clamp(24, 40)).clamp(crate::app::EXPLORER_MIN, body.width - 20);
         let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
-        if app.attention.open {
-            crate::attention::draw(frame, app, left);
-        } else if app.show_scm {
+        if app.show_scm {
             draw_scm(frame, app, left);
         } else {
             draw_explorer(frame, app, left);
@@ -149,6 +145,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     if app.help.is_some() {
         draw_help(frame, app, body);
+    }
+    if app.attention.open {
+        crate::attention::draw(frame, app);
     }
     if app.gitv.float.is_some() {
         draw_float(frame, app);
@@ -1420,13 +1419,6 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             left.push(Span::raw("  "));
         }
     }
-    // What waits on you (Space P shows it), so nobody has to go and look; first, so a
-    // narrow window cuts the branch before it.
-    let needed = app.attention_needed();
-    if needed > 0 {
-        left.push(Span::styled(format!("◆ {needed} need you"), Style::default().fg(Color::Yellow).bold()));
-        left.push(Span::raw("   "));
-    }
     if let Some(branch) = &app.branch {
         left.push(Span::styled(format!("{} {branch}", app.icons.branch()), Style::default().fg(Color::Magenta)));
         left.push(Span::raw("   "));
@@ -1455,6 +1447,12 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     }
 
     let mut right = Vec::new();
+    // What waits on you (Space P opens the Inbox), so nobody has to go and look; on the right,
+    // which a narrow window never cuts.
+    let needed = app.attention_needed();
+    if needed > 0 {
+        right.push(Span::styled(format!("  {} · Space P   ", crate::attention::needs_you(needed)), Style::default().fg(Color::Yellow).bold()));
+    }
     if let Some(vim) = app.vim.as_ref().filter(|v| !v.pending.is_empty()) {
         right.push(Span::styled(format!("{}   ", vim.pending.replace(' ', "␣").replace(crate::vim::WINDOW, "^W")), Style::default().fg(Color::Yellow)));
     }
@@ -1485,7 +1483,16 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             _ => right.push(Span::styled("Plain Text ", dim)),
         }
     }
-    let right_width: u16 = right.iter().map(|s| s.content.width() as u16).sum();
+    // Too wide for the bar: the badge drops its hint first, then whole items go from the end,
+    // so nothing shows cut in half.
+    let width_of = |r: &[Span]| r.iter().map(|s| s.content.width() as u16).sum::<u16>();
+    if width_of(&right) > area.width.saturating_sub(12) && needed > 0 {
+        right[0] = Span::styled(format!("  {}   ", crate::attention::needs_you(needed)), Style::default().fg(Color::Yellow).bold());
+    }
+    while width_of(&right) > area.width.saturating_sub(12) && right.len() > 1 {
+        right.pop();
+    }
+    let right_width: u16 = width_of(&right);
     let [l, r] = Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(area);
     frame.render_widget(Paragraph::new(Line::from(left)), l);
     frame.render_widget(Paragraph::new(Line::from(right)), r);

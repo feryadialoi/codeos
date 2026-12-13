@@ -73,7 +73,7 @@ impl App {
     /// Zen ends when a panel opened anyway (a task, a test run, a debugger, a sidebar's
     /// focus): checked before each draw.
     pub fn zen_check(&mut self) {
-        if self.zen && (self.terminal_open || self.test.is_some() || self.debug.is_some() || matches!(self.focus, Focus::Explorer | Focus::SourceControl | Focus::Attention) || self.tabs.is_empty()) {
+        if self.zen && (self.terminal_open || self.test.is_some() || self.debug.is_some() || matches!(self.focus, Focus::Explorer | Focus::SourceControl ) || self.tabs.is_empty()) {
             self.zen = false;
         }
     }

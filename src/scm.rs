@@ -286,7 +286,6 @@ impl App {
             return;
         }
         self.show_scm = true;
-        self.attention.open = false;
         self.show_explorer = true;
         self.focus = Focus::SourceControl;
         self.scm_refresh();
