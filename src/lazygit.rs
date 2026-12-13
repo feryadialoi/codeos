@@ -52,9 +52,8 @@ impl App {
         let changed = t.poll();
         if t.exited {
             self.gitv.float = None;
-            let title = std::mem::take(&mut self.gitv.float_title);
             self.after_checkout();
-            self.tell(format!("Back from {}", if title.is_empty() { "lazygit" } else { &title }));
+            self.tell("Back from lazygit".into());
             return true;
         }
         changed

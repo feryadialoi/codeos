@@ -79,8 +79,6 @@ pub struct State {
     pub pending_d: bool,
     /// lazygit in the floating window (src/lazygit.rs); it takes every key while open.
     pub float: Option<crate::terminal::Terminal>,
-    /// What runs in it, for its title and the message when it ends; empty is lazygit.
-    pub float_title: String,
     /// Pull requests (src/pr.rs).
     pub pr: crate::pr::State,
     /// git and gh calls running on their own threads.

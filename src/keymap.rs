@@ -62,7 +62,6 @@ actions! {
     KillTerminal = "terminal.kill", "Terminal: Kill the Active Terminal";
     ToggleInlayHints = "view.toggleInlayHints", "View: Toggle Inlay Hints";
     ShowSourceControl = "view.sourceControl", "View: Source Control";
-    ShowAttention = "view.attention", "View: Inbox (what needs you, what agents work on and finished)";
     ToggleBlame = "git.toggleBlame", "Git: Toggle Blame";
     GitPull = "git.pull", "Git: Pull";
     GitPush = "git.push", "Git: Push";

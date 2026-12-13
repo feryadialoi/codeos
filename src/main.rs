@@ -2,7 +2,6 @@
 
 mod annotate;
 mod app;
-mod attention;
 mod bend2;
 mod bendcheck;
 mod calls;
@@ -32,7 +31,6 @@ mod editorconfig;
 mod ex;
 mod explorer;
 mod files;
-mod fleet;
 mod flash;
 mod git;
 mod hunk;
@@ -247,7 +245,6 @@ fn main() -> io::Result<()> {
     app.script_init(&config::dir().join("init.lua"));
     // Last time's tabs, then the file asked for in front.
     app.restore_session();
-    app.attention_start();
     if let Some(f) = arg {
         app.open(&f);
     }
@@ -270,7 +267,7 @@ fn main() -> io::Result<()> {
             if app.lsp_poll() | app.lint_poll() | app.ai_poll() {
                 dirty = true;
             }
-            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() || app.git_jobs_poll() || app.tools_poll() || app.attention_poll() {
+            if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() || app.git_jobs_poll() || app.tools_poll() {
                 dirty = true;
             }
             if !dirty {
