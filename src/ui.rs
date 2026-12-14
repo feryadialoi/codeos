@@ -381,12 +381,9 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         if let (Some(s), Some(c), false) = (git, git_color, row.dir) {
             spans.push(Span::styled(format!(" {}", s.letter()), Style::default().fg(c)));
         }
-        let mut line = Line::from(spans);
+        let line = Line::from(spans);
         if i == app.explorer.selected {
             selected_width = line.width();
-            if focused {
-                line = line.style(Style::default().bg(crate::theme::row()));
-            }
         }
         lines.push(line);
     }
@@ -394,6 +391,12 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
     let selected = app.explorer.selected;
     let left = side_left(app, false, selected, selected_width, widest, inner.width as usize);
     frame.render_widget(Paragraph::new(lines).scroll((0, left)), inner);
+    // The selected row is filled across the whole panel, in the selection color, so it reads
+    // at a glance.
+    if focused && selected >= app.explorer.scroll && selected - app.explorer.scroll < height {
+        let y = inner.y + (selected - app.explorer.scroll) as u16;
+        frame.buffer_mut().set_style(Rect::new(inner.x, y, inner.width, 1), Style::default().bg(theme().selection));
+    }
 }
 
 fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
