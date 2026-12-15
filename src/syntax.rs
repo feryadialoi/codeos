@@ -385,7 +385,7 @@ const BEND_TAGS: &str = r#"
 "#;
 
 /// The tree-sitter grammar of a language.
-fn grammar(language: Language) -> Option<tree_sitter::Language> {
+pub(crate) fn grammar(language: Language) -> Option<tree_sitter::Language> {
     Some(match language {
         Language::Rust => tree_sitter_rust::LANGUAGE.into(),
         Language::Go => tree_sitter_go::LANGUAGE.into(),

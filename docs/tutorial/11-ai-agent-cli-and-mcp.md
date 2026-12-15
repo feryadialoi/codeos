@@ -220,6 +220,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `definition`, `refs`, `hover` | `codeos def`, `refs`, `hover` |
 | `calls`, `impact`, `context` | `codeos calls`, `impact`, `context` |
 | `symbols`, `diagnostics` | `codeos symbols`, `diagnostics` |
+| `find`, `syntax` | `codeos find`, `codeos syntax` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
@@ -279,6 +280,8 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | Command | Action |
 |---|---|
 | `codeos symbols <file> [--query <text>]` | A file's symbols, or a project-wide search |
+| `codeos find <path>... <pattern> [--lang L]` | Code by its syntax tree: `'$A.unwrap()'`, `'foo($$$)'`, or a `(query) @capture` |
+| `codeos syntax <file>:<line>:<col>` | The syntax nodes around a position, innermost first |
 | `codeos def <file>:<line>:<col>` | Where the symbol is defined |
 | `codeos refs <file>:<line>:<col>` | Every reference to the symbol |
 | `codeos hover <file>:<line>:<col>` | Its type and docs |

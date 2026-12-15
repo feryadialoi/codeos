@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param); find searches code by its syntax tree (patterns like `$A.unwrap()`, no server needed) and syntax shows the nodes at a position. Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -266,6 +266,26 @@ fn tools() -> Value {
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         },
+        {
+            "name": "find",
+            "description": "Finds code by its syntax tree, with no language server. The pattern is code with metavariables: $X matches one node, $$$ any run of nodes, the same $X twice must match equal text; whitespace and comments never matter (`$A.unwrap()`, `if err != nil { return $ERR }`, `foo($A, $$$)`). A pattern that starts with ( is a tree-sitter query with @captures. One path:line:column and the line per match, with what each metavariable matched. Unlike grep it ignores formatting and never matches inside strings or comments.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "paths": { "type": "array", "items": { "type": "string" }, "description": "Files and folders to search (folders honor .gitignore); default the working directory" },
+                    "pattern": { "type": "string", "description": "The code pattern, or a tree-sitter query" },
+                    "lang": { "type": "string", "description": "rust, go, ts, tsx, js, python, java ...; needed when the files hold several languages" },
+                },
+                "required": ["pattern"],
+            },
+            "annotations": read_only,
+        },
+        {
+            "name": "syntax",
+            "description": "The syntax nodes around a position, innermost first: kind, line range and the first line of each. Shows what a tree-sitter query or find pattern must name.",
+            "inputSchema": position_schema(json!({})),
+            "annotations": read_only,
+        },
     ])
 }
 
@@ -392,6 +412,18 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
         let names: Vec<String> = args["names"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default();
         return match crate::shape::check(&top, &names) {
             Ok(c) => text_result(crate::shape::text(&c), false),
+            Err(e) => text_result(e, true),
+        };
+    }
+    if name == "find" {
+        return match crate::structfind::request_from(args).and_then(|r| crate::structfind::find(&r)) {
+            Ok(report) => text_result(crate::structfind::text(&report), false),
+            Err(e) => text_result(e, true),
+        };
+    }
+    if name == "syntax" {
+        return match crate::structfind::syntax_tool(args) {
+            Ok(text) => text_result(text, false),
             Err(e) => text_result(e, true),
         };
     }
@@ -712,7 +744,7 @@ Usage:
 
 Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, debug_snapshot, test,
 verify, review_comments, review_done, rename, replace_symbol, insert_after_symbol,
-insert_before_symbol, rename_param. They answer like the codeos
+insert_before_symbol, rename_param, move, find, syntax. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -800,9 +832,28 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move", "find", "syntax"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn find_and_syntax_answer_like_the_commands() {
+        // spec: structural-find.AC-012
+        let dir = std::env::temp_dir().join(format!("codeos-mcp-find-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.rs");
+        std::fs::write(&file, "fn main() {\n    x.unwrap();\n}\n").unwrap();
+        let mut s = Sessions::default();
+        let f = call("find", &json!({ "paths": [file.to_str().unwrap()], "pattern": "$A.unwrap()" }), &mut s);
+        assert_eq!(f["isError"], false);
+        let text = f["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with(&format!("{}:2:5  x.unwrap();\n    $A = x\n1 match in 1 of 1 Rust files", file.display())), "{text}");
+        let y = call("syntax", &json!({ "file": file.to_str().unwrap(), "line": 2, "column": 5 }), &mut s);
+        assert!(y["content"][0]["text"].as_str().unwrap().starts_with("identifier "), "{y}");
+        assert_eq!(call("find", &json!({ "paths": [] }), &mut s)["isError"], true);
+        assert_eq!(call("syntax", &json!({ "file": file.to_str().unwrap() }), &mut s)["isError"], true);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
