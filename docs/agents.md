@@ -273,6 +273,18 @@ JSON: `{"nodes": [{id, name, kind, path, line}], "edges": [{from, to, kind}]}`, 
 `path:line`; with `--json` it is wrapped as `{"ok": true, "server": "...", "root": id, ...}`.
 A function that calls itself has no edge to itself.
 
+### codeos typedef
+
+From a variable, parameter or expression to where its type is defined. `def` on a variable
+stops at the line that declares the variable; `typedef` goes on to the type.
+
+```
+$ codeos typedef src/main.rs:12:9
+src/foo.rs:3:12  pub struct Foo {
+```
+
+JSON: `{"ok": true, "server": "...", "type_definitions": [{path, line, column, text}]}`.
+
 ### codeos hover
 
 The symbol's type, signature and documentation, as the server's Markdown.
@@ -621,6 +633,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | Tool | Arguments | Same as |
 |---|---|---|
 | `definition` | `file`, `line`, `column` | `codeos def` |
+| `type_definition` | `file`, `line`, `column` | `codeos typedef` |
 | `refs` | `file`, `line`, `column` | `codeos refs` |
 | `implementations` | `file`, `line`, `column` | `codeos impl` |
 | `hover` | `file`, `line`, `column` | `codeos hover` |

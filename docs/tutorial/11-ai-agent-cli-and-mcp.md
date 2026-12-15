@@ -217,7 +217,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 
 | MCP tool | Same as |
 |---|---|
-| `definition`, `refs`, `implementations`, `hover` | `codeos def`, `refs`, `impl`, `hover` |
+| `definition`, `type_definition`, `refs`, `implementations`, `hover` | `codeos def`, `typedef`, `refs`, `impl`, `hover` |
 | `calls`, `impact`, `graph`, `context` | `codeos calls`, `impact`, `graph`, `context` |
 | `symbols`, `diagnostics` | `codeos symbols`, `diagnostics` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
@@ -280,6 +280,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 |---|---|
 | `codeos symbols <file> [--query <text>]` | A file's symbols, or a project-wide search |
 | `codeos def <file>:<line>:<col>` | Where the symbol is defined |
+| `codeos typedef <file>:<line>:<col>` | Where the type of a variable, parameter or expression is defined |
 | `codeos refs <file>:<line>:<col>` | Every reference to the symbol |
 | `codeos impl <file>:<line>:<col>` | The types that implement an interface or trait; on a type, the interfaces it implements or its impl blocks |
 | `codeos hover <file>:<line>:<col>` | Its type and docs |

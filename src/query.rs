@@ -20,6 +20,8 @@ pub const USAGE: &str = "\
 Usage:
   codeos refs <file>:<line>:<column> [--json]      Every reference to the symbol there
   codeos def <file>:<line>:<column> [--json]       Where the symbol there is defined
+  codeos typedef <file>:<line>:<column> [--json]   Where the type of the variable, parameter
+                                                   or expression there is defined
   codeos impl <file>:<line>:<column> [--json]      On an interface or trait: the types that
                                                    implement it. On a type: the interfaces it
                                                    implements or its impl blocks (per server)
@@ -219,7 +221,7 @@ pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i3
 /// The answer to one command, from `sessions`.
 pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output, String> {
     match command {
-        "refs" | "def" | "impl" | "hover" => match a.positional.as_slice() {
+        "refs" | "def" | "typedef" | "impl" | "hover" => match a.positional.as_slice() {
             [target] => at_position(sessions, command, target),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
@@ -300,6 +302,13 @@ fn at_position(sessions: &mut Sessions, command: &str, target: &str) -> Result<O
             places.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
             places.dedup();
             Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "implementations": places_json(&places) }) })
+        }
+        "typedef" => {
+            // From a variable, parameter or expression to the definition of its type.
+            let result = session.ask("textDocument/typeDefinition", doc, || Pending::Definition)?;
+            let mut places = located(session, &result);
+            places.dedup();
+            Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "type_definitions": places_json(&places) }) })
         }
         _ => {
             let result = session.ask("textDocument/hover", doc, || Pending::Hover)?;

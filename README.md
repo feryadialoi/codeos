@@ -281,7 +281,7 @@ the final say over what lands in your checkout.
 
 | For | What | How |
 |---|---|---|
-| Agent | Definitions, references, implementations, hover, symbols, diagnostics | `codeos def`, `refs`, `impl`, `hover`, `symbols`, `diagnostics` |
+| Agent | Definitions, type definitions, references, implementations, hover, symbols, diagnostics | `codeos def`, `typedef`, `refs`, `impl`, `hover`, `symbols`, `diagnostics` |
 | Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Before changing a function: its callers, tests that reach it, files that use it | `codeos impact <file>:<line>:<col> [--depth N]` |
 | Agent | The neighborhood of a symbol as a graph: callers, callees, implementations (text, mermaid or JSON) | `codeos graph <file>:<line>:<col> [--depth N] [--format text\|mermaid\|json]` |

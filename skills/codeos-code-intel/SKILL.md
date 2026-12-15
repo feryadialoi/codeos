@@ -1,6 +1,6 @@
 ---
 name: codeos-code-intel
-description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, impl, hover, symbols, diagnostics, verify, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework or Karate (.feature) code and the codeos binary on PATH.
+description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, typedef, impl, hover, symbols, diagnostics, verify, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework or Karate (.feature) code and the codeos binary on PATH.
 ---
 
 # Code answers from the language server (codeos)
@@ -22,6 +22,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Before editing an unfamiliar function: its definition, docs, full source, types, callers and tests in one call, fitted to a token budget | `codeos context <file>:<line>:<col>` (`--budget 4000` default; the end lists what was cut) |
 | The neighborhood of a symbol as a graph: callers, callees, what implements it (`--format mermaid` for a diagram `codeos preview` draws, `json` for nodes and edges) | `codeos graph <file>:<line>:<col>` (`--depth 1` default, up to 3; MCP `graph`) |
 | Where a symbol is defined | `codeos def <file>:<line>:<col>` |
+| Where the type of a variable, parameter or expression is defined (`def` stops at the variable's own declaration) | `codeos typedef <file>:<line>:<col>` |
 | The types that implement an interface or trait (Go types never name the interface, so `refs` misses them); on a type, the interfaces it implements (gopls) or its impl blocks (rust-analyzer) | `codeos impl <file>:<line>:<col>` |
 | Its type, signature and docs | `codeos hover <file>:<line>:<col>` |
 | What a file declares, with positions and line ranges (no imports or locals) | `codeos symbols <file>` (`--all`: every symbol) |
@@ -39,7 +40,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
-**As MCP tools.** If your tools include `definition`, `refs`, `implementations`, `calls`, `impact`, `context`, `hover`, `symbols`,
+**As MCP tools.** If your tools include `definition`, `type_definition`, `refs`, `implementations`, `calls`, `impact`, `context`, `hover`, `symbols`,
 `diagnostics`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol` and `rename_param` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
@@ -68,7 +69,7 @@ src/api.rs:41:9  error E0308  mismatched types [rustc]
 Add `--json` for one object to parse:
 
 - refs: `{"ok":true,"server":..,"references":[{"path","line","column","text"}]}`
-- def: same with `"definitions"`; impl: same with `"implementations"`; hover: `{"ok":true,"hover":"<markdown>"}`
+- def: same with `"definitions"`; typedef: same with `"type_definitions"`; impl: same with `"implementations"`; hover: `{"ok":true,"hover":"<markdown>"}`
 - calls: `{"ok":true,"direction":"incoming","roots":[{"name","path","line","column","sites","calls":[...]}]}`
 - context: `{"ok":true,"budget","tokens","symbol":{"name","kind","path","line"},"docs","source":{"path","start_line","total_lines","shown_lines","text"},"types":[{"path","line","header"}],"callers":[{"name","path","line","calls","text"}],"tests":[..as impact..],"cut":[{"section","omitted","at"}]}`
 - impact: `{"ok":true,"symbol":..,"callers":[..as calls..],"tests":[{"path","line","name","command"}],"files":[{"path","refs"}]}`
