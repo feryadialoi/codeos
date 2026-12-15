@@ -37,6 +37,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Put arguments on one line or separate lines, move an argument or a statement, surround lines with `if` or `for`, remove what surrounds them (Rust, Go, Java) | `codeos edit structural split-args\|join-args\|arg-left\|arg-right\|statement-up\|statement-down\|remove-surrounding\|surround <file>:<line>:<col>`; `list` names what applies (MCP: `structural_edit`) |
 | Remove unused imports and sort the rest after an edit (gopls, TypeScript; rust-analyzer says it cannot) | `codeos imports <file>...` |
 | Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |
+| Add or remove a parameter and change every call | `codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expr>`, `codeos edit remove-param <file> <symbol> <param-name>` |
 | Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
 | Which project files a file imports, which packages it uses, and which files import it (before moving, splitting or deleting it; Rust, Go, TS/JS, Python, from the source, no server) | `codeos deps <file>` (MCP `deps`) |
 | Format the lines you changed, never the whole file (the tool `format` with `changed: true`) | `codeos format <file>... --changed [--base <ref>]` |
@@ -47,7 +48,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
 **As MCP tools.** If your tools include `definition`, `type_definition`, `refs`, `implementations`, `calls`, `impact`, `context`, `hover`, `symbols`, `deps`,
-`diagnostics`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `structural_edit` and `organize_imports` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param`, `structural_edit` and `organize_imports` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 ## Positions

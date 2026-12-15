@@ -7,6 +7,8 @@
 //!   one blank line between, indented like it.
 //! - `rename-param <file> <symbol> <param> <new>`: renames a parameter of a function through
 //!   `codeos rename`.
+//! - `add-param` and `remove-param`: change a function's parameters and every call
+//!   (`src/signature.rs`).
 //!
 //! A symbol is a name path such as `parse`, `Table::row_of`, `impl Table/row_of` or
 //! `tests::parse_works`, matched on its last segment and narrowed by the earlier ones as
@@ -34,6 +36,8 @@ Usage:
   codeos edit structural <action> <file>:<line>:<column> [--with <template>] [--json]
     (split-args, join-args, arg-left, arg-right, statement-up, statement-down,
      remove-surrounding, surround, list: codeos edit structural --help)
+  codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression> [--json]
+  codeos edit remove-param <file> <symbol> <param-name> [--json]
 
 <symbol> is a name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works.
 The last segment names the symbol, earlier ones narrow it by its containers; name@LINE
@@ -351,7 +355,7 @@ pub fn find_param(sig: &str, param: &str) -> Option<usize> {
 /// The char index in `rope` where the signature of `sym` starts, at its name: servers differ on
 /// whether the selection range or the range starts at the doc comments, so take the range's
 /// lines, skip the comment and attribute lines on top, and find the name there.
-fn signature_start(rope: &Rope, sym: &Sym, end: usize) -> usize {
+pub(crate) fn signature_start(rope: &Rope, sym: &Sym, end: usize) -> usize {
     let from = rope.line_to_char(sym.start.min(rope.len_lines().saturating_sub(1)));
     let mut at = from;
     while at < end && above_symbol(&rope.line(rope.char_to_line(at)).to_string(), false) {
@@ -435,7 +439,7 @@ pub fn query(sessions: &mut Sessions, positional: &[String], text: Option<&str>)
 }
 
 /// The file's symbols as the server reports them, with the file's text.
-fn symbols_of(sessions: &mut Sessions, path: &Path) -> Result<(Rope, Vec<Sym>), String> {
+pub(crate) fn symbols_of(sessions: &mut Sessions, path: &Path) -> Result<(Rope, Vec<Sym>), String> {
     let session = sessions.for_path(path)?;
     let text = session.doc(path)?;
     let uri = lsp::path_to_uri(path);

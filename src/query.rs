@@ -50,6 +50,8 @@ Usage:
                                                    server's Organize Imports), save, list the lines
   codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
   codeos edit rename-param <file> <symbol> <param> <new>
+  codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression>
+  codeos edit remove-param <file> <symbol> <param-name>
                                                    Edit a symbol by name, then its diagnostics
   codeos format <file>... [--changed] [--base <ref>] [--json]
                                                    Format and save files; with --changed only
@@ -144,11 +146,15 @@ pub struct Args {
     pub text: Option<String>,
     /// format: --changed, only the lines changed against git.
     pub changed: bool,
+    /// edit add-param: --at, the new parameter's index.
+    pub at: Option<usize>,
+    /// edit add-param: --value, the argument every call gets.
+    pub value: Option<String>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, at: None, value: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -156,6 +162,8 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
+            "--at" => out.at = Some(it.next().and_then(|n| n.parse().ok()).ok_or("--at needs an index, 0 or more")?),
+            "--value" => out.value = Some(it.next().ok_or("--value needs an expression")?.clone()),
             "--all" => out.all = true,
             "--changed" => out.changed = true,
             "--outgoing" => out.outgoing = true,
@@ -255,6 +263,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "verify" => crate::verify::lsp_part(sessions, a),
+        "edit" if matches!(a.positional.first().map(String::as_str), Some("add-param" | "remove-param")) => crate::signature::from_args(sessions, a),
         "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "format" => crate::format_changed::query(sessions, &a.positional, a.changed, a.base.as_deref()),
         "symbols" => match a.positional.as_slice() {

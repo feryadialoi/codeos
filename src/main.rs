@@ -18,6 +18,7 @@ mod outline;
 mod impact;
 mod graph;
 mod symedit;
+mod signature;
 mod cli;
 mod clipboard;
 mod context;
@@ -143,7 +144,7 @@ Usage: codeos [PATH]
        codeos find [<path>...] <pattern> [--lang <lang>] [--json]
        codeos syntax <file>:<line>:<column> [--json]
        codeos imports <file>... [--json]
-       codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
+       codeos edit replace | insert-after | insert-before | rename-param | add-param | remove-param <file> <symbol> ...
        codeos edit structural <action> <file>:<line>:<column> [--with <template>] [--json]
        codeos format <file>... [--changed] [--base <ref>] [--json]
        codeos lsp status | install <name>...

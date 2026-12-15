@@ -290,7 +290,7 @@ the final say over what lands in your checkout.
 | Agent | Before editing a function: its docs, source, types, callers and tests in one call, within a token budget | `codeos context <file>:<line>:<col> [--budget N]` |
 | Agent | After editing: is my change OK? Errors, tests of what changed, untested callers | `codeos verify [--base <ref>]` |
 | You and an agent | Program by showing the result: save a command's output, edit it into what it should print, and the difference is the agent's task | `codeos shape new <name> -- <command>`, `codeos shape check` |
-| Agent | Replace or insert a function by name, rename a parameter, then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param <file> <symbol> ...` |
+| Agent | Replace or insert a function by name, rename, add or remove a parameter (every call follows), then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param\|add-param\|remove-param <file> <symbol> ...` |
 | Agent | Put arguments on one line or separate lines, move an argument or statement, surround lines with `if` or `for`, remove what surrounds them (Rust, Go, Java; the tool is `structural_edit`) | `codeos edit structural <action> <file>:<line>:<col>` |
 | Agent | Format only the lines it changed (never the whole file), through the server's range formatting | `codeos format <file>... --changed [--base <ref>]` (MCP `format`) |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
