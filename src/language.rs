@@ -956,12 +956,7 @@ impl App {
         let Some((server, action)) = self.lsp.actions.get(i).cloned() else { return };
         let Some(s) = self.lsp.servers.get_mut(server) else { return };
         let utf8 = s.utf8;
-        let is_command = action["command"].is_string();
-        let needs_resolve = !is_command
-            && action["edit"].is_null()
-            && !action["data"].is_null()
-            && !s.capabilities["codeActionProvider"]["resolveProvider"].is_null();
-        if needs_resolve {
+        if crate::actions::needs_resolve(&action, &s.capabilities) {
             s.request("codeAction/resolve", action, Pending::Resolve);
             return;
         }
@@ -978,15 +973,10 @@ impl App {
             return;
         }
         // A bare Command, or a CodeAction's command.
-        let command = if action["command"].is_string() { action.clone() } else { action["command"].clone() };
-        if let Some(name) = command["command"].as_str()
+        if let Some((name, arguments)) = crate::actions::command_of(action)
             && let Some(s) = self.lsp.servers.get_mut(server)
         {
-            s.request(
-                "workspace/executeCommand",
-                json!({ "command": name, "arguments": command["arguments"].clone() }),
-                Pending::Execute,
-            );
+            s.request("workspace/executeCommand", json!({ "command": name, "arguments": arguments }), Pending::Execute);
         }
         self.message = Some(title);
     }

@@ -221,6 +221,9 @@ pub struct Session {
     seen: Option<HashMap<PathBuf, std::time::SystemTime>>,
     /// Changes were sent that the server has not been seen to check yet.
     unchecked: bool,
+    /// Edits the server asked us to apply (workspace/applyEdit), such as the ones a code
+    /// action's command makes; `call` leaves them here for the caller (src/actions.rs).
+    pub applied: Vec<Value>,
 }
 
 /// An opened file: its text, the version the server has, and its stamp on disk.
@@ -275,6 +278,7 @@ impl Session {
             pushed: HashMap::new(),
             seen: None,
             unchecked: true,
+            applied: Vec::new(),
         })
     }
 
@@ -408,6 +412,10 @@ impl Session {
         };
         let method = message["method"].as_str().map(String::from);
         match (message.get("id"), method) {
+            (Some(id), Some(method)) if method == "workspace/applyEdit" => {
+                self.applied.push(message["params"]["edit"].clone());
+                self.server.respond(id, json!({ "applied": true }));
+            }
             (Some(id), Some(method)) => self.server.reply(id, &method, &message["params"]),
             (None, Some(method)) => match method.as_str() {
                 "$/progress" => {
@@ -503,6 +511,23 @@ impl Session {
             } else {
                 return Ok(message["result"].clone());
             }
+        }
+    }
+
+    /// Sends one request once the server has settled and returns its answer, whatever it is:
+    /// an empty answer is an answer, and the request is never sent twice (`ask` sends again
+    /// while a server loads, which would run a command twice).
+    pub fn call(&mut self, method: &str, params: Value, pending: Pending) -> Result<Value, String> {
+        self.settle(Duration::from_millis(1500))?;
+        let since = Instant::now();
+        self.server.request(method, params, pending);
+        loop {
+            self.deadline_passed(since)?;
+            let Some(Some((_, message))) = self.pump(Duration::from_millis(200)) else { continue };
+            if let Some(error) = message.get("error") {
+                return Err(format!("{}: {}", self.program, error["message"].as_str().unwrap_or("the request failed")));
+            }
+            return Ok(message["result"].clone());
         }
     }
 
