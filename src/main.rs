@@ -7,6 +7,7 @@ mod imports;
 mod bend2;
 mod bendcheck;
 mod calls;
+mod codeaction;
 mod pyenv;
 mod python;
 mod quickfix;
@@ -132,6 +133,7 @@ CodeOS, a code editor for the terminal
 Usage: codeos [PATH]
        codeos rename <file>:<line>:<column> <new-name> [--dry-run] [--json]
        codeos refs | def | hover <file>:<line>:<column> [--json]
+       codeos fix <file>:<line>:<column> [--end <line>:<column>] [--apply <number|title>] [--json]
        codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
        codeos impact <file>:<line>:<column> [--depth N] [--json]
        codeos graph <file>:<line>:<column> [--depth N] [--format text|mermaid|json]
@@ -179,6 +181,7 @@ fn main() -> io::Result<()> {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("edit") => std::process::exit(symedit::run(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
+        Some("fix") => std::process::exit(codeaction::run(&args[1..])),
         Some(c @ ("refs" | "def" | "typedef" | "impl" | "hover" | "calls" | "impact" | "graph" | "context" | "symbols" | "diagnostics" | "format" | "imports")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),

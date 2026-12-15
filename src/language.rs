@@ -905,9 +905,8 @@ impl App {
     }
 
     fn on_code_actions(&mut self, server: &'static str, result: &Value) {
-        let list = result.as_array().cloned().unwrap_or_default();
-        // Disabled actions are shown by some servers with a reason; leave them out.
-        let list: Vec<Value> = list.into_iter().filter(|a| a["disabled"].is_null()).collect();
+        // Disabled actions are left out; preferred fixes come first, then quick fixes.
+        let list = lsp::order_code_actions(result);
         let built_in = std::mem::take(&mut self.structural_pending);
         if list.is_empty() {
             if built_in.is_empty() {
@@ -919,12 +918,6 @@ impl App {
             return;
         }
         self.message = None;
-        // Preferred fixes first, then quick fixes, then refactors, keeping the server's order.
-        let mut list = list;
-        list.sort_by_key(|a| {
-            let kind = a["kind"].as_str().unwrap_or("");
-            (!a["isPreferred"].as_bool().unwrap_or(false), !kind.starts_with("quickfix"))
-        });
         let items = built_in
             .into_iter()
             .chain(list.iter().enumerate().map(|(i, a)| {

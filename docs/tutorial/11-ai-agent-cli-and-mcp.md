@@ -138,6 +138,15 @@ To rearrange code the way Refactor / Quick Fix does (Rust, Go, Java), run `codeo
 
 To format only the lines you changed, run `codeos format <file> --changed`. It asks the language server to format each changed range and never touches the rest of the file; a server that cannot format ranges is named and the file stays as it was.
 
+To use the language server's quick fixes and refactors (add a missing import, extract a variable), list them with `codeos fix <file>:<line>:<col>` (add `--end <line>:<col>` for a selection), then apply one with `--apply <number|exact title>`:
+
+```
+$ codeos fix src/main.rs:2:17 --end 2:22 --apply "Extract into variable"
+Applied: Extract into variable (rust-analyzer)
+  src/main.rs  lines 2-3 (+2 -1)
+Diagnostics: none
+```
+
 ## 8. Edit a symbol by name
 
 `codeos edit` changes a whole symbol by its name, not by matching text. The symbol is a name path such as `parse`, `Table::row_of` or `tests::parse_works`. The text comes from `--text-file` or from stdin.
@@ -230,6 +239,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `rename`, `move` | `codeos rename`, `mv` |
 | `format` | `codeos format` |
 | `organize_imports` | `codeos imports` |
+| `code_actions`, `apply_code_action` | `codeos fix`, `codeos fix --apply` |
 | `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param` |
 | `structural_edit` | `codeos edit structural` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
@@ -302,6 +312,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos imports <file>...` | Remove unused imports and sort the rest, save, list the lines |
 | `codeos verify [--base <ref>]` | Is the change OK |
 | `codeos rename <file>:<line>:<col> <new_name> [--dry-run]` | Rename in every file |
+| `codeos fix <file>:<line>:<col> [--end <line>:<col>] [--apply <number\|title>]` | List or apply quick fixes and refactors |
 | `codeos mv <from> <to>` | Move a file and update references |
 | `codeos deps <file>` | The project files it imports, the packages it uses, and the files that import it |
 | `codeos edit replace\|insert-after\|insert-before <file> <symbol> [--text-file F]` | Edit a symbol by name |

@@ -480,14 +480,7 @@ pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> 
         servers.push(session.program.clone());
         let mine: Vec<PathBuf> = asked.iter().filter(|(s, _)| *s == i).map(|(_, p)| p.clone()).collect();
         for path in mine {
-            let mut list = session.pushed.get(&path).cloned().unwrap_or_default();
-            if session.pulls_diagnostics() {
-                let uri = lsp::path_to_uri(&path);
-                let p = path.clone();
-                if let Ok(r) = session.ask("textDocument/diagnostic", |_| json!({ "textDocument": { "uri": uri } }), || Pending::Diagnostic { path: p.clone() }) {
-                    list.extend(r["items"].as_array().cloned().unwrap_or_default());
-                }
-            }
+            let list = raw_diagnostics(session, &path);
             let mut texts = Texts::new(session);
             for d in &list {
                 let place = texts.place(session, &path, &d["range"]["start"]);
@@ -509,6 +502,20 @@ pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> 
     found.sort_by(|a, b| (&a.place.path, a.place.line, a.place.column, &a.message).cmp(&(&b.place.path, b.place.line, b.place.column, &b.message)));
     found.dedup_by(|a, b| a.place == b.place && a.message == b.message);
     Ok((found, servers))
+}
+
+/// The diagnostics a server has for an opened file, as it sent them: pushed ones and, when it
+/// answers `textDocument/diagnostic`, pulled ones. The caller settles the session first.
+pub(crate) fn raw_diagnostics(session: &mut Session, path: &Path) -> Vec<Value> {
+    let mut list = session.pushed.get(path).cloned().unwrap_or_default();
+    if session.pulls_diagnostics() {
+        let uri = lsp::path_to_uri(path);
+        let p = path.to_path_buf();
+        if let Ok(r) = session.ask("textDocument/diagnostic", |_| json!({ "textDocument": { "uri": uri } }), || Pending::Diagnostic { path: p.clone() }) {
+            list.extend(r["items"].as_array().cloned().unwrap_or_default());
+        }
+    }
+    list
 }
 
 pub(crate) fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {

@@ -17,7 +17,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
   - [Positions and output](#positions-and-output)
   - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [graph](#codeos-graph) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [imports](#codeos-imports) · [rename](#codeos-rename) ·
-    [edit](#codeos-edit)
+    [fix](#codeos-fix) · [edit](#codeos-edit)
   - [The background daemon](#the-background-daemon)
 - [Verify your change](#codeos-verify)
 - [Debug snapshots](#debug-snapshots)
@@ -455,6 +455,48 @@ Not renamed: 1 mentions the language server does not track
 `--dry-run` changes nothing and lists what would change. `--json`:
 `{"ok", "dry_run", "old_name", "new_name", "server", "edits", "files": [{path, edits}],
 "leftovers": [{path, line, text}]}`. `rename` always runs in its own process (no daemon).
+
+### codeos fix
+
+Lists the quick fixes and refactors the language server offers at a position or over a
+range (the actions of Refactor / Quick Fix, `Space a`, in the editor), and applies one.
+MCP tools: `code_actions` (read only) and `apply_code_action`.
+
+```
+$ codeos fix src/main.rs:2:17 --end 2:22
+4 code actions at src/main.rs:2:17-2:22
+  1  refactor.extract  Extract into variable
+  2  refactor.extract  Extract into constant
+  3  refactor.extract  Extract into static
+  4  refactor.extract  Extract into function
+
+$ codeos fix up.go:4:9
+8 code actions at up.go:4:9
+  1  quickfix  Add import:  "strings"  [fixes 4:9 undefined: strings]
+  ...
+
+$ codeos fix src/main.rs:2:17 --end 2:22 --apply "Extract into variable"
+Applied: Extract into variable (rust-analyzer)
+  src/main.rs  lines 2-3 (+2 -1)
+Diagnostics: none
+```
+
+The list is numbered in the order the editor shows it: preferred fixes, then quick fixes, then
+refactors and the rest, each in the server's order. `--apply` takes that number or the exact
+title (a title two actions share is refused; use the number). Refactors that work on a
+selection, such as extract, need `--end <line>:<column>` (MCP `end_line`, `end_column`). The
+problems at the position go to the server, so it can offer their fixes; the listing says
+which diagnostic each action fixes.
+
+An apply resolves the action with the server when it has no edit yet, writes the edit
+runs the action's command and writes the edits the server sends for it, then prints each file with the lines changed and the
+diagnostics after, as `codeos edit` does. An action that changes no file (gopls's "Browse
+documentation" opens a page in an editor) is reported as an error. `--json`: `{"ok", "server",
+"target", "actions": [{number, kind, title, preferred, diagnostics: [{line, column, severity,
+message}]}]}` for a list, and `{"ok", "action", "kind", "server", "files": [{path,
+first, last, added, removed}], "errors", "warnings", "diagnostics"}` for an apply.
+`fix` answers in its own process (no daemon); the MCP tools use the MCP server's own
+language servers, which stay warm.
 
 ### codeos edit
 
