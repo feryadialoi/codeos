@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param, add_param, remove_param). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -253,6 +253,22 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         },
         {
+            "name": "add_param",
+            "description": "Adds a parameter to a function and an argument to every call of it, found through the language server (method calls and calls inside Rust macros included). The function is a name path as in replace_symbol. at is the new parameter's index, not counting self or cls; value is the argument every call gets. Refuses and changes nothing, listing the places, when a use is not a call it can edit. Returns the files changed and their diagnostics after the edit.",
+            "inputSchema": symbol_schema(json!({
+                "param": { "schema": { "type": "string", "description": "The parameter as written in the declaration, e.g. \"limit: u32\"" }, "required": true },
+                "at": { "schema": { "type": "integer", "minimum": 0, "description": "Index of the new parameter; the parameter count appends" }, "required": true },
+                "value": { "schema": { "type": "string", "description": "The expression every call passes for it" }, "required": true },
+            })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+        },
+        {
+            "name": "remove_param",
+            "description": "Removes a parameter, found by name in the function's signature, and its argument from every call of the function. The function is a name path as in replace_symbol. Refuses and changes nothing, listing the places, when a use is not a call it can edit. Returns the files changed and their diagnostics after the edit.",
+            "inputSchema": symbol_schema(json!({ "param": { "schema": { "type": "string", "description": "The parameter's name" }, "required": true } })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+        },
+        {
             "name": "move",
             "description": "Moves or renames a file or folder and updates what refers to it through the language server: Rust mod declarations and paths (rust-analyzer), TypeScript and JavaScript import paths (tsc --lsp, typescript-language-server). Use instead of mv or git mv, which leave those references broken. Reports each reference changed. Set dry_run to only see them.",
             "inputSchema": {
@@ -360,6 +376,14 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
             "edit",
             vec!["rename-param".into(), string_arg(args, "file")?, string_arg(args, "symbol")?, string_arg(args, "param")?, string_arg(args, "new_name")?],
         ),
+        "add_param" => {
+            let at = args["at"].as_u64().ok_or("at is required, from 0")?;
+            (
+                "edit",
+                vec!["add-param".into(), string_arg(args, "file")?, string_arg(args, "symbol")?, string_arg(args, "param")?, "--at".into(), at.to_string(), "--value".into(), string_arg(args, "value")?],
+            )
+        }
+        "remove_param" => ("edit", vec!["remove-param".into(), string_arg(args, "file")?, string_arg(args, "symbol")?, string_arg(args, "param")?]),
         "rename" => {
             let mut list = vec![position_arg(args)?, string_arg(args, "new_name")?, "--json".into()];
             if args["dry_run"] == true {
@@ -712,7 +736,7 @@ Usage:
 
 Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, debug_snapshot, test,
 verify, review_comments, review_done, rename, replace_symbol, insert_after_symbol,
-insert_before_symbol, rename_param. They answer like the codeos
+insert_before_symbol, rename_param, add_param, remove_param. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -800,7 +824,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -818,6 +842,11 @@ mod tests {
         );
         assert_eq!(command_for("insert_after_symbol", &json!({ "file": "a.rs", "symbol": "f", "text": "x" })).unwrap().1[0], "insert-after");
         assert_eq!(command_for("rename_param", &json!({ "file": "a.rs", "symbol": "f", "param": "a", "new_name": "b" })).unwrap().1, ["rename-param", "a.rs", "f", "a", "b"]);
+        // spec: change-signature.AC-013
+        let add = json!({ "file": "a.rs", "symbol": "f", "param": "n: u8", "at": 1, "value": "3" });
+        assert_eq!(command_for("add_param", &add).unwrap(), ("edit", ["add-param", "a.rs", "f", "n: u8", "--at", "1", "--value", "3"].map(String::from).to_vec()));
+        assert_eq!(command_for("remove_param", &json!({ "file": "a.rs", "symbol": "f", "param": "n" })).unwrap().1, ["remove-param", "a.rs", "f", "n"]);
+        assert!(command_for("add_param", &json!({ "file": "a.rs", "symbol": "f", "param": "n: u8", "value": "3" })).is_err());
         assert!(command_for("replace_symbol", &json!({ "file": "a.rs", "symbol": "f" })).is_err());
         assert_eq!(command_for("rename", &r).unwrap().1, ["a.rs:1:4", "next", "--json", "--dry-run"]);
         assert!(command_for("refs", &json!({ "file": "a.rs", "line": 0, "column": 1 })).unwrap_err().contains("line"));

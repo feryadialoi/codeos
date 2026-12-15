@@ -160,6 +160,21 @@ Rename a parameter of a function, in every file:
 $ codeos edit rename-param src/lib.rs add a left
 ```
 
+Add a parameter, or remove one, and change every call to match. `--at` is the new
+parameter's index and `--value` is what each call passes for it:
+
+```
+$ codeos edit add-param src/lib.rs Shape::area "h: u32" --at 1 --value 5
+src/lib.rs:6  added parameter `h: u32` at 1 to impl Shape/area with the argument `5`: 4 edits in 2 files
+  src/lib.rs  3
+  src/other.rs  1
+Diagnostics: none
+$ codeos edit remove-param src/lib.rs Shape::area h
+```
+
+If one use of the function is not a call it can edit (it is passed as a value, say), nothing is
+changed and the place is listed.
+
 Each edit prints the file's diagnostics after the edit.
 
 ## 9. Run a test
@@ -223,7 +238,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
-| `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param` |
+| `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param`, `add-param`, `remove-param` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
 
 ## 13. Answer review comments and annotations
@@ -291,6 +306,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos mv <from> <to>` | Move a file and update references |
 | `codeos edit replace\|insert-after\|insert-before <file> <symbol> [--text-file F]` | Edit a symbol by name |
 | `codeos edit rename-param <file> <symbol> <param> <new_name>` | Rename a parameter |
+| `codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expr>`, `remove-param <file> <symbol> <param-name>` | Add or remove a parameter and update every call |
 | `codeos test <file>[:<line>]`, `codeos test --changed` | Run tests |
 | `codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>]` | Stack and variables at a line |
 | `codeos shape new <name> -- <command>`, `codeos shape check` | Wanted output, and the difference |

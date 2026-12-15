@@ -38,6 +38,8 @@ Usage:
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
   codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
   codeos edit rename-param <file> <symbol> <param> <new>
+  codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression>
+  codeos edit remove-param <file> <symbol> <param-name>
                                                    Edit a symbol by name, then its diagnostics
 
 Lines and columns count from 1. Output is path:line:column per result (like grep), paths
@@ -122,11 +124,15 @@ pub struct Args {
     pub covered: Vec<String>,
     /// edit: --text, the text to write (the command line reads it from a file or stdin).
     pub text: Option<String>,
+    /// edit add-param: --at, the new parameter's index.
+    pub at: Option<usize>,
+    /// edit add-param: --value, the argument every call gets.
+    pub value: Option<String>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, at: None, value: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -134,6 +140,8 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
+            "--at" => out.at = Some(it.next().and_then(|n| n.parse().ok()).ok_or("--at needs an index, 0 or more")?),
+            "--value" => out.value = Some(it.next().ok_or("--value needs an expression")?.clone()),
             "--all" => out.all = true,
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
@@ -222,6 +230,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "verify" => crate::verify::lsp_part(sessions, a),
+        "edit" if matches!(a.positional.first().map(String::as_str), Some("add-param" | "remove-param")) => crate::signature::from_args(sessions, a),
         "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref(), a.all),

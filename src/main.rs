@@ -14,6 +14,7 @@ mod proctree;
 mod outline;
 mod impact;
 mod symedit;
+mod signature;
 mod cli;
 mod clipboard;
 mod context;
@@ -130,7 +131,7 @@ Usage: codeos [PATH]
        codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
        codeos symbols <file> [--all] [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
-       codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
+       codeos edit replace | insert-after | insert-before | rename-param | add-param | remove-param <file> <symbol> ...
        codeos lsp status | install <name>...
        codeos config check [FILE] | default | update
        codeos lsp warm [PATH] | stop

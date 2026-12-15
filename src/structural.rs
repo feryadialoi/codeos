@@ -158,19 +158,19 @@ pub fn surround_templates(language: Language) -> Vec<&'static str> {
 // ---- lists ---------------------------------------------------------------------------------
 
 /// A comma-separated list: its brackets and items, byte ranges.
-struct List<'t> {
-    node: Node<'t>,
-    open: std::ops::Range<usize>,
-    close: std::ops::Range<usize>,
-    items: Vec<Part<'t>>,
-    has_comment: bool,
+pub(crate) struct List<'t> {
+    pub(crate) node: Node<'t>,
+    pub(crate) open: std::ops::Range<usize>,
+    pub(crate) close: std::ops::Range<usize>,
+    pub(crate) items: Vec<Part<'t>>,
+    pub(crate) has_comment: bool,
 }
 
 /// One item of a list: its bytes and its node's kind ("tokens" for a run of a macro's tokens).
 #[derive(Clone)]
-struct Part<'t> {
-    range: std::ops::Range<usize>,
-    kind: &'t str,
+pub(crate) struct Part<'t> {
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) kind: &'t str,
 }
 
 impl Part<'_> {
@@ -193,9 +193,22 @@ impl List<'_> {
         gaps
     }
 
-    fn multiline(&self, src: &str) -> bool {
+    pub(crate) fn multiline(&self, src: &str) -> bool {
         self.gaps(src).iter().any(|g| g.contains('\n'))
     }
+}
+
+/// The comma-separated list that `node` is (arguments, parameters, a Rust macro's token tree),
+/// for the languages Change Signature reads: the structural edits' languages plus TypeScript,
+/// JavaScript and Python.
+pub(crate) fn list_in(language: Language, node: Node) -> Option<List> {
+    let lists_only = |lists: &'static [&'static str]| Rules { language, lists, blocks: &[], attached: &[], comments: &["comment"], surround: &[] };
+    let rules = match language {
+        Language::TypeScript | Language::Tsx | Language::JavaScript => lists_only(&["arguments", "formal_parameters"]),
+        Language::Python => lists_only(&["argument_list", "parameters"]),
+        _ => Rules::of(language)?,
+    };
+    list_of(&rules, node)
 }
 
 fn list_of<'t>(rules: &Rules, node: Node<'t>) -> Option<List<'t>> {
@@ -260,7 +273,7 @@ fn find_list<'t>(rules: &Rules, root: Node<'t>, src: &str, at: usize) -> Option<
 }
 
 /// The leading spaces and tabs of the line holding byte `at`.
-fn indent_at(src: &str, at: usize) -> &str {
+pub(crate) fn indent_at(src: &str, at: usize) -> &str {
     let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
     let line = &src[start..];
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]

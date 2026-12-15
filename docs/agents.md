@@ -319,6 +319,8 @@ codeos edit replace <file> <symbol> [--text-file F]        text on stdin when no
 codeos edit insert-after <file> <symbol> [--text-file F]
 codeos edit insert-before <file> <symbol> [--text-file F]
 codeos edit rename-param <file> <symbol> <param> <new_name>
+codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression>
+codeos edit remove-param <file> <symbol> <param-name>
 ```
 
 - `replace` swaps the whole symbol, the doc comments and attributes directly above it
@@ -326,6 +328,16 @@ codeos edit rename-param <file> <symbol> <param> <new_name>
 - `insert-after` and `insert-before` add the text as a sibling with one blank line between.
 - `rename-param` finds the parameter in the function's signature and renames it with the
   same path as `codeos rename` (every use, in every file).
+- `add-param` and `remove-param` change the signature and every call. The calls are the
+  language server's references to the function; the parameter list and each argument list
+  are edited on the syntax tree, so method calls (`x.f(a)`) and calls inside Rust macros
+  (`println!("{}", f(a))`) are found. `--at` is the new parameter's index, not counting
+  `self` or `cls`; the parameter count appends. `Type::f(&x, a)` gets its argument one place
+  later, as the receiver is written there. Arguments one per line keep that layout. If a
+  reference is not a call it can edit (the function passed as a value, a call with too few
+  arguments, an implementation of the same trait method), nothing is written and the places
+  are listed. `use` and `import` lines are left alone. It prints each file changed with its
+  number of edits, then their diagnostics. Rust, Go, Java, TypeScript, JavaScript and Python.
 - The text is re-indented: its common indentation goes, the symbol's is added.
 - No match lists the closest names. Several matches list each as `path:line`, its kind and
   the exact name path to use, plus `name@LINE` to pick one when paths are equal.
@@ -591,10 +603,12 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `insert_after_symbol` | `file`, `symbol`, `text` | `codeos edit insert-after` |
 | `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
 | `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
+| `add_param` | `file`, `symbol`, `param`, `at`, `value` | `codeos edit add-param` |
+| `remove_param` | `file`, `symbol`, `param` | `codeos edit remove-param` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param`, `add_param` and `remove_param` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:
