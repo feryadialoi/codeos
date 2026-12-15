@@ -872,6 +872,33 @@ mod tests {
     }
 
     #[test]
+    fn the_code_action_tools_list_reads_and_apply_writes() {
+        // spec: code-actions.AC-007
+        let all = tools();
+        let tool = |name: &str| all.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("no tool {name}")).clone();
+        assert_eq!(tool("code_actions")["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool("apply_code_action")["annotations"]["readOnlyHint"], false);
+        let apply = tool("apply_code_action");
+        let required: Vec<&str> = apply["inputSchema"]["required"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+        assert_eq!(required, ["file", "line", "column", "action"]);
+        assert!(tool("code_actions")["inputSchema"]["properties"]["end_line"].is_object());
+    }
+
+    #[test]
+    fn code_action_arguments_become_the_fix_command_line() {
+        // spec: code-actions.AC-006
+        let a = json!({ "file": "src/a.rs", "line": 3, "column": 7 });
+        assert_eq!(command_for("code_actions", &a).unwrap(), ("fix", vec!["src/a.rs:3:7".to_string()]));
+        let range = json!({ "file": "src/a.rs", "line": 3, "column": 7, "end_line": 3, "end_column": 12, "action": 2 });
+        assert_eq!(command_for("code_actions", &range).unwrap().1, ["src/a.rs:3:7", "--end", "3:12"]);
+        assert_eq!(command_for("apply_code_action", &range).unwrap().1, ["src/a.rs:3:7", "--end", "3:12", "--apply", "2"]);
+        let by_title = json!({ "file": "src/a.rs", "line": 3, "column": 7, "action": "Extract into variable" });
+        assert_eq!(command_for("apply_code_action", &by_title).unwrap().1, ["src/a.rs:3:7", "--apply", "Extract into variable"]);
+        assert!(command_for("apply_code_action", &a).is_err());
+        assert!(command_for("code_actions", &json!({ "file": "a.rs", "line": 1, "column": 1, "end_line": 2 })).is_err());
+    }
+
+    #[test]
     fn tool_arguments_become_the_command_line() {
         let a = json!({ "file": "src/a.rs", "line": 3, "column": 7 });
         assert_eq!(command_for("definition", &a).unwrap(), ("def", vec!["src/a.rs:3:7".to_string()]));
