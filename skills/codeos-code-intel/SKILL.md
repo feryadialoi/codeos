@@ -28,6 +28,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Is my change OK: errors, tests of what changed, changed functions with callers the tests did not run | `codeos verify` (`--base main`: the whole branch; `--related`: also the JS/TS tests importing a changed file; MCP `root`: a repository other than the session's folder) |
 | What the person wants the program to print: how today's output differs from the one they edited | `codeos shape check` (MCP `shape_check`) |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
+| Add a missing import, extract a variable or function, or apply any other quick fix or refactor the language server offers | `codeos fix <file>:<line>:<col> [--end <line>:<col>]` lists them numbered, `--apply <number\|exact title>` runs one and shows the diagnostics after (MCP `code_actions`, `apply_code_action`) |
 | Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |
 | Remove unused imports and sort the rest after an edit (gopls, TypeScript; rust-analyzer says it cannot) | `codeos imports <file>...` |
 | Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |

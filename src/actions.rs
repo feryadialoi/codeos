@@ -53,17 +53,27 @@ pub fn command_of(action: &Value) -> Option<(String, Value)> {
     Some((command["command"].as_str()?.to_string(), command["arguments"].clone()))
 }
 
+/// The server's answer to `textDocument/codeAction` for a range of `text`: the actions of one
+/// kind when `only` is given, else all of them, with the `diagnostics` that touch the range as
+/// the context the server offers their fixes from. `codeos fix` lists with this.
+pub fn request(session: &mut Session, path: &Path, text: &Rope, range: (usize, usize), diagnostics: &[Value], only: Option<&str>) -> Result<Value, String> {
+    let utf8 = session.utf8();
+    let mut context = json!({ "diagnostics": diagnostics, "triggerKind": 1 });
+    if let Some(kind) = only {
+        context["only"] = json!([kind]);
+    }
+    let params = json!({
+        "textDocument": { "uri": lsp::path_to_uri(path) },
+        "range": { "start": lsp::to_position(text, range.0, utf8), "end": lsp::to_position(text, range.1, utf8) },
+        "context": context,
+    });
+    session.call("textDocument/codeAction", params, Pending::CodeActions)
+}
+
 /// The actions of `kind` (or a sub kind) for a range of `text`, whole file when `range` is
 /// None, as the server lists them. Disabled actions are left out.
 pub fn list(session: &mut Session, path: &Path, text: &Rope, range: Option<(usize, usize)>, kind: &str) -> Result<Vec<Value>, String> {
-    let (a, b) = range.unwrap_or((0, text.len_chars()));
-    let utf8 = session.utf8();
-    let params = json!({
-        "textDocument": { "uri": lsp::path_to_uri(path) },
-        "range": { "start": lsp::to_position(text, a, utf8), "end": lsp::to_position(text, b, utf8) },
-        "context": { "diagnostics": [], "only": [kind], "triggerKind": 1 },
-    });
-    let result = session.call("textDocument/codeAction", params, Pending::CodeActions)?;
+    let result = request(session, path, text, range.unwrap_or((0, text.len_chars())), &[], Some(kind))?;
     Ok(result
         .as_array()
         .cloned()

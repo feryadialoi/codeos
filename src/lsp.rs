@@ -519,6 +519,20 @@ pub fn from_position(text: &Rope, position: &Value, utf8: bool) -> usize {
     pos
 }
 
+// ---- code actions ------------------------------------------------------------------------
+
+/// The code actions a server answered with, in the order the editor and `codeos fix` show
+/// them: disabled ones left out, preferred fixes first, then quick fixes, then the rest, each
+/// group in the server's order.
+pub fn order_code_actions(result: &Value) -> Vec<Value> {
+    let mut list: Vec<Value> = result.as_array().cloned().unwrap_or_default().into_iter().filter(|a| a["disabled"].is_null()).collect();
+    list.sort_by_key(|a| {
+        let kind = a["kind"].as_str().unwrap_or("");
+        (!a["isPreferred"].as_bool().unwrap_or(false), !kind.starts_with("quickfix"))
+    });
+    list
+}
+
 // ---- edits -------------------------------------------------------------------------------
 
 /// One text replacement, in LSP positions.

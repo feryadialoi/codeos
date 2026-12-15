@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param), and unused imports removed and the rest sorted after an edit (organize_imports). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), the language server's quick fixes and refactors (code_actions lists them, apply_code_action runs one), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param), and unused imports removed and the rest sorted after an edit (organize_imports). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -39,6 +39,19 @@ fn position_schema(extra: Value) -> Value {
         }
     }
     json!({ "type": "object", "properties": props, "required": required })
+}
+
+/// The extra arguments of the code action tools: the end of a range, and with `action` the
+/// action to apply.
+fn range_end_schema(action: bool) -> Value {
+    let mut extra = json!({
+        "end_line": { "schema": { "type": "integer", "minimum": 1, "description": "Line the selection ends on, from 1 (with end_column)" } },
+        "end_column": { "schema": { "type": "integer", "minimum": 1, "description": "Column the selection ends on, from 1, in characters" } },
+    });
+    if action {
+        extra["action"] = json!({ "schema": { "type": ["integer", "string"], "description": "The action's number in the listing, or its exact title" }, "required": true });
+    }
+    extra
 }
 
 fn symbol_schema(extra: Value) -> Value {
@@ -217,6 +230,18 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         },
         {
+            "name": "code_actions",
+            "description": "Lists the quick fixes and refactors the language server offers at a position or range (add a missing import, extract a variable, inline a function, ...), numbered, with kind, title and the diagnostic each fixes. Give end_line and end_column to cover a selection, which refactors like extract need. Apply one with apply_code_action.",
+            "inputSchema": position_schema(range_end_schema(false)),
+            "annotations": read_only,
+        },
+        {
+            "name": "apply_code_action",
+            "description": "Applies one code action from code_actions at the same position or range, by its number or exact title, and saves the files. Returns the files and lines changed and the diagnostics after. Positions must match the listing: the numbers follow it.",
+            "inputSchema": position_schema(range_end_schema(true)),
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+        },
+        {
             "name": "rename",
             "description": "Renames the symbol at a position everywhere the language server knows it is used, and saves the files. Reports the files changed and mentions it could not rename (comments, strings). Set dry_run to only see what would change.",
             "inputSchema": position_schema(json!({
@@ -377,6 +402,23 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
             "edit",
             vec!["rename-param".into(), string_arg(args, "file")?, string_arg(args, "symbol")?, string_arg(args, "param")?, string_arg(args, "new_name")?],
         ),
+        "code_actions" | "apply_code_action" => {
+            let mut list = vec![position_arg(args)?];
+            match (args["end_line"].as_u64(), args["end_column"].as_u64()) {
+                (Some(l), Some(c)) => list.extend(["--end".to_string(), format!("{l}:{c}")]),
+                (None, None) => {}
+                _ => return Err("end_line and end_column go together".into()),
+            }
+            if name == "apply_code_action" {
+                let action = match &args["action"] {
+                    Value::Number(n) => n.to_string(),
+                    Value::String(s) if !s.is_empty() => s.clone(),
+                    _ => return Err("action is required: a number from code_actions or an exact title".into()),
+                };
+                list.extend(["--apply".to_string(), action]);
+            }
+            ("fix", list)
+        }
         "rename" => {
             let mut list = vec![position_arg(args)?, string_arg(args, "new_name")?, "--json".into()];
             if args["dry_run"] == true {
@@ -427,6 +469,13 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     };
     if command == "rename" {
         return rename(&list);
+    }
+    if command == "fix" {
+        // In this process, so the servers it started stay warm for the next call.
+        return match crate::codeaction::parse(&list).and_then(|o| crate::codeaction::query(sessions, &o)) {
+            Ok(out) => text_result(out.text, false),
+            Err(e) => text_result(e, true),
+        };
     }
     if command == "debug" {
         return match crate::snapshot::options(&list).and_then(|o| crate::snapshot::run(&o)) {
@@ -817,7 +866,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move", "organize_imports"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move", "organize_imports"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }

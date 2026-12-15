@@ -467,7 +467,7 @@ fn edit(sessions: &mut Sessions, op: Op, file: &str, symbol: &str, text: Option<
     })
 }
 
-fn diagnostics_text(diag: &Output) -> String {
+pub(crate) fn diagnostics_text(diag: &Output) -> String {
     if diag.text.is_empty() {
         "Diagnostics: none\n".to_string()
     } else {
