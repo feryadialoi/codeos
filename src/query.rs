@@ -46,6 +46,9 @@ Usage:
                                                    (--all: every symbol, imports and locals too)
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
+  codeos problems [<dir>] [--severity error|warning] [--json]
+                                                   Every error and warning in the project, files
+                                                   nobody opened too (first 500)
   codeos imports <file>... [--json]                Remove unused imports and sort the rest (the
                                                    server's Organize Imports), save, list the lines
   codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
@@ -155,11 +158,13 @@ pub struct Args {
     pub dry_run: bool,
     /// edit safe-delete: --force, delete although the symbol is used.
     pub force: bool,
+    /// problems: --severity, error or warning, to list only those.
+    pub severity: Option<String>,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, at: None, value: None, dry_run: false, force: false, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, at: None, value: None, dry_run: false, force: false, severity: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -170,6 +175,10 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--at" => out.at = Some(it.next().and_then(|n| n.parse().ok()).ok_or("--at needs an index, 0 or more")?),
             "--value" => out.value = Some(it.next().ok_or("--value needs an expression")?.clone()),
             "--dry-run" => out.dry_run = true,
+            "--severity" => {
+                let s = it.next().filter(|s| matches!(s.as_str(), "error" | "warning"));
+                out.severity = Some(s.ok_or("--severity needs error or warning")?.clone());
+            }
             "--all" => out.all = true,
             "--changed" => out.changed = true,
             "--force" => out.force = true,
@@ -278,6 +287,11 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref(), a.all),
             _ => Err(format!("give one file\n\n{USAGE}")),
+        },
+        "problems" => match a.positional.as_slice() {
+            [] => crate::problems::query(sessions, None, a.severity.as_deref()),
+            [dir] => crate::problems::query(sessions, Some(dir), a.severity.as_deref()),
+            _ => Err(format!("give at most one folder\n\n{USAGE}")),
         },
         "diagnostics" if !a.positional.is_empty() => diagnostics(sessions, &a.positional),
         "imports" if !a.positional.is_empty() => crate::imports::query(sessions, &a.positional),
@@ -503,28 +517,36 @@ pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> 
         for path in mine {
             let list = raw_diagnostics(session, &path);
             let mut texts = Texts::new(session);
-            for d in &list {
-                let place = texts.place(session, &path, &d["range"]["start"]);
-                let code = match &d["code"] {
-                    Value::String(s) => s.clone(),
-                    Value::Number(n) => n.to_string(),
-                    _ => String::new(),
-                };
-                found.push(Found {
-                    place,
-                    file: path.clone(),
-                    raw: d.clone(),
-                    severity: severity_name(d["severity"].as_u64().unwrap_or(1)),
-                    code,
-                    source: d["source"].as_str().unwrap_or("").to_string(),
-                    message: d["message"].as_str().unwrap_or("").to_string(),
-                });
-            }
+            found.extend(list.iter().map(|d| found_of(session, &mut texts, &path, d)));
         }
     }
+    sort_found(&mut found);
+    Ok((found, servers))
+}
+
+/// One LSP diagnostic of `path` as printed.
+pub(crate) fn found_of(session: &Session, texts: &mut Texts, path: &Path, d: &Value) -> Found {
+    let place = texts.place(session, path, &d["range"]["start"]);
+    let code = match &d["code"] {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    };
+    Found {
+        place,
+        file: path.to_path_buf(),
+        raw: d.clone(),
+        severity: severity_name(d["severity"].as_u64().unwrap_or(1)),
+        code,
+        source: d["source"].as_str().unwrap_or("").to_string(),
+        message: d["message"].as_str().unwrap_or("").to_string(),
+    }
+}
+
+/// Diagnostics in file, line, column order, with the same one twice (a push and a pull) once.
+pub(crate) fn sort_found(found: &mut Vec<Found>) {
     found.sort_by(|a, b| (&a.place.path, a.place.line, a.place.column, &a.message).cmp(&(&b.place.path, b.place.line, b.place.column, &b.message)));
     found.dedup_by(|a, b| a.place == b.place && a.message == b.message);
-    Ok((found, servers))
 }
 
 /// The diagnostics a server has for an opened file, as it sent them: pushed ones and, when it
@@ -543,30 +565,35 @@ pub(crate) fn raw_diagnostics(session: &mut Session, path: &Path) -> Vec<Value> 
 
 pub(crate) fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
     let (found, servers) = collect_diagnostics(sessions, files)?;
-    let text = found
-        .iter()
-        .map(|f| {
-            let mut tags = vec![f.severity.to_string()];
-            if !f.code.is_empty() {
-                tags.push(f.code.clone());
-            }
-            let first = f.message.lines().next().unwrap_or("");
-            let source = if f.source.is_empty() { String::new() } else { format!(" [{}]", f.source) };
-            format!("{}:{}:{}  {}  {first}{source}\n", f.place.path, f.place.line, f.place.column, tags.join(" "))
-        })
-        .collect();
+    let text = found.iter().map(line_of).collect();
     let errors = found.iter().filter(|f| f.severity == "error").count();
     let warnings = found.iter().filter(|f| f.severity == "warning").count();
     let json = json!({
         "servers": servers,
         "errors": errors,
         "warnings": warnings,
-        "diagnostics": found.iter().map(|f| json!({
-            "path": f.place.path, "line": f.place.line, "column": f.place.column,
-            "severity": f.severity, "code": f.code, "source": f.source, "message": f.message, "text": f.place.text,
-        })).collect::<Vec<_>>(),
+        "diagnostics": found.iter().map(found_json).collect::<Vec<_>>(),
     });
     Ok(Output { text, json })
+}
+
+/// A diagnostic as one printed line: `path:line:column  severity code  message [source]`.
+pub(crate) fn line_of(f: &Found) -> String {
+    let mut tags = vec![f.severity.to_string()];
+    if !f.code.is_empty() {
+        tags.push(f.code.clone());
+    }
+    let first = f.message.lines().next().unwrap_or("");
+    let source = if f.source.is_empty() { String::new() } else { format!(" [{}]", f.source) };
+    format!("{}:{}:{}  {}  {first}{source}\n", f.place.path, f.place.line, f.place.column, tags.join(" "))
+}
+
+/// A diagnostic as `--json` shows it.
+pub(crate) fn found_json(f: &Found) -> Value {
+    json!({
+        "path": f.place.path, "line": f.place.line, "column": f.place.column,
+        "severity": f.severity, "code": f.code, "source": f.source, "message": f.message, "text": f.place.text,
+    })
 }
 
 #[cfg(test)]

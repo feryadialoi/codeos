@@ -29,6 +29,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
 | Every place a code shape occurs, whatever its formatting (no language server): `$X` is one node, `$$$` a run of nodes, a pattern starting with `(` is a tree-sitter query | `codeos find <path>... '$A.unwrap()' --lang rust` (MCP `find`); `codeos syntax <file>:<line>:<col>` shows the node kinds at a position (MCP `syntax`) |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
+| Every error and warning in the whole project, files you did not name too (first 500, then a count line) | `codeos problems [<dir>] [--severity error\|warning]` |
 | Is my change OK: errors, tests of what changed, changed functions with callers the tests did not run | `codeos verify` (`--base main`: the whole branch; `--related`: also the JS/TS tests importing a changed file; MCP `root`: a repository other than the session's folder) |
 | What the person wants the program to print: how today's output differs from the one they edited | `codeos shape check` (MCP `shape_check`) |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
@@ -50,7 +51,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
 **As MCP tools.** If your tools include `definition`, `type_definition`, `refs`, `implementations`, `calls`, `impact`, `context`, `hover`, `symbols`, `deps`,
-`diagnostics`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `structural_edit` and `organize_imports` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `problems`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `structural_edit` and `organize_imports` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 ## Positions
@@ -84,6 +85,7 @@ Add `--json` for one object to parse:
 - impact: `{"ok":true,"symbol":..,"callers":[..as calls..],"tests":[{"path","line","name","command"}],"files":[{"path","refs"}]}`
 - symbols: `{"ok":true,"symbols":[{"name","kind","container","path","line","column"}]}`
 - diagnostics: `{"ok":true,"errors":N,"warnings":N,"diagnostics":[{"path","line","column","severity","code","source","message","text"}]}`
+- problems: `{"ok":true,"errors":N,"warnings":N,"files":N,"total":N,"shown":N,"truncated":bool,"notes":[..],"problems":[..as diagnostics]}`
 - edit: `{"ok":true,"op","symbol","path","first","last","errors":N,"warnings":N,"diagnostics":[..as diagnostics]}`
 - rename: `{"ok":true,"edits":N,"files":[{"path","edits"}],"leftovers":[{"path","line","text"}]}`
 - any failure: `{"ok":false,"error":"..."}`

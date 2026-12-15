@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), where the type of a variable or expression is defined (type_definition), \
 every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), the neighborhood of a symbol as a graph (graph), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), the files a file imports and the files that import it (deps), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), formatting only the lines you changed (format with changed: true), the language server's quick fixes and refactors (code_actions lists them, apply_code_action runs one), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param, add_param, remove_param), moving a symbol to another file with its references fixed (move_symbol), deleting a symbol only when nothing uses it (safe_delete), unused imports removed and the rest sorted after an edit (organize_imports), and structural edits at a position (structural_edit); find searches code by its syntax tree (patterns like `$A.unwrap()`, no server needed) and syntax shows the nodes at a position. Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), every error and warning in the whole project (problems), whether a change is OK in one call (verify), a safe rename across files (rename), formatting only the lines you changed (format with changed: true), the language server's quick fixes and refactors (code_actions lists them, apply_code_action runs one), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param, add_param, remove_param), moving a symbol to another file with its references fixed (move_symbol), deleting a symbol only when nothing uses it (safe_delete), unused imports removed and the rest sorted after an edit (organize_imports), and structural edits at a position (structural_edit); find searches code by its syntax tree (patterns like `$A.unwrap()`, no server needed) and syntax shows the nodes at a position. Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -169,6 +169,18 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": { "files": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The files to check" } },
                 "required": ["files"],
+            },
+            "annotations": read_only,
+        },
+        {
+            "name": "problems",
+            "description": "Every error and warning in the whole project, files nobody opened included (rust-analyzer's cargo check results too), sorted by file then line, then a count line (N errors, M warnings in K files); the first 500, and it says when there are more. Use to see what is broken across the project, where diagnostics needs the files named.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dir": { "type": "string", "description": "The folder to check, absolute or relative to the working directory (default: the working directory); paths in the answer are relative to it" },
+                    "severity": { "type": "string", "enum": ["error", "warning"], "description": "List only errors, or only warnings" },
+                },
             },
             "annotations": read_only,
         },
@@ -489,6 +501,13 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
                 return Err("files is required: a list of at least one file".into());
             }
             ("imports", files)
+        }
+        "problems" => {
+            let mut list: Vec<String> = args["dir"].as_str().filter(|d| !d.is_empty()).map(String::from).into_iter().collect();
+            if let Some(s) = args["severity"].as_str().filter(|s| !s.is_empty()) {
+                list.extend(["--severity".to_string(), s.to_string()]);
+            }
+            ("problems", list)
         }
         "debug_snapshot" => {
             let breaks: Vec<String> = args["breakpoints"].as_array().into_iter().flatten().filter_map(|b| b.as_str().map(String::from)).collect();
@@ -955,7 +974,7 @@ Usage:
                                              agy, opencode, pi
   codeos mcp tools                           The tools it offers
 
-Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, debug_snapshot, test,
+Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, problems, debug_snapshot, test,
 verify, review_comments, review_done, rename, replace_symbol, insert_after_symbol,
 insert_before_symbol, rename_param, add_param, remove_param, move_symbol, safe_delete, move, structural_edit, find, syntax, organize_imports. They answer like the codeos
 commands of the same names and share their per-project daemon.";
@@ -1045,7 +1064,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -1163,6 +1182,10 @@ mod tests {
         assert_eq!(command_for("format", &f).unwrap(), ("format", vec!["a.rs".to_string(), "b.go".into(), "--changed".into(), "--base".into(), "main".into()]));
         assert_eq!(command_for("format", &json!({ "files": ["a.rs"] })).unwrap().1, ["a.rs"]);
         assert!(command_for("format", &json!({})).is_err());
+        // spec: project-problems.AC-009
+        assert_eq!(command_for("problems", &json!({ "dir": "x", "severity": "error" })).unwrap(), ("problems", vec!["x".into(), "--severity".into(), "error".into()]));
+        assert_eq!(command_for("problems", &json!({})).unwrap(), ("problems", Vec::<String>::new()));
+        assert!(tools().as_array().unwrap().iter().any(|t| t["name"] == "problems"));
         assert_eq!(command_for("calls", &a).unwrap(), ("calls", vec!["src/a.rs:3:7".to_string()]));
         let c = json!({ "file": "a.rs", "line": 2, "column": 5, "outgoing": true, "depth": 2 });
         assert_eq!(command_for("calls", &c).unwrap().1, ["a.rs:2:5", "--outgoing", "--depth", "2"]);

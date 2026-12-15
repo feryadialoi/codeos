@@ -103,6 +103,8 @@ src/main.rs:3:18  error E0308  mismatched types [rustc]
 
 The command exits 0 whatever it finds. With `--json`, read the `errors` field.
 
+To check the whole project instead of named files, run `codeos problems [<dir>] [--severity error|warning]`. It lists every error and warning, also in files nobody opened, then a count line such as `1 error, 1 warning in 1 file` (the first 500 problems, and it says when there are more).
+
 ## 6. Verify a change
 
 After an edit, run `codeos verify`. It checks the files changed in git: their diagnostics, their tests, and the changed functions that have callers no test ran.
@@ -262,7 +264,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 |---|---|
 | `definition`, `type_definition`, `refs`, `implementations`, `hover` | `codeos def`, `typedef`, `refs`, `impl`, `hover` |
 | `calls`, `impact`, `graph`, `context` | `codeos calls`, `impact`, `graph`, `context` |
-| `symbols`, `deps`, `diagnostics` | `codeos symbols`, `deps`, `diagnostics` |
+| `symbols`, `deps`, `diagnostics`, `problems` | `codeos symbols`, `deps`, `diagnostics`, `problems` |
 | `find`, `syntax` | `codeos find`, `codeos syntax` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
@@ -341,6 +343,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos context <file>:<line>:<col> [--budget N]` | Everything about the symbol in one answer |
 | `codeos diagnostics <file>...` | Errors and warnings |
 | `codeos imports <file>...` | Remove unused imports and sort the rest, save, list the lines |
+| `codeos problems [<dir>] [--severity error\|warning]` | Every error and warning in the project |
 | `codeos verify [--base <ref>]` | Is the change OK |
 | `codeos rename <file>:<line>:<col> <new_name> [--dry-run]` | Rename in every file |
 | `codeos fix <file>:<line>:<col> [--end <line>:<col>] [--apply <number\|title>]` | List or apply quick fixes and refactors |

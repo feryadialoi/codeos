@@ -312,7 +312,7 @@ pub fn changed_lines(top: &Path, base: Option<&str>, deletions: bool) -> Result<
 /// panic, an internal error) rather than something wrong in the code.
 /// postgres-language-server reports "Error decoding result: failed to decode Protobuf message:
 /// ... invalid wire type" on valid ALTER TABLE statements.
-fn server_failure(message: &str) -> bool {
+pub(crate) fn server_failure(message: &str) -> bool {
     let m = message.to_lowercase();
     ["error decoding result", "failed to decode protobuf", "invalid wire type", "internal error", "panicked at", "method not found", "stack overflow"].iter().any(|p| m.contains(p))
 }

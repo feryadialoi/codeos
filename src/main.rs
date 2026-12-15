@@ -98,6 +98,7 @@ mod lens;
 mod language;
 mod lsp;
 mod palette;
+mod problems;
 mod query;
 mod syntax;
 mod testcli;
@@ -143,6 +144,7 @@ Usage: codeos [PATH]
        codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
        codeos symbols <file> [--all] [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
+       codeos problems [<dir>] [--severity error|warning] [--json]
        codeos find [<path>...] <pattern> [--lang <lang>] [--json]
        codeos syntax <file>:<line>:<column> [--json]
        codeos imports <file>... [--json]
@@ -185,7 +187,7 @@ fn main() -> io::Result<()> {
         Some("edit") => std::process::exit(symedit::run(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
         Some("fix") => std::process::exit(codeaction::run(&args[1..])),
-        Some(c @ ("refs" | "def" | "typedef" | "impl" | "hover" | "calls" | "impact" | "graph" | "context" | "symbols" | "diagnostics" | "format" | "imports")) => std::process::exit(query::run(c, &args[1..])),
+        Some(c @ ("refs" | "def" | "typedef" | "impl" | "hover" | "calls" | "impact" | "graph" | "context" | "symbols" | "diagnostics" | "problems" | "format" | "imports")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
