@@ -218,7 +218,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | MCP tool | Same as |
 |---|---|
 | `definition`, `refs`, `implementations`, `hover` | `codeos def`, `refs`, `impl`, `hover` |
-| `calls`, `impact`, `context` | `codeos calls`, `impact`, `context` |
+| `calls`, `impact`, `graph`, `context` | `codeos calls`, `impact`, `graph`, `context` |
 | `symbols`, `diagnostics` | `codeos symbols`, `diagnostics` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
@@ -285,6 +285,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos hover <file>:<line>:<col>` | Its type and docs |
 | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` | Who calls the function, or what it calls |
 | `codeos impact <file>:<line>:<col> [--depth N]` | Callers, tests and files that depend on it |
+| `codeos graph <file>:<line>:<col> [--depth N] [--format text\|mermaid\|json]` | The symbol, its callers, callees and implementations as a graph |
 | `codeos context <file>:<line>:<col> [--budget N]` | Everything about the symbol in one answer |
 | `codeos diagnostics <file>...` | Errors and warnings |
 | `codeos verify [--base <ref>]` | Is the change OK |

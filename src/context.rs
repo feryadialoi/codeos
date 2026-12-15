@@ -260,15 +260,18 @@ fn pos_of(p: &Value) -> (u64, u64) {
     (p["line"].as_u64().unwrap_or(0), p["character"].as_u64().unwrap_or(0))
 }
 
-/// The deepest symbol of a documentSymbol answer whose name is at the LSP position
-/// (`line`, `character`): its name, kind number and the 0-based first and last line of its
-/// range. Handles DocumentSymbol trees and flat SymbolInformation lists.
 pub fn enclosing(symbols: &Value, line: u64, character: u64) -> Option<(String, Value, usize, usize)> {
+    enclosing_in(symbols, line, character).map(|(n, k, f, l, _)| (n, k, f, l))
+}
+
+/// `enclosing`, and the kind number of the symbol that holds the one found (None for a
+/// top-level symbol and in flat SymbolInformation lists).
+pub fn enclosing_in(symbols: &Value, line: u64, character: u64) -> Option<(String, Value, usize, usize, Option<Value>)> {
     let at = (line, character);
     let holds = |r: &Value| pos_of(&r["start"]) <= at && at <= pos_of(&r["end"]);
-    let mut found: Option<(String, Value, usize, usize, u64)> = None;
-    let mut stack: Vec<&Value> = symbols.as_array().into_iter().flatten().collect();
-    while let Some(s) = stack.pop() {
+    let mut found: Option<(String, Value, usize, usize, u64, Option<Value>)> = None;
+    let mut stack: Vec<(&Value, Option<&Value>)> = symbols.as_array().into_iter().flatten().map(|s| (s, None)).collect();
+    while let Some((s, parent)) = stack.pop() {
         let (range, named) = if s["location"].is_object() {
             (&s["location"]["range"], &s["location"]["range"])
         } else {
@@ -279,12 +282,12 @@ pub fn enclosing(symbols: &Value, line: u64, character: u64) -> Option<(String, 
             let last = if range["end"]["character"].as_u64() == Some(0) && last > first { last - 1 } else { last };
             let size = last - first;
             if found.as_ref().is_none_or(|f| size < f.4) {
-                found = Some((s["name"].as_str().unwrap_or("").to_string(), s["kind"].clone(), first as usize, last as usize, size));
+                found = Some((s["name"].as_str().unwrap_or("").to_string(), s["kind"].clone(), first as usize, last as usize, size, parent.map(|p| p["kind"].clone())));
             }
         }
-        stack.extend(s["children"].as_array().into_iter().flatten());
+        stack.extend(s["children"].as_array().into_iter().flatten().map(|c| (c, Some(s))));
     }
-    found.map(|(n, k, f, l, _)| (n, k, f, l))
+    found.map(|(n, k, f, l, _, p)| (n, k, f, l, p))
 }
 
 /// The identifier around char column `col` (0-based) of `line`.

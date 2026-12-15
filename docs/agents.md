@@ -15,7 +15,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
-  - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
+  - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [graph](#codeos-graph) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
     [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename) ·
     [edit](#codeos-edit)
   - [The background daemon](#the-background-daemon)
@@ -240,6 +240,38 @@ src/pr.rs:682:21  impl Source for Fake {
 ```
 
 JSON: `{"ok": true, "server": "...", "implementations": [{path, line, column, text}]}`.
+
+### codeos graph
+
+The neighborhood of one symbol as a graph, never the whole project: the symbol, its callers
+and callees (`--depth N` levels of calls, default 1, at most 3), and the types that implement
+it or, on a type, the interfaces or impl blocks it implements. Nodes are places (`path:line`);
+edges are `calls` (caller to callee) and `implements` (implementer to interface).
+`--format text` (default) prints a tree in sections, `--format mermaid` a `flowchart LR` that
+`codeos preview` draws, `--format json` the nodes and edges.
+
+```
+$ codeos graph src/pr.rs:106:11
+symbol
+  src/pr.rs:106  Source (interface)
+implemented by
+  src/pr.rs:234  impl Source for GitHub (object)
+  src/pr.rs:682  impl Source for Fake (object)
+```
+
+```
+$ codeos graph src/pr.rs:106:11 --format mermaid
+flowchart LR
+  n0(["Source"])
+  n1["impl Source for GitHub"]
+  n2["impl Source for Fake"]
+  n1 -.->|implements| n0
+  n2 -.->|implements| n0
+```
+
+JSON: `{"nodes": [{id, name, kind, path, line}], "edges": [{from, to, kind}]}`, `id` being
+`path:line`; with `--json` it is wrapped as `{"ok": true, "server": "...", "root": id, ...}`.
+A function that calls itself has no edge to itself.
 
 ### codeos hover
 
@@ -594,6 +626,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `hover` | `file`, `line`, `column` | `codeos hover` |
 | `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
 | `impact` | `file`, `line`, `column`, `depth` (optional) | `codeos impact` |
+| `graph` | `file`, `line`, `column`, `depth`, `format` (both optional) | `codeos graph` |
 | `context` | `file`, `line`, `column`, `budget` (optional) | `codeos context` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |

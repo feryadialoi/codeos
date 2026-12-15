@@ -13,6 +13,7 @@ mod pins;
 mod proctree;
 mod outline;
 mod impact;
+mod graph;
 mod symedit;
 mod cli;
 mod clipboard;
@@ -127,6 +128,7 @@ Usage: codeos [PATH]
        codeos refs | def | hover <file>:<line>:<column> [--json]
        codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
        codeos impact <file>:<line>:<column> [--depth N] [--json]
+       codeos graph <file>:<line>:<column> [--depth N] [--format text|mermaid|json]
        codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
        codeos symbols <file> [--all] [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
@@ -165,7 +167,7 @@ fn main() -> io::Result<()> {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("edit") => std::process::exit(symedit::run(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
-        Some(c @ ("refs" | "def" | "impl" | "hover" | "calls" | "impact" | "context" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
+        Some(c @ ("refs" | "def" | "impl" | "hover" | "calls" | "impact" | "graph" | "context" | "symbols" | "diagnostics")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
