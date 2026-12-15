@@ -225,7 +225,7 @@ mod tests {
     use crate::query::Place;
 
     fn found(path: &str, line: usize, severity: &'static str) -> Found {
-        Found { place: Place { path: path.into(), line, column: 1, text: String::new() }, severity, code: String::new(), source: "rustc".into(), message: format!("problem {line}") }
+        Found { place: Place { path: path.into(), line, column: 1, text: String::new() }, file: PathBuf::new(), raw: Value::Null, severity, code: String::new(), source: "rustc".into(), message: format!("problem {line}") }
     }
 
     #[test]
