@@ -138,7 +138,11 @@ variables and `karate-config.js` keys, completion of verbs, variables, paths and
 callers of a feature, and paths or tags that lead nowhere): completion, diagnostics inline and in
 Problems, Go to Definition, Implementation and Type Definition, Find References, Call
 Hierarchy (callers and callees as a tree you expand), Hover, parameter hints, inlay hints,
-highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. With
+highlight of the symbol under the cursor, Rename Symbol, Quick Fix, Format Document. In Go,
+Java and Rust, Refactor / Quick Fix also lists CodeOS's own edits on the syntax tree: put
+arguments on one line or on separate lines, move an argument left or right, move a statement
+up or down with its doc comments and attributes, Surround With (`if`, `for`, `try / catch`
+...) and Remove Surrounding ([tutorial](docs/tutorial/02-editing.md#11-rearrange-code-arguments-statements-and-surroundings)). With
 Bend 2 installed (`bend version` says 2 or later), Bend files are checked by `bend <file>
 --check-only` on open and save instead of bend-language-server, which reads only Bend 1: the
 first error shows at its place (in the imported file when it is there, and named on the first

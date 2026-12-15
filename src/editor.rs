@@ -1484,6 +1484,8 @@ impl Editor {
     pub fn undo(&mut self) -> bool {
         self.single_cursor();
         self.folds.clear();
+        // Inlay hints belong to the text before; the server sends new ones for this text.
+        self.inlay.clear();
         let Some(s) = self.file.undo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -1495,6 +1497,7 @@ impl Editor {
     pub fn go_to_state(&mut self, to: usize) -> bool {
         self.single_cursor();
         self.folds.clear();
+        self.inlay.clear();
         let Some(s) = self.file.go_to_state(to, self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));
@@ -1505,6 +1508,7 @@ impl Editor {
     pub fn redo(&mut self) -> bool {
         self.single_cursor();
         self.folds.clear();
+        self.inlay.clear();
         let Some(s) = self.file.redo(self.cursor, self.anchor) else { return false };
         self.cursor = s.cursor.min(self.len());
         self.anchor = s.anchor.map(|a| a.min(self.len()));

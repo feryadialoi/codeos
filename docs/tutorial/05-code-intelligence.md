@@ -132,7 +132,7 @@ Semantic highlighting (`semantic_highlighting = true`, the default) draws the se
 
 1. Put the cursor on a line with an error or warning.
 2. Press `Space a` (vim), or `Cmd+.`, `Ctrl+.` or `Alt+Enter` (default).
-3. You see a list of fixes and refactors from the language server, for example "import this name".
+3. You see a list of fixes and refactors from the language server, for example "import this name". In Go, Java and Rust, CodeOS's own edits come first: arguments on one line or separate lines, move an argument or a statement, surround lines or remove what surrounds them (see [Editing](02-editing.md#11-rearrange-code-arguments-statements-and-surroundings)).
 4. Pick one with `Enter`. The change is applied.
 
 ## 12. TODO comments

@@ -173,6 +173,31 @@ Undo is a tree. If you undo and then make a new edit, the old branch is kept.
 
 Format Document is `Space =` (vim) or `Shift+Alt+F` (default). With `format_on_save = true` in `config.toml`, Save formats the file first. See [Formatters, linters and AI](06-formatters-linters-ai.md) for which formatter runs.
 
+## 11. Rearrange code: arguments, statements and surroundings
+
+In Go, Java and Rust files, Refactor / Quick Fix (`Space a` in vim, `Cmd+.`, `Ctrl+.` or `Alt+Enter` in default mode) lists these edits first, only where they apply at the cursor. The language server's actions follow them.
+
+| Edit | Before | After |
+|---|---|---|
+| Put Arguments on Separate Lines | `total(width, height, depth)` | one argument per line, closing `)` on its own line, a trailing comma in Go and Rust |
+| Put Arguments on One Line | the same call over several lines | `total(width, height, depth)` |
+| Move Argument Left / Right | `g(alpha, beta, gamma)`, cursor in `beta` | `g(alpha, gamma, beta)` |
+| Move Statement Up / Down | a function with its `///` doc and `#[inline]` | moved past its neighbor, doc and attribute with it |
+| Surround With... | the selected lines | wrapped in `if`, `for`, `while`, `try / catch` and more |
+| Remove Surrounding | the cursor inside an `if` or `for` body | the body, one level out |
+
+They work on parameters, array, tuple and struct literals too, and inside Rust macros such as `println!` and `vec!`.
+
+Try it:
+
+1. Put the cursor on an argument of a call with three arguments.
+2. Press `Space a`. Choose **Put Arguments on Separate Lines**. Each argument is on its own line.
+3. Press `Space a` again and choose **Move Argument Right**. The argument swaps with the next one and the cursor stays on it.
+4. Select a few lines with `V`, press `Space a`, choose **Surround With...**, then **if**. Type the condition; `Tab` goes to the next placeholder. One `u` undoes it all.
+5. With the cursor inside that `if`, press `Space a` and choose **Remove Surrounding**.
+
+Each edit is also in the Command Palette (**Edit: Put Arguments on One Line** and so on), so you can bind keys to them in `keybindings.toml`.
+
 ## Keys in this tutorial
 
 | Does | Vim mode | Default mode |
@@ -188,5 +213,6 @@ Format Document is `Space =` (vim) or `Shift+Alt+F` (default). With `format_on_s
 | Next, previous tabstop | `Tab`, `Shift+Tab` | `Tab`, `Shift+Tab` |
 | Undo, redo | `u`, `U` | `Cmd+Z`, `Cmd+Shift+Z` |
 | Older, newer text state | `g-`, `g+` | |
+| Arguments, statements, surroundings | `Space a` | `Cmd+.`, `Ctrl+.`, `Alt+Enter` |
 | Undo Tree | `Space u` | **View: Undo Tree** |
 | Format Document | `Space =` | `Shift+Alt+F` |

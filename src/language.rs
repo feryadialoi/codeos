@@ -314,6 +314,12 @@ impl App {
                             self.finish_move(from, to, &input, None);
                             continue;
                         }
+                        // A server busy loading (rust-analyzer: "content modified") still
+                        // leaves CodeOS's own edits to choose from.
+                        if matches!(pending, Pending::CodeActions) && !self.structural_pending.is_empty() {
+                            self.on_code_actions(server, &Value::Null);
+                            continue;
+                        }
                         if !matches!(pending, Pending::Initialize) {
                             self.message = Some(format!(
                                 "{}: {}",
@@ -869,6 +875,17 @@ impl App {
 
     /// Asks for the code actions at the cursor or selection.
     pub fn code_actions(&mut self) {
+        // The structural edits CodeOS does itself come first, with or without a server.
+        let built_in = self.structural_items();
+        if self.lsp_here().is_none() {
+            if built_in.is_empty() {
+                self.message = Some("No refactors or fixes here".into());
+            } else {
+                self.palette = Some(Palette::new(Mode::CodeActions, built_in, String::new()));
+            }
+            return;
+        }
+        self.structural_pending = built_in;
         let Some(e) = self.current() else { return };
         let (a, b) = e.selection().unwrap_or((e.cursor, e.cursor));
         let path = e.file.path.clone();
@@ -900,8 +917,14 @@ impl App {
         let list = result.as_array().cloned().unwrap_or_default();
         // Disabled actions are shown by some servers with a reason; leave them out.
         let list: Vec<Value> = list.into_iter().filter(|a| a["disabled"].is_null()).collect();
+        let built_in = std::mem::take(&mut self.structural_pending);
         if list.is_empty() {
-            self.message = Some("No refactors or fixes here".into());
+            if built_in.is_empty() {
+                self.message = Some("No refactors or fixes here".into());
+            } else {
+                self.message = None;
+                self.palette = Some(Palette::new(Mode::CodeActions, built_in, String::new()));
+            }
             return;
         }
         self.message = None;
@@ -911,10 +934,9 @@ impl App {
             let kind = a["kind"].as_str().unwrap_or("");
             (!a["isPreferred"].as_bool().unwrap_or(false), !kind.starts_with("quickfix"))
         });
-        let items = list
-            .iter()
-            .enumerate()
-            .map(|(i, a)| {
+        let items = built_in
+            .into_iter()
+            .chain(list.iter().enumerate().map(|(i, a)| {
                 let kind = a["kind"].as_str().unwrap_or("");
                 let detail = match kind.split('.').next().unwrap_or("") {
                     "quickfix" => "Quick Fix",
@@ -923,7 +945,7 @@ impl App {
                     _ => "",
                 };
                 Item { label: a["title"].as_str().unwrap_or("?").to_string(), detail: detail.into(), target: Target::CodeAction(i) }
-            })
+            }))
             .collect();
         self.lsp.actions = list.into_iter().map(|a| (server, a)).collect();
         self.palette = Some(Palette::new(Mode::CodeActions, items, String::new()));

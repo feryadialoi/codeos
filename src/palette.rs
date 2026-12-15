@@ -17,6 +17,8 @@ pub enum Mode {
     References,
     Problems,
     CodeActions,
+    /// Surround With's templates (src/structural.rs).
+    Surround,
     /// Replace's second step: the replacement for the Find query.
     Replace,
     /// Find in Project: text search across the project's files.
@@ -97,6 +99,7 @@ impl Mode {
             Mode::References => "References",
             Mode::Problems => "Problems",
             Mode::CodeActions => "Refactor / Quick Fix",
+            Mode::Surround => "Surround With",
             Mode::Replace => "Replace",
             Mode::Search => "Find in Project",
             Mode::NewPath => "New File or Folder",
@@ -149,6 +152,7 @@ impl Mode {
             Mode::References => "Filter references",
             Mode::Problems => "Filter problems",
             Mode::CodeActions => "Filter actions",
+            Mode::Surround => "Filter templates",
             Mode::Replace => "Replace with",
             Mode::Search => "Search text in every file",
             Mode::NewPath => "Path of the new file; end with / for a folder",
@@ -203,6 +207,7 @@ impl Mode {
                 | Mode::References
                 | Mode::Problems
                 | Mode::CodeActions
+                | Mode::Surround
                 | Mode::Search
                 | Mode::ProjectReplace
                 | Mode::Settings
@@ -277,6 +282,8 @@ pub enum Target {
     Folder(PathBuf),
     /// An item of a Tools list: a task, connection, table or environment, by name.
     Tool(String),
+    /// A Surround With template, by its index (src/structural.rs).
+    Surround(usize),
 }
 
 #[derive(Clone)]

@@ -3455,6 +3455,13 @@ impl App {
             Kind::Operator(op, _) => self.vim_visual_operator(op),
             // Space / comments the selected lines, like gc.
             Kind::Leader('/') => self.vim_visual_operator('g'),
+            // Space a: the edits at the cursor, and Surround With for the selected lines, which
+            // stay chosen after Visual mode ends.
+            Kind::Leader('a') => {
+                self.surround_range = self.current().and_then(|e| e.selection().map(|(a, b)| (a, b, e.file.revision())));
+                self.vim_escape();
+                self.code_actions();
+            }
             // Space N annotates the selected lines for the agent.
             Kind::Leader('N') => {
                 self.annotate_prompt();

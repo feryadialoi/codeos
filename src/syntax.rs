@@ -403,6 +403,8 @@ fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::GoMod => tree_sitter_gomod_orchard::LANGUAGE.into(),
         Language::Sql => tree_sitter_sequel::LANGUAGE.into(),
         Language::Requirements => tree_sitter_requirements::LANGUAGE.into(),
+        // A tree for structural edits (src/structural.rs); Java's colors still come from its server.
+        Language::Java => tree_sitter_java::LANGUAGE.into(),
         _ => return None,
     })
 }

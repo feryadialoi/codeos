@@ -48,6 +48,7 @@ mod snapshot;
 mod sticky;
 mod snippet;
 mod spell;
+mod structural;
 mod terminal;
 mod mcp;
 mod csv;

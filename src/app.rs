@@ -193,6 +193,12 @@ pub struct App {
     /// Find: the last query, and where the cursor was when Find opened.
     pub find_query: String,
     find_origin: usize,
+    /// Surround With: the selection its templates go around and the file's revision then,
+    /// kept while a list is open (vim leaves Visual mode when Space a opens it).
+    pub surround_range: Option<(usize, usize, u64)>,
+    /// Refactor / Quick Fix: the structural edits found at the cursor, shown with the
+    /// language server's actions when its answer comes.
+    pub structural_pending: Vec<crate::palette::Item>,
     /// Find is Replace's first step; the last replacement typed.
     pub replacing: bool,
     /// Replace in Project: the search's Enter goes on to the replacement.
@@ -358,6 +364,8 @@ impl App {
             disk_dirty: false,
             watcher: crate::watch::Watcher::new(),
             find_origin: 0,
+            surround_range: None,
+            structural_pending: Vec::new(),
             palette_origin: None,
             preview: palette::PreviewCache::default(),
             dragging: false,
@@ -1002,7 +1010,7 @@ impl App {
                 self.start_rename();
                 return;
             }
-            Mode::References | Mode::Problems | Mode::CodeActions | Mode::CallHierarchy { .. } | Mode::Todos | Mode::Tool(_) => Vec::new(),
+            Mode::References | Mode::Problems | Mode::CodeActions | Mode::Surround | Mode::CallHierarchy { .. } | Mode::Todos | Mode::Tool(_) => Vec::new(),
             // The git pickers are opened by their commands, which list what they show.
             Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
             Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
@@ -1387,6 +1395,7 @@ impl App {
             | Mode::References
             | Mode::Problems
             | Mode::CodeActions
+            | Mode::Surround
             | Mode::Search
             | Mode::CallHierarchy { .. }
             | Mode::Diagnostics { .. }
@@ -1415,6 +1424,7 @@ impl App {
                     Target::Ex(cmd) => Target::Ex(cmd.clone()),
                     Target::Folder(p) => Target::Folder(p.clone()),
                     Target::Tool(v) => Target::Tool(v.clone()),
+                    Target::Surround(i) => Target::Surround(*i),
                 });
                 self.remember_picker();
                 match target {
@@ -1438,6 +1448,7 @@ impl App {
                         }
                     }
                     Some(Target::CodeAction(i)) => self.run_code_action(i),
+                    Some(Target::Surround(i)) => self.surround_apply(i),
                     Some(Target::Setting(_)) => {}
                     // A file heading opens the file.
                     Some(Target::Group(p)) => self.open(&p),
@@ -1760,6 +1771,14 @@ impl App {
             Action::TriggerCompletion => self.trigger_completion(),
             Action::RenameSymbol => self.start_rename(),
             Action::CodeActions => self.code_actions(),
+            Action::JoinArguments
+            | Action::SplitArguments
+            | Action::MoveArgumentLeft
+            | Action::MoveArgumentRight
+            | Action::MoveStatementUp
+            | Action::MoveStatementDown
+            | Action::RemoveSurrounding => self.structural_edit(action),
+            Action::SurroundWith => self.surround_with(),
             Action::ShowProblems => self.show_problems(),
             Action::NextProblem => self.jump_diagnostic(true, 1, false),
             Action::ShowTodos => self.show_todos(),

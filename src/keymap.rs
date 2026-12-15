@@ -40,6 +40,14 @@ actions! {
     SelectAll = "edit.selectAll", "Selection: Select All";
     MoveLineUp = "edit.moveLineUp", "Edit: Move Line Up";
     MoveLineDown = "edit.moveLineDown", "Edit: Move Line Down";
+    JoinArguments = "edit.joinArguments", "Edit: Put Arguments on One Line";
+    SplitArguments = "edit.splitArguments", "Edit: Put Arguments on Separate Lines";
+    MoveArgumentLeft = "edit.moveArgumentLeft", "Edit: Move Argument Left";
+    MoveArgumentRight = "edit.moveArgumentRight", "Edit: Move Argument Right";
+    MoveStatementUp = "edit.moveStatementUp", "Edit: Move Statement Up";
+    MoveStatementDown = "edit.moveStatementDown", "Edit: Move Statement Down";
+    SurroundWith = "edit.surroundWith", "Edit: Surround With...";
+    RemoveSurrounding = "edit.removeSurrounding", "Edit: Remove Surrounding";
     DuplicateLine = "edit.duplicateLine", "Edit: Duplicate Line";
     DeleteLine = "edit.deleteLine", "Edit: Delete Line";
     ToggleComment = "edit.toggleComment", "Edit: Toggle Line Comment";
