@@ -1596,13 +1596,15 @@ impl Editor {
             self.scroll_line = self.back(line, height.saturating_sub(margin + 1));
         }
         let col = self.screen_col(self.cursor);
-        if col < width {
+        // Unscrolled, the line is drawn with its inlay hints, which push the cursor right.
+        if col + self.hint_shift(self.cursor) < width {
             // The cursor fits without scrolling sideways, so don't.
             self.scroll_col = 0;
         } else if col < self.scroll_col {
             self.scroll_col = col.saturating_sub(8);
-        } else if width > 0 && col + 1 > self.scroll_col + width {
-            self.scroll_col = col + 1 + 8 - width.min(col + 9);
+        } else if width > 0 && (self.scroll_col == 0 || col + 1 > self.scroll_col + width) {
+            // Scrolled even one column, the line is drawn without hints, so the text alone counts.
+            self.scroll_col = (col + 1 + 8 - width.min(col + 9)).max(1);
         }
     }
 

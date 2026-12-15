@@ -4924,6 +4924,21 @@ mod tests {
     }
 
     #[test]
+    fn the_view_scrolls_sideways_when_inlay_hints_push_the_cursor_past_the_edge() {
+        // 16 columns of text, the cursor at its end; a 12-column hint before it.
+        let mut a = app("let total = 1234\n", 16);
+        let e = a.editor().unwrap();
+        e.inlay = vec![(9, ": usize_long".into())];
+        // The text alone fits in 20 columns, but with the hint the cursor is at column 28.
+        e.reveal_cursor(10, 20);
+        assert!(e.scroll_col > 0, "the cursor must stay on screen");
+        // Without hints the same line needs no sideways scroll.
+        e.inlay.clear();
+        e.reveal_cursor(10, 20);
+        assert_eq!(e.scroll_col, 0);
+    }
+
+    #[test]
     fn wrapped_lines_move_by_row() {
         let mut a = app("abcdefghij\nxy\n", 0);
         let e = a.editor().unwrap();
