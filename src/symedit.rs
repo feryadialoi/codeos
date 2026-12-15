@@ -31,6 +31,7 @@ Usage:
   codeos edit insert-after <file> <symbol> [--text-file F] [--json]
   codeos edit insert-before <file> <symbol> [--text-file F] [--json]
   codeos edit rename-param <file> <symbol> <param> <new_name> [--json]
+  codeos edit move-symbol <file> <symbol> <to-file> [--dry-run] [--json]
 
 <symbol> is a name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works.
 The last segment names the symbol, earlier ones narrow it by its containers; name@LINE
@@ -348,7 +349,7 @@ pub fn find_param(sig: &str, param: &str) -> Option<usize> {
 /// The char index in `rope` where the signature of `sym` starts, at its name: servers differ on
 /// whether the selection range or the range starts at the doc comments, so take the range's
 /// lines, skip the comment and attribute lines on top, and find the name there.
-fn signature_start(rope: &Rope, sym: &Sym, end: usize) -> usize {
+pub(crate) fn signature_start(rope: &Rope, sym: &Sym, end: usize) -> usize {
     let from = rope.line_to_char(sym.start.min(rope.len_lines().saturating_sub(1)));
     let mut at = from;
     while at < end && above_symbol(&rope.line(rope.char_to_line(at)).to_string(), false) {
@@ -429,7 +430,7 @@ pub fn query(sessions: &mut Sessions, positional: &[String], text: Option<&str>)
 }
 
 /// The file's symbols as the server reports them, with the file's text.
-fn symbols_of(sessions: &mut Sessions, path: &Path) -> Result<(Rope, Vec<Sym>), String> {
+pub(crate) fn symbols_of(sessions: &mut Sessions, path: &Path) -> Result<(Rope, Vec<Sym>), String> {
     let session = sessions.for_path(path)?;
     let text = session.doc(path)?;
     let uri = lsp::path_to_uri(path);
@@ -467,7 +468,7 @@ fn edit(sessions: &mut Sessions, op: Op, file: &str, symbol: &str, text: Option<
     })
 }
 
-fn diagnostics_text(diag: &Output) -> String {
+pub(crate) fn diagnostics_text(diag: &Output) -> String {
     if diag.text.is_empty() {
         "Diagnostics: none\n".to_string()
     } else {
@@ -476,7 +477,7 @@ fn diagnostics_text(diag: &Output) -> String {
 }
 
 /// Writes `text` to `path` through a temporary file and a rename, keeping its permissions.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     f.text = Rope::from_str(text);
     f.changed();

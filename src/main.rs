@@ -14,6 +14,7 @@ mod proctree;
 mod outline;
 mod impact;
 mod symedit;
+mod movesym;
 mod cli;
 mod clipboard;
 mod context;

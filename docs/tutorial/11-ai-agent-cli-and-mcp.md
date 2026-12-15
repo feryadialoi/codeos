@@ -160,6 +160,21 @@ Rename a parameter of a function, in every file:
 $ codeos edit rename-param src/lib.rs add a left
 ```
 
+Move a function to another file (Rust module or Go file of the same package), with its doc
+comments, and fix the paths, `use` lines and imports that refer to it. The MCP tool is
+`move_symbol`:
+
+```
+$ codeos edit move-symbol src/lib.rs helper src/util.rs
+src/lib.rs:7-10  moved function helper to src/util.rs
+  src/util.rs  made helper pub(crate), since it is used outside its new module
+  src/lib.rs:2  added `mod util;`
+  src/lib.rs:1  Import `crate::util::helper`
+Diagnostics: none
+```
+
+Add `--dry-run` to see the plan first.
+
 Each edit prints the file's diagnostics after the edit.
 
 ## 9. Run a test
@@ -223,7 +238,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
-| `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param` |
+| `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `move_symbol` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param`, `move-symbol` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
 
 ## 13. Answer review comments and annotations

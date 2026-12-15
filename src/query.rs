@@ -38,6 +38,7 @@ Usage:
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
   codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
   codeos edit rename-param <file> <symbol> <param> <new>
+  codeos edit move-symbol <file> <symbol> <to-file> [--dry-run]
                                                    Edit a symbol by name, then its diagnostics
 
 Lines and columns count from 1. Output is path:line:column per result (like grep), paths
@@ -122,11 +123,13 @@ pub struct Args {
     pub covered: Vec<String>,
     /// edit: --text, the text to write (the command line reads it from a file or stdin).
     pub text: Option<String>,
+    /// edit move-symbol: --dry-run, only say what would change.
+    pub dry_run: bool,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, dry_run: false, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -134,6 +137,7 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--no-daemon" => out.local = true,
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
+            "--dry-run" => out.dry_run = true,
             "--all" => out.all = true,
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
@@ -222,6 +226,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "verify" => crate::verify::lsp_part(sessions, a),
+        "edit" if a.positional.first().is_some_and(|op| op == "move-symbol") => crate::movesym::query(sessions, &a.positional[1..], a.dry_run),
         "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref(), a.all),
@@ -402,6 +407,9 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>, all: bool) 
 /// One diagnostic as printed.
 pub(crate) struct Found {
     pub(crate) place: Place,
+    /// The file and the server's own diagnostic object, to ask for its quick fixes.
+    pub(crate) file: PathBuf,
+    pub(crate) raw: Value,
     pub(crate) severity: &'static str,
     pub(crate) code: String,
     pub(crate) source: String,
@@ -447,6 +455,8 @@ pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> 
                 };
                 found.push(Found {
                     place,
+                    file: path.clone(),
+                    raw: d.clone(),
                     severity: severity_name(d["severity"].as_u64().unwrap_or(1)),
                     code,
                     source: d["source"].as_str().unwrap_or("").to_string(),
