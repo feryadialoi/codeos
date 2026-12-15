@@ -343,6 +343,45 @@ src/lib.rs:26:9  error E0425  cannot find value `undefined_name` in this scope [
 "diagnostics": [...as codeos diagnostics]}`; `rename-param` adds `param`, `new_name`, `edits`,
 `files` and `leftovers`. The command exits 0 when the edit was made: read `errors`.
 
+#### codeos edit structural
+
+The editor's structural edits (Refactor / Quick Fix, `Space a`) at a position, for Rust, Go
+and Java files. They work on the syntax tree, so no language server starts and they answer
+at once.
+
+```
+codeos edit structural <action> <file>:<line>:<column> [--json]
+codeos edit structural surround <file>:<line>:<column> --with <template> [--to-line N]
+codeos edit structural list <file>:<line>:<column>
+```
+
+| Action | What it does |
+|---|---|
+| `split-args` / `join-args` | Put the arguments, parameters, array or struct literal items of the list at the position on separate lines, or back on one line |
+| `arg-left` / `arg-right` | Swap the argument at the position with its neighbor |
+| `statement-up` / `statement-down` | Swap the statement or member with its neighbor, doc comments and attributes with it |
+| `remove-surrounding` | Take the `if` (no else), `for`, `while`, `loop`, block or `try` around the position away; its body stays one indent unit out |
+| `surround` | Wrap the line (or the lines up to `--to-line`) in `--with`: Rust `if`, `if let`, `for`, `while`, `loop`, `block`; Go `if`, `if err != nil`, `for`, `for range`, `block`; Java `if`, `for`, `while`, `try`, `block` |
+| `list` | The actions that apply at the position |
+
+The file is saved and the lines changed are printed, with the cursor the editor would have
+after the edit. An action that does not apply (or a template that is unknown) exits 1 with
+the reason and changes nothing.
+
+```
+$ codeos edit structural split-args src/main.rs:2:12
+src/main.rs:2-6  Put Arguments on Separate Lines
+    2      total(
+    3          width,
+    4          height,
+    5          depth,
+    6      );
+cursor 3:10
+```
+
+`--json`: `{"ok", "action", "path", "first", "last", "cursor": {line, column}, "lines": [...]}`;
+`list` gives `{"ok", "path", "actions": [{name, title}]}`.
+
 ### codeos mv
 
 Moves or renames a file or folder and updates what refers to it, through the language
@@ -592,9 +631,10 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
 | `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
+| `structural_edit` | `file`, `line`, `column`, `action`, `with`, `end_line` (the last two optional) | `codeos edit structural` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param` and `structural_edit` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:

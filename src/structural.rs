@@ -35,9 +35,28 @@ pub const ACTIONS: [Action; 7] = [
     Action::RemoveSurrounding,
 ];
 
+/// What is said for a language with no structural edits.
+pub const NO_LANGUAGE: &str = "No structural edits for this language";
+
+/// The name each structural edit goes by on the command line (`codeos edit structural`).
+pub const CLI_NAMES: [(&str, Action); 7] = [
+    ("split-args", Action::SplitArguments),
+    ("join-args", Action::JoinArguments),
+    ("arg-left", Action::MoveArgumentLeft),
+    ("arg-right", Action::MoveArgumentRight),
+    ("statement-up", Action::MoveStatementUp),
+    ("statement-down", Action::MoveStatementDown),
+    ("remove-surrounding", Action::RemoveSurrounding),
+];
+
+/// The structural edits that apply at byte `at`, in the order Refactor / Quick Fix lists them.
+pub fn available(language: Language, tree: &Tree, src: &str, at: usize, unit: &str) -> Vec<Action> {
+    ACTIONS.iter().copied().filter(|&a| edit(a, language, tree, src, at, unit).is_ok()).collect()
+}
+
 /// The edit `action` makes at byte `at`, or why there is none.
 pub fn edit(action: Action, language: Language, tree: &Tree, src: &str, at: usize, unit: &str) -> Result<Edit, &'static str> {
-    let rules = Rules::of(language).ok_or("No structural edits for this language")?;
+    let rules = Rules::of(language).ok_or(NO_LANGUAGE)?;
     let root = tree.root_node();
     match action {
         Action::JoinArguments => {
@@ -148,6 +167,11 @@ impl Rules {
             _ => list == "array_initializer",
         }
     }
+}
+
+/// Whether structural edits exist for a language.
+pub fn supported(language: Language) -> bool {
+    Rules::of(language).is_some()
 }
 
 /// Surround With's templates for a language.
@@ -584,10 +608,9 @@ impl App {
         let src = e.file.text.to_string();
         let Some(e) = self.editor() else { return Vec::new() };
         let Some(tree) = e.file.tree().cloned() else { return Vec::new() };
-        let mut items: Vec<Item> = ACTIONS
-            .iter()
-            .filter(|&&a| edit(a, language, &tree, &src, at, &unit).is_ok())
-            .map(|&a| Item { label: label(a).into(), detail: "Edit".into(), target: Target::Action(a) })
+        let mut items: Vec<Item> = available(language, &tree, &src, at, &unit)
+            .into_iter()
+            .map(|a| Item { label: label(a).into(), detail: "Edit".into(), target: Target::Action(a) })
             .collect();
         if selected && !surround_templates(language).is_empty() {
             items.push(Item { label: "Surround With...".into(), detail: "Edit".into(), target: Target::Action(Action::SurroundWith) });
@@ -669,7 +692,7 @@ impl App {
 }
 
 /// The name Refactor / Quick Fix shows: the action's title without its "Edit: ".
-fn label(a: Action) -> &'static str {
+pub fn label(a: Action) -> &'static str {
     a.title().strip_prefix("Edit: ").unwrap_or(a.title())
 }
 
@@ -807,6 +830,7 @@ mod tests {
     }
 
     // spec: structural-edits.AC-010
+    // spec: headless-structural-edits.AC-005
     #[test]
     fn refactor_quick_fix_lists_the_edits_without_a_language_server() {
         use crate::config::Config;
@@ -816,6 +840,7 @@ mod tests {
         let path = dir.join("main.rs");
         let text = "fn main() {\n    total(width, height);\n}\n";
         std::fs::write(&path, text).unwrap();
+        let position = format!("{}:2:12", path.display());
         // A server command that does not exist: no language server answers.
         let lsp = [("rust".to_string(), vec!["codeos-no-such-server".to_string()])].into();
         let config = Config { icons: Icons::None, vim: true, lsp, problems: Vec::new(), format_on_save: false, theme: "dark".into(), wrap: false, inlay_hints: true, transparent: false, relative_numbers: false, inline_diagnostics: true, highlight_references: true, semantic_highlighting: true, sticky_scroll: true, test_lens: true, spell: crate::spell::Scope::Markdown, persistent_undo: true, quality: Default::default(), markdown_viewer: Vec::new() };
@@ -825,6 +850,10 @@ mod tests {
         let labels: Vec<String> = app.palette.as_ref().expect("the list opens").items.iter().map(|i| i.label.clone()).collect();
         // The only statement in main has none to swap with, so Move Statement is left out.
         assert_eq!(labels, ["Put Arguments on Separate Lines", "Move Argument Right"]);
+        // `codeos edit structural list` at the same position names the same edits.
+        let listed = crate::structcli::query("list", &position, None, None).unwrap();
+        let titles: Vec<&str> = listed.json["actions"].as_array().unwrap().iter().map(|a| a["title"].as_str().unwrap()).filter(|t| !t.starts_with("Surround")).collect();
+        assert_eq!(titles, labels);
         // Choosing one applies it.
         app.palette_accept(false);
         assert_eq!(app.current().unwrap().file.text.to_string(), "fn main() {\n    total(\n        width,\n        height,\n    );\n}\n");

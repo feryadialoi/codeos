@@ -49,6 +49,7 @@ mod sticky;
 mod snippet;
 mod spell;
 mod structural;
+mod structcli;
 mod terminal;
 mod mcp;
 mod csv;
@@ -131,6 +132,7 @@ Usage: codeos [PATH]
        codeos symbols <file> [--all] [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
        codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
+       codeos edit structural <action> <file>:<line>:<column> [--with <template>] [--json]
        codeos lsp status | install <name>...
        codeos config check [FILE] | default | update
        codeos lsp warm [PATH] | stop

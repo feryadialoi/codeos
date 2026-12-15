@@ -31,6 +31,9 @@ Usage:
   codeos edit insert-after <file> <symbol> [--text-file F] [--json]
   codeos edit insert-before <file> <symbol> [--text-file F] [--json]
   codeos edit rename-param <file> <symbol> <param> <new_name> [--json]
+  codeos edit structural <action> <file>:<line>:<column> [--with <template>] [--json]
+    (split-args, join-args, arg-left, arg-right, statement-up, statement-down,
+     remove-surrounding, surround, list: codeos edit structural --help)
 
 <symbol> is a name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works.
 The last segment names the symbol, earlier ones narrow it by its containers; name@LINE
@@ -366,6 +369,9 @@ fn signature_start(rope: &Rope, sym: &Sym, end: usize) -> usize {
 /// `codeos edit ...`: reads the text (--text-file or stdin) here, then answers through the
 /// project's daemon or this process; the exit code.
 pub fn run(list: &[String]) -> i32 {
+    if list.first().is_some_and(|a| a == "structural") {
+        return crate::structcli::run(&list[1..]);
+    }
     if list.is_empty() || list.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return 0;
@@ -476,7 +482,7 @@ fn diagnostics_text(diag: &Output) -> String {
 }
 
 /// Writes `text` to `path` through a temporary file and a rename, keeping its permissions.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     f.text = Rope::from_str(text);
     f.changed();
