@@ -17,7 +17,7 @@ use crate::query;
 const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
-every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
+every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), the neighborhood of a symbol as a graph (graph), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
 compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
@@ -99,6 +99,15 @@ fn tools() -> Value {
             "description": "Before changing a function: what depends on the symbol at a position. Its callers as a tree depth levels deep, the tests that reach it (any reference or caller inside a test function) with the command that runs each, and the files that use it with a reference count.",
             "inputSchema": position_schema(json!({
                 "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Levels of callers to follow (default 2, at most 3)" } },
+            })),
+            "annotations": read_only,
+        },
+        {
+            "name": "graph",
+            "description": "The neighborhood of the symbol at a position as a graph, never the whole project: the symbol, its callers and callees (depth levels of calls), and the types that implement it or the interfaces and impl blocks of a type. Nodes are path:line places; edges are calls (caller to callee) and implements (implementer to interface). format text (default) is an indented tree in sections, mermaid a flowchart LR, json {nodes, edges}.",
+            "inputSchema": position_schema(json!({
+                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Levels of calls to follow (default 1, at most 3)" } },
+                "format": { "schema": { "type": "string", "enum": ["text", "mermaid", "json"], "description": "How the graph is printed (default text)" } },
             })),
             "annotations": read_only,
         },
@@ -312,6 +321,16 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
                 list.extend(["--depth".to_string(), n.to_string()]);
             }
             ("impact", list)
+        }
+        "graph" => {
+            let mut list = vec![position_arg(args)?];
+            if let Some(n) = args["depth"].as_u64() {
+                list.extend(["--depth".to_string(), n.to_string()]);
+            }
+            if let Some(f) = args["format"].as_str().filter(|f| !f.is_empty()) {
+                list.extend(["--format".to_string(), f.to_string()]);
+            }
+            ("graph", list)
         }
         "context" => {
             let mut list = vec![position_arg(args)?];
@@ -807,7 +826,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "implementations", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -818,6 +837,10 @@ mod tests {
         assert_eq!(command_for("definition", &a).unwrap(), ("def", vec!["src/a.rs:3:7".to_string()]));
         // spec: implementations.AC-004
         assert_eq!(command_for("implementations", &a).unwrap(), ("impl", vec!["src/a.rs:3:7".to_string()]));
+        // spec: symbol-graph.AC-009
+        let g = json!({ "file": "src/a.rs", "line": 3, "column": 7, "depth": 2, "format": "mermaid" });
+        assert_eq!(command_for("graph", &g).unwrap(), ("graph", vec!["src/a.rs:3:7".to_string(), "--depth".into(), "2".into(), "--format".into(), "mermaid".into()]));
+        assert_eq!(command_for("graph", &a).unwrap(), ("graph", vec!["src/a.rs:3:7".to_string()]));
         assert_eq!(command_for("symbols", &json!({ "file": "a.rs", "query": "Foo" })).unwrap().1, ["a.rs", "--query", "Foo"]);
         assert_eq!(command_for("diagnostics", &json!({ "files": ["a.rs", "b.rs"] })).unwrap(), ("diagnostics", vec!["a.rs".into(), "b.rs".into()]));
         let r = json!({ "file": "a.rs", "line": 1, "column": 4, "new_name": "next", "dry_run": true });

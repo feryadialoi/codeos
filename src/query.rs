@@ -30,6 +30,11 @@ Usage:
   codeos impact <file>:<line>:<column> [--depth N] [--json]
                                                    Before changing a function: its callers, the
                                                    tests that reach it, the files that use it
+  codeos graph <file>:<line>:<column> [--depth N] [--format text|mermaid|json]
+                                                   The symbol, its callers and callees (N levels,
+                                                   1 to 3) and what implements it or what it
+                                                   implements, as a tree, a mermaid flowchart
+                                                   or JSON nodes and edges
   codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
                                                    Before editing a symbol: its docs, source,
                                                    types, callers and tests, within a token budget
@@ -119,6 +124,8 @@ pub struct Args {
     pub depth: Option<usize>,
     /// context: --budget, tokens the answer may take.
     pub budget: Option<usize>,
+    /// graph: --format, how the graph is printed (text, mermaid or json).
+    pub format: Option<String>,
     /// verify: --base, the git ref the change is measured from.
     pub base: Option<String>,
     /// verify: --covered, files the tests already ran.
@@ -129,7 +136,7 @@ pub struct Args {
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -145,6 +152,10 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--depth" => {
                 let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=crate::calls::MAX_DEPTH).contains(n));
                 out.depth = Some(n.ok_or(format!("--depth needs a number from 1 to {}", crate::calls::MAX_DEPTH))?);
+            }
+            "--format" => {
+                let f = it.next().filter(|f| crate::graph::FORMATS.contains(&f.as_str()));
+                out.format = Some(f.ok_or(format!("--format needs one of {}", crate::graph::FORMATS.join(", ")))?.clone());
             }
             "--budget" => {
                 let n = it.next().and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 1);
@@ -218,6 +229,10 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
         },
         "impact" => match a.positional.as_slice() {
             [target] => crate::impact::query(sessions, target, a.depth.unwrap_or(crate::impact::DEFAULT_DEPTH)),
+            _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
+        },
+        "graph" => match a.positional.as_slice() {
+            [target] => crate::graph::query(sessions, target, a.depth.unwrap_or(crate::graph::DEFAULT_DEPTH), a.format.as_deref().unwrap_or("text")),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "context" => match a.positional.as_slice() {

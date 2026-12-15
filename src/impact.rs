@@ -207,7 +207,7 @@ mod tests {
     }
 
     fn row(name: &str, path: &str, line: usize, depth: usize, sites: Vec<(usize, usize)>) -> Row {
-        Row { name: name.into(), path: path.into(), line, column: 1, sites, depth, recursive: false }
+        Row { name: name.into(), path: path.into(), line, column: 1, sites, depth, recursive: false, home: (path.into(), line, 1), kind: "function" }
     }
 
     #[test]

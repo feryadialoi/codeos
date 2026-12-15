@@ -413,6 +413,9 @@ pub struct Row {
     pub depth: usize,
     /// The function is already on the way up to the root: its calls are not followed.
     pub recursive: bool,
+    /// The function's own place (path, line, column of its name), and its kind.
+    pub home: (String, usize, usize),
+    pub kind: &'static str,
 }
 
 /// The rows as grep-like lines: `path:line:column  name`, the name indented by depth.
@@ -482,7 +485,8 @@ pub fn tree(session: &mut Session, path: &std::path::Path, text: &ropey::Rope, p
     for item in prepared(&result) {
         let Some((p, at)) = item_place(&item) else { continue };
         let place = Texts::new(session).place(session, &p, &at);
-        rows.push(Row { name: name_of(&item), path: place.path, line: place.line, column: place.column, sites: vec![(place.line, place.column)], depth: 0, recursive: false });
+        let home = (place.path.clone(), place.line, place.column);
+        rows.push(Row { name: name_of(&item), path: place.path, line: place.line, column: place.column, sites: vec![(place.line, place.column)], depth: 0, recursive: false, home, kind: crate::query::kind_name(&item["kind"]) });
         let mut above = HashSet::new();
         above.extend(identity(&item));
         walk(session, &item, outgoing, 1, depth, &mut above, &mut rows)?;
@@ -507,7 +511,16 @@ fn walk(
         let places: Vec<_> = call.sites.iter().map(|s| texts.place(session, &call.path, s)).collect();
         let id = identity(&call.item);
         let recursive = id.as_ref().is_some_and(|i| above.contains(i));
+        let home = match item_place(&call.item) {
+            Some((p, at)) => {
+                let own = texts.place(session, &p, &at);
+                (own.path, own.line, own.column)
+            }
+            None => (places[0].path.clone(), places[0].line, places[0].column),
+        };
         rows.push(Row {
+            home,
+            kind: crate::query::kind_name(&call.item["kind"]),
             name: call.name.clone(),
             path: places[0].path.clone(),
             line: places[0].line,
@@ -617,7 +630,7 @@ mod tests {
     }
 
     fn row(name: &str, line: usize, depth: usize) -> Row {
-        Row { name: name.into(), path: "src/a.rs".into(), line, column: 5, sites: vec![(line, 5)], depth, recursive: false }
+        Row { name: name.into(), path: "src/a.rs".into(), line, column: 5, sites: vec![(line, 5)], depth, recursive: false, home: ("src/a.rs".into(), line, 5), kind: "function" }
     }
 
     #[test]
