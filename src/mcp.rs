@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), every error and warning in the whole project (problems), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -125,6 +125,18 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": { "files": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The files to check" } },
                 "required": ["files"],
+            },
+            "annotations": read_only,
+        },
+        {
+            "name": "problems",
+            "description": "Every error and warning in the whole project, files nobody opened included (rust-analyzer's cargo check results too), sorted by file then line, then a count line (N errors, M warnings in K files); the first 500, and it says when there are more. Use to see what is broken across the project, where diagnostics needs the files named.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dir": { "type": "string", "description": "The folder to check, absolute or relative to the working directory (default: the working directory); paths in the answer are relative to it" },
+                    "severity": { "type": "string", "enum": ["error", "warning"], "description": "List only errors, or only warnings" },
+                },
             },
             "annotations": read_only,
         },
@@ -329,6 +341,13 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
                 return Err("files is required: a list of at least one file".into());
             }
             ("diagnostics", files)
+        }
+        "problems" => {
+            let mut list: Vec<String> = args["dir"].as_str().filter(|d| !d.is_empty()).map(String::from).into_iter().collect();
+            if let Some(s) = args["severity"].as_str().filter(|s| !s.is_empty()) {
+                list.extend(["--severity".to_string(), s.to_string()]);
+            }
+            ("problems", list)
         }
         "debug_snapshot" => {
             let breaks: Vec<String> = args["breakpoints"].as_array().into_iter().flatten().filter_map(|b| b.as_str().map(String::from)).collect();
@@ -710,7 +729,7 @@ Usage:
                                              agy, opencode, pi
   codeos mcp tools                           The tools it offers
 
-Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, debug_snapshot, test,
+Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, problems, debug_snapshot, test,
 verify, review_comments, review_done, rename, replace_symbol, insert_after_symbol,
 insert_before_symbol, rename_param. They answer like the codeos
 commands of the same names and share their per-project daemon.";
@@ -800,7 +819,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -822,6 +841,10 @@ mod tests {
         assert_eq!(command_for("rename", &r).unwrap().1, ["a.rs:1:4", "next", "--json", "--dry-run"]);
         assert!(command_for("refs", &json!({ "file": "a.rs", "line": 0, "column": 1 })).unwrap_err().contains("line"));
         assert!(command_for("diagnostics", &json!({})).is_err());
+        // spec: project-problems.AC-009
+        assert_eq!(command_for("problems", &json!({ "dir": "x", "severity": "error" })).unwrap(), ("problems", vec!["x".into(), "--severity".into(), "error".into()]));
+        assert_eq!(command_for("problems", &json!({})).unwrap(), ("problems", Vec::<String>::new()));
+        assert!(tools().as_array().unwrap().iter().any(|t| t["name"] == "problems"));
         assert_eq!(command_for("calls", &a).unwrap(), ("calls", vec!["src/a.rs:3:7".to_string()]));
         let c = json!({ "file": "a.rs", "line": 2, "column": 5, "outgoing": true, "depth": 2 });
         assert_eq!(command_for("calls", &c).unwrap().1, ["a.rs:2:5", "--outgoing", "--depth", "2"]);

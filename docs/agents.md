@@ -16,7 +16,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
   - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
-    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename) ·
+    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [problems](#codeos-problems) · [rename](#codeos-rename) ·
     [edit](#codeos-edit)
   - [The background daemon](#the-background-daemon)
 - [Verify your change](#codeos-verify)
@@ -287,6 +287,35 @@ Files of different languages are asked of their own servers in one call.
 
 `severity` is `error`, `warning`, `info` or `hint`; `message` is the full message; `text` is
 the line. The command exits 0 whatever it finds: read `errors` to decide.
+
+### codeos problems
+
+Every error and warning in the project, like an IDE's Problems view: `codeos diagnostics`
+for the files you did not name. `codeos problems [<dir>] [--severity error|warning]` checks
+the source files under `<dir>` (the current folder by default; the files Go to File lists, so
+`.gitignore` is honored). A server that answers `workspace/diagnostic` is asked once; for the
+others every file is opened in its server and its diagnostics collected as `diagnostics`
+does, so for Rust the `cargo check` results are in. `--severity` lists only errors or only
+warnings. Paths are relative to `<dir>`.
+
+```
+$ codeos problems
+src/util.rs:4:13  error E0382  borrow of moved value: `s` [rustc]
+src/util.rs:5:9  warning unused_variables  unused variable: `unused` [rustc]
+1 error, 1 warning in 1 file
+```
+
+After the count line: `Showing the first 500 of N problems` when there are more than 500
+(the count line counts all), then `not checked: <language>: <why>` for a server that did not
+run. The first call in a project waits for each server to load and check (a minute for a
+cold Rust crate); a later one answers from the warm servers in the daemon.
+
+```json
+{"ok": true, "servers": ["rust-analyzer"], "errors": 1, "warnings": 1, "files": 1,
+ "total": 2, "shown": 2, "truncated": false, "notes": [],
+ "problems": [{"path": "src/util.rs", "line": 4, "column": 13, "severity": "error",
+   "code": "E0382", "source": "rustc", "message": "borrow of moved value: `s`\n...", "text": "let n = s.len() + t.len();"}]}
+```
 
 ### codeos rename
 
@@ -580,6 +609,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `context` | `file`, `line`, `column`, `budget` (optional) | `codeos context` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
+| `problems` | `dir`, `severity` (both optional) | `codeos problems` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
 | `test` | `file`, `line` (optional), `timeout`; or `changed`, `base` (optional) instead of a file | `codeos test` |
 | `verify` | `base`, `timeout` (both optional) | `codeos verify` |

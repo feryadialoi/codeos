@@ -594,26 +594,37 @@ impl PreviewCache {
     }
 }
 
-/// The project's files for Go to File, relative to `root`, honoring .gitignore.
-pub fn project_files(root: &Path) -> Vec<Item> {
+/// The project's files under `root` (at most 50,000), honoring .gitignore: the list Go to
+/// File shows and `codeos problems` checks.
+pub fn project_paths(root: &Path) -> Vec<PathBuf> {
     let walker = ignore::WalkBuilder::new(root)
         .hidden(false)
         .require_git(false)
         .filter_entry(|e| e.file_name() != ".git")
         .build();
-    let mut items = Vec::new();
+    let mut paths = Vec::new();
     for entry in walker.flatten() {
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
-        let path = entry.into_path();
-        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
-        let detail = Path::new(&rel).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        items.push(Item { label: rel, detail, target: Target::File(path) });
-        if items.len() >= 50_000 {
+        paths.push(entry.into_path());
+        if paths.len() >= 50_000 {
             break;
         }
     }
+    paths
+}
+
+/// The project's files for Go to File, relative to `root`, honoring .gitignore.
+pub fn project_files(root: &Path) -> Vec<Item> {
+    let mut items: Vec<Item> = project_paths(root)
+        .into_iter()
+        .map(|path| {
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+            let detail = Path::new(&rel).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            Item { label: rel, detail, target: Target::File(path) }
+        })
+        .collect();
     items.sort_by(|a, b| a.label.len().cmp(&b.label.len()).then_with(|| a.label.cmp(&b.label)));
     items
 }

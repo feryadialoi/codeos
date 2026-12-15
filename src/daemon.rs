@@ -39,6 +39,12 @@ pub fn socket_for(root: &Path) -> PathBuf {
 
 /// The project of a command's first file argument.
 fn root_of(command: &str, a: &query::Args) -> Option<PathBuf> {
+    // problems names a folder (the current one by default): the project holding it. A file
+    // name below it makes `project_root` start at the folder itself.
+    if command == "problems" {
+        let dir = full_path(a.positional.first().map_or(".", String::as_str)).ok()?;
+        return Some(project_root(&dir.join("_")));
+    }
     let first = if command == "edit" { a.positional.get(1)? } else { a.positional.first()? };
     let file = if matches!(command, "refs" | "def" | "hover" | "calls" | "impact" | "context") { parse_target(first).ok()?.0 } else { first.clone() };
     Some(project_root(&full_path(&file).ok()?))
