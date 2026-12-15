@@ -372,6 +372,17 @@ impl Session {
         }
     }
 
+    /// Waits until the server has answered initialize, so `capabilities` is known; unlike
+    /// `loaded` it does not wait for the project to finish loading.
+    pub fn initialized(&mut self) -> Result<(), String> {
+        let since = Instant::now();
+        while !self.server.ready {
+            self.deadline_passed(since)?;
+            self.pump(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+
     /// What the server said it can do, in its answer to initialize.
     pub fn capabilities(&self) -> &Value {
         &self.server.capabilities

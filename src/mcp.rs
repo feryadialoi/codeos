@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), formatting only the lines you changed (format with changed: true), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -266,6 +266,20 @@ fn tools() -> Value {
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         },
+        {
+            "name": "format",
+            "description": "Formats files and saves them. With changed: true only the lines changed against git (HEAD, uncommitted changes included, or the merge base with base) are formatted, through the language server's range formatting; the rest of the file is never touched. Use changed: true on files you edited, never format a whole file you only changed in part. A server that cannot format ranges is reported and the file left as it was. Returns each file with the lines formatted.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "The files to format, relative to the project or absolute" },
+                    "changed": { "type": "boolean", "description": "Only the lines changed against git" },
+                    "base": { "type": "string", "description": "With changed: also the lines changed since the merge base of this git ref and HEAD" },
+                },
+                "required": ["files"],
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        },
     ])
 }
 
@@ -367,6 +381,19 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
             }
             ("rename", list)
         }
+        "format" => {
+            let mut list: Vec<String> = args["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(String::from)).collect();
+            if list.is_empty() {
+                return Err("files is required: a list of at least one file".into());
+            }
+            if args["changed"] == true {
+                list.push("--changed".into());
+                if let Some(b) = args["base"].as_str().filter(|b| !b.is_empty()) {
+                    list.extend(["--base".to_string(), b.to_string()]);
+                }
+            }
+            ("format", list)
+        }
         other => return Err(format!("unknown tool {other}")),
     })
 }
@@ -422,6 +449,7 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
         None => query::args(&list).and_then(|a| query::answer(command, &a, sessions)),
     };
     match result {
+        Ok(out) if out.json["ok"] == false => text_result(out.text, true),
         Ok(out) if out.text.is_empty() => text_result("nothing found".into(), false),
         Ok(out) => text_result(out.text, false),
         Err(e) => text_result(e, true),
@@ -800,7 +828,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move", "format"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -822,6 +850,11 @@ mod tests {
         assert_eq!(command_for("rename", &r).unwrap().1, ["a.rs:1:4", "next", "--json", "--dry-run"]);
         assert!(command_for("refs", &json!({ "file": "a.rs", "line": 0, "column": 1 })).unwrap_err().contains("line"));
         assert!(command_for("diagnostics", &json!({})).is_err());
+        // spec: format-changed.AC-011
+        let f = json!({ "files": ["a.rs", "b.go"], "changed": true, "base": "main" });
+        assert_eq!(command_for("format", &f).unwrap(), ("format", vec!["a.rs".to_string(), "b.go".into(), "--changed".into(), "--base".into(), "main".into()]));
+        assert_eq!(command_for("format", &json!({ "files": ["a.rs"] })).unwrap().1, ["a.rs"]);
+        assert!(command_for("format", &json!({})).is_err());
         assert_eq!(command_for("calls", &a).unwrap(), ("calls", vec!["src/a.rs:3:7".to_string()]));
         let c = json!({ "file": "a.rs", "line": 2, "column": 5, "outgoing": true, "depth": 2 });
         assert_eq!(command_for("calls", &c).unwrap().1, ["a.rs:2:5", "--outgoing", "--depth", "2"]);

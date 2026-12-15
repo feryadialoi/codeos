@@ -343,6 +343,33 @@ src/lib.rs:26:9  error E0425  cannot find value `undefined_name` in this scope [
 "diagnostics": [...as codeos diagnostics]}`; `rename-param` adds `param`, `new_name`, `edits`,
 `files` and `leftovers`. The command exits 0 when the edit was made: read `errors`.
 
+### codeos format
+
+```
+codeos format <file>... [--changed] [--base <ref>] [--json]
+```
+
+Formats files and saves them. Without `--changed` it formats the whole file as the editor's
+Format Document does: the file's external formatter (rustfmt, gofmt, ...), else the language
+server. With `--changed` it formats only the lines changed against git (HEAD, or the merge
+base of `--base` and HEAD; uncommitted changes included; an untracked file counts whole),
+by asking the server's `textDocument/rangeFormatting` once per changed range and applying
+the edits last range first. Use it on files you edited: it never reformats code you did not
+write. A server that cannot format ranges is named and the file is left as it was, since
+`--changed` never falls back to the whole file. gopls and rust-analyzer do not offer range
+formatting (rust-analyzer only with a nightly rustfmt and `rustfmt.rangeFormatting.enable`).
+
+```
+$ codeos format src/lib.rs --changed
+src/lib.rs  formatted lines 12-14, 30
+$ codeos format src/lib.rs --changed
+src/lib.rs  no changed lines
+```
+
+Each file prints `formatted lines A-B`, `already formatted`, `no changed lines` or
+`not formatted: <why>`. `--json`: `{"ok", "files": [{"path", "status", "formatted":
+[[first, last]...], "error"}]}`. Exits 1 when any file was not formatted.
+
 ### codeos mv
 
 Moves or renames a file or folder and updates what refers to it, through the language
@@ -592,6 +619,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
 | `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
+| `format` | `files`, `changed`, `base` (both optional) | `codeos format` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
 as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and

@@ -288,6 +288,7 @@ the final say over what lands in your checkout.
 | Agent | After editing: is my change OK? Errors, tests of what changed, untested callers | `codeos verify [--base <ref>]` |
 | You and an agent | Program by showing the result: save a command's output, edit it into what it should print, and the difference is the agent's task | `codeos shape new <name> -- <command>`, `codeos shape check` |
 | Agent | Replace or insert a function by name, rename a parameter, then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param <file> <symbol> ...` |
+| Agent | Format only the lines it changed (never the whole file), through the server's range formatting | `codeos format <file>... --changed [--base <ref>]` (MCP `format`) |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |

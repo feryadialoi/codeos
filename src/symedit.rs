@@ -476,7 +476,7 @@ fn diagnostics_text(diag: &Output) -> String {
 }
 
 /// Writes `text` to `path` through a temporary file and a rename, keeping its permissions.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     f.text = Rope::from_str(text);
     f.changed();

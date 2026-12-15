@@ -31,6 +31,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |
 | Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |
 | Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
+| Format the lines you changed, never the whole file (the tool `format` with `changed: true`) | `codeos format <file>... --changed [--base <ref>]` |
 | Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
 | Run the tests of what you changed in git | `codeos test --changed` (`--base main`: the whole branch) |
 | The values at a line while a test runs, or where a test panics | `codeos debug --break <file>:<line> --run <test file>:<line> [--when <expr>]` |

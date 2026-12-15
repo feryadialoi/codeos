@@ -185,8 +185,9 @@ impl Report {
 // ---- git diff ----
 
 /// The changed line ranges (1-based, inclusive) of each file in `git diff -U0` output, by the
-/// file's new path. A pure deletion counts as the line it was cut at.
-pub fn parse_diff(diff: &str) -> Vec<(String, Vec<(usize, usize)>)> {
+/// file's new path. With `deletions` a pure deletion counts as the line it was cut at (verify);
+/// without, it is dropped since it has no line of its own (format).
+pub fn diff_ranges(diff: &str, deletions: bool) -> Vec<(String, Vec<(usize, usize)>)> {
     let mut out: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
     for l in diff.lines() {
         if let Some(path) = l.strip_prefix("+++ ") {
@@ -204,7 +205,9 @@ pub fn parse_diff(diff: &str) -> Vec<(String, Vec<(usize, usize)>)> {
                 Some((a, b)) => (a.parse::<usize>(), b.parse::<usize>()),
                 None => (spec.parse::<usize>(), Ok(1)),
             };
-            if let (Ok(start), Ok(count)) = (start, count) {
+            if let (Ok(start), Ok(count)) = (start, count)
+                && (deletions || count > 0)
+            {
                 let first = start.max(1);
                 ranges.push((first, if count == 0 { first } else { start + count - 1 }));
             }
@@ -284,8 +287,25 @@ pub fn is_covered(path: &str, covered: &[String]) -> bool {
 
 // ---- the language server part ----
 
-fn is_whole(path: &str, untracked: &[String]) -> bool {
+pub fn is_whole(path: &str, untracked: &[String]) -> bool {
     untracked.iter().any(|u| u == path)
+}
+
+/// Changed line ranges per file (relative to the git root), and the untracked files.
+pub type Changes = (HashMap<String, Vec<(usize, usize)>>, Vec<String>);
+
+/// The lines changed in the repository at `top`: per file (relative to `top`) its changed line
+/// ranges against HEAD, or against the merge base of `base` and HEAD, uncommitted changes
+/// included; and the files git does not track, which count as changed whole.
+pub fn changed_lines(top: &Path, base: Option<&str>, deletions: bool) -> Result<Changes, String> {
+    let reference = match base {
+        Some(b) => testcli::git(top, &["merge-base", b, "HEAD"]).map(|m| m.trim().to_string())?,
+        None => "HEAD".to_string(),
+    };
+    let diff = testcli::git(top, &["diff", "-U0", "--no-color", "--no-ext-diff", &reference]).unwrap_or_default();
+    let hunks = diff_ranges(&diff, deletions).into_iter().collect();
+    let untracked = testcli::git(top, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default().split('\0').filter(|f| !f.is_empty()).map(String::from).collect();
+    Ok((hunks, untracked))
 }
 
 /// Whether a diagnostic is the language server failing (its parser's result not decoding, a
@@ -343,13 +363,7 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
     }
 
     // Changed functions and their callers.
-    let reference = match &a.base {
-        Some(b) => testcli::git(&top, &["merge-base", b, "HEAD"]).map(|m| m.trim().to_string())?,
-        None => "HEAD".to_string(),
-    };
-    let diff = testcli::git(&top, &["diff", "-U0", "--no-color", "--no-ext-diff", &reference]).unwrap_or_default();
-    let hunks: HashMap<String, Vec<(usize, usize)>> = parse_diff(&diff).into_iter().collect();
-    let untracked: Vec<String> = testcli::git(&top, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default().split('\0').filter(|f| !f.is_empty()).map(String::from).collect();
+    let (hunks, untracked) = changed_lines(&top, a.base.as_deref(), true)?;
 
     let mut changed: Vec<(PathBuf, Sym)> = Vec::new();
     for path in &served {
@@ -774,8 +788,8 @@ mod tests {
 
     #[test]
     fn diff_hunks_become_line_ranges() {
-        assert_eq!(parse_diff(DIFF), vec![("src/a.rs".to_string(), vec![(3, 3), (10, 12), (22, 22)])]);
-        assert!(parse_diff("").is_empty());
+        assert_eq!(diff_ranges(DIFF, true), vec![("src/a.rs".to_string(), vec![(3, 3), (10, 12), (22, 22)])]);
+        assert!(diff_ranges("", true).is_empty());
     }
 
     fn sym(name: &str, function: bool, start: usize, end: usize) -> Sym {

@@ -134,6 +134,8 @@ Add `--dry-run` to see the edits without changing files.
 
 To move or rename a file and update `mod` lines and imports, run `codeos mv <from> <to>`.
 
+To format only the lines you changed, run `codeos format <file> --changed`. It asks the language server to format each changed range and never touches the rest of the file; a server that cannot format ranges is named and the file stays as it was.
+
 ## 8. Edit a symbol by name
 
 `codeos edit` changes a whole symbol by its name, not by matching text. The symbol is a name path such as `parse`, `Table::row_of` or `tests::parse_works`. The text comes from `--text-file` or from stdin.
@@ -223,6 +225,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
+| `format` | `codeos format` |
 | `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
 
