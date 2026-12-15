@@ -16,7 +16,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
 - [Language server queries](#language-server-queries)
   - [Positions and output](#positions-and-output)
   - [refs](#codeos-refs) · [calls](#codeos-calls) · [impact](#codeos-impact) · [context](#codeos-context) · [def](#codeos-def) · [hover](#codeos-hover) ·
-    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [rename](#codeos-rename) ·
+    [symbols](#codeos-symbols) · [diagnostics](#codeos-diagnostics) · [imports](#codeos-imports) · [rename](#codeos-rename) ·
     [edit](#codeos-edit)
   - [The background daemon](#the-background-daemon)
 - [Verify your change](#codeos-verify)
@@ -287,6 +287,36 @@ Files of different languages are asked of their own servers in one call.
 
 `severity` is `error`, `warning`, `info` or `hint`; `message` is the full message; `text` is
 the line. The command exits 0 whatever it finds: read `errors` to decide.
+
+### codeos imports
+
+After an edit, removes the unused imports of one or more files and sorts the rest, through
+the language server's Organize Imports (the code action `source.organizeImports` over the
+whole file). It saves each file and prints the lines it removed (`-`, old line number) and
+added (`+`, new line number), or `already organized`, and then does not write the file.
+
+```
+$ codeos imports src/server.go web/app.ts src/lib.rs
+server.go: organized, 2 lines removed, 0 lines added
+  -4  	"os"
+  -7  	"strings"
+web/app.ts: already organized
+src/lib.rs: rust-analyzer does not organize imports
+```
+
+A server without the action (rust-analyzer lists none) is reported for that file only, and
+the other files are still done. The command fails (exit 1) only when every file failed with
+an error, such as a file with no language server. gopls and typescript-language-server
+answer it. An action that arrives without its edit is resolved, and one that is a
+command is run, with the edits it makes applied too.
+
+```json
+{"ok": true, "files": [{"path": "server.go", "status": "organized",
+  "removed": [{"line": 4, "text": "\t\"os\""}], "added": []},
+ {"path": "src/lib.rs", "status": "unsupported", "reason": "rust-analyzer does not organize imports"}]}
+```
+
+`status` is `organized`, `already organized`, `unsupported` or `error` (with `error`).
 
 ### codeos rename
 
@@ -592,9 +622,10 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
 | `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
+| `organize_imports` | `files` (a list) | `codeos imports` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param` and `organize_imports` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:

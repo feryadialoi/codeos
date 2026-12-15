@@ -12,6 +12,9 @@ use crate::query::Output;
 
 const KIND: &str = "source.organizeImports";
 
+/// Lines with their numbers, from 1.
+type Lines = Vec<(usize, String)>;
+
 /// What happened to one file.
 #[derive(Debug, PartialEq)]
 enum Status {
@@ -30,7 +33,7 @@ pub fn query(sessions: &mut Sessions, files: &[String]) -> Result<Output, String
         .iter()
         .map(|file| match organize(sessions, file) {
             Ok(done) => done,
-            Err(e) => (file.clone(), Status::Error(e)),
+            Err(e) => (file.clone(), Status::Error(without_path(file, &e))),
         })
         .collect();
     if results.iter().all(|(_, s)| matches!(s, Status::Error(_))) {
@@ -39,6 +42,12 @@ pub fn query(sessions: &mut Sessions, files: &[String]) -> Result<Output, String
     let text = results.iter().map(|(file, s)| text_of(file, s)).collect();
     let list: Vec<Value> = results.iter().map(|(file, s)| json_of(file, s)).collect();
     Ok(Output { text, json: json!({ "files": list }) })
+}
+
+/// An error without the file's full path in front of it: the answer names the file as given.
+fn without_path(file: &str, error: &str) -> String {
+    let full = full_path(file).map(|p| p.display().to_string()).unwrap_or_else(|_| file.to_string());
+    error.strip_prefix(&format!("{full}: ")).unwrap_or(error).to_string()
 }
 
 fn organize(sessions: &mut Sessions, file: &str) -> Result<(String, Status), String> {
@@ -65,7 +74,7 @@ fn organize(sessions: &mut Sessions, file: &str) -> Result<(String, Status), Str
 }
 
 /// The lines taken out of `before` and put into `after`, with their line numbers (from 1).
-fn line_changes(before: &str, after: &str) -> (Vec<(usize, String)>, Vec<(usize, String)>) {
+fn line_changes(before: &str, after: &str) -> (Lines, Lines) {
     let (mut removed, mut added) = (Vec::new(), Vec::new());
     for change in TextDiff::from_lines(before, after).iter_all_changes() {
         let line = change.value().trim_end_matches(['\n', '\r']).to_string();

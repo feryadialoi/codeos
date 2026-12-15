@@ -88,8 +88,8 @@ fn a_file_without_the_action_is_reported_beside_the_organized_one() {
     write(&dir, "notes/readme.txt", "not code\n");
     let Some(run) = imports(&dir, &["go/main.go", "notes/readme.txt"]) else { return };
     assert!(run.ok, "one file was organized, so the command succeeds: {}", run.out);
-    assert!(run.out.contains("go/main.go: organized"), "{}", run.out);
-    assert!(run.out.contains("notes/readme.txt:"), "{}", run.out);
+    assert!(run.out.contains("main.go: organized"), "{}", run.out);
+    assert!(run.out.contains("notes/readme.txt: unknown language"), "{}", run.out);
     assert!(!std::fs::read_to_string(dir.join("go/main.go")).unwrap().contains("\"os\""));
 
     // Every file failing is a failed command.
@@ -123,9 +123,8 @@ fn rust_is_reported_for_what_rust_analyzer_does() {
     write(&dir, "src/lib.rs", source);
     let Some(run) = imports(&dir, &["src/lib.rs"]) else { return };
     // rust-analyzer lists no source.organizeImports kind: the file is named, not rewritten.
-    assert!(run.out.contains("src/lib.rs: rust-analyzer does not organize imports") || run.out.contains("src/lib.rs: organized") || run.out.contains("src/lib.rs: already organized"), "{}", run.out);
-    let text = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
-    assert!(text.contains("pub fn one() -> u32"), "{text}");
+    assert!(run.out.contains("src/lib.rs: rust-analyzer does not organize imports"), "{}", run.out);
+    assert_eq!(std::fs::read_to_string(dir.join("src/lib.rs")).unwrap(), source);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

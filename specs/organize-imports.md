@@ -47,9 +47,8 @@ which `codeos fix` uses too.
 - R-007: For Rust the answer is what rust-analyzer gives: it does not offer
   `source.organizeImports` (it merges and sorts imports through its own assists, not as that
   source action), and the command says so for that file.
-  - AC-007: Given a Rust file with an unused import, when `codeos imports` runs, then the file
-    is reported, with `already organized` or the lines changed, or as not supported, and the
-    file is a valid Rust file afterwards.
+  - AC-007: Given a Rust file with unsorted imports, when `codeos imports` runs, then the
+    output says `rust-analyzer does not organize imports` and the file is unchanged.
 - R-008: The docs list the command and the tool: `docs/agents.md`, the tutorial page
   `docs/tutorial/11-ai-agent-cli-and-mcp.md`, `README.md` and the codeos-code-intel skill.
   - AC-008: Given those four files, when read, then each names `codeos imports`, and the

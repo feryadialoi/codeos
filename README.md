@@ -289,6 +289,7 @@ the final say over what lands in your checkout.
 | You and an agent | Program by showing the result: save a command's output, edit it into what it should print, and the difference is the agent's task | `codeos shape new <name> -- <command>`, `codeos shape check` |
 | Agent | Replace or insert a function by name, rename a parameter, then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param <file> <symbol> ...` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
+| Agent | After an edit: remove unused imports and sort the rest through the language server | `codeos imports <file>...` |
 | Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |
