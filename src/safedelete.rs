@@ -121,28 +121,22 @@ pub fn query(sessions: &mut Sessions, positional: &[String], force: bool) -> Res
 
     let blockers = {
         let session = sessions.for_path(&path)?;
+        // Wait for the server's own "loaded" signal (initialize answered, no progress running).
+        session.loaded()?;
+        let refs = session.ask(
+            "textDocument/references",
+            |utf8| {
+                let mut p = position(utf8);
+                p["context"] = json!({ "includeDeclaration": true });
+                p
+            },
+            || Pending::References,
+        )?;
         // The answer includes the declaration itself, so one without it comes from a server that
-        // has not indexed the project yet; an empty answer there must not read as "no uses".
-        let mut tries = 0;
-        let refs = loop {
-            let refs = session.ask(
-                "textDocument/references",
-                |utf8| {
-                    let mut p = position(utf8);
-                    p["context"] = json!({ "includeDeclaration": true });
-                    p
-                },
-                || Pending::References,
-            )?;
-            if outside(&refs, &uri, first, last) != refs {
-                break refs;
-            }
-            tries += 1;
-            if tries >= 15 {
-                return Err(format!("{}: the references of {} come back without its own declaration, so the server has not indexed the project; nothing deleted", session.program, sym.full()));
-            }
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        };
+        // has not indexed the project; an empty answer there must not read as "no uses".
+        if outside(&refs, &uri, first, last) == refs {
+            return Err(format!("{}: the references of {} come back without its own declaration, so the server has not indexed the project; nothing deleted", session.program, sym.full()));
+        }
         let uses = sorted(query::located(session, &outside(&refs, &uri, first, last)));
         let implementations = if can_be_implemented(&syms, sym) {
             let found = session.ask("textDocument/implementation", position, || Pending::Definition)?;
