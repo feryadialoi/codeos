@@ -38,6 +38,7 @@ Usage:
      remove-surrounding, surround, list: codeos edit structural --help)
   codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression> [--json]
   codeos edit remove-param <file> <symbol> <param-name> [--json]
+  codeos edit move-symbol <file> <symbol> <to-file> [--dry-run] [--json]
 
 <symbol> is a name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works.
 The last segment names the symbol, earlier ones narrow it by its containers; name@LINE

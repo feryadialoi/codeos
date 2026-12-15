@@ -19,6 +19,7 @@ mod impact;
 mod graph;
 mod symedit;
 mod signature;
+mod movesym;
 mod cli;
 mod clipboard;
 mod context;

@@ -52,6 +52,7 @@ Usage:
   codeos edit rename-param <file> <symbol> <param> <new>
   codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression>
   codeos edit remove-param <file> <symbol> <param-name>
+  codeos edit move-symbol <file> <symbol> <to-file> [--dry-run]
                                                    Edit a symbol by name, then its diagnostics
   codeos format <file>... [--changed] [--base <ref>] [--json]
                                                    Format and save files; with --changed only
@@ -150,11 +151,13 @@ pub struct Args {
     pub at: Option<usize>,
     /// edit add-param: --value, the argument every call gets.
     pub value: Option<String>,
+    /// edit move-symbol: --dry-run, only say what would change.
+    pub dry_run: bool,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, at: None, value: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, at: None, value: None, dry_run: false, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -164,6 +167,7 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
             "--at" => out.at = Some(it.next().and_then(|n| n.parse().ok()).ok_or("--at needs an index, 0 or more")?),
             "--value" => out.value = Some(it.next().ok_or("--value needs an expression")?.clone()),
+            "--dry-run" => out.dry_run = true,
             "--all" => out.all = true,
             "--changed" => out.changed = true,
             "--outgoing" => out.outgoing = true,
@@ -264,6 +268,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
         },
         "verify" => crate::verify::lsp_part(sessions, a),
         "edit" if matches!(a.positional.first().map(String::as_str), Some("add-param" | "remove-param")) => crate::signature::from_args(sessions, a),
+        "edit" if a.positional.first().is_some_and(|op| op == "move-symbol") => crate::movesym::query(sessions, &a.positional[1..], a.dry_run),
         "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
         "format" => crate::format_changed::query(sessions, &a.positional, a.changed, a.base.as_deref()),
         "symbols" => match a.positional.as_slice() {
@@ -462,6 +467,9 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>, all: bool) 
 /// One diagnostic as printed.
 pub(crate) struct Found {
     pub(crate) place: Place,
+    /// The file and the server's own diagnostic object, to ask for its quick fixes.
+    pub(crate) file: PathBuf,
+    pub(crate) raw: Value,
     pub(crate) severity: &'static str,
     pub(crate) code: String,
     pub(crate) source: String,
@@ -500,6 +508,8 @@ pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> 
                 };
                 found.push(Found {
                     place,
+                    file: path.clone(),
+                    raw: d.clone(),
                     severity: severity_name(d["severity"].as_u64().unwrap_or(1)),
                     code,
                     source: d["source"].as_str().unwrap_or("").to_string(),

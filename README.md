@@ -293,6 +293,7 @@ the final say over what lands in your checkout.
 | Agent | Replace or insert a function by name, rename, add or remove a parameter (every call follows), then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param\|add-param\|remove-param <file> <symbol> ...` |
 | Agent | Put arguments on one line or separate lines, move an argument or statement, surround lines with `if` or `for`, remove what surrounds them (Rust, Go, Java; the tool is `structural_edit`) | `codeos edit structural <action> <file>:<line>:<col>` |
 | Agent | Format only the lines it changed (never the whole file), through the server's range formatting | `codeos format <file>... --changed [--base <ref>]` (MCP `format`) |
+| Agent | Move a function, type or constant to another file (Rust module, Go file of the same package) and fix the paths and imports that refer to it | `codeos edit move-symbol <file> <symbol> <to-file> [--dry-run]`, MCP `move_symbol` |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
 | Agent | After an edit: remove unused imports and sort the rest through the language server | `codeos imports <file>...` |
 | Agent | List and apply the language server's quick fixes and refactors (MCP `code_actions`, `apply_code_action`) | `codeos fix <file>:<line>:<col> [--end <line>:<col>] [--apply <number\|title>]` |

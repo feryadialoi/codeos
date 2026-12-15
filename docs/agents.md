@@ -512,8 +512,20 @@ codeos edit insert-before <file> <symbol> [--text-file F]
 codeos edit rename-param <file> <symbol> <param> <new_name>
 codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression>
 codeos edit remove-param <file> <symbol> <param-name>
+codeos edit move-symbol <file> <symbol> <to-file> [--dry-run]
 ```
 
+- `move-symbol` moves a function, type or constant, with its doc comments and attributes, to
+  the end of another file (created when missing) and fixes what refers to it, like
+  IntelliJ's Move. Rust: the target is a module of the same crate; a `mod` line is added, a
+  private symbol used elsewhere becomes `pub(crate)`, paths and `use` lines (also an item of
+  a `use` group) are rewritten, and a reference with no path gets rust-analyzer's `Import`
+  quick fix. Go: the target is a file of the same package, and gopls organizes the imports of
+  both files. Other languages, a Go target in another package, a method in an `impl` and
+  a constant that depends on `iota` are refused with the reason. It ends with the
+  diagnostics of every file it touched; an error left is listed under `Not fixed`, with
+  `unfixed` in `--json`. `--dry-run` lists the plan and changes nothing (the imports the
+  server adds are known only after the move).
 - `replace` swaps the whole symbol, the doc comments and attributes directly above it
   included (no blank line between), for the text.
 - `insert-after` and `insert-before` add the text as a sibling with one blank line between.
@@ -908,6 +920,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
 | `add_param` | `file`, `symbol`, `param`, `at`, `value` | `codeos edit add-param` |
 | `remove_param` | `file`, `symbol`, `param` | `codeos edit remove-param` |
+| `move_symbol` | `file`, `symbol`, `to`, `dry_run` (optional) | `codeos edit move-symbol` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
 | `structural_edit` | `file`, `line`, `column`, `action`, `with`, `end_line` (the last two optional) | `codeos edit structural` |
 | `deps` | `file` | `codeos deps` |
