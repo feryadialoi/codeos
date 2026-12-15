@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), where the type of a variable or expression is defined (type_definition), \
 every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), the neighborhood of a symbol as a graph (graph), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), the files a file imports and the files that import it (deps), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), formatting only the lines you changed (format with changed: true), the language server's quick fixes and refactors (code_actions lists them, apply_code_action runs one), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param, add_param, remove_param), moving a symbol to another file with its references fixed (move_symbol), unused imports removed and the rest sorted after an edit (organize_imports), and structural edits at a position (structural_edit); find searches code by its syntax tree (patterns like `$A.unwrap()`, no server needed) and syntax shows the nodes at a position. Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), formatting only the lines you changed (format with changed: true), the language server's quick fixes and refactors (code_actions lists them, apply_code_action runs one), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param, add_param, remove_param), moving a symbol to another file with its references fixed (move_symbol), deleting a symbol only when nothing uses it (safe_delete), unused imports removed and the rest sorted after an edit (organize_imports), and structural edits at a position (structural_edit); find searches code by its syntax tree (patterns like `$A.unwrap()`, no server needed) and syntax shows the nodes at a position. Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -334,6 +334,12 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         },
         {
+            "name": "safe_delete",
+            "description": "Deletes a symbol (with its doc comments and attributes) only when nothing uses it. The symbol is a name path as in replace_symbol. Uses come from the language server, without the symbol's own declaration and uses inside its own body (recursion). With uses, or implementations for a trait or interface, nothing is deleted and each is listed as path:line:column and the line's text (an error result). Set force to delete anyway: the places that now break are listed. Returns the lines removed and the file's diagnostics after the edit.",
+            "inputSchema": symbol_schema(json!({ "force": { "schema": { "type": "boolean", "description": "Delete although the symbol is used" } } })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+        },
+        {
             "name": "move",
             "description": "Moves or renames a file or folder and updates what refers to it through the language server: Rust mod declarations and paths (rust-analyzer), TypeScript and JavaScript import paths (tsc --lsp, typescript-language-server). Use instead of mv or git mv, which leave those references broken. Reports each reference changed. Set dry_run to only see them.",
             "inputSchema": {
@@ -510,6 +516,13 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
             };
             ("edit", vec![op.into(), string_arg(args, "file")?, string_arg(args, "symbol")?, "--text".into(), string_arg(args, "text")?])
         }
+        "safe_delete" => {
+            let mut list = vec!["safe-delete".to_string(), string_arg(args, "file")?, string_arg(args, "symbol")?];
+            if args["force"] == true {
+                list.push("--force".into());
+            }
+            ("edit", list)
+        }
         "rename_param" => (
             "edit",
             vec!["rename-param".into(), string_arg(args, "file")?, string_arg(args, "symbol")?, string_arg(args, "param")?, string_arg(args, "new_name")?],
@@ -654,7 +667,8 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     match result {
         Ok(out) if out.json["ok"] == false => text_result(out.text, true),
         Ok(out) if out.text.is_empty() => text_result("nothing found".into(), false),
-        Ok(out) => text_result(out.text, false),
+        // `ok: false` is a refusal (safe_delete found uses): the text lists them.
+        Ok(out) => text_result(out.text, out.json["ok"] == false),
         Err(e) => text_result(e, true),
     }
 }
@@ -943,7 +957,7 @@ Usage:
 
 Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, debug_snapshot, test,
 verify, review_comments, review_done, rename, replace_symbol, insert_after_symbol,
-insert_before_symbol, rename_param, add_param, remove_param, move_symbol, move, structural_edit, find, syntax, organize_imports. They answer like the codeos
+insert_before_symbol, rename_param, add_param, remove_param, move_symbol, safe_delete, move, structural_edit, find, syntax, organize_imports. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -1031,7 +1045,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "move", "structural_edit", "find", "syntax", "format", "organize_imports"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -1123,7 +1137,13 @@ mod tests {
             command_for("replace_symbol", &json!({ "file": "a.rs", "symbol": "T::f", "text": "fn f() {}" })).unwrap(),
             ("edit", vec!["replace".to_string(), "a.rs".into(), "T::f".into(), "--text".into(), "fn f() {}".into()])
         );
-        assert_eq!(command_for("insert_after_symbol", &json!({ "file": "a.rs", "symbol": "f", "text": "x" })).unwrap().1[0], "insert-after");
+        // spec: safe-delete.AC-011
+        assert_eq!(
+            command_for("safe_delete", &json!({ "file": "a.rs", "symbol": "f", "force": true })).unwrap(),
+            ("edit", vec!["safe-delete".to_string(), "a.rs".into(), "f".into(), "--force".into()])
+        );
+        assert_eq!(command_for("safe_delete", &json!({ "file": "a.rs", "symbol": "f" })).unwrap().1, ["safe-delete", "a.rs", "f"]);
+        assert_eq!(command_for("insert_after_symbol",&json!({ "file": "a.rs", "symbol": "f", "text": "x" })).unwrap().1[0], "insert-after");
         assert_eq!(command_for("rename_param", &json!({ "file": "a.rs", "symbol": "f", "param": "a", "new_name": "b" })).unwrap().1, ["rename-param", "a.rs", "f", "a", "b"]);
         // spec: change-signature.AC-013
         let add = json!({ "file": "a.rs", "symbol": "f", "param": "n: u8", "at": 1, "value": "3" });

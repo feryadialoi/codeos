@@ -153,11 +153,13 @@ pub struct Args {
     pub value: Option<String>,
     /// edit move-symbol: --dry-run, only say what would change.
     pub dry_run: bool,
+    /// edit safe-delete: --force, delete although the symbol is used.
+    pub force: bool,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, at: None, value: None, dry_run: false, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, at: None, value: None, dry_run: false, force: false, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -170,6 +172,7 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--dry-run" => out.dry_run = true,
             "--all" => out.all = true,
             "--changed" => out.changed = true,
+            "--force" => out.force = true,
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
             "--base" => out.base = Some(it.next().ok_or("--base needs a git ref")?.clone()),
@@ -219,7 +222,8 @@ pub fn run(command: &str, list: &[String]) -> i32 {
 pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i32 {
     match result {
         Ok(out) => {
-            // An answer can say it did not fully work (format: a file failed) with "ok": false.
+            // An answer can say it did not fully work (format: a file failed, safe-delete: refused
+            // because the symbol is used) with "ok": false. It is printed in full and exits 1.
             let ok = out.json["ok"] != false;
             if as_json {
                 let mut v = out.json;
@@ -269,7 +273,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
         "verify" => crate::verify::lsp_part(sessions, a),
         "edit" if matches!(a.positional.first().map(String::as_str), Some("add-param" | "remove-param")) => crate::signature::from_args(sessions, a),
         "edit" if a.positional.first().is_some_and(|op| op == "move-symbol") => crate::movesym::query(sessions, &a.positional[1..], a.dry_run),
-        "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
+        "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref(), a.force),
         "format" => crate::format_changed::query(sessions, &a.positional, a.changed, a.base.as_deref()),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref(), a.all),

@@ -513,6 +513,7 @@ codeos edit rename-param <file> <symbol> <param> <new_name>
 codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression>
 codeos edit remove-param <file> <symbol> <param-name>
 codeos edit move-symbol <file> <symbol> <to-file> [--dry-run]
+codeos edit safe-delete <file> <symbol> [--force]
 ```
 
 - `move-symbol` moves a function, type or constant, with its doc comments and attributes, to
@@ -526,6 +527,15 @@ codeos edit move-symbol <file> <symbol> <to-file> [--dry-run]
   diagnostics of every file it touched; an error left is listed under `Not fixed`, with
   `unfixed` in `--json`. `--dry-run` lists the plan and changes nothing (the imports the
   server adds are known only after the move).
+- `safe-delete` deletes the symbol, with its doc comments and attributes, only when nothing
+  uses it. Uses come from the language server, without the symbol's own declaration and the
+  uses inside its own lines (recursion). With uses it deletes nothing, lists each as
+  `path:line:column  text` and exits 1 (`--json`: `ok: false`, `uses`). A trait or interface,
+  and a method declared in one, also counts its implementations (`implementations` in `--json`).
+  `--force` deletes anyway and lists the places that now break. The blank lines around the
+  symbol are tidied, and the lines removed and the file's diagnostics come back.
+  A test function has no uses, so it is deleted like any other.
+
 - `replace` swaps the whole symbol, the doc comments and attributes directly above it
   included (no blank line between), for the text.
 - `insert-after` and `insert-before` add the text as a sibling with one blank line between.
@@ -921,6 +931,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `add_param` | `file`, `symbol`, `param`, `at`, `value` | `codeos edit add-param` |
 | `remove_param` | `file`, `symbol`, `param` | `codeos edit remove-param` |
 | `move_symbol` | `file`, `symbol`, `to`, `dry_run` (optional) | `codeos edit move-symbol` |
+| `safe_delete` | `file`, `symbol`, `force` (optional) | `codeos edit safe-delete` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
 | `structural_edit` | `file`, `line`, `column`, `action`, `with`, `end_line` (the last two optional) | `codeos edit structural` |
 | `deps` | `file` | `codeos deps` |
@@ -928,7 +939,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `organize_imports` | `files` (a list) | `codeos imports` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param`, `add_param`, `remove_param`, `structural_edit`, `format`, `organize_imports` and `apply_code_action` change and save files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `structural_edit`, `format`, `organize_imports` and `apply_code_action` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:

@@ -20,6 +20,7 @@ mod graph;
 mod symedit;
 mod signature;
 mod movesym;
+mod safedelete;
 mod cli;
 mod clipboard;
 mod context;
