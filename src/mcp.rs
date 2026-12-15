@@ -17,7 +17,7 @@ use crate::query;
 const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), where the type of a variable or expression is defined (type_definition), \
-every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), the neighborhood of a symbol as a graph (graph), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
+every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), the neighborhood of a symbol as a graph (graph), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), the files a file imports and the files that import it (deps), \
 compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param), and structural edits at a position (structural_edit); find searches code by its syntax tree (patterns like `$A.unwrap()`, no server needed) and syntax shows the nodes at a position. Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
@@ -135,6 +135,16 @@ fn tools() -> Value {
                     "query": { "type": "string", "description": "Search the whole project for symbols matching this text" },
                     "all": { "type": "boolean", "description": "Every symbol the language server lists, imports and locals included" },
                 },
+                "required": ["file"],
+            },
+            "annotations": read_only,
+        },
+        {
+            "name": "deps",
+            "description": "The project files a file imports, the packages outside the project it uses, and the project files that import it (Rust, Go, TypeScript, JavaScript, Python). Read from the source, no language server: use it before moving, splitting or deleting a file to see what depends on it. Paths are relative to the project folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "file": { "type": "string", "description": "The file, absolute or relative to the working directory" } },
                 "required": ["file"],
             },
             "annotations": read_only,
@@ -473,6 +483,12 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
     if name == "syntax" {
         return match crate::structfind::syntax_tool(args) {
             Ok(text) => text_result(text, false),
+            Err(e) => text_result(e, true),
+        };
+    }
+    if name == "deps" {
+        return match string_arg(args, "file").and_then(|file| crate::deps::query(&file)) {
+            Ok(out) => text_result(out.text, false),
             Err(e) => text_result(e, true),
         };
     }
@@ -881,7 +897,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move", "structural_edit", "find", "syntax"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move", "structural_edit", "find", "syntax"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -903,6 +919,25 @@ mod tests {
         assert_eq!(call("find", &json!({ "paths": [] }), &mut s)["isError"], true);
         assert_eq!(call("syntax", &json!({ "file": file.to_str().unwrap() }), &mut s)["isError"], true);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    // spec: file-deps.AC-009
+    fn the_deps_tool_answers_as_the_command() {
+        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("codeos-mcp-deps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        std::fs::write(dir.join("a.ts"), "import \"./b\";\nimport \"react\";\n").unwrap();
+        std::fs::write(dir.join("b.ts"), "").unwrap();
+        let file = dir.join("a.ts").to_string_lossy().into_owned();
+        let tools = tools();
+        assert!(tools.as_array().unwrap().iter().any(|t| t["name"] == "deps"));
+        let reply = call("deps", &json!({ "file": file }), &mut Sessions::default());
+        assert_eq!(reply["isError"], false);
+        assert_eq!(reply["content"][0]["text"], "imports (1)\n  b.ts\nexternal (1)\n  react\nimported by: none\n");
+        let missing = call("deps", &json!({}), &mut Sessions::default());
+        assert_eq!(missing["isError"], true);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
