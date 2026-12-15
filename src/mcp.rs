@@ -16,7 +16,7 @@ use crate::query;
 
 const PROTOCOL: &str = "2025-06-18";
 
-const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), \
+const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), where the type of a variable or expression is defined (type_definition), \
 every use of it (refs), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
 compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
@@ -64,6 +64,12 @@ fn tools() -> Value {
         {
             "name": "definition",
             "description": "Where the symbol at a position is defined: path:line:column and the line's text.",
+            "inputSchema": position_schema(json!({})),
+            "annotations": read_only,
+        },
+        {
+            "name": "type_definition",
+            "description": "From a variable, parameter or expression at a position to where its type is defined: path:line:column and the line's text. Use it when definition only reaches the variable's own declaration.",
             "inputSchema": position_schema(json!({})),
             "annotations": read_only,
         },
@@ -287,6 +293,7 @@ fn position_arg(args: &Value) -> Result<String, String> {
 fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), String> {
     Ok(match name {
         "definition" => ("def", vec![position_arg(args)?]),
+        "type_definition" => ("typedef", vec![position_arg(args)?]),
         "refs" => ("refs", vec![position_arg(args)?]),
         "hover" => ("hover", vec![position_arg(args)?]),
         "calls" => {
@@ -800,7 +807,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "hover", "calls", "impact", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -809,6 +816,8 @@ mod tests {
     fn tool_arguments_become_the_command_line() {
         let a = json!({ "file": "src/a.rs", "line": 3, "column": 7 });
         assert_eq!(command_for("definition", &a).unwrap(), ("def", vec!["src/a.rs:3:7".to_string()]));
+        // spec: type-definition.AC-003
+        assert_eq!(command_for("type_definition", &a).unwrap(), ("typedef", vec!["src/a.rs:3:7".to_string()]));
         assert_eq!(command_for("symbols", &json!({ "file": "a.rs", "query": "Foo" })).unwrap().1, ["a.rs", "--query", "Foo"]);
         assert_eq!(command_for("diagnostics", &json!({ "files": ["a.rs", "b.rs"] })).unwrap(), ("diagnostics", vec!["a.rs".into(), "b.rs".into()]));
         let r = json!({ "file": "a.rs", "line": 1, "column": 4, "new_name": "next", "dry_run": true });

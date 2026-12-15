@@ -40,7 +40,7 @@ pub fn socket_for(root: &Path) -> PathBuf {
 /// The project of a command's first file argument.
 fn root_of(command: &str, a: &query::Args) -> Option<PathBuf> {
     let first = if command == "edit" { a.positional.get(1)? } else { a.positional.first()? };
-    let file = if matches!(command, "refs" | "def" | "hover" | "calls" | "impact" | "context") { parse_target(first).ok()?.0 } else { first.clone() };
+    let file = if matches!(command, "refs" | "def" | "typedef" | "hover" | "calls" | "impact" | "context") { parse_target(first).ok()?.0 } else { first.clone() };
     Some(project_root(&full_path(&file).ok()?))
 }
 

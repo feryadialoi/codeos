@@ -225,6 +225,18 @@ src/review.rs:82:8  pub fn sources(top: &Path) -> Vec<Source> {
 JSON: `{"ok": true, "server": "...", "definitions": [{path, line, column, text}]}`. Into a
 dependency the path is outside the project and printed in full.
 
+### codeos typedef
+
+From a variable, parameter or expression to where its type is defined. `def` on a variable
+stops at the line that declares the variable; `typedef` goes on to the type.
+
+```
+$ codeos typedef src/main.rs:12:9
+src/foo.rs:3:12  pub struct Foo {
+```
+
+JSON: `{"ok": true, "server": "...", "type_definitions": [{path, line, column, text}]}`.
+
 ### codeos hover
 
 The symbol's type, signature and documentation, as the server's Markdown.
@@ -573,6 +585,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | Tool | Arguments | Same as |
 |---|---|---|
 | `definition` | `file`, `line`, `column` | `codeos def` |
+| `type_definition` | `file`, `line`, `column` | `codeos typedef` |
 | `refs` | `file`, `line`, `column` | `codeos refs` |
 | `hover` | `file`, `line`, `column` | `codeos hover` |
 | `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
