@@ -20,6 +20,9 @@ pub const USAGE: &str = "\
 Usage:
   codeos refs <file>:<line>:<column> [--json]      Every reference to the symbol there
   codeos def <file>:<line>:<column> [--json]       Where the symbol there is defined
+  codeos impl <file>:<line>:<column> [--json]      On an interface or trait: the types that
+                                                   implement it. On a type: the interfaces it
+                                                   implements or its impl blocks (per server)
   codeos hover <file>:<line>:<column> [--json]     Its type and docs
   codeos calls <file>:<line>:<column> [--outgoing] [--depth N] [--json]
                                                    Who calls the function there (--outgoing:
@@ -205,7 +208,7 @@ pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i3
 /// The answer to one command, from `sessions`.
 pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output, String> {
     match command {
-        "refs" | "def" | "hover" => match a.positional.as_slice() {
+        "refs" | "def" | "impl" | "hover" => match a.positional.as_slice() {
             [target] => at_position(sessions, command, target),
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
@@ -273,6 +276,15 @@ fn at_position(sessions: &mut Sessions, command: &str, target: &str) -> Result<O
             let result = session.ask("textDocument/definition", doc, || Pending::Definition)?;
             let places = located(session, &result);
             Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "definitions": places_json(&places) }) })
+        }
+        "impl" => {
+            // On an interface or trait: the types that implement it. On a concrete type (gopls,
+            // rust-analyzer): the interfaces it satisfies or its impl blocks.
+            let result = session.ask("textDocument/implementation", doc, || Pending::Definition)?;
+            let mut places = located(session, &result);
+            places.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+            places.dedup();
+            Ok(Output { text: places_text(&places), json: json!({ "server": session.program, "implementations": places_json(&places) }) })
         }
         _ => {
             let result = session.ask("textDocument/hover", doc, || Pending::Hover)?;
