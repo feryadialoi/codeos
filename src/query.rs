@@ -46,6 +46,8 @@ Usage:
                                                    (--all: every symbol, imports and locals too)
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
   codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
+  codeos imports <file>... [--json]                Remove unused imports and sort the rest (the
+                                                   server's Organize Imports), save, list the lines
   codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
   codeos edit rename-param <file> <symbol> <param> <new>
                                                    Edit a symbol by name, then its diagnostics
@@ -260,6 +262,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             _ => Err(format!("give one file\n\n{USAGE}")),
         },
         "diagnostics" if !a.positional.is_empty() => diagnostics(sessions, &a.positional),
+        "imports" if !a.positional.is_empty() => crate::imports::query(sessions, &a.positional),
         _ => Err(format!("give at least one file\n\n{USAGE}")),
     }
 }

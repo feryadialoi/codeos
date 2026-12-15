@@ -229,6 +229,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
 | `format` | `codeos format` |
+| `organize_imports` | `codeos imports` |
 | `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param` |
 | `structural_edit` | `codeos edit structural` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
@@ -298,6 +299,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos graph <file>:<line>:<col> [--depth N] [--format text\|mermaid\|json]` | The symbol, its callers, callees and implementations as a graph |
 | `codeos context <file>:<line>:<col> [--budget N]` | Everything about the symbol in one answer |
 | `codeos diagnostics <file>...` | Errors and warnings |
+| `codeos imports <file>...` | Remove unused imports and sort the rest, save, list the lines |
 | `codeos verify [--base <ref>]` | Is the change OK |
 | `codeos rename <file>:<line>:<col> <new_name> [--dry-run]` | Rename in every file |
 | `codeos mv <from> <to>` | Move a file and update references |

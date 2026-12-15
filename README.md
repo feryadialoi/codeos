@@ -294,6 +294,7 @@ the final say over what lands in your checkout.
 | Agent | Put arguments on one line or separate lines, move an argument or statement, surround lines with `if` or `for`, remove what surrounds them (Rust, Go, Java; the tool is `structural_edit`) | `codeos edit structural <action> <file>:<line>:<col>` |
 | Agent | Format only the lines it changed (never the whole file), through the server's range formatting | `codeos format <file>... --changed [--base <ref>]` (MCP `format`) |
 | Agent | Rename a symbol in every file | `codeos rename <file>:<line>:<col> <new_name>` |
+| Agent | After an edit: remove unused imports and sort the rest through the language server | `codeos imports <file>...` |
 | Both | Move or rename a file, updating `mod` lines and imports | Explorer `r`, `codeos mv <from> <to>` |
 | Agent | Run the test at a line; get pass or fail and each failure's `path:line` | `codeos test <file>:<line>` |
 | Agent | The stack and variables at a line, or where a test panics | `codeos debug --break <file>:<line> --run <test>:<line>` |

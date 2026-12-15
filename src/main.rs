@@ -1,7 +1,9 @@
 //! CodeOS: a code editor for the terminal.
 
+mod actions;
 mod annotate;
 mod app;
+mod imports;
 mod bend2;
 mod bendcheck;
 mod calls;
@@ -138,6 +140,7 @@ Usage: codeos [PATH]
        codeos diagnostics <file>... [--json]
        codeos find [<path>...] <pattern> [--lang <lang>] [--json]
        codeos syntax <file>:<line>:<column> [--json]
+       codeos imports <file>... [--json]
        codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
        codeos edit structural <action> <file>:<line>:<column> [--with <template>] [--json]
        codeos format <file>... [--changed] [--base <ref>] [--json]
@@ -176,7 +179,7 @@ fn main() -> io::Result<()> {
         Some("lsp") => std::process::exit(cli::lsp(&args[1..])),
         Some("edit") => std::process::exit(symedit::run(&args[1..])),
         Some("rename") => std::process::exit(cli::rename(&args[1..])),
-        Some(c @ ("refs" | "def" | "typedef" | "impl" | "hover" | "calls" | "impact" | "graph" | "context" | "symbols" | "diagnostics" | "format")) => std::process::exit(query::run(c, &args[1..])),
+        Some(c @ ("refs" | "def" | "typedef" | "impl" | "hover" | "calls" | "impact" | "graph" | "context" | "symbols" | "diagnostics" | "format" | "imports")) => std::process::exit(query::run(c, &args[1..])),
         Some("config") => std::process::exit(script::config_cli(&args[1..])),
         Some("theme") => std::process::exit(themefile::cli(&args[1..])),
         Some("mcp") => std::process::exit(mcp::cli(&args[1..])),
