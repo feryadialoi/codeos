@@ -364,6 +364,47 @@ Moved src/shop.rs -> src/cart.rs
 not update references (gopls: Go imports name packages, not files) it says so and moves
 the file anyway. In the editor, Rename / Move (Explorer `r`) does the same.
 
+### codeos deps
+
+Which project files a file imports, which packages outside the project it uses, and which
+project files import it. Use it before moving, splitting or deleting a file. It reads the
+source (no language server, no daemon), so it answers at once, in Rust (`mod` declarations
+and `use` paths), Go (imports inside the module in `go.mod`, as the package's files),
+TypeScript and JavaScript (relative imports, `tsconfig.json` `paths`) and Python (relative
+and package imports). Paths are relative to the project folder.
+
+```
+$ codeos deps src/query.rs
+imports (8)
+  src/calls.rs
+  src/cli.rs
+  src/context.rs
+  src/daemon.rs
+  src/impact.rs
+  src/lsp.rs
+  src/symedit.rs
+  src/verify.rs
+external (3)
+  ropey
+  serde_json
+  std
+imported by (10)
+  src/calls.rs
+  src/context.rs
+  src/daemon.rs
+  src/deps.rs
+  src/impact.rs
+  src/main.rs
+  src/mcp.rs
+  src/outline.rs
+  src/symedit.rs
+  src/verify.rs
+```
+
+An empty section prints `imports: none`. `--json`: `{"ok": true, "file", "imports": [...],
+"external": [...], "imported_by": [...]}`. The `verify --related` command uses the same
+TypeScript and JavaScript resolver.
+
 ### The background daemon
 
 A language server needs seconds to load a project (rust-analyzer on a mid-size crate: 5 to 7
@@ -592,6 +633,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
 | `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
+| `deps` | `file` | `codeos deps` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
 as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and

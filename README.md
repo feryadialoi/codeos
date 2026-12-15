@@ -284,6 +284,7 @@ the final say over what lands in your checkout.
 | Agent | Definitions, references, hover, symbols, diagnostics | `codeos def`, `refs`, `hover`, `symbols`, `diagnostics` |
 | Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Before changing a function: its callers, tests that reach it, files that use it | `codeos impact <file>:<line>:<col> [--depth N]` |
+| Agent | Which project files a file imports and which import it | `codeos deps <file>` |
 | Agent | Before editing a function: its docs, source, types, callers and tests in one call, within a token budget | `codeos context <file>:<line>:<col> [--budget N]` |
 | Agent | After editing: is my change OK? Errors, tests of what changed, untested callers | `codeos verify [--base <ref>]` |
 | You and an agent | Program by showing the result: save a command's output, edit it into what it should print, and the difference is the agent's task | `codeos shape new <name> -- <command>`, `codeos shape check` |

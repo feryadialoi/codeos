@@ -21,6 +21,7 @@ mod completion;
 mod comments;
 mod config;
 mod daemon;
+mod deps;
 mod dap;
 mod db;
 mod diffview;
@@ -142,6 +143,7 @@ Usage: codeos [PATH]
        codeos verify [--base <ref>] [--timeout <secs>] [--json]
        codeos shape new <name> -- <command> | check [<name>...] [--json] | list
        codeos mv <from> <to> [--dry-run] [--json]
+       codeos deps <file> [--json]
        codeos preview <file.md> [--width N] [--plain]
        codeos update [--check] [--force]
        codeos uninstall [--yes] [--purge]
@@ -175,6 +177,7 @@ fn main() -> io::Result<()> {
         Some("verify") => std::process::exit(verify::cli(&args[1..])),
         Some("shape") => std::process::exit(shape::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
+        Some("deps") => std::process::exit(deps::cli(&args[1..])),
         Some("preview") => std::process::exit(preview::cli(&args[1..])),
         // The Bend 2 checker CodeOS starts as Bend's language server (not in the usage).
         Some("bend-check-server") => std::process::exit(bendcheck::serve()),

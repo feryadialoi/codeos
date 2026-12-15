@@ -31,13 +31,14 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |
 | Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |
 | Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
+| Which project files a file imports, which packages it uses, and which files import it (before moving, splitting or deleting it; Rust, Go, TS/JS, Python, from the source, no server) | `codeos deps <file>` (MCP `deps`) |
 | Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
 | Run the tests of what you changed in git | `codeos test --changed` (`--base main`: the whole branch) |
 | The values at a line while a test runs, or where a test panics | `codeos debug --break <file>:<line> --run <test file>:<line> [--when <expr>]` |
 
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
-**As MCP tools.** If your tools include `definition`, `refs`, `calls`, `impact`, `context`, `hover`, `symbols`,
+**As MCP tools.** If your tools include `definition`, `refs`, `calls`, `impact`, `context`, `hover`, `symbols`, `deps`,
 `diagnostics`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol` and `rename_param` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 

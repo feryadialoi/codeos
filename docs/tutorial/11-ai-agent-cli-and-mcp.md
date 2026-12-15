@@ -219,7 +219,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 |---|---|
 | `definition`, `refs`, `hover` | `codeos def`, `refs`, `hover` |
 | `calls`, `impact`, `context` | `codeos calls`, `impact`, `context` |
-| `symbols`, `diagnostics` | `codeos symbols`, `diagnostics` |
+| `symbols`, `deps`, `diagnostics` | `codeos symbols`, `deps`, `diagnostics` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
@@ -289,6 +289,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos verify [--base <ref>]` | Is the change OK |
 | `codeos rename <file>:<line>:<col> <new_name> [--dry-run]` | Rename in every file |
 | `codeos mv <from> <to>` | Move a file and update references |
+| `codeos deps <file>` | The project files it imports, the packages it uses, and the files that import it |
 | `codeos edit replace\|insert-after\|insert-before <file> <symbol> [--text-file F]` | Edit a symbol by name |
 | `codeos edit rename-param <file> <symbol> <param> <new_name>` | Rename a parameter |
 | `codeos test <file>[:<line>]`, `codeos test --changed` | Run tests |
