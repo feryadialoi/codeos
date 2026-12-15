@@ -27,6 +27,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Its type, signature and docs | `codeos hover <file>:<line>:<col>` |
 | What a file declares, with positions and line ranges (no imports or locals) | `codeos symbols <file>` (`--all`: every symbol) |
 | A symbol by name anywhere in the project | `codeos symbols <any file of that language> --query <name>` |
+| Every place a code shape occurs, whatever its formatting (no language server): `$X` is one node, `$$$` a run of nodes, a pattern starting with `(` is a tree-sitter query | `codeos find <path>... '$A.unwrap()' --lang rust` (MCP `find`); `codeos syntax <file>:<line>:<col>` shows the node kinds at a position (MCP `syntax`) |
 | Compile errors and warnings after an edit | `codeos diagnostics <file>...` |
 | Is my change OK: errors, tests of what changed, changed functions with callers the tests did not run | `codeos verify` (`--base main`: the whole branch; `--related`: also the JS/TS tests importing a changed file; MCP `root`: a repository other than the session's folder) |
 | What the person wants the program to print: how today's output differs from the one they edited | `codeos shape check` (MCP `shape_check`) |

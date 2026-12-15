@@ -222,6 +222,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `definition`, `type_definition`, `refs`, `implementations`, `hover` | `codeos def`, `typedef`, `refs`, `impl`, `hover` |
 | `calls`, `impact`, `graph`, `context` | `codeos calls`, `impact`, `graph`, `context` |
 | `symbols`, `diagnostics` | `codeos symbols`, `diagnostics` |
+| `find`, `syntax` | `codeos find`, `codeos syntax` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
@@ -282,6 +283,8 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | Command | Action |
 |---|---|
 | `codeos symbols <file> [--query <text>]` | A file's symbols, or a project-wide search |
+| `codeos find <path>... <pattern> [--lang L]` | Code by its syntax tree: `'$A.unwrap()'`, `'foo($$$)'`, or a `(query) @capture` |
+| `codeos syntax <file>:<line>:<col>` | The syntax nodes around a position, innermost first |
 | `codeos def <file>:<line>:<col>` | Where the symbol is defined |
 | `codeos typedef <file>:<line>:<col>` | Where the type of a variable, parameter or expression is defined |
 | `codeos refs <file>:<line>:<col>` | Every reference to the symbol |

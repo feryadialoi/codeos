@@ -49,6 +49,7 @@ mod snapshot;
 mod sticky;
 mod snippet;
 mod spell;
+mod structfind;
 mod structural;
 mod structcli;
 mod terminal;
@@ -133,6 +134,8 @@ Usage: codeos [PATH]
        codeos context <file>:<line>:<column> [--budget <tokens>] [--json]
        codeos symbols <file> [--all] [--query <text>] [--json]
        codeos diagnostics <file>... [--json]
+       codeos find [<path>...] <pattern> [--lang <lang>] [--json]
+       codeos syntax <file>:<line>:<column> [--json]
        codeos edit replace | insert-after | insert-before | rename-param <file> <symbol> ...
        codeos edit structural <action> <file>:<line>:<column> [--with <template>] [--json]
        codeos lsp status | install <name>...
@@ -177,6 +180,8 @@ fn main() -> io::Result<()> {
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
         Some("verify") => std::process::exit(verify::cli(&args[1..])),
+        Some("find") => std::process::exit(structfind::find_cli(&args[1..])),
+        Some("syntax") => std::process::exit(structfind::syntax_cli(&args[1..])),
         Some("shape") => std::process::exit(shape::cli(&args[1..])),
         Some("mv") => std::process::exit(mv::cli(&args[1..])),
         Some("preview") => std::process::exit(preview::cli(&args[1..])),

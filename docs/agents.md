@@ -348,6 +348,66 @@ Files of different languages are asked of their own servers in one call.
 `severity` is `error`, `warning`, `info` or `hint`; `message` is the full message; `text` is
 the line. The command exits 0 whatever it finds: read `errors` to decide.
 
+### codeos find
+
+Search code by its syntax tree with the tree-sitter grammars CodeOS ships. No language server,
+so it answers at once and works on files that do not compile. Whitespace, line breaks and
+comments never matter, and it never matches inside a string or comment.
+
+```
+$ codeos find src '$A.unwrap()' --lang rust
+src/ai.rs:361:13  self.asked.lock().unwrap().push(request.clone());
+    $A = self.asked.lock()
+src/ai.rs:383:20  let user = body["messages"][0]["content"].as_str().unwrap();
+    $A = body["messages"][0]["content"].as_str()
+...
+648 matches in 82 of 114 Rust files (171 ms)
+```
+
+A pattern is code with metavariables, as in ast-grep:
+
+| In the pattern | Matches |
+|---|---|
+| `$X` | one node; the same `$X` twice must match equal code |
+| `$$$`, `$$$ARGS` | any run of nodes, also none (`foo($A, $$$)` finds `foo(1)`) |
+| `$_` | one node, not kept |
+
+A pattern that starts with `(` is a tree-sitter query; each match is reported at its earliest
+`@capture`, and a query with no capture is refused. Run `codeos syntax` to see the node kinds.
+
+The paths are files or folders (folders honor `.gitignore`; default `.`). Files are chosen by
+extension and those of other languages skipped. `--lang` (`rust`, `go`, `ts`, `tsx`, `js`,
+`python`, `java`, an extension ...) names the pattern's language; without it the language of the
+files named is used, or the only language in the folder, else the command asks for it. A pattern
+must be one syntax node, valid in the language (a statement, an expression, an item) once each
+metavariable is read as a name; so `$$$` goes where a name or an expression can (`foo($$$)`,
+`{ $$$ }`), not among `match` arms.
+
+`--json` gives `{"matches": [{path, line, column, end_line, end_column, text, matched,
+captures}], "matches_found", "files_matched", "files_searched", "elapsed_ms"}`. Exit code 0 when
+something matched, 1 when nothing did, 2 for a bad call.
+
+### codeos syntax
+
+The syntax nodes around a position, innermost first: kind, lines, first line of the node.
+
+```
+$ codeos syntax src/main.rs:170:20
+string_content        170        rename
+string_literal        170        "rename"
+tuple_struct_pattern  170        Some("rename")
+match_pattern         170        Some("rename")
+match_arm             170        Some("rename") => std::process::exit(cli::rename(&args[1..])),
+match_block           167-190    { ...
+match_expression      167-190    match args.first().map(String::as_str) { ...
+expression_statement  167-190    match args.first().map(String::as_str) { ...
+block                 164-333    { ...
+function_item         164-333    fn main() -> io::Result<()> { ...
+source_file           1-372      //! CodeOS: a code editor for the terminal. ...
+```
+
+`--json` gives the list with `kind`, `named`, `line`, `column`, `end_line`, `end_column`, `text`.
+
 ### codeos rename
 
 Renames the symbol at a position through the language server, in every file that refers
@@ -682,6 +742,8 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `context` | `file`, `line`, `column`, `budget` (optional) | `codeos context` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |
+| `find` | `paths` (a list), `pattern`, `lang` (optional) | `codeos find` |
+| `syntax` | `file`, `line`, `column` | `codeos syntax` |
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
 | `test` | `file`, `line` (optional), `timeout`; or `changed`, `base` (optional) instead of a file | `codeos test` |
 | `verify` | `base`, `timeout` (both optional) | `codeos verify` |
