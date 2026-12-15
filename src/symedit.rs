@@ -7,6 +7,8 @@
 //!   one blank line between, indented like it.
 //! - `rename-param <file> <symbol> <param> <new>`: renames a parameter of a function through
 //!   `codeos rename`.
+//! - `add-param` and `remove-param`: change a function's parameters and every call
+//!   (`src/signature.rs`).
 //!
 //! A symbol is a name path such as `parse`, `Table::row_of`, `impl Table/row_of` or
 //! `tests::parse_works`, matched on its last segment and narrowed by the earlier ones as
@@ -31,6 +33,8 @@ Usage:
   codeos edit insert-after <file> <symbol> [--text-file F] [--json]
   codeos edit insert-before <file> <symbol> [--text-file F] [--json]
   codeos edit rename-param <file> <symbol> <param> <new_name> [--json]
+  codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expression> [--json]
+  codeos edit remove-param <file> <symbol> <param-name> [--json]
 
 <symbol> is a name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works.
 The last segment names the symbol, earlier ones narrow it by its containers; name@LINE

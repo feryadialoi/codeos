@@ -43,7 +43,7 @@ pub struct Replace {
 /// the inner one changed.
 pub fn apply_edits(src: &str, edits: &[Replace]) -> String {
     let mut pending = edits.to_vec();
-    pending.sort_by(|a, b| (b.start, b.end).cmp(&(a.start, a.end)));
+    pending.sort_by_key(|e| std::cmp::Reverse((e.start, e.end)));
     pending.dedup();
     let mut out = src.to_string();
     for i in 0..pending.len() {
@@ -187,7 +187,8 @@ impl Signature<'_> {
     /// The edit that declares `text` as parameter `at`.
     pub fn add(&self, src: &str, at: usize, text: &str) -> Result<Replace, String> {
         if at > self.count() {
-            return Err(format!("the function has {} parameters, so --at {at} is past the end", self.count()));
+            let n = self.count();
+            return Err(format!("the function has {n} {}, so --at {at} is past the end", if n == 1 { "parameter" } else { "parameters" }));
         }
         let k = at + usize::from(self.receiver());
         let part = match self.params.get(k) {
@@ -280,9 +281,8 @@ fn call_edit(args: &List, src: &str, method: bool, receiver: bool, change: &Chan
     let n = args.items.len();
     match change {
         Change::Add { value, .. } if at <= n => Ok(insert_item(args, src, at, value)),
-        Change::Add { .. } => Err(format!("the call has {n} arguments, none at index {at}")),
         Change::Remove { .. } if at < n => remove_item(args, at),
-        Change::Remove { .. } => Err(format!("the call has {n} arguments, none at index {at}")),
+        _ => Err(format!("the call has {n} {}, none at index {at}", if n == 1 { "argument" } else { "arguments" })),
     }
 }
 
@@ -586,7 +586,7 @@ mod tests {
         let tree = parsed(Language::Rust, src);
         let Ok(Site::Call { args, method }) = site_at(Language::Rust, &tree, src, src.find("run").unwrap()) else { panic!() };
         let add = Change::Add { text: "n: u8", at: 3, value: "0" };
-        assert!(call_edit(&args, src, method, false, &add, 3).unwrap_err().contains("1 arguments"));
+        assert!(call_edit(&args, src, method, false, &add, 3).unwrap_err().contains("1 argument,"));
         assert!(call_edit(&args, src, method, false, &Change::Remove { name: "n" }, 1).is_err());
         assert!(call_edit(&args, src, method, false, &add, 1).is_ok());
     }
