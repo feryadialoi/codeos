@@ -134,6 +134,8 @@ Add `--dry-run` to see the edits without changing files.
 
 To move or rename a file and update `mod` lines and imports, run `codeos mv <from> <to>`.
 
+To rearrange code the way Refactor / Quick Fix does (Rust, Go, Java), run `codeos edit structural <action> <file>:<line>:<col>`. The actions are `split-args`, `join-args`, `arg-left`, `arg-right`, `statement-up`, `statement-down`, `remove-surrounding` and `surround --with if`. `codeos edit structural list <file>:<line>:<col>` names the ones that apply at that position. The file is saved and the lines changed are printed.
+
 ## 8. Edit a symbol by name
 
 `codeos edit` changes a whole symbol by its name, not by matching text. The symbol is a name path such as `parse`, `Table::row_of` or `tests::parse_works`. The text comes from `--text-file` or from stdin.
@@ -224,6 +226,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
 | `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param` |
+| `structural_edit` | `codeos edit structural` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
 
 ## 13. Answer review comments and annotations
@@ -294,6 +297,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos mv <from> <to>` | Move a file and update references |
 | `codeos edit replace\|insert-after\|insert-before <file> <symbol> [--text-file F]` | Edit a symbol by name |
 | `codeos edit rename-param <file> <symbol> <param> <new_name>` | Rename a parameter |
+| `codeos edit structural <action> <file>:<line>:<col> [--with <template>]` | Split or join arguments, move an argument or statement, surround, remove surrounding |
 | `codeos test <file>[:<line>]`, `codeos test --changed` | Run tests |
 | `codeos debug --break <file>:<line> [--when EXPR] [--run <file>:<line>]` | Stack and variables at a line |
 | `codeos shape new <name> -- <command>`, `codeos shape check` | Wanted output, and the difference |

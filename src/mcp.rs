@@ -18,7 +18,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), where the type of a variable or expression is defined (type_definition), \
 every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), the neighborhood of a symbol as a graph (graph), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), \
-compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param). Prefer them to grep \
+compile errors and warnings after an edit (diagnostics), whether a change is OK in one call (verify), a safe rename across files (rename), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param), and structural edits at a position (structural_edit). Prefer them to grep \
 for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
 columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
 start; later calls answer at once.";
@@ -287,6 +287,16 @@ fn tools() -> Value {
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         },
+        {
+            "name": "structural_edit",
+            "description": "Structural edits on the syntax tree of a Rust, Go or Java file, the ones the editor offers in Refactor / Quick Fix, at a position, no language server needed. action: split-args (put the arguments, parameters or literal items of the list at the position on separate lines), join-args (back on one line), arg-left, arg-right (swap the argument with its neighbor), statement-up, statement-down (swap the statement or member with its neighbor, doc comments and attributes with it), remove-surrounding (take the if, for, while, loop, block or try around the position away, keeping its body), surround (wrap line to end_line in the template named by with: Rust if, if let, for, while, loop, block; Go if, if err != nil, for, for range, block; Java if, for, while, try, block), or list (the actions that apply at the position). Saves the file and returns the lines changed; an action that does not apply is an error and changes nothing.",
+            "inputSchema": position_schema(json!({
+                "action": { "schema": { "type": "string", "description": "split-args, join-args, arg-left, arg-right, statement-up, statement-down, remove-surrounding, surround or list" }, "required": true },
+                "with": { "schema": { "type": "string", "description": "For surround: the template, such as if, for, while, try or block" } },
+                "end_line": { "schema": { "type": "integer", "minimum": 1, "description": "For surround: the last line to wrap; the default is the line of the position" } },
+            })),
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+        },
     ])
 }
 
@@ -425,6 +435,12 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
         let names: Vec<String> = args["names"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default();
         return match crate::shape::check(&top, &names) {
             Ok(c) => text_result(crate::shape::text(&c), false),
+            Err(e) => text_result(e, true),
+        };
+    }
+    if name == "structural_edit" {
+        return match crate::structcli::tool(args) {
+            Ok(out) => text_result(out.text, false),
             Err(e) => text_result(e, true),
         };
     }
@@ -745,7 +761,7 @@ Usage:
 
 Tools: definition, refs, hover, calls, impact, context, symbols, diagnostics, debug_snapshot, test,
 verify, review_comments, review_done, rename, replace_symbol, insert_after_symbol,
-insert_before_symbol, rename_param. They answer like the codeos
+insert_before_symbol, rename_param, structural_edit. They answer like the codeos
 commands of the same names and share their per-project daemon.";
 
 /// `codeos mcp ...`; the exit code.
@@ -833,7 +849,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "diagnostics", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "move", "structural_edit"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
