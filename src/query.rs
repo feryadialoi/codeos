@@ -49,6 +49,12 @@ Usage:
   codeos edit replace | insert-after | insert-before <file> <symbol> [--text-file F]
   codeos edit rename-param <file> <symbol> <param> <new>
                                                    Edit a symbol by name, then its diagnostics
+  codeos format <file>... [--changed] [--base <ref>] [--json]
+                                                   Format and save files; with --changed only
+                                                   the lines changed against git (HEAD, or the
+                                                   merge base with --base), through the
+                                                   server's range formatting, never the whole
+                                                   file
 
 Lines and columns count from 1. Output is path:line:column per result (like grep), paths
 relative to the project; --json prints one object with \"ok\" and the results.
@@ -134,11 +140,13 @@ pub struct Args {
     pub covered: Vec<String>,
     /// edit: --text, the text to write (the command line reads it from a file or stdin).
     pub text: Option<String>,
+    /// format: --changed, only the lines changed against git.
+    pub changed: bool,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, format: None, base: None, covered: Vec::new(), text: None, changed: false, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -147,6 +155,7 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
             "--all" => out.all = true,
+            "--changed" => out.changed = true,
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
             "--base" => out.base = Some(it.next().ok_or("--base needs a git ref")?.clone()),
@@ -196,16 +205,18 @@ pub fn run(command: &str, list: &[String]) -> i32 {
 pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i32 {
     match result {
         Ok(out) => {
+            // An answer can say it did not fully work (format: a file failed) with "ok": false.
+            let ok = out.json["ok"] != false;
             if as_json {
                 let mut v = out.json;
-                v["ok"] = json!(true);
+                v["ok"] = json!(ok);
                 println!("{v}");
             } else if out.text.is_empty() {
                 eprintln!("codeos {command}: nothing found");
             } else {
                 print!("{}", out.text);
             }
-            0
+            if ok { 0 } else { 1 }
         }
         Err(e) => {
             if as_json {
@@ -243,6 +254,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
         },
         "verify" => crate::verify::lsp_part(sessions, a),
         "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
+        "format" => crate::format_changed::query(sessions, &a.positional, a.changed, a.base.as_deref()),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref(), a.all),
             _ => Err(format!("give one file\n\n{USAGE}")),

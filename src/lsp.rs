@@ -529,6 +529,16 @@ pub struct TextEdit {
     pub text: String,
 }
 
+/// The edits of a `TextEdit[]` answer (formatting, range formatting); none for null.
+pub fn text_edits(result: &Value) -> Vec<TextEdit> {
+    result
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| TextEdit { start: t["range"]["start"].clone(), end: t["range"]["end"].clone(), text: t["newText"].as_str().unwrap_or("").to_string() })
+        .collect()
+}
+
 /// The edits of a WorkspaceEdit, per file.
 pub fn workspace_edits(edit: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
     let mut out: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();

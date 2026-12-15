@@ -37,6 +37,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |
 | Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
 | Which project files a file imports, which packages it uses, and which files import it (before moving, splitting or deleting it; Rust, Go, TS/JS, Python, from the source, no server) | `codeos deps <file>` (MCP `deps`) |
+| Format the lines you changed, never the whole file (the tool `format` with `changed: true`) | `codeos format <file>... --changed [--base <ref>]` |
 | Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
 | Run the tests of what you changed in git | `codeos test --changed` (`--base main`: the whole branch) |
 | The values at a line while a test runs, or where a test panics | `codeos debug --break <file>:<line> --run <test file>:<line> [--when <expr>]` |

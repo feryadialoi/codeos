@@ -671,16 +671,7 @@ impl App {
             self.message = Some("The file changed while formatting: format again".into());
             return;
         }
-        let edits: Vec<lsp::TextEdit> = result
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|t| lsp::TextEdit {
-                start: t["range"]["start"].clone(),
-                end: t["range"]["end"].clone(),
-                text: t["newText"].as_str().unwrap_or("").to_string(),
-            })
-            .collect();
+        let edits = lsp::text_edits(result);
         let name = e.file.name();
         if edits.is_empty() {
             self.message = Some(format!("{name} is already formatted"));
