@@ -225,6 +225,22 @@ src/review.rs:82:8  pub fn sources(top: &Path) -> Vec<Source> {
 JSON: `{"ok": true, "server": "...", "definitions": [{path, line, column, text}]}`. Into a
 dependency the path is outside the project and printed in full.
 
+### codeos impl
+
+On an interface, trait or abstract method: the types and methods that implement it. On a
+concrete type it depends on the server: gopls lists the interfaces the type implements,
+rust-analyzer lists its impl blocks (`impl Trait for Type` and inherent ones). Use it instead
+of `refs` to find implementations: a Go type implements an interface without naming it, so
+`refs` on the interface never reaches it.
+
+```
+$ codeos impl src/pr.rs:106:11
+src/pr.rs:234:17  impl Source for GitHub {
+src/pr.rs:682:21  impl Source for Fake {
+```
+
+JSON: `{"ok": true, "server": "...", "implementations": [{path, line, column, text}]}`.
+
 ### codeos hover
 
 The symbol's type, signature and documentation, as the server's Markdown.
@@ -574,6 +590,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 |---|---|---|
 | `definition` | `file`, `line`, `column` | `codeos def` |
 | `refs` | `file`, `line`, `column` | `codeos refs` |
+| `implementations` | `file`, `line`, `column` | `codeos impl` |
 | `hover` | `file`, `line`, `column` | `codeos hover` |
 | `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
 | `impact` | `file`, `line`, `column`, `depth` (optional) | `codeos impact` |
