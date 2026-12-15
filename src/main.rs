@@ -14,6 +14,7 @@ mod proctree;
 mod outline;
 mod impact;
 mod symedit;
+mod safedelete;
 mod cli;
 mod clipboard;
 mod context;

@@ -319,7 +319,17 @@ codeos edit replace <file> <symbol> [--text-file F]        text on stdin when no
 codeos edit insert-after <file> <symbol> [--text-file F]
 codeos edit insert-before <file> <symbol> [--text-file F]
 codeos edit rename-param <file> <symbol> <param> <new_name>
+codeos edit safe-delete <file> <symbol> [--force]
 ```
+
+- `safe-delete` deletes the symbol, with its doc comments and attributes, only when nothing
+  uses it. Uses come from the language server, without the symbol's own declaration and the
+  uses inside its own lines (recursion). With uses it deletes nothing, lists each as
+  `path:line:column  text` and exits 1 (`--json`: `ok: false`, `uses`). A trait or interface,
+  and a method declared in one, also counts its implementations (`implementations` in `--json`).
+  `--force` deletes anyway and lists the places that now break. The blank lines around the
+  symbol are tidied, and the lines removed and the file's diagnostics come back.
+  A test function has no uses, so it is deleted like any other.
 
 - `replace` swaps the whole symbol, the doc comments and attributes directly above it
   included (no blank line between), for the text.
@@ -591,10 +601,11 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `insert_after_symbol` | `file`, `symbol`, `text` | `codeos edit insert-after` |
 | `insert_before_symbol` | `file`, `symbol`, `text` | `codeos edit insert-before` |
 | `rename_param` | `file`, `symbol`, `param`, `new_name` | `codeos edit rename-param` |
+| `safe_delete` | `file`, `symbol`, `force` (optional) | `codeos edit safe-delete` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename`, `replace_symbol`, the `insert_*` tools and `rename_param` change and save files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param` and `safe_delete` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:

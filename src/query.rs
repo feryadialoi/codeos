@@ -122,11 +122,13 @@ pub struct Args {
     pub covered: Vec<String>,
     /// edit: --text, the text to write (the command line reads it from a file or stdin).
     pub text: Option<String>,
+    /// edit safe-delete: --force, delete although the symbol is used.
+    pub force: bool,
     pub positional: Vec<String>,
 }
 
 pub fn args(list: &[String]) -> Result<Args, String> {
-    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, positional: Vec::new() };
+    let mut out = Args { json: false, local: false, query: None, all: false, outgoing: false, depth: None, budget: None, base: None, covered: Vec::new(), text: None, force: false, positional: Vec::new() };
     let mut it = list.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -135,6 +137,7 @@ pub fn args(list: &[String]) -> Result<Args, String> {
             "--query" | "-q" => out.query = Some(it.next().ok_or("--query needs a text")?.clone()),
             "--text" => out.text = Some(it.next().ok_or("--text needs a text")?.clone()),
             "--all" => out.all = true,
+            "--force" => out.force = true,
             "--outgoing" => out.outgoing = true,
             "--incoming" => out.outgoing = false,
             "--base" => out.base = Some(it.next().ok_or("--base needs a git ref")?.clone()),
@@ -180,16 +183,20 @@ pub fn run(command: &str, list: &[String]) -> i32 {
 pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i32 {
     match result {
         Ok(out) => {
+            // An answer that says `ok: false` (a refused deletion) is printed in full and exits 1.
+            let refused = out.json["ok"] == false;
             if as_json {
                 let mut v = out.json;
-                v["ok"] = json!(true);
+                if !refused {
+                    v["ok"] = json!(true);
+                }
                 println!("{v}");
             } else if out.text.is_empty() {
                 eprintln!("codeos {command}: nothing found");
             } else {
                 print!("{}", out.text);
             }
-            0
+            i32::from(refused)
         }
         Err(e) => {
             if as_json {
@@ -222,7 +229,7 @@ pub fn answer(command: &str, a: &Args, sessions: &mut Sessions) -> Result<Output
             _ => Err(format!("give one <file>:<line>:<column>\n\n{USAGE}")),
         },
         "verify" => crate::verify::lsp_part(sessions, a),
-        "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref()),
+        "edit" => crate::symedit::query(sessions, &a.positional, a.text.as_deref(), a.force),
         "symbols" => match a.positional.as_slice() {
             [file] => symbols(sessions, file, a.query.as_deref(), a.all),
             _ => Err(format!("give one file\n\n{USAGE}")),

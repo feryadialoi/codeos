@@ -30,6 +30,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
 | Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |
 | Rename a function's parameter | `codeos edit rename-param <file> <symbol> <param> <new>` |
+| Delete a function or type only when nothing uses it (lists the uses otherwise) | `codeos edit safe-delete <file> <symbol> [--force]` |
 | Move or rename a file or folder, updating mod lines and imports | `codeos mv <from> <to>` |
 | Run one test, or a file's tests, and see where it failed | `codeos test <file>:<line>` (no line: the whole file) |
 | Run the tests of what you changed in git | `codeos test --changed` (`--base main`: the whole branch) |
@@ -38,7 +39,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
 **As MCP tools.** If your tools include `definition`, `refs`, `calls`, `impact`, `context`, `hover`, `symbols`,
-`diagnostics`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol` and `rename_param` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param` and `safe_delete` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 ## Positions

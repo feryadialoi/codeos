@@ -31,12 +31,17 @@ Usage:
   codeos edit insert-after <file> <symbol> [--text-file F] [--json]
   codeos edit insert-before <file> <symbol> [--text-file F] [--json]
   codeos edit rename-param <file> <symbol> <param> <new_name> [--json]
+  codeos edit safe-delete <file> <symbol> [--force] [--json]
 
 <symbol> is a name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works.
 The last segment names the symbol, earlier ones narrow it by its containers; name@LINE
 picks one of several with the same path. The text comes from --text-file or stdin; it
 is re-indented to the symbol. Prints what changed (path:first-last), then the file's
-diagnostics after the edit.";
+diagnostics after the edit.
+
+safe-delete deletes the symbol (with its doc comments and attributes) only when nothing
+uses it; with uses, or implementations for a trait or interface, it deletes nothing, lists
+them as path:line:column  text and exits 1. --force deletes anyway and lists what now breaks.";
 
 /// What an edit does to the symbol's lines.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -363,6 +368,18 @@ fn signature_start(rope: &Rope, sym: &Sym, end: usize) -> usize {
         .map_or(at, |i| at + i)
 }
 
+/// The char index in `rope` of the name of `sym`: its selection range when that starts at the name,
+/// else (servers that give only a range, which starts at the doc comments or `pub`) found in its signature.
+pub(crate) fn name_start(rope: &Rope, sym: &Sym, utf8: bool) -> usize {
+    let name = sym.name.rsplit('.').next().unwrap_or(&sym.name);
+    let sel = lsp::from_position(rope, &sym.sel, utf8);
+    let here: String = rope.slice(sel..rope.len_chars().min(sel + name.chars().count())).chars().collect();
+    if here == name {
+        return sel;
+    }
+    signature_start(rope, sym, lsp::from_position(rope, &sym.end_pos, utf8))
+}
+
 /// `codeos edit ...`: reads the text (--text-file or stdin) here, then answers through the
 /// project's daemon or this process; the exit code.
 pub fn run(list: &[String]) -> i32 {
@@ -417,9 +434,10 @@ pub fn run(list: &[String]) -> i32 {
 }
 
 /// One edit: `positional` is the op, the file, the symbol and what the op needs.
-pub fn query(sessions: &mut Sessions, positional: &[String], text: Option<&str>) -> Result<Output, String> {
+pub fn query(sessions: &mut Sessions, positional: &[String], text: Option<&str>, force: bool) -> Result<Output, String> {
     let op = positional.first().map(String::as_str).unwrap_or("");
     match (op, &positional[positional.len().min(1)..]) {
+        ("safe-delete", rest) => crate::safedelete::query(sessions, rest, force),
         ("replace", [file, symbol]) => edit(sessions, Op::Replace, file, symbol, text),
         ("insert-after", [file, symbol]) => edit(sessions, Op::After, file, symbol, text),
         ("insert-before", [file, symbol]) => edit(sessions, Op::Before, file, symbol, text),
@@ -429,7 +447,7 @@ pub fn query(sessions: &mut Sessions, positional: &[String], text: Option<&str>)
 }
 
 /// The file's symbols as the server reports them, with the file's text.
-fn symbols_of(sessions: &mut Sessions, path: &Path) -> Result<(Rope, Vec<Sym>), String> {
+pub(crate) fn symbols_of(sessions: &mut Sessions, path: &Path) -> Result<(Rope, Vec<Sym>), String> {
     let session = sessions.for_path(path)?;
     let text = session.doc(path)?;
     let uri = lsp::path_to_uri(path);
@@ -437,7 +455,7 @@ fn symbols_of(sessions: &mut Sessions, path: &Path) -> Result<(Rope, Vec<Sym>), 
     Ok((text, parse_symbols(&result)))
 }
 
-fn is_python(path: &Path) -> bool {
+pub(crate) fn is_python(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "py")
 }
 
@@ -467,7 +485,7 @@ fn edit(sessions: &mut Sessions, op: Op, file: &str, symbol: &str, text: Option<
     })
 }
 
-fn diagnostics_text(diag: &Output) -> String {
+pub(crate) fn diagnostics_text(diag: &Output) -> String {
     if diag.text.is_empty() {
         "Diagnostics: none\n".to_string()
     } else {
@@ -476,7 +494,7 @@ fn diagnostics_text(diag: &Output) -> String {
 }
 
 /// Writes `text` to `path` through a temporary file and a rename, keeping its permissions.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     f.text = Rope::from_str(text);
     f.changed();
