@@ -69,7 +69,8 @@ fn go_json_lists_the_lines() {
     write(&dir, "go.mod", GO_MOD);
     write(&dir, "main.go", GO_UNUSED);
     let out = Command::new(env!("CARGO_BIN_EXE_codeos")).args(["imports", "main.go", "--json", "--no-daemon"]).current_dir(&dir).output().unwrap();
-    if String::from_utf8_lossy(&out.stderr).contains("is not installed") {
+    // With --json the error is on stdout.
+    if String::from_utf8_lossy(&out.stderr).contains("is not installed") || String::from_utf8_lossy(&out.stdout).contains("is not installed") {
         return;
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();

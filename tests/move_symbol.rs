@@ -56,8 +56,9 @@ impl Project {
     fn move_symbol(&self, args: &[&str]) -> Option<(bool, String, String)> {
         let out = Command::new(env!("CARGO_BIN_EXE_codeos")).args(["edit", "move-symbol"]).args(args).arg("--no-daemon").current_dir(&self.0).output().unwrap();
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned());
-        if stderr.contains("is not installed") {
-            eprintln!("skipped: {stderr}");
+        // With --json the error is on stdout.
+        if stderr.contains("is not installed") || stdout.contains("is not installed") {
+            eprintln!("skipped: {stderr}{stdout}");
             return None;
         }
         Some((out.status.success(), stdout, stderr))
