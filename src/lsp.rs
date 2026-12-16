@@ -414,8 +414,37 @@ pub fn command_for(spec: &Spec, overrides: &HashMap<String, Vec<String>>) -> Opt
     }
     spec.commands
         .iter()
-        .find(|c| which(c[0]).is_some() && (c[0] != "tsc" || tsc_major().is_some_and(|v| v >= 7)))
+        .find(|c| {
+            which(c[0]).is_some_and(|p| !is_empty_rustup_stub(&p))
+                && (c[0] != "tsc" || tsc_major().is_some_and(|v| v >= 7))
+        })
         .map(|c| c.iter().map(|s| s.to_string()).collect())
+}
+
+/// Whether `program` is a rustup proxy (it sits next to `rustup`, as in ~/.cargo/bin) for a
+/// component that is not installed: `rustup component add` was never run, so starting it only
+/// prints "Unknown binary". Asked once per process.
+fn is_empty_rustup_stub(program: &Path) -> bool {
+    static MISSING: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, bool>>> = std::sync::OnceLock::new();
+    let Some(name) = program.file_name() else { return false };
+    let rustup = program.with_file_name("rustup");
+    if name == "rustup" || !rustup.is_file() {
+        return false;
+    }
+    let cache = MISSING.get_or_init(Default::default);
+    if let Some(&missing) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(program) {
+        return missing;
+    }
+    let missing = Command::new(&rustup)
+        .arg("which")
+        .arg(name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| !s.success());
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(program.to_path_buf(), missing);
+    missing
 }
 
 /// The major version of the `tsc` on PATH ("Version 7.0.2" gives 7).
@@ -1051,6 +1080,35 @@ pub fn channel_pair() -> (Sender<Incoming>, Receiver<Incoming>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rustup_stub_without_its_component_is_not_a_server() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("codeos-rustup-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        // rustup which answers yes for one component and no for the other.
+        script("rustup", r#"[ "$2" = "rust-analyzer" ] && exit 0; exit 1"#);
+        let installed = script("rust-analyzer", "exit 0");
+        let missing = script("rust-src-stub", "exit 1");
+        let alone = std::env::temp_dir().join(format!("codeos-no-rustup-{}", std::process::id()));
+        std::fs::create_dir_all(&alone).unwrap();
+        let elsewhere = alone.join("rust-analyzer");
+        std::fs::write(&elsewhere, "").unwrap();
+
+        assert!(!is_empty_rustup_stub(&installed));
+        assert!(is_empty_rustup_stub(&missing));
+        assert!(!is_empty_rustup_stub(&elsewhere), "a server with no rustup beside it is used as is");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&alone);
+    }
 
     #[test]
     fn config_toml_adds_servers_for_new_and_known_languages() {
