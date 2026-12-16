@@ -852,6 +852,9 @@ impl Server {
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": { "linkSupport": false },
                     "references": {},
+                    // Nested symbols with a selectionRange: without it servers answer a flat
+                    // list whose position is where the item starts (`pub`), not its name.
+                    "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                     "rename": { "prepareSupport": false },
                     "formatting": { "dynamicRegistration": false },
                     "signatureHelp": { "signatureInformation": { "parameterInformation": { "labelOffsetSupport": true }, "activeParameterSupport": true } },
