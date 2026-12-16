@@ -4,7 +4,7 @@
 # the "# " in front of it and edit the value. A setting left commented keeps following
 # CodeOS's own default, so you only need to uncomment what you want to change.
 #
-# Changes apply the next time CodeOS starts. Preferences: Settings (or the Command Palette)
+# Changes apply the next time CodeOS starts. Preferences: Settings (or All Commands)
 # changes most of them while running and writes the line here for you.
 # `codeos config check` reports a mistake in this file; `codeos config default` prints this
 # file as CodeOS ships it.

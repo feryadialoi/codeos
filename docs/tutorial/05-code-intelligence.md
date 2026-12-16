@@ -72,14 +72,14 @@ Some items are snippets with tabstops. After you accept one, `Tab` and `Shift+Ta
 Errors and warnings from the language server (and from linters, see [6. Formatters, linters and AI completion](06-formatters-linters-ai.md)) show in three places.
 
 1. Inline: the message is shown at the end of its line. Turn this off with `inline_diagnostics = false` in `config.toml`.
-2. On the cursor's line: press `gl` (vim) to see all of the line's diagnostics in a popup. In the default keys, run **Show Line Diagnostics** from the Command Palette.
+2. On the cursor's line: press `gl` (vim) to see all of the line's diagnostics in a popup. In the default keys, run **Show Line Diagnostics** from All Commands.
 3. In Problems: press `Space x` (vim) or `F8` (default; `Cmd+Shift+M` also works). You see every diagnostic of the open files.
 
 To move between them in the file:
 
 - `]d` and `[d` (vim): next and previous diagnostic. They wrap and take a count (`3]d`).
 - `]e` and `[e` (vim): next and previous error only.
-- In the default keys, use **Go to Next Problem** and **Go to Previous Problem** in the Command Palette.
+- In the default keys, use **Go to Next Problem** and **Go to Previous Problem** in All Commands.
 
 For the whole workspace, press `Space X` (vim). A picker lists every diagnostic with a preview. `Tab` filters by severity. `Ctrl+Q` sends the list to the quickfix list, and `:cdiag` does the same from the `:` prompt.
 
@@ -89,7 +89,7 @@ For the whole workspace, press `Space X` (vim). A picker lists every diagnostic 
 2. Press `gd` (vim) or `F12` (default). The file of the definition opens at that line.
 3. Press `Shift+Tab` (vim) to go back to where you were. `Tab` goes forward again.
 4. On an interface or trait method, press `gi` (vim) or `Cmd+F12` / `Ctrl+F12` (default) for Go to Implementation.
-5. On a variable, press `gy` (vim) for Go to Type Definition. In the default keys, run **Go to Type Definition** from the Command Palette.
+5. On a variable, press `gy` (vim) for Go to Type Definition. In the default keys, run **Go to Type Definition** from All Commands.
 
 ## 6. Find References
 
@@ -116,7 +116,7 @@ For the whole workspace, press `Space X` (vim). A picker lists every diagnostic 
 
 These two work without a key.
 
-- Inlay hints: the types and parameter names the server infers are shown in the code, dim. Turn them off with `inlay_hints = false` in `config.toml`, in Settings (`Space ,` in vim, `Cmd+,` / `Ctrl+,` in default mode), or for now with **View: Toggle Inlay Hints** in the Command Palette.
+- Inlay hints: the types and parameter names the server infers are shown in the code, dim. Turn them off with `inlay_hints = false` in `config.toml`, in Settings (`Space ,` in vim, `Cmd+,` / `Ctrl+,` in default mode), or for now with **View: Toggle Inlay Hints** in All Commands.
 - Highlight references: when the cursor is on a symbol, its other uses in the view are highlighted. Turn this off with `highlight_references = false`.
 
 Semantic highlighting (`semantic_highlighting = true`, the default) draws the server's colors (type, parameter, macro) over the grammar's colors.
@@ -141,7 +141,7 @@ CodeOS marks these words inside a comment: `TODO:`, `FIXME:`, `HACK:`, `WARN:`, 
 
 1. Type a comment such as `// TODO: check the limit` in a source file.
 2. You see `TODO` in its own color, and the rest of the comment tinted to match.
-3. Press `]t` and `[t` (vim) to move to the next and previous one in the file. In the default keys, use **Go to Next TODO Comment** and **Go to Previous TODO Comment** in the Command Palette.
+3. Press `]t` and `[t` (vim) to move to the next and previous one in the file. In the default keys, use **Go to Next TODO Comment** and **Go to Previous TODO Comment** in All Commands.
 4. Press `Space Y` (vim) to list every one in the project (files git does not ignore), with a preview. In the default keys, run **Find: TODO Comments**.
 5. In that list, type a kind such as `fixme` or `note` to see only those.
 
@@ -160,19 +160,19 @@ To color brackets by how deep they nest, set `rainbow_brackets = true`. `()`, `[
 |---|---|---|
 | Completion | typing (Insert mode) | typing, `Ctrl+Space` |
 | Parameter hints | `(` or `,` (Insert mode) | `(` or `,`, `Shift+Ctrl+Space` |
-| Line diagnostics | `gl` | Command Palette |
-| Next / previous diagnostic | `]d` `[d` | Command Palette |
+| Line diagnostics | `gl` | All Commands |
+| Next / previous diagnostic | `]d` `[d` | All Commands |
 | Next / previous error | `]e` `[e` | |
 | Problems | `Space x` | `F8`, `Cmd+Shift+M` |
 | Workspace diagnostics picker | `Space X` | |
 | Go to Definition | `gd`, `Space d` | `F12` |
 | Go to Implementation | `gi` | `Cmd+F12` / `Ctrl+F12` |
-| Go to Type Definition | `gy` | Command Palette |
+| Go to Type Definition | `gy` | All Commands |
 | Find References | `gr` | `Shift+F12` |
 | Call Hierarchy | `Space I` | `Shift+Alt+H` |
 | Hover | `K`, `Space k` | `F9` |
 | Rename Symbol | `Space r` | `F2` |
 | Quick Fix | `Space a` | `Cmd+.`, `Ctrl+.`, `Alt+Enter` |
-| Next / previous TODO | `]t` `[t` | Command Palette |
-| TODO list | `Space Y` | Command Palette |
+| Next / previous TODO | `]t` `[t` | All Commands |
+| TODO list | `Space Y` | All Commands |
 | Back / forward | `Shift+Tab` `Tab` | |

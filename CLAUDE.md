@@ -30,7 +30,7 @@ Every push to `main` is a release: `.github/workflows/release.yml` picks the nex
 - **`src/app.rs`** (`App`): all editor state, `handle(Event)` for input, and the `*_poll` methods that drain background work. Background work (language servers, git jobs, tests, terminals, the file watcher) runs on threads and reports over mpsc channels; the main loop drains them. Live updates come from events (`src/watch.rs` file watcher, server messages), never from a timer: do not add polling.
 - **`src/ui.rs`**: draws everything from `App` each frame. UI style: bordered cards with the title in the top border, colors from theme keys (`src/theme.rs`), no solid colored bars at row edges.
 - **Text**: `src/file.rs` (`struct File`: a `ropey` rope, undo, save), `src/editor.rs` (cursors, selections, edits), `src/undo.rs`.
-- **Keys**: `src/vim.rs` (vim mode, the default; the `Space` leader table `LEADER`), `src/keymap.rs` (`Action`s, default keys, `keybindings.toml`), `src/help.rs` (the `?` overlay, context aware). New commands get an `Action`, a palette entry and a help label.
+- **Keys**: `src/vim.rs` (vim mode, the default; the `Space` leader table `LEADER`), `src/keymap.rs` (`Action`s, default keys, `keybindings.toml`), `src/help.rs` (the `?` overlay, context aware). New commands get an `Action`, an entry in All Commands and a help label.
 - **Language servers**: `src/lsp.rs` (own JSON-RPC client, one reader thread per server), `src/language.rs` (what the editor does with them). Agent queries go through `src/cli.rs` `Session` and a per-project background daemon (`src/daemon.rs`, socket in `~/.cache/codeos/daemons/`) that keeps servers warm; the daemon exits when the `codeos` binary is replaced. `src/karate_ls.rs` is a built-in Karate language server; Robot uses RobotCode.
 - **Syntax**: tree-sitter grammars in `src/syntax.rs` / `src/highlight.rs`; Robot and Gherkin have hand-written lexers (`src/robot.rs`, `src/gherkin.rs`) because no grammar crate exists.
 - **Agent tools**: `src/mcp.rs` (MCP server exposing the query/edit/verify tools), `src/symedit.rs` (symbol-targeted edits), `src/verify.rs` + `src/related.rs` + `src/testcli.rs` (verify a change: diagnostics plus related tests), `src/proctree.rs` (test runs are killed as a whole process tree).
@@ -39,7 +39,7 @@ Every push to `main` is a release: `.github/workflows/release.yml` picks the nex
 
 ## Conventions
 
-- Names in UI and code follow VS Code / IntelliJ wording, not vim or editor internals (`DESIGN.md` section 2): File, Editor, Tabs, Explorer, Command Palette, Problems, Copy/Paste.
+- Names in UI and code follow VS Code / IntelliJ wording, not vim or editor internals (`DESIGN.md` section 2): File, Editor, Tabs, Explorer, All Commands, Problems, Copy/Paste.
 - Extend an existing key to cover a new case rather than inventing a parallel key; never remove keys that were not named.
 - When a feature changes keys or behavior, update `README.md`, the matching `docs/tutorial/` page, and the help labels in the same change.
 - No em dashes anywhere (`tests/skills.rs` enforces it for skills).

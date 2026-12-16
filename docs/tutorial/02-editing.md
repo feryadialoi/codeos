@@ -104,7 +104,7 @@ What works on the block:
 2. Press `Alt+↑`. The selection grows to the next larger syntax node (a word, then the call, then the statement, then the block).
 3. Press `Alt+↓` to shrink it back.
 
-The commands are **Selection: Expand Selection** and **Selection: Shrink Selection** in the Command Palette.
+The commands are **Selection: Expand Selection** and **Selection: Shrink Selection** in All Commands.
 
 **Vim mode:** use text objects from the syntax tree.
 
@@ -196,7 +196,7 @@ Try it:
 4. Select a few lines with `V`, press `Space a`, choose **Surround With...**, then **if**. Type the condition; `Tab` goes to the next placeholder. One `u` undoes it all.
 5. With the cursor inside that `if`, press `Space a` and choose **Remove Surrounding**.
 
-Each edit is also in the Command Palette (**Edit: Put Arguments on One Line** and so on), so you can bind keys to them in `keybindings.toml`.
+Each edit is also in All Commands (**Edit: Put Arguments on One Line** and so on), so you can bind keys to them in `keybindings.toml`.
 
 ## Keys in this tutorial
 

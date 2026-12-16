@@ -91,7 +91,7 @@ codeos src/main.rs  # open a file
 | Key | Does |
 |---|---|
 | `Space p` | Go to File |
-| `Space Space` | Command Palette: every command, with its key |
+| `Space Space` | All Commands: every command, with its key |
 | `i` then `Esc` | Type, then back to Normal mode |
 | `Space w`, `Space q` | Save, Close Editor (`:wq` and friends work too) |
 | `?` | Every key, the ones for where you are first |
@@ -324,20 +324,20 @@ answers take about 0.05 s. The full guide, with every command, the MCP tools and
 
 `Cmd` keys need a terminal that passes them on through the kitty keyboard protocol (kitty,
 Ghostty, WezTerm). Every `Cmd` key also works with `Ctrl` (`Ctrl+P`, `Ctrl+S`, ...), and the
-Command Palette shows the keys that work in your terminal. Rex and iTerm2 keep `Cmd` for
+All Commands shows the keys that work in your terminal. Rex and iTerm2 keep `Cmd` for
 themselves, which is why vim mode puts every command on `Space`.
 
 ### Vim mode
 
 Vim mode is the default. Turn it off with `mode = "default"` in `config.toml`, Keys in
-Settings, or **Vim Mode: Toggle** in the Command Palette. Insert mode is the ordinary
+Settings, or **Vim Mode: Toggle** in All Commands. Insert mode is the ordinary
 editor, so `Cmd+C`, `Cmd+V` and `Cmd+D` keep working there. Every Normal mode command has a key
 without `Cmd` or `Ctrl` (Rex and iTerm2 keep some of those for themselves); vim's `Ctrl` keys
 work too.
 
 | Key | Action |
 |---|---|
-| `Space p`, `Space Space`, `Space s`, `Space b` | Go to File, Command Palette, Go to Symbol, Go to Open Editor |
+| `Space p`, `Space Space`, `Space s`, `Space b` | Go to File, All Commands, Go to Symbol, Go to Open Editor |
 | `Space /`, `Space e`, `Space o`, `Space w`, `Space q` | Toggle comment (the line, or the selected lines), Show/Hide Explorer, Focus Explorer (or Source Control, when it is shown) or back to the file or diff, Save, Close Editor; Find in File is `Space f` or `/`, Find in Project `Space F` |
 | `i a I A o O`, `v V` (`Ctrl+v`), `Esc` | Type, select (characters, lines, a block), back to Normal |
 | `gn`, `gj` `gk` (`3gj`) | Several cursors: add one at the next match (as `Cmd+D`), below, above; `i a I A c s d x y p P` and `h j k l w b 0 ^ $` then act at every cursor, `v` turns them into one Visual Block, `Esc` goes back to one |
@@ -387,7 +387,7 @@ there).
 | Key | Action |
 |---|---|
 | `Cmd+P` | Go to File |
-| `Cmd+Shift+P` or `F1` | Command Palette |
+| `Cmd+Shift+P` or `F1` | All Commands |
 | `Cmd+F`, `Cmd+G`, `Cmd+Shift+G` | Find in File, Find Next, Find Previous |
 | `Ctrl+G` | Go to Line |
 | `Cmd+S`, `Cmd+Shift+S` | Save, Save As |
@@ -423,7 +423,7 @@ there).
 | typing `(` or `,`, `Shift+Ctrl+Space` | Parameter hints for the call the cursor is in |
 | `Ctrl+Alt+Q`, vim `Space m` | Doc comments: reading mode / editing mode |
 | `Ctrl+Alt+V`, vim `Space v` | Markdown: Open Preview to the Side (diagrams, tables and OpenAPI drawn as text) |
-| `Alt+Cmd+[` / `Alt+Cmd+]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in the Command Palette |
+| `Alt+Cmd+[` / `Alt+Cmd+]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in All Commands |
 
 ### Run and debug
 
@@ -473,7 +473,7 @@ there).
 | ``Ctrl+Shift+` `` | New terminal in a new tab of the panel (also click `+`); `Ctrl+PgDn`/`Ctrl+PgUp` or a click switches; `exit` or Terminal: Kill closes one |
 | `Ctrl+R`, vim `Space O` | Open Recent: files opened lately, from any project |
 | Explorer `a` / `r` / `d` | New file (end with `/` for a folder), Rename / Move (updates Rust `mod` lines and TS/JS imports), Move to Trash (press `d` twice) |
-| Drag the Explorer's right border | Resize the Explorer (also "View: Widen Explorer" / "View: Narrow Explorer" in the palette, `explorer.widen` / `explorer.narrow` for keybindings.toml); the width is remembered |
+| Drag the Explorer's right border | Resize the Explorer (also "View: Widen Explorer" / "View: Narrow Explorer" in All Commands, `explorer.widen` / `explorer.narrow` for keybindings.toml); the width is remembered |
 | `Alt+Z`, vim `Space z` | Toggle word wrap |
 | vim `Space C`, "Preferences: Color Theme" | Color Theme: moving through the list shows each theme, Enter keeps it, Esc goes back |
 | `Cmd+,` / `Ctrl+,`, vim `Space ,` | Settings: theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons; Enter changes one and saves it to config.toml |

@@ -122,7 +122,7 @@ Content-Type: application/json
    }
    ```
 
-3. Open the Command Palette (`Space Space` in vim, `Cmd+Shift+P` or `F1` with default keys) and run **HTTP: Select Environment...**.
+3. Open All Commands (`Space Space` in vim, `Cmd+Shift+P` or `F1` with default keys) and run **HTTP: Select Environment...**.
 4. You see each environment with its number of variables. Choose `dev` and press `Enter`.
 5. Use the variables in requests:
 
@@ -169,4 +169,4 @@ If you send the second request before `login`, the status bar says to send the r
 | Vim key | Default key | Action |
 |---|---|---|
 | `Space t` | `F7` | Send the request under the cursor (or click `▶ Send`) |
-| `Space Space` | `Cmd+Shift+P`, `F1` | Command Palette (for HTTP: Select Environment...) |
+| `Space Space` | `Cmd+Shift+P`, `F1` | All Commands (for HTTP: Select Environment...) |

@@ -5,7 +5,7 @@ In this tutorial you learn how to list and run the project's tasks, add your own
 ## 1. List the project's tasks
 
 1. Open a project that has a `package.json`, `Cargo.toml`, `go.mod`, `Makefile`, `justfile` or `Taskfile.yml`.
-2. Press `Space .` (vim). In the default keys, run **Task: Run Task...** from the Command Palette (`Cmd+Shift+P` or `F1`).
+2. Press `Space .` (vim). In the default keys, run **Task: Run Task...** from All Commands (`Cmd+Shift+P` or `F1`).
 3. You see a list of every task CodeOS found in the project.
 4. Type part of a name to filter the list.
 
@@ -47,7 +47,7 @@ Start CodeOS again and press `Space .`. You see `serve docs` in the list, next t
 
 1. Run a task as in section 2.
 2. Change some code.
-3. Open the Command Palette (`Space Space` in vim, `Cmd+Shift+P` or `F1` in the default keys) and run **Task: Rerun Last**.
+3. Open All Commands (`Space Space` in vim, `Cmd+Shift+P` or `F1` in the default keys) and run **Task: Rerun Last**.
 4. The same task runs again.
 
 ## 5. Run a Makefile target
@@ -66,10 +66,10 @@ See [7. Run and debug](07-run-and-debug.md) for the Test Results panel.
 
 | Action | Vim | Default |
 |---|---|---|
-| Task list | `Space .` | Command Palette: **Task: Run Task...** |
+| Task list | `Space .` | All Commands: **Task: Run Task...** |
 | Run the selected task | `Enter` | `Enter` |
-| Run the last task again | Command Palette: **Task: Rerun Last** | Command Palette: **Task: Rerun Last** |
-| Command Palette | `Space Space` | `Cmd+Shift+P`, `F1` |
+| Run the last task again | All Commands: **Task: Rerun Last** | All Commands: **Task: Rerun Last** |
+| All Commands | `Space Space` | `Cmd+Shift+P`, `F1` |
 | Run the Makefile target at the cursor | `Space t` | `F7` |
 | Run it again | `Space !` | `Ctrl+F7` |
 | Go to Symbol (targets) | `Space s` | `Cmd+Shift+O` |

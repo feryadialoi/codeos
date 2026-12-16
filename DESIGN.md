@@ -42,7 +42,7 @@ The same names are used in the UI and in the code.
 | window, split | **Editor**, **Split Editor** | The area where a file is edited |
 | buffer list | **Tabs** | Open files across the top |
 | file tree, dired | **Explorer** | Project files on the left |
-| minibuffer, ex command | **Command Palette** | Every action, searchable by name |
+| minibuffer, ex command | **All Commands** | Every action, searchable by name |
 | fuzzy finder | **Go to File** | Open a file by typing part of its path |
 | quickfix, diagnostics | **Problems** | Errors and warnings from the language server |
 | yank, kill, put | **Copy**, **Cut**, **Paste** | System clipboard |
@@ -74,7 +74,7 @@ and `std::fs::write` and never imports `std::fs::File` by name.
 | Key | Action |
 |---|---|
 | `⌘P` | Go to File (fuzzy) |
-| `⌘⇧P` | Command Palette |
+| `⌘⇧P` | All Commands |
 | `⌘T` / `⌘⇧O` | Go to Symbol in Project / in File |
 | `⌘D` | Select next match, adding a cursor (multi-cursor) |
 | `⌥↑` `⌥↓` | Expand / shrink selection by syntax (word, expression, block, function) |
@@ -94,7 +94,7 @@ own copy and paste. So:
 - CodeOS enables the kitty keyboard protocol when the terminal supports it, and binds `⌘`.
 - Every `⌘` binding has the same key on `Ctrl` as a fallback (`Ctrl+C`, `Ctrl+P`, ...).
 - Bracketed paste is enabled, so the terminal's own `⌘V` paste still inserts text correctly.
-- `F1` opens the Command Palette too, because many terminals cannot tell `Ctrl+Shift+P`
+- `F1` opens All Commands too, because many terminals cannot tell `Ctrl+Shift+P`
   from `Ctrl+P` without the kitty protocol.
 
 Tested: `⌘P` reaches CodeOS in Ghostty, but not in Rex or iTerm2, which keep `⌘` keys for
@@ -107,8 +107,8 @@ write that line so the choice lasts. Opening a file always starts in Normal mode
 2026-12-02 it was opt-in, which left a new install in the non-modal keys with no Normal
 mode, confusing when vim keys were expected.)
 
-- Normal mode commands use a `Space` leader (`Space p` Go to File, `Space Space` Command
-  Palette, ...), so nothing depends on keys a terminal may keep.
+- Normal mode commands use a `Space` leader (`Space p` Go to File, `Space Space` All
+  Commands, ...), so nothing depends on keys a terminal may keep.
 - Motions, operators with counts and text objects, Visual and Visual Line, `.` repeat.
   A change and the typing after it undo as one step.
 - Insert mode is the ordinary editor: `⌘C`, `⌘V`, `⌘D` and the rest still work.
@@ -117,7 +117,7 @@ mode, confusing when vim keys were expected.)
 
 Where nothing is typed, plain letters are commands:
 
-- Welcome screen and Explorer: `p` Go to File, `c` Command Palette, `n` New File,
+- Welcome screen and Explorer: `p` Go to File, `c` All Commands, `n` New File,
   `e` Explorer, `b` toggle Explorer, `q` Quit (welcome screen only), `?` keys.
 - Explorer moves with arrows or `h j k l` (`l` opens a file), `g` and `G` for first and last.
 - Vim Normal mode: `Space` then a letter. After `Space` (and `g`, `z`) a small window at
@@ -132,7 +132,7 @@ first (Explorer keys in the Explorer, Visual mode keys in Visual mode, ...).
 ### Remapping
 
 All bindings live in `~/.config/codeos/keybindings.toml` (or `$XDG_CONFIG_HOME/codeos`).
-Actions have stable ids, listed in the Command Palette next to their current keys.
+Actions have stable ids, listed in All Commands next to their current keys.
 
 ```toml
 [bindings]
@@ -154,7 +154,7 @@ Actions have stable ids, listed in the Command Palette next to their current key
 | Config | `toml` | Same as tfx |
 
 Modules: `file` (text, undo, save), `editor` (cursors, selections, edits), `explorer`,
-`palette` (Command Palette, Go to File/Symbol/Line, Find, Rename, References, Problems),
+`palette` (All Commands, Go to File/Symbol/Line, Find, Rename, References, Problems),
 `keymap`, `vim`, `help` (Keyboard Shortcuts), `syntax` (tree-sitter), `lsp` (server table,
 JSON-RPC, positions, edits), `language` (what the editor does with servers), `cli`
 (`codeos lsp`, `codeos rename`), `clipboard`, `config`, `icons`, `ui`, `app`.
@@ -171,7 +171,7 @@ colors from theme keys rather than raw hex, no solid colored bars at the left ed
 - Open a folder or file, edit, save (atomic write, keeps permissions), Save As, New File
 - Explorer, Tabs, Status Bar with git branch
 - Nerd Font icons colored per language (`icons = "none"` turns them off)
-- Go to File (respects `.gitignore`), Command Palette, Go to Line, Find in File
+- Go to File (respects `.gitignore`), All Commands, Go to Line, Find in File
 - Copy, Cut, Paste (system clipboard, OSC 52 fallback), Undo, Redo (typing groups into one step)
 - Move, Duplicate, Delete Line, Toggle Comment, Indent, Outdent, auto-indent on Enter
 - Syntax highlighting (tree-sitter: Rust, Go, Python, JavaScript, TypeScript, TSX, JSON, Shell)
@@ -324,7 +324,7 @@ next to the selected file; a path ending in `/` makes a folder, missing folders 
 `r` Rename / Move (the whole path is editable, so it moves too; open tabs follow), `d` Move
 to Trash (macOS Trash through the `trash` crate, so it can be put back; a second `d`
 confirms, and it refuses while a file inside has unsaved changes). The same three are in
-the Command Palette, working on the current file when the Editor has focus.
+All Commands, working on the current file when the Editor has focus.
 
 Built: **reload on change**. About once a second the open files' modification time and
 size are compared with what was read or saved. A clean file reloads as one undoable change
@@ -349,7 +349,7 @@ Built: **parameter hints and more Go to**. Typing one of the server's trigger ch
 underlined in the accent color, with the first line of its documentation; it follows the
 typing and closes when the server says the cursor left the call, on Esc, or on any other
 command. `⌃⇧Space` asks for it. Go to Implementation (`⌘F12`/`⌃F12`, vim `gi`) and Go to
-Type Definition (vim `gy`, Command Palette) work like Go to Definition: one result jumps,
+Type Definition (vim `gy`, All Commands) work like Go to Definition: one result jumps,
 several open a list. Verified with gopls (hints) and rust-analyzer (trait to impl).
 
 Built: **Git markers**. The Explorer colors files by `git status` with a letter after
@@ -363,7 +363,7 @@ repository nothing shows.
 Built: **folding**, by indentation so it works for every language: a line folds the more
 indented lines after it, and a closing `}` at the same indent stays visible. `⌥⌘[` /
 `⌥⌘]` (`⌃⇧[` / `⌃⇧]`), vim `za` `zc` `zo` `zM` `zR`, and Fold All / Unfold All in the
-Command Palette. A folded line shows ▸ in the gutter and `⋯ N lines`; clicking the ▸ opens
+All Commands. A folded line shows ▸ in the gutter and `⋯ N lines`; clicking the ▸ opens
 it. Up, Down, page keys, scrolling and clicks step over hidden lines, and a cursor sent
 into a fold (search, Go to, undo) opens it. Folds move with lines added or removed above;
 typing on a fold's shown line keeps it, and an edit to a hidden line opens it.
@@ -440,7 +440,7 @@ Verified in a scratch repository: one of two hunks staged and unstaged, blame on
 and edited lines.
 
 Built: **push and pull**. In Source Control `p` pulls and `P` pushes (also Git: Pull and
-Git: Push in the Command Palette); the title shows commits ahead ↑ and behind ↓ the
+Git: Push in All Commands); the title shows commits ahead ↑ and behind ↓ the
 upstream and "push…"/"pull…" while one runs in the background. Pull is `--ff-only`: one
 that needs a merge or rebase stops and says to do it in the Terminal panel, so CodeOS
 never leaves a half-done merge. Push without an upstream publishes the branch (`push -u`)
@@ -525,7 +525,7 @@ Verified with a real `git merge` with zdiff3: the colors in a styled capture, a 
 refused too early, ⌥2 and ⌥⏎ resolving both conflicts, then stage and commit
 `Merge branch 'feature'` leaving a clean tree.
 
-Built: **Settings in the Command Palette** (`⌘,`/`⌃,`, Preferences: Settings). A list of
+Built: **Settings in All Commands** (`⌘,`/`⌃,`, Preferences: Settings). A list of
 the config.toml settings with their values: color theme (auto, dark, light), keys
 (default, vim), format on save, word wrap, inlay hints and file icons. Enter moves the
 selected one to its next value, applies it at once and writes that one line of

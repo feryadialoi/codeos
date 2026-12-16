@@ -689,6 +689,21 @@ pub fn follow_ups(pending: &str) -> Option<(&'static str, Vec<(String, String)>)
     }
 }
 
+/// The vim key of an action, for All Commands: its Space key, or a fold key.
+pub fn key_of(action: Action) -> Option<String> {
+    let fold = match action {
+        Action::ToggleFold => Some("za"),
+        Action::Fold => Some("zc"),
+        Action::Unfold => Some("zo"),
+        Action::FoldAll => Some("zM"),
+        Action::UnfoldAll => Some("zR"),
+        _ => None,
+    };
+    fold.map(str::to_string).or_else(|| {
+        LEADER.iter().find(|(_, a)| *a == action).map(|(k, _)| if *k == ' ' { "Space Space".into() } else { format!("Space {k}") })
+    })
+}
+
 pub fn leader_action(k: char) -> Option<Action> {
     LEADER.iter().find(|(c, _)| *c == k).map(|(_, a)| *a)
 }
@@ -5365,6 +5380,18 @@ mod tests {
         keys(&mut a, "r");
         assert!(text(&a).contains("Nothing left to review"));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn all_commands_shows_the_vim_key_in_vim_mode() {
+        let mut a = app("x\n", 0);
+        a.run(Action::CommandPalette);
+        let p = a.palette.as_ref().unwrap();
+        let key = |label: &str| p.items.iter().find(|i| i.label == label).map(|i| i.detail.clone()).unwrap();
+        assert_eq!(p.mode.title(), "All Commands");
+        assert_eq!(key("Toggle Fold"), "za");
+        assert_eq!(key("Fold All"), "zM");
+        assert_eq!(key("Go to File..."), "Space p");
     }
 
     #[test]

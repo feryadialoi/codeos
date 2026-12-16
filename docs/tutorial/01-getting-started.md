@@ -37,7 +37,7 @@ codeos ~/work/api   # another folder
 codeos src/main.rs  # open a file
 ```
 
-With no file open you see the welcome screen. It lists one-letter commands: `p` Go to File, `c` Command Palette, `n` New File, `e` Focus Explorer, `b` Toggle Explorer, `?` the keys overlay, `q` Quit.
+With no file open you see the welcome screen. It lists one-letter commands: `p` Go to File, `c` All Commands, `n` New File, `e` Focus Explorer, `b` Toggle Explorer, `?` the keys overlay, `q` Quit.
 
 Press `p` and type part of a file name. Press `Enter` to open it.
 
@@ -62,21 +62,21 @@ CodeOS has two key modes. Vim mode is the default.
 
 To switch modes:
 
-- Open the Command Palette and run **Vim Mode: Toggle**, or
+- Open All Commands and run **Vim Mode: Toggle**, or
 - set `mode` in `config.toml` (see section 6), or
 - change Keys in Settings (see section 5).
 
 In vim mode, Insert mode is the ordinary editor, so `Cmd+C`, `Cmd+V` and `Cmd+D` work there too.
 
-## 4. Use the Command Palette
+## 4. Use All Commands
 
-The Command Palette lists every command with its key.
+All Commands lists every command with its key.
 
 1. Press `Space Space` (vim) or `Cmd+Shift+P` / `Ctrl+Shift+P` / `F1` (default).
 2. Type part of a command name, for example `theme`.
 3. Use `↑` `↓` to choose and `Enter` to run it.
 
-When you do not know a key, look for the command here. The tutorials name commands in **bold** so you can find them in the palette.
+When you do not know a key, look for the command here. The tutorials name commands in **bold** so you can find them in All Commands.
 
 ## 5. See every key with the keys overlay
 
@@ -92,7 +92,7 @@ Settings live in `~/.config/codeos` (or `$XDG_CONFIG_HOME/codeos`).
 
 **From inside CodeOS:**
 
-1. Press `Space ,` (vim) or `Cmd+,` / `Ctrl+,` (default), or run **Preferences: Settings** in the Command Palette.
+1. Press `Space ,` (vim) or `Cmd+,` / `Ctrl+,` (default), or run **Preferences: Settings** in All Commands.
 2. Move to a setting (theme, keys, format on save, word wrap, inlay hints, sticky scroll, test lenses, icons).
 3. Press `Enter` to change it. CodeOS saves the line to `config.toml` for you.
 
@@ -153,11 +153,11 @@ To remove CodeOS, run `codeos uninstall`. It lists what it removes and asks firs
 | Does | Vim mode | Default mode |
 |---|---|---|
 | Go to File | `Space p` | `Cmd+P` / `Ctrl+P` |
-| Command Palette | `Space Space` | `Cmd+Shift+P` / `Ctrl+Shift+P`, `F1` |
+| All Commands | `Space Space` | `Cmd+Shift+P` / `Ctrl+Shift+P`, `F1` |
 | Keys overlay | `?`, `Space ?` | `F10` |
-| Keymaps picker | `Space K` | Command Palette: **Help: Keymaps...** |
+| Keymaps picker | `Space K` | All Commands: **Help: Keymaps...** |
 | Type, back to Normal | `i`, `Esc` | (always typing) |
 | Save | `Space w`, `:w` | `Cmd+S` / `Ctrl+S` |
 | Close Editor | `Space q`, `:q` | `Cmd+W` / `Ctrl+W` |
 | Settings | `Space ,` | `Cmd+,` / `Ctrl+,` |
-| Switch key mode | Command Palette: **Vim Mode: Toggle** | Command Palette: **Vim Mode: Toggle** |
+| Switch key mode | All Commands: **Vim Mode: Toggle** | All Commands: **Vim Mode: Toggle** |

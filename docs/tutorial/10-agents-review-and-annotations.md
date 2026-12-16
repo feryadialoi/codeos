@@ -6,7 +6,7 @@ You need a git repository. For the review part, the agent works in its own git w
 
 ## 1. Open Review Agent Work
 
-1. Press `Space A` in vim mode, or run "Git: Review Agent Work..." in the Command Palette (`Cmd+Shift+P` or `F1`).
+1. Press `Space A` in vim mode, or run "Git: Review Agent Work..." in All Commands (`Cmd+Shift+P` or `F1`).
 2. You see a list of sources:
    - every other worktree of the repository, with how many files are uncommitted and how many commits it is ahead;
    - every local branch that is not merged into HEAD and that no worktree has checked out.
@@ -63,7 +63,7 @@ An annotation is a note on one line or several lines of any file. It is for the 
 
 1. Open a file in a git repository and save it.
 2. Put the cursor on a line. To annotate several lines, press `V` and select them.
-3. Press `Space N`, or run "Agent: Annotate Lines..." in the Command Palette.
+3. Press `Space N`, or run "Agent: Annotate Lines..." in All Commands.
 4. Type what the agent should do, for example `make these upper case`, and press Enter.
 
 The status bar says `Annotation #1 saved: the agent reads it with codeos review comments`. You see the annotation after its first line, and `┊` on the other lines it covers:
@@ -109,13 +109,13 @@ TWO  ✓ #1 make these upper case (2 lines) → THREE now
 ## 7. Remove an annotation
 
 1. Put the cursor on the line that shows the annotation.
-2. Run "Agent: Remove Annotations on Line" in the Command Palette.
+2. Run "Agent: Remove Annotations on Line" in All Commands.
 
 The status bar says `Removed 1 annotation`. If there is none on the line, you see `No annotation on this line`.
 
 ## Keys in this tutorial
 
-| Vim key | Default key or palette | Action |
+| Vim key | Default key or command | Action |
 |---|---|---|
 | `Space A` | "Git: Review Agent Work..." | Open Review Agent Work |
 | `a` / `x` | same | In the review: accept or reject the hunk |

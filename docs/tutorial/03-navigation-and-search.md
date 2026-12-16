@@ -22,7 +22,7 @@ Related pickers:
 
 | Picker | Vim mode | Default mode |
 |---|---|---|
-| Go to Open Editor | `Space b` | Command Palette: **Go to Open Editor...** |
+| Go to Open Editor | `Space b` | All Commands: **Go to Open Editor...** |
 | Open Recent (files from any project) | `Space O` | `Ctrl+R` |
 
 ## 2. Go to a symbol in the file
@@ -71,11 +71,11 @@ Press `Ctrl+Q` in this picker to send its places to the quickfix list. Step thro
 
 ## 8. Resume the last picker
 
-Press `Space ;` (vim), or run **Resume Last Picker** in the Command Palette. The last picker opens again with its query and selection as you left them. This is useful after you open one result of Find in Project and want the next one.
+Press `Space ;` (vim), or run **Resume Last Picker** in All Commands. The last picker opens again with its query and selection as you left them. This is useful after you open one result of Find in Project and want the next one.
 
 ## 9. Show the Outline
 
-1. Press `Space E` (vim), or run **View: Outline** in the Command Palette.
+1. Press `Space E` (vim), or run **View: Outline** in All Commands.
 2. You see the file's symbols beside the editor. The one at the cursor is marked, and the Outline follows the cursor.
 3. In the Outline:
 
@@ -107,7 +107,7 @@ Scroll down inside a long function. Its header (and the impl or class it is in) 
 |---|---|---|
 | Toggle the fold at the cursor | `za` | |
 | Fold, unfold | `zc`, `zo` | `Cmd+Alt+[`, `Cmd+Alt+]` (`Ctrl+Shift+[`, `Ctrl+Shift+]`) |
-| Fold all, unfold all | `zM`, `zR` | Command Palette: **Fold All**, **Unfold All** |
+| Fold all, unfold all | `zM`, `zR` | All Commands: **Fold All**, **Unfold All** |
 
 ## 13. Go back with the jump list
 
@@ -126,7 +126,7 @@ Other ways back:
 | ``` `` ``` | Back to the spot before the last jump |
 | `g;` `g,` | Previous / next change |
 | `]]` `[[` | Next / previous function or type |
-| Command Palette: **Go to Jump List...** | The jump list as a picker with a preview |
+| All Commands: **Go to Jump List...** | The jump list as a picker with a preview |
 
 ## 14. Scroll up and down
 
