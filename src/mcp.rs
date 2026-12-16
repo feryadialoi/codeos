@@ -16,18 +16,20 @@ use crate::query;
 
 const PROTOCOL: &str = "2025-06-18";
 
-const INSTRUCTIONS: &str = "Language server answers for the code in this project: where a symbol is defined (definition), where the type of a variable or expression is defined (type_definition), \
-every use of it (refs), the types that implement an interface or trait and the interfaces a type implements (implementations), its type and docs (hover), who calls a function or what it calls (calls), what depends on a function before you change it (impact), the neighborhood of a symbol as a graph (graph), everything about a symbol before editing it in one call (context), a file's outline or a project-wide symbol search (symbols), the files a file imports and the files that import it (deps), \
-compile errors and warnings after an edit (diagnostics), every error and warning in the whole project (problems), whether a change is OK in one call (verify), a safe rename across files (rename), formatting only the lines you changed (format with changed: true), the language server's quick fixes and refactors (code_actions lists them, apply_code_action runs one), and edits aimed at a symbol by name (replace_symbol, insert_after_symbol, insert_before_symbol, rename_param, add_param, remove_param), moving a symbol to another file with its references fixed (move_symbol), deleting a symbol only when nothing uses it (safe_delete), unused imports removed and the rest sorted after an edit (organize_imports), and structural edits at a position (structural_edit); find searches code by its syntax tree (patterns like `$A.unwrap()`, no server needed) and syntax shows the nodes at a position. Prefer them to grep \
-for code questions in Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework and Karate feature files. Lines and columns count from 1, \
-columns in characters; paths may be relative to the project. The first call in a project waits for its server to \
-start; later calls answer at once.";
+const INSTRUCTIONS: &str = "Language server answers and safe edits for the code in this project (Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot, Karate). \
+Prefer them to grep and text edits: refs skips other symbols with the same name, rename and the symbol edits fix every use. \
+Lines and columns count from 1, columns in characters on the symbol's name; paths may be relative to the project. \
+The first call in a project waits for its server to start. run_code chains several tools in one call.";
+
+const RUN_CODE_DESCRIPTION: &str = "Runs a JavaScript async function body that calls the tools above as `await tools.<name>(args)`, with the same arguments, and returns only what it returns and console.logs. \
+Use it to chain or filter several calls in one step. Query tools give JSON (refs: {references: [{path, line, column, text}]}), others their text; a tool error is thrown. \
+No files, network or timers; 30 s of script time, 50 tool calls, 100 KiB output.";
 
 fn position_schema(extra: Value) -> Value {
     let mut props = json!({
-        "file": { "type": "string", "description": "The file, absolute or relative to the working directory" },
-        "line": { "type": "integer", "minimum": 1, "description": "Line, from 1" },
-        "column": { "type": "integer", "minimum": 1, "description": "Column, from 1, in characters, on the symbol's name" },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 },
     });
     let mut required = vec![json!("file"), json!("line"), json!("column")];
     if let Some(e) = extra.as_object() {
@@ -45,19 +47,19 @@ fn position_schema(extra: Value) -> Value {
 /// action to apply.
 fn range_end_schema(action: bool) -> Value {
     let mut extra = json!({
-        "end_line": { "schema": { "type": "integer", "minimum": 1, "description": "Line the selection ends on, from 1 (with end_column)" } },
-        "end_column": { "schema": { "type": "integer", "minimum": 1, "description": "Column the selection ends on, from 1, in characters" } },
+        "end_line": { "schema": { "type": "integer", "minimum": 1, "description": "End of a selection" } },
+        "end_column": { "schema": { "type": "integer", "minimum": 1 } },
     });
     if action {
-        extra["action"] = json!({ "schema": { "type": ["integer", "string"], "description": "The action's number in the listing, or its exact title" }, "required": true });
+        extra["action"] = json!({ "schema": { "type": ["integer", "string"], "description": "Number in the code_actions listing, or exact title" }, "required": true });
     }
     extra
 }
 
 fn symbol_schema(extra: Value) -> Value {
     let mut props = json!({
-        "file": { "type": "string", "description": "The file, absolute or relative to the working directory" },
-        "symbol": { "type": "string", "description": "The symbol's name path: parse, Table::row_of, \"impl Table/row_of\", tests::parse_works; name@LINE picks one of several with the same path" },
+        "file": { "type": "string" },
+        "symbol": { "type": "string", "description": "Name path: parse, Table::row_of, \"impl Table/row_of\"; name@LINE picks one of several" },
     });
     let mut required = vec![json!("file"), json!("symbol")];
     if let Some(e) = extra.as_object() {
@@ -72,81 +74,85 @@ fn symbol_schema(extra: Value) -> Value {
 }
 
 fn tools() -> Value {
-    let read_only = json!({ "readOnlyHint": true, "openWorldHint": false });
+    let read_only = json!({ "readOnlyHint": true });
+    // Writes that only add or rewrite what was asked; tools that can lose code say destructive.
+    let edit = json!({ "readOnlyHint": false, "destructiveHint": false });
+    let destructive = json!({ "readOnlyHint": false, "destructiveHint": true });
+    let files = || json!({ "type": "array", "items": { "type": "string" }, "minItems": 1 });
     json!([
         {
             "name": "definition",
-            "description": "Where the symbol at a position is defined: path:line:column and the line's text.",
+            "description": "Where the symbol at a position is defined.",
             "inputSchema": position_schema(json!({})),
             "annotations": read_only,
         },
         {
             "name": "type_definition",
-            "description": "From a variable, parameter or expression at a position to where its type is defined: path:line:column and the line's text. Use it when definition only reaches the variable's own declaration.",
+            "description": "Where the type of the variable or expression at a position is defined.",
             "inputSchema": position_schema(json!({})),
             "annotations": read_only,
         },
         {
             "name": "refs",
-            "description": "Every reference to the symbol at a position, across the project, one path:line:column per line. Unlike grep it skips other symbols with the same name.",
+            "description": "Every reference to the symbol at a position across the project; unlike grep, not other symbols of the same name.",
             "inputSchema": position_schema(json!({})),
             "annotations": read_only,
         },
         {
             "name": "implementations",
-            "description": "On an interface, trait or abstract method: the types and methods that implement it, across the project, path:line:column and the line's text. On a concrete type: the interfaces it implements (gopls) or its impl blocks (rust-analyzer). Use instead of refs to find implementations, since Go types implement interfaces without naming them.",
+            "description": "On an interface or trait: what implements it. On a type: its interfaces or impl blocks. Use instead of refs for this; Go types implement interfaces without naming them.",
             "inputSchema": position_schema(json!({})),
             "annotations": read_only,
         },
         {
             "name": "hover",
-            "description": "The type, signature and docs of the symbol at a position.",
+            "description": "Type, signature and docs of the symbol at a position.",
             "inputSchema": position_schema(json!({})),
             "annotations": read_only,
         },
         {
             "name": "calls",
-            "description": "The call hierarchy of the function at a position: who calls it (default), or with outgoing what it calls, as a tree depth levels deep. One path:line:column  name per call site, indented by depth. Unlike refs it lists only calls, each under the function they are in.",
+            "description": "Who calls the function at a position (or with outgoing, what it calls), as a tree.",
             "inputSchema": position_schema(json!({
-                "outgoing": { "schema": { "type": "boolean", "description": "What the function calls instead of who calls it" } },
-                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Levels of calls to follow (default 1, at most 3)" } },
+                "outgoing": { "schema": { "type": "boolean" } },
+                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Default 1" } },
             })),
             "annotations": read_only,
         },
         {
             "name": "impact",
-            "description": "Before changing a function: what depends on the symbol at a position. Its callers as a tree depth levels deep, the tests that reach it (any reference or caller inside a test function) with the command that runs each, and the files that use it with a reference count.",
+            "description": "Before changing a function: its callers as a tree, the tests that reach it with their commands, and the files that use it.",
             "inputSchema": position_schema(json!({
-                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Levels of callers to follow (default 2, at most 3)" } },
+                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Default 2" } },
             })),
             "annotations": read_only,
         },
         {
             "name": "graph",
-            "description": "The neighborhood of the symbol at a position as a graph, never the whole project: the symbol, its callers and callees (depth levels of calls), and the types that implement it or the interfaces and impl blocks of a type. Nodes are path:line places; edges are calls (caller to callee) and implements (implementer to interface). format text (default) is an indented tree in sections, mermaid a flowchart LR, json {nodes, edges}.",
+            "description": "The symbol at a position with its callers, callees and implementations as a small graph: text tree, mermaid or json.",
             "inputSchema": position_schema(json!({
-                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Levels of calls to follow (default 1, at most 3)" } },
-                "format": { "schema": { "type": "string", "enum": ["text", "mermaid", "json"], "description": "How the graph is printed (default text)" } },
+                "depth": { "schema": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Default 1" } },
+                "format": { "schema": { "type": "string", "enum": ["text", "mermaid", "json"] } },
             })),
             "annotations": read_only,
         },
         {
             "name": "context",
-            "description": "Everything to know about the symbol at a position before editing it, in one call: where it is defined, signature and docs, the full source of the definition, the types it uses, its callers (one level, with the calling line) and the tests that reach it with the command that runs each. Fitted to a token budget; what did not fit is listed at the end so you can ask for it. Use instead of several definition, hover, refs and calls calls.",
+            "description": "Everything about the symbol at a position before editing it, in one call: definition, docs, source, types used, callers and tests, fitted to a token budget.",
             "inputSchema": position_schema(json!({
-                "budget": { "schema": { "type": "integer", "minimum": 1, "description": "Tokens the answer may take, estimated as characters / 4 (default 4000)" } },
+                "budget": { "schema": { "type": "integer", "minimum": 1, "description": "Tokens, default 4000" } },
             })),
             "annotations": read_only,
         },
         {
             "name": "symbols",
-            "description": "A file's outline: its declarations and the members of its types, nested, with their line ranges (no imports, locals or object-literal keys; all: true lists those too). With query, symbols matching it in the whole project instead.",
+            "description": "A file's outline with line ranges; all adds imports and locals. With query, matching symbols in the whole project.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "file": { "type": "string", "description": "A file; with query, any file of the project (it picks the language server)" },
-                    "query": { "type": "string", "description": "Search the whole project for symbols matching this text" },
-                    "all": { "type": "boolean", "description": "Every symbol the language server lists, imports and locals included" },
+                    "file": { "type": "string", "description": "With query, any file of the project" },
+                    "query": { "type": "string" },
+                    "all": { "type": "boolean" },
                 },
                 "required": ["file"],
             },
@@ -154,236 +160,225 @@ fn tools() -> Value {
         },
         {
             "name": "deps",
-            "description": "The project files a file imports, the packages outside the project it uses, and the project files that import it (Rust, Go, TypeScript, JavaScript, Python). Read from the source, no language server: use it before moving, splitting or deleting a file to see what depends on it. Paths are relative to the project folder.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "file": { "type": "string", "description": "The file, absolute or relative to the working directory" } },
-                "required": ["file"],
-            },
+            "description": "The files a file imports, its outside packages, and the files that import it, read from source. Use before moving or deleting a file.",
+            "inputSchema": { "type": "object", "properties": { "file": { "type": "string" } }, "required": ["file"] },
             "annotations": read_only,
         },
         {
             "name": "diagnostics",
-            "description": "Errors and warnings in files, after the language server has checked them (it waits for a check to finish). Use after editing to see whether the code compiles.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "files": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The files to check" } },
-                "required": ["files"],
-            },
+            "description": "Errors and warnings in files once the language server has checked them. Use after editing.",
+            "inputSchema": { "type": "object", "properties": { "files": files() }, "required": ["files"] },
             "annotations": read_only,
         },
         {
             "name": "problems",
-            "description": "Every error and warning in the whole project, files nobody opened included (rust-analyzer's cargo check results too), sorted by file then line, then a count line (N errors, M warnings in K files); the first 500, and it says when there are more. Use to see what is broken across the project, where diagnostics needs the files named.",
+            "description": "Every error and warning in the whole project, unopened files included, by file and line (first 500).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "dir": { "type": "string", "description": "The folder to check, absolute or relative to the working directory (default: the working directory); paths in the answer are relative to it" },
-                    "severity": { "type": "string", "enum": ["error", "warning"], "description": "List only errors, or only warnings" },
+                    "dir": { "type": "string", "description": "Default: the working directory" },
+                    "severity": { "type": "string", "enum": ["error", "warning"] },
                 },
             },
             "annotations": read_only,
         },
         {
             "name": "debug_snapshot",
-            "description": "Runs a test or the program under the debugger and, at each breakpoint hit, returns the call stack and the local variables (one level into structures), then continues, up to `hits` hits. In Rust a panic stops it too, so a failing test shows where it panicked and with what values. Use instead of adding prints and rerunning. Rust, C, C++, Swift (lldb-dap), Go (dlv), Python (debugpy).",
+            "description": "Runs a test or program under the debugger and returns the call stack and locals at each breakpoint hit (and at a Rust panic). Use instead of adding prints.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "breakpoints": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Places to stop, each \"<file>:<line>\" with lines from 1" },
-                    "when": { "type": "string", "description": "Stop only when this expression is true, in the debugger's language" },
-                    "run": { "type": "string", "description": "\"<file>:<line>\" of the test to run, or of the program's code when the line is in no test. Default: the first breakpoint" },
-                    "hits": { "type": "integer", "minimum": 1, "description": "Hits to record before stopping (default 3)" },
-                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds to give the run, the build not counted (default 120)" },
+                    "breakpoints": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "\"file:line\" each" },
+                    "when": { "type": "string", "description": "Condition, in the debugger's language" },
+                    "run": { "type": "string", "description": "\"file:line\" of the test to run; default the first breakpoint" },
+                    "hits": { "type": "integer", "minimum": 1, "description": "Default 3" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds, default 120" },
                 },
                 "required": ["breakpoints"],
             },
-            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            "annotations": read_only,
         },
         {
             "name": "test",
-            "description": "Runs the test at a line, every test in a file, or (changed: true) the tests of the files changed in git, with the project's own tool (cargo test, go test, pytest, jest, vitest, bun test) and returns PASSED or FAILED, each failure as path:line with its message (the assertion and its values), and the output's tail when something failed. Use instead of running the test tool yourself: no filter syntax to know and no long output to search. On a failure, debug_snapshot on the same test shows the values on the way there.",
+            "description": "Runs the test at a line, a file's tests, or with changed the tests of the files changed in git, with the project's tool. Returns PASSED or FAILED with each failure's place and message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "file": { "type": "string", "description": "The test file, relative to the project or absolute; not needed with changed" },
-                    "line": { "type": "integer", "minimum": 1, "description": "A line inside the test to run; leave it out to run every test in the file" },
-                    "changed": { "type": "boolean", "description": "Run the tests of the files changed in git (uncommitted, staged, untracked) instead of one file: a test file runs its tests, a Rust source file its module's tests, a Go file its package" },
-                    "base": { "type": "string", "description": "With changed: also the files changed since the merge base of this git ref and HEAD" },
-                    "root": { "type": "string", "description": "With changed: a folder in the git repository to work on, when it is not the session's folder (a repository nested below it, a worktree). Default: the session's folder" },
-                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each run is stopped, the build counted (default 600)" },
+                    "file": { "type": "string" },
+                    "line": { "type": "integer", "minimum": 1, "description": "A line in the test; omit for the whole file" },
+                    "changed": { "type": "boolean" },
+                    "base": { "type": "string", "description": "With changed: also changes since this git ref" },
+                    "root": { "type": "string", "description": "Repository folder, when not the working directory" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds, default 600" },
                 },
-                "required": [],
             },
-            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            "annotations": read_only,
         },
         {
             "name": "verify",
-            "description": "Is my change OK? Run after editing. For the files changed in git it returns VERIFY PASSED or VERIFY FAILED with counts, then the compile errors and warnings (path:line:column), the tests of the changed files (as the test tool with changed: true runs them, each failure with its message), and the changed functions that have a caller in a file the tests did not run. Use instead of running diagnostics, test and calls yourself.",
+            "description": "Is my change OK? For the files changed in git: VERIFY PASSED or FAILED with compile errors, the tests of the changed files and untested callers. Run after editing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "base": { "type": "string", "description": "Also count the files changed since the merge base of this git ref and HEAD" },
-                    "related": { "type": "boolean", "description": "Also run the JS/TS test files that import a changed file, directly or through other files (up to 5 imports away), so its callers are tested" },
-                    "root": { "type": "string", "description": "A folder in the git repository to work on, when it is not the session's folder (a repository nested below it, a worktree). Default: the session's folder" },
-                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before each test run is stopped, the build counted (default 600)" },
-                    "verbose": { "type": "boolean", "description": "Also list the changed files counted, the source files the tests reached, and every untested caller (by default a function's callers past the first 5 are counted)" },
+                    "base": { "type": "string", "description": "Also changes since this git ref" },
+                    "related": { "type": "boolean", "description": "Also JS/TS tests that import a changed file" },
+                    "root": { "type": "string", "description": "Repository folder, when not the working directory" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds, default 600" },
+                    "verbose": { "type": "boolean" },
                 },
-                "required": [],
             },
-            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            "annotations": read_only,
         },
         {
             "name": "shape_check",
-            "description": "The person's wanted outputs (shapes): each is a command and the output they edited it to print (codeos shape new, then their edit). Returns SHAPE PASSED, or for each that differs the lines to add (+) and to drop (-), with the line in the wanted output. That difference is your task: change the code, never the .out file, until this passes. {{any}} in a wanted line matches any text.",
+            "description": "Checks the person's wanted outputs (shapes). For each that differs, the lines to add and drop: change the code, never the .out file, until it passes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "dir": { "type": "string", "description": "A folder or file of the project (default: this one)" },
-                    "names": { "type": "array", "items": { "type": "string" }, "description": "Only these shapes (default: all)" },
+                    "dir": { "type": "string" },
+                    "names": { "type": "array", "items": { "type": "string" }, "description": "Default all" },
                 },
-                "required": [],
             },
-            "annotations": { "readOnlyHint": true, "openWorldHint": true },
+            "annotations": read_only,
         },
         {
             "name": "review_comments",
-            "description": "The person's review comments on this branch's work: those written on a hunk in CodeOS's Review Agent Work, and annotations written on lines of any file in the editor (listed as file:first-last). Each has its number, place, the comment, and the hunk or lines it is about. Check after reporting work for review, when the person says they left comments or annotations, and before starting work in a checkout they edit in CodeOS. Do each, then mark it with review_done.",
+            "description": "The person's review comments and line annotations on this branch's work. Check after reporting work and when told about comments; do each, then review_done.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "all": { "type": "boolean", "description": "Done comments too" },
-                    "branch": { "type": "string", "description": "Another branch than the one checked out here" },
+                    "all": { "type": "boolean", "description": "Done ones too" },
+                    "branch": { "type": "string" },
                 },
             },
-            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            "annotations": read_only,
         },
         {
             "name": "review_done",
-            "description": "Marks a review comment or annotation done once its change is made, with an optional reply the person sees under it in the review, or after the annotated lines in the editor.",
+            "description": "Marks a review comment done, with an optional reply the person sees.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "integer", "minimum": 1, "description": "The comment's number" },
-                    "reply": { "type": "string", "description": "What was changed, or why not" },
-                    "branch": { "type": "string", "description": "Another branch than the one checked out here" },
+                    "id": { "type": "integer", "minimum": 1 },
+                    "reply": { "type": "string" },
+                    "branch": { "type": "string" },
                 },
                 "required": ["id"],
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "code_actions",
-            "description": "Lists the quick fixes and refactors the language server offers at a position or range (add a missing import, extract a variable, inline a function, ...), numbered, with kind, title and the diagnostic each fixes. Give end_line and end_column to cover a selection, which refactors like extract need. Apply one with apply_code_action.",
+            "description": "The language server's numbered quick fixes and refactors at a position or selection. Apply one with apply_code_action.",
             "inputSchema": position_schema(range_end_schema(false)),
             "annotations": read_only,
         },
         {
             "name": "apply_code_action",
-            "description": "Applies one code action from code_actions at the same position or range, by its number or exact title, and saves the files. Returns the files and lines changed and the diagnostics after. Positions must match the listing: the numbers follow it.",
+            "description": "Applies one action from code_actions at the same position, by number or title, saves, and returns the changes and diagnostics.",
             "inputSchema": position_schema(range_end_schema(true)),
-            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+            "annotations": destructive,
         },
         {
             "name": "rename",
-            "description": "Renames the symbol at a position everywhere the language server knows it is used, and saves the files. Reports the files changed and mentions it could not rename (comments, strings). Set dry_run to only see what would change.",
+            "description": "Renames the symbol at a position everywhere it is used and saves the files.",
             "inputSchema": position_schema(json!({
-                "new_name": { "schema": { "type": "string", "description": "The new name" }, "required": true },
-                "dry_run": { "schema": { "type": "boolean", "description": "Only report what would change" } },
+                "new_name": { "schema": { "type": "string" }, "required": true },
+                "dry_run": { "schema": { "type": "boolean" } },
             })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "replace_symbol",
-            "description": "Replaces a whole symbol (function, method, struct, ...) with text, its doc comments and attributes directly above it included. The symbol is a name path (parse, Table::row_of, \"impl Table/row_of\", tests::parse_works) resolved through the language server, so no whitespace or duplicated line can make it fail. The text is re-indented to the symbol. Returns the lines changed and the file's diagnostics after the edit. Prefer it to text edits for whole functions.",
-            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string", "description": "The new symbol, with its doc comments and attributes" }, "required": true } })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false },
+            "description": "Replaces a whole function, type or method, its docs and attributes included, found by name path. Prefer it to text edits for whole symbols.",
+            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string" }, "required": true } })),
+            "annotations": destructive,
         },
         {
             "name": "insert_after_symbol",
-            "description": "Inserts text as a sibling right after a symbol, one blank line between, indented like it. The symbol is a name path as in replace_symbol. Returns the lines written and the file's diagnostics after the edit.",
-            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string", "description": "What to insert" }, "required": true } })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            "description": "Inserts text right after a symbol, indented like it.",
+            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string" }, "required": true } })),
+            "annotations": edit,
         },
         {
             "name": "insert_before_symbol",
-            "description": "Inserts text as a sibling right before a symbol (above its doc comments), one blank line between, indented like it. The symbol is a name path as in replace_symbol. Returns the lines written and the file's diagnostics after the edit.",
-            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string", "description": "What to insert" }, "required": true } })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            "description": "Inserts text right before a symbol and its docs, indented like it.",
+            "inputSchema": symbol_schema(json!({ "text": { "schema": { "type": "string" }, "required": true } })),
+            "annotations": edit,
         },
         {
             "name": "rename_param",
-            "description": "Renames a parameter of a function, found by name in its signature, everywhere the language server knows it is used (through the same path as rename). The function is a name path as in replace_symbol. Returns the files changed and the file's diagnostics after the edit.",
+            "description": "Renames a function's parameter everywhere it is used.",
             "inputSchema": symbol_schema(json!({
-                "param": { "schema": { "type": "string", "description": "The parameter's current name" }, "required": true },
-                "new_name": { "schema": { "type": "string", "description": "The new name" }, "required": true },
+                "param": { "schema": { "type": "string" }, "required": true },
+                "new_name": { "schema": { "type": "string" }, "required": true },
             })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "add_param",
-            "description": "Adds a parameter to a function and an argument to every call of it, found through the language server (method calls and calls inside Rust macros included). The function is a name path as in replace_symbol. at is the new parameter's index, not counting self or cls; value is the argument every call gets. Refuses and changes nothing, listing the places, when a use is not a call it can edit. Returns the files changed and their diagnostics after the edit.",
+            "description": "Adds a parameter to a function and an argument to every call of it. Changes nothing if a use is not a call it can edit.",
             "inputSchema": symbol_schema(json!({
-                "param": { "schema": { "type": "string", "description": "The parameter as written in the declaration, e.g. \"limit: u32\"" }, "required": true },
-                "at": { "schema": { "type": "integer", "minimum": 0, "description": "Index of the new parameter; the parameter count appends" }, "required": true },
-                "value": { "schema": { "type": "string", "description": "The expression every call passes for it" }, "required": true },
+                "param": { "schema": { "type": "string", "description": "As declared, e.g. \"limit: u32\"" }, "required": true },
+                "at": { "schema": { "type": "integer", "minimum": 0, "description": "Index, not counting self" }, "required": true },
+                "value": { "schema": { "type": "string", "description": "What every call passes" }, "required": true },
             })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "remove_param",
-            "description": "Removes a parameter, found by name in the function's signature, and its argument from every call of the function. The function is a name path as in replace_symbol. Refuses and changes nothing, listing the places, when a use is not a call it can edit. Returns the files changed and their diagnostics after the edit.",
-            "inputSchema": symbol_schema(json!({ "param": { "schema": { "type": "string", "description": "The parameter's name" }, "required": true } })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+            "description": "Removes a parameter and its argument from every call. Changes nothing if a use is not a call it can edit.",
+            "inputSchema": symbol_schema(json!({ "param": { "schema": { "type": "string" }, "required": true } })),
+            "annotations": destructive,
         },
         {
             "name": "move_symbol",
-            "description": "Moves a function, type or constant to another file and keeps the project compiling, like IntelliJ's Move: the symbol with its doc comments and attributes goes to the end of the target file (created if missing), then references are fixed. Rust: the target is a module of the same crate; mod lines, paths and use lines are updated and missing imports added by the language server's quick fix. Go: the target is a file of the same package; imports are organized. Other languages are refused. Returns what changed and the diagnostics, with any error left listed under Not fixed. Set dry_run to only see the plan.",
+            "description": "Moves a function, type or constant to another file (Rust module of the same crate, Go file of the same package) and fixes its references and imports.",
             "inputSchema": symbol_schema(json!({
-                "to": { "schema": { "type": "string", "description": "The file the symbol goes to, relative to the working directory or absolute; it may not exist yet" }, "required": true },
-                "dry_run": { "schema": { "type": "boolean", "description": "Only report what would change" }, "required": false },
+                "to": { "schema": { "type": "string", "description": "Target file, may be new" }, "required": true },
+                "dry_run": { "schema": { "type": "boolean" } },
             })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "safe_delete",
-            "description": "Deletes a symbol (with its doc comments and attributes) only when nothing uses it. The symbol is a name path as in replace_symbol. Uses come from the language server, without the symbol's own declaration and uses inside its own body (recursion). With uses, or implementations for a trait or interface, nothing is deleted and each is listed as path:line:column and the line's text (an error result). Set force to delete anyway: the places that now break are listed. Returns the lines removed and the file's diagnostics after the edit.",
-            "inputSchema": symbol_schema(json!({ "force": { "schema": { "type": "boolean", "description": "Delete although the symbol is used" } } })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+            "description": "Deletes a symbol only when nothing uses it; otherwise lists the uses and deletes nothing (force deletes anyway).",
+            "inputSchema": symbol_schema(json!({ "force": { "schema": { "type": "boolean" } } })),
+            "annotations": destructive,
         },
         {
             "name": "move",
-            "description": "Moves or renames a file or folder and updates what refers to it through the language server: Rust mod declarations and paths (rust-analyzer), TypeScript and JavaScript import paths (tsc --lsp, typescript-language-server). Use instead of mv or git mv, which leave those references broken. Reports each reference changed. Set dry_run to only see them.",
+            "description": "Moves or renames a file or folder and updates the Rust mod paths and TS/JS imports that refer to it. Use instead of mv.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "from": { "type": "string", "description": "The file or folder, relative to the project or absolute" },
-                    "to": { "type": "string", "description": "Where it goes; its folders are created" },
-                    "dry_run": { "type": "boolean", "description": "Only report what would change" },
+                    "from": { "type": "string" },
+                    "to": { "type": "string" },
+                    "dry_run": { "type": "boolean" },
                 },
                 "required": ["from", "to"],
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "structural_edit",
-            "description": "Structural edits on the syntax tree of a Rust, Go or Java file, the ones the editor offers in Refactor / Quick Fix, at a position, no language server needed. action: split-args (put the arguments, parameters or literal items of the list at the position on separate lines), join-args (back on one line), arg-left, arg-right (swap the argument with its neighbor), statement-up, statement-down (swap the statement or member with its neighbor, doc comments and attributes with it), remove-surrounding (take the if, for, while, loop, block or try around the position away, keeping its body), surround (wrap line to end_line in the template named by with: Rust if, if let, for, while, loop, block; Go if, if err != nil, for, for range, block; Java if, for, while, try, block), or list (the actions that apply at the position). Saves the file and returns the lines changed; an action that does not apply is an error and changes nothing.",
+            "description": "Syntax tree edits in Rust, Go or Java at a position: split-args, join-args, arg-left, arg-right, statement-up, statement-down, remove-surrounding, surround (with: if, for, while, try, block...) or list.",
             "inputSchema": position_schema(json!({
-                "action": { "schema": { "type": "string", "description": "split-args, join-args, arg-left, arg-right, statement-up, statement-down, remove-surrounding, surround or list" }, "required": true },
-                "with": { "schema": { "type": "string", "description": "For surround: the template, such as if, for, while, try or block" } },
-                "end_line": { "schema": { "type": "integer", "minimum": 1, "description": "For surround: the last line to wrap; the default is the line of the position" } },
+                "action": { "schema": { "type": "string" }, "required": true },
+                "with": { "schema": { "type": "string", "description": "For surround" } },
+                "end_line": { "schema": { "type": "integer", "minimum": 1, "description": "For surround: last line" } },
             })),
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "find",
-            "description": "Finds code by its syntax tree, with no language server. The pattern is code with metavariables: $X matches one node, $$$ any run of nodes, the same $X twice must match equal text; whitespace and comments never matter (`$A.unwrap()`, `if err != nil { return $ERR }`, `foo($A, $$$)`). A pattern that starts with ( is a tree-sitter query with @captures. One path:line:column and the line per match, with what each metavariable matched. Unlike grep it ignores formatting and never matches inside strings or comments.",
+            "description": "Finds code by syntax tree: a code pattern with $X (one node) and $$$ (any nodes), like `$A.unwrap()`, or a tree-sitter query. Ignores formatting, strings and comments.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "paths": { "type": "array", "items": { "type": "string" }, "description": "Files and folders to search (folders honor .gitignore); default the working directory" },
-                    "pattern": { "type": "string", "description": "The code pattern, or a tree-sitter query" },
-                    "lang": { "type": "string", "description": "rust, go, ts, tsx, js, python, java ...; needed when the files hold several languages" },
+                    "paths": { "type": "array", "items": { "type": "string" }, "description": "Default: the working directory" },
+                    "pattern": { "type": "string" },
+                    "lang": { "type": "string", "description": "Needed when files mix languages" },
                 },
                 "required": ["pattern"],
             },
@@ -391,33 +386,39 @@ fn tools() -> Value {
         },
         {
             "name": "syntax",
-            "description": "The syntax nodes around a position, innermost first: kind, line range and the first line of each. Shows what a tree-sitter query or find pattern must name.",
+            "description": "The syntax nodes around a position, innermost first: what a find pattern or query must name.",
             "inputSchema": position_schema(json!({})),
             "annotations": read_only,
         },
         {
             "name": "format",
-            "description": "Formats files and saves them. With changed: true only the lines changed against git (HEAD, uncommitted changes included, or the merge base with base) are formatted, through the language server's range formatting; the rest of the file is never touched. Use changed: true on files you edited, never format a whole file you only changed in part. A server that cannot format ranges is reported and the file left as it was. Returns each file with the lines formatted.",
+            "description": "Formats files and saves them. Use changed: true on files you edited, so only the lines changed against git are touched.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "files": { "type": "array", "items": { "type": "string" }, "description": "The files to format, relative to the project or absolute" },
-                    "changed": { "type": "boolean", "description": "Only the lines changed against git" },
-                    "base": { "type": "string", "description": "With changed: also the lines changed since the merge base of this git ref and HEAD" },
+                    "files": files(),
+                    "changed": { "type": "boolean" },
+                    "base": { "type": "string", "description": "With changed: also changes since this git ref" },
                 },
                 "required": ["files"],
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            "annotations": edit,
         },
         {
             "name": "organize_imports",
-            "description": "Removes the unused imports of files and sorts the rest through the language server (source.organizeImports), saves each file and lists the lines it removed and added, or says it is already organized. Use after an edit that added or dropped a use of an import. A server without it (rust-analyzer) is reported for that file only.",
+            "description": "Removes unused imports and sorts the rest, then saves. Use after an edit that added or dropped a use.",
+            "inputSchema": { "type": "object", "properties": { "files": files() }, "required": ["files"] },
+            "annotations": edit,
+        },
+        {
+            "name": "run_code",
+            "description": RUN_CODE_DESCRIPTION,
             "inputSchema": {
                 "type": "object",
-                "properties": { "files": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The files to organize" } },
-                "required": ["files"],
+                "properties": { "code": { "type": "string", "description": "Async JavaScript function body" } },
+                "required": ["code"],
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            "annotations": destructive,
         },
     ])
 }
@@ -602,111 +603,125 @@ fn command_for(name: &str, args: &Value) -> Result<(&'static str, Vec<String>), 
     })
 }
 
+/// One tool's answer: its text, its JSON form when it has one (`Value::Null` otherwise), and
+/// whether it is a refusal the agent must read as an error (safe_delete found uses).
+struct Answer {
+    text: String,
+    json: Value,
+    refused: bool,
+}
+
+impl Answer {
+    fn text(text: String) -> Self {
+        Answer { text, json: Value::Null, refused: false }
+    }
+}
+
+impl From<query::Output> for Answer {
+    fn from(out: query::Output) -> Self {
+        let refused = out.json["ok"] == false;
+        Answer { text: out.text, json: out.json, refused }
+    }
+}
+
+/// Runs one tool for a direct tools/call: its text.
+fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
+    if name == crate::codemode::RUN_CODE {
+        let Some(code) = args["code"].as_str().filter(|c| !c.trim().is_empty()) else {
+            return text_result("code is required: the body of an async function".into(), true);
+        };
+        let outcome = crate::codemode::run(code, &mut |tool, args| script_call(tool, &args, sessions));
+        return text_result(outcome.to_text(), outcome.error.is_some());
+    }
+    match answer(name, args, sessions) {
+        Ok(a) if a.text.is_empty() && !a.refused => text_result("nothing found".into(), false),
+        Ok(a) => text_result(a.text, a.refused),
+        Err(e) => text_result(e, true),
+    }
+}
+
+/// Runs one tool for a run_code script: its JSON form when it has one, else its text; an error
+/// or a refusal is thrown in the script.
+fn script_call(name: &str, args: &Value, sessions: &mut Sessions) -> Result<Value, String> {
+    let a = answer(name, args, sessions)?;
+    if a.refused {
+        return Err(a.text);
+    }
+    Ok(match a.json {
+        Value::Null => json!(a.text),
+        mut v => {
+            if let Some(map) = v.as_object_mut() {
+                map.remove("ok");
+            }
+            v
+        }
+    })
+}
+
 /// Runs one tool. Queries go through the project's daemon, else this process's own
 /// servers (kept between calls); rename runs `codeos rename` as a child, since it prints.
-fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
+fn answer(name: &str, args: &Value, sessions: &mut Sessions) -> Result<Answer, String> {
     if let Some(result) = review_tool(name, args) {
-        return result;
+        return result.map(Answer::text);
     }
     if name == "test" {
-        return test_tool(args);
+        return test_tool(args).map(Answer::text);
     }
     if name == "verify" {
         let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
-        return match crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), args["related"] == true, timeout, false, sessions) {
-            Ok(r) => text_result(crate::verify::text(&r, args["verbose"] == true), false),
-            Err(e) => text_result(e, true),
-        };
+        let r = crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), args["related"] == true, timeout, false, sessions)?;
+        return Ok(Answer::text(crate::verify::text(&r, args["verbose"] == true)));
     }
     if name == "shape_check" {
         let top = crate::shape::top(args["dir"].as_str().filter(|d| !d.is_empty()).map(std::path::Path::new));
         let names: Vec<String> = args["names"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        return match crate::shape::check(&top, &names) {
-            Ok(c) => text_result(crate::shape::text(&c), false),
-            Err(e) => text_result(e, true),
-        };
+        return crate::shape::check(&top, &names).map(|c| Answer::text(crate::shape::text(&c)));
     }
     if name == "structural_edit" {
-        return match crate::structcli::tool(args) {
-            Ok(out) => text_result(out.text, false),
-            Err(e) => text_result(e, true),
-        };
+        return crate::structcli::tool(args).map(Answer::from);
     }
     if name == "find" {
-        return match crate::structfind::request_from(args).and_then(|r| crate::structfind::find(&r)) {
-            Ok(report) => text_result(crate::structfind::text(&report), false),
-            Err(e) => text_result(e, true),
-        };
+        return crate::structfind::request_from(args).and_then(|r| crate::structfind::find(&r)).map(|report| Answer::text(crate::structfind::text(&report)));
     }
     if name == "syntax" {
-        return match crate::structfind::syntax_tool(args) {
-            Ok(text) => text_result(text, false),
-            Err(e) => text_result(e, true),
-        };
+        return crate::structfind::syntax_tool(args).map(Answer::text);
     }
     if name == "deps" {
-        return match string_arg(args, "file").and_then(|file| crate::deps::query(&file)) {
-            Ok(out) => text_result(out.text, false),
-            Err(e) => text_result(e, true),
-        };
+        return crate::deps::query(&string_arg(args, "file")?).map(Answer::from);
     }
     if name == "move" {
-        return match (string_arg(args, "from"), string_arg(args, "to")) {
-            (Ok(from), Ok(to)) => match crate::mv::run(&from, &to, args["dry_run"] == true) {
-                Ok(report) => text_result(report.text, false),
-                Err(e) => text_result(e, true),
-            },
-            (Err(e), _) | (_, Err(e)) => text_result(e, true),
-        };
+        let report = crate::mv::run(&string_arg(args, "from")?, &string_arg(args, "to")?, args["dry_run"] == true)?;
+        return Ok(Answer::text(report.text));
     }
-    let (command, list) = match command_for(name, args) {
-        Ok(c) => c,
-        Err(e) => return text_result(e, true),
-    };
+    let (command, list) = command_for(name, args)?;
     if command == "rename" {
         return rename(&list);
     }
     if command == "fix" {
         // In this process, so the servers it started stay warm for the next call.
-        return match crate::codeaction::parse(&list).and_then(|o| crate::codeaction::query(sessions, &o)) {
-            Ok(out) => text_result(out.text, false),
-            Err(e) => text_result(e, true),
-        };
+        return crate::codeaction::parse(&list).and_then(|o| crate::codeaction::query(sessions, &o)).map(Answer::from);
     }
     if command == "debug" {
-        return match crate::snapshot::options(&list).and_then(|o| crate::snapshot::run(&o)) {
-            Ok(r) => text_result(crate::snapshot::text(&r), false),
-            Err(e) => text_result(e, true),
-        };
+        return crate::snapshot::options(&list).and_then(|o| crate::snapshot::run(&o)).map(|r| Answer::text(crate::snapshot::text(&r)));
     }
     let result = match crate::daemon::ask(command, &list) {
         Some(answer) => answer,
         None => query::args(&list).and_then(|a| query::answer(command, &a, sessions)),
     };
-    match result {
-        Ok(out) if out.json["ok"] == false => text_result(out.text, true),
-        Ok(out) if out.text.is_empty() => text_result("nothing found".into(), false),
-        // `ok: false` is a refusal (safe_delete found uses): the text lists them.
-        Ok(out) => text_result(out.text, out.json["ok"] == false),
-        Err(e) => text_result(e, true),
-    }
+    result.map(Answer::from)
 }
 
 /// review_comments and review_done, answered here from the working folder's repository.
-fn review_tool(name: &str, args: &Value) -> Option<Value> {
+fn review_tool(name: &str, args: &Value) -> Option<Result<String, String>> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let branch = args["branch"].as_str().filter(|b| !b.is_empty());
-    let result = match name {
+    Some(match name {
         "review_comments" => crate::comments::list(&cwd, branch, args["all"] == true).map(|(text, _)| text),
         "review_done" => match args["id"].as_u64() {
             Some(id) => crate::comments::done(&cwd, branch, id as u32, args["reply"].as_str()),
             None => Err("id is required: the comment's number".into()),
         },
         _ => return None,
-    };
-    Some(match result {
-        Ok(text) => text_result(text, false),
-        Err(e) => text_result(e, true),
     })
 }
 
@@ -717,41 +732,24 @@ fn root_arg(args: &Value) -> Option<std::path::PathBuf> {
 }
 
 /// test: runs it here; a failing test is an answer, not a tool error.
-fn test_tool(args: &Value) -> Value {
-    if args["changed"].as_bool() == Some(true) {
-        let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
-        return match crate::testcli::run_changed(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), timeout) {
-            Ok(c) => text_result(crate::testcli::changed_text(&c), false),
-            Err(e) => text_result(e, true),
-        };
-    }
-    let Some(file) = args["file"].as_str().filter(|f| !f.is_empty()) else {
-        return text_result("file is required: the test file (or changed: true)".into(), true);
-    };
-    let line = args["line"].as_u64().map(|l| l as usize);
+fn test_tool(args: &Value) -> Result<String, String> {
     let timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
-    match crate::testcli::run(file, line, timeout) {
-        Ok(o) => text_result(crate::testcli::text(&o), false),
-        Err(e) => text_result(e, true),
+    if args["changed"].as_bool() == Some(true) {
+        return crate::testcli::run_changed(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), timeout).map(|c| crate::testcli::changed_text(&c));
     }
+    let file = args["file"].as_str().filter(|f| !f.is_empty()).ok_or("file is required: the test file (or changed: true)")?;
+    let line = args["line"].as_u64().map(|l| l as usize);
+    crate::testcli::run(file, line, timeout).map(|o| crate::testcli::text(&o))
 }
 
-fn rename(list: &[String]) -> Value {
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(e) => return text_result(format!("can't find the codeos binary: {e}"), true),
-    };
-    match Command::new(exe).arg("rename").args(list).output() {
-        Ok(out) => {
-            let reply: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-            if reply["ok"] == true {
-                text_result(rename_text(&reply), false)
-            } else {
-                let error = reply["error"].as_str().map(String::from).unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string());
-                text_result(error, true)
-            }
-        }
-        Err(e) => text_result(format!("codeos rename: {e}"), true),
+fn rename(list: &[String]) -> Result<Answer, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("can't find the codeos binary: {e}"))?;
+    let out = Command::new(exe).arg("rename").args(list).output().map_err(|e| format!("codeos rename: {e}"))?;
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    if reply["ok"] == true {
+        Ok(Answer { text: rename_text(&reply), json: reply, refused: false })
+    } else {
+        Err(reply["error"].as_str().map(String::from).unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string()))
     }
 }
 
@@ -1064,9 +1062,61 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports", "run_code"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn the_tool_list_fits_its_budget() {
+        // spec: mcp-code-mode.AC-001
+        let all = tools();
+        let size = all.to_string().len() + INSTRUCTIONS.len();
+        let mut biggest: Vec<(usize, &str)> = all.as_array().unwrap().iter().map(|t| (t.to_string().len(), t["name"].as_str().unwrap())).collect();
+        biggest.sort_unstable_by(|a, b| b.cmp(a));
+        assert!(size <= 20 * 1024, "tools/list and instructions take {size} bytes, over 20 KiB; biggest: {:?}", &biggest[..5]);
+        for t in all.as_array().unwrap() {
+            let d = t["description"].as_str().unwrap();
+            assert!(d.len() <= 300 || t["name"] == "run_code", "{} has a {}-character description", t["name"], d.len());
+        }
+    }
+
+    #[test]
+    fn the_docs_and_the_skill_describe_run_code() {
+        // spec: mcp-code-mode.AC-011
+        for f in ["docs/agents.md", "docs/tutorial/11-ai-agent-cli-and-mcp.md", "skills/codeos-code-intel/SKILL.md"] {
+            let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap();
+            assert!(text.contains("run_code") && text.contains("await tools."), "{f} does not describe run_code with an example");
+        }
+    }
+
+    #[test]
+    fn run_code_chains_tools_and_returns_their_json() {
+        // spec: mcp-code-mode.AC-002
+        // spec: mcp-code-mode.AC-004
+        let dir = std::env::temp_dir().join(format!("codeos-mcp-run-code-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        std::fs::write(dir.join("a.ts"), "import \"./b\";\nimport \"react\";\n").unwrap();
+        std::fs::write(dir.join("b.ts"), "export const x = 1;\nfoo(x);\n").unwrap();
+        let a = dir.join("a.ts").to_string_lossy().into_owned();
+        let code = format!(
+            "const d = await tools.deps({{ file: {a:?} }});\n\
+             const hits = await tools.find({{ paths: [{dir:?}], pattern: 'foo($A)', lang: 'ts' }});\n\
+             return {{ imports: d.imports, found: hits.split('\\n')[0].endsWith('foo(x);') }};",
+            dir = dir.to_string_lossy()
+        );
+        let mut s = Sessions::default();
+        let reply = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "run_code", "arguments": { "code": code } } }), &mut s).unwrap();
+        let result = &reply["result"];
+        assert_eq!(result["isError"], false, "{result}");
+        let body: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["tool_calls"], 2, "{body}");
+        assert_eq!(body["result"]["imports"], json!(["b.ts"]), "{body}");
+        assert_eq!(body["result"]["found"], true, "{body}");
+        let missing = call("run_code", &json!({}), &mut s);
+        assert_eq!(missing["isError"], true);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

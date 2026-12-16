@@ -54,6 +54,12 @@ Still use grep for plain text: log messages, config keys, TODOs, file names.
 `diagnostics`, `problems`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `structural_edit` and `organize_imports` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
+**Several calls in one step.** When you would make many calls and read every answer, such
+as hover on each of 20 references or refs then a filter, send one `run_code` instead: a
+JavaScript async function body that calls `await tools.refs({file, line, column})` and the
+other tools with the same arguments, and returns only what you need. Query tools give JSON
+there (`refs` gives `{references: [{path, line, column, text}]}`); a tool error is thrown.
+
 ## Positions
 
 - `<file>:<line>:<col>`, **both counting from 1**, column in characters. Any character of

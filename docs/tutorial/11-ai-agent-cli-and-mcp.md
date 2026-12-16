@@ -276,6 +276,25 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `structural_edit` | `codeos edit structural` |
 | `safe_delete` | `codeos edit safe-delete` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
+| `run_code` | Code mode: a short program that calls the tools above |
+
+`run_code` lets the agent chain several tools in one call. It sends a JavaScript program, CodeOS runs it in a sandbox, and only what the program returns comes back. For example, to list the references to a function outside the tests:
+
+```js
+const { references } = await tools.refs({ file: "src/query.rs", line: 260, column: 8 });
+return references.filter((r) => !r.path.startsWith("tests/")).map((r) => `${r.path}:${r.line}`);
+```
+
+The answer is JSON:
+
+```
+{
+  "tool_calls": 1,
+  "result": ["src/daemon.rs:244", "src/mcp.rs:709", "src/query.rs:225", "src/query.rs:260", "src/symedit.rs:442", "src/verify.rs:541"]
+}
+```
+
+Each tool is `tools.<name>(args)` with the same arguments as the tool itself. Query tools give their JSON (as `--json` prints it), the others their text. A tool error is thrown. See [the MCP server section of docs/agents.md](../agents.md#mcp-server) for the limits.
 
 ## 13. Answer review comments and annotations
 

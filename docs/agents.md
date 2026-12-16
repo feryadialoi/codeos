@@ -968,10 +968,40 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `deps` | `file` | `codeos deps` |
 | `format` | `files`, `changed`, `base` (both optional) | `codeos format` |
 | `organize_imports` | `files` (a list) | `codeos imports` |
+| `run_code` | `code` | (code mode, below) |
+
+**Code mode.** `run_code` runs a short JavaScript program that calls the other tools, and
+only what the program returns and logs comes back. Use it to chain or filter several calls
+in one step instead of reading every answer:
+
+```js
+// How many references to `answer` each file has.
+const { references } = await tools.refs({ file: "src/query.rs", line: 260, column: 8 });
+const perFile = {};
+for (const r of references) perFile[r.path] = (perFile[r.path] ?? 0) + 1;
+return perFile;
+```
+
+```
+{
+  "tool_calls": 1,
+  "result": { "src/daemon.rs": 1, "src/mcp.rs": 1, "src/query.rs": 2, "src/symedit.rs": 1, "src/verify.rs": 1 }
+}
+```
+
+The code is the body of an async function: `await` each call and `return` the result. Every
+tool in the table is `tools.<name>(args)` with the same arguments. In a program, a tool that
+has a JSON form gives it, the same as the command's `--json` without `ok` (`refs` gives
+`{server, references: [{path, line, column, text}]}`); the others give their text. A tool
+error, or a refusal such as `safe_delete` finding uses, is thrown and can be caught.
+`console.log` lines come back as `logs`. The answer is JSON with `result`, `logs`,
+`tool_calls` and, when the program failed, `error`. The sandbox (QuickJS) has no files,
+network or timers. Limits: 30 s of script time (time inside tool calls not counted), 50 tool
+calls, 100 KiB of output, 64 MiB of memory.
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
 as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `structural_edit`, `format`, `organize_imports` and `apply_code_action` change and save files, `debug_snapshot` and `test` run code, and
-`review_done` marks a comment; the others only read.
+`review_done` marks a comment; `run_code` does what the tools it calls do; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:
 

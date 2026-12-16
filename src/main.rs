@@ -3,6 +3,7 @@
 mod actions;
 mod annotate;
 mod app;
+mod codemode;
 mod imports;
 mod bend2;
 mod bendcheck;
