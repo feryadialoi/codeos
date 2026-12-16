@@ -634,15 +634,33 @@ fn code_box(lang: &str, body: &[String], at: usize, doc: &mut Doc) {
 }
 
 const USAGE: &str = "\
-Usage: codeos preview <file.md> [--width N] [--plain]
+Usage: codeos preview [<file.md> | -] [--width N] [--plain]
 
 Prints the Markdown Preview of a file: wrapped text, boxed tables, and Mermaid, C4 and
-OpenAPI blocks drawn as text. A .mmd file is read as one Mermaid diagram.
+OpenAPI blocks drawn as text. With no file, or -, it reads standard input:
+  codeos graph src/a.rs:3:7 --format mermaid | codeos preview
+A .mmd file is read as one Mermaid diagram, and so is standard input or a file not named
+.md that starts with a diagram type (flowchart, sequenceDiagram, ...).
 
   --width N   Columns to fit (default: the terminal's, or 100)
   --plain     No colors";
 
-/// `codeos preview`: the preview of a file on standard output.
+/// The Markdown to draw for `text` read from `name` (None: standard input): one Mermaid
+/// diagram for a .mmd file, or for text not from a .md file that starts with a diagram type.
+pub fn source(text: String, name: Option<&str>) -> String {
+    let named = |ends: &[&str]| name.is_some_and(|n| ends.iter().any(|e| n.ends_with(e)));
+    let diagram = named(&[".mmd", ".mermaid"]) || (!named(&[".md", ".markdown"]) && mermaid::is_diagram(&text));
+    if diagram { format!("```mermaid\n{text}\n```") } else { text }
+}
+
+/// `text` (Markdown, or one Mermaid diagram as `source` reads it) drawn `width` columns wide
+/// with no colors.
+pub fn draw_plain(text: &str, width: usize) -> String {
+    let doc = render(&source(text.to_string(), None), width);
+    doc.lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// `codeos preview`: the preview of a file, or of standard input, on standard output.
 pub fn cli(args: &[String]) -> i32 {
     let mut file = None;
     let mut width = None;
@@ -656,6 +674,7 @@ pub fn cli(args: &[String]) -> i32 {
                 println!("{USAGE}");
                 return 0;
             }
+            "-" => file = None,
             f if !f.starts_with('-') => file = Some(f.to_string()),
             _ => {
                 eprintln!("{USAGE}");
@@ -663,29 +682,30 @@ pub fn cli(args: &[String]) -> i32 {
             }
         }
     }
-    let Some(file) = file else {
-        eprintln!("{USAGE}");
-        return 2;
+    use std::io::{IsTerminal, Read};
+    let read = match &file {
+        Some(f) => std::fs::read_to_string(f).map_err(|e| format!("codeos: {f}: {e}")),
+        None if std::io::stdin().is_terminal() => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+        None => {
+            let mut t = String::new();
+            std::io::stdin().read_to_string(&mut t).map(|_| t).map_err(|e| format!("codeos preview: standard input: {e}"))
+        }
     };
-    let text = match std::fs::read_to_string(&file) {
+    let text = match read {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("codeos: {file}: {e}");
+            eprintln!("{e}");
             return 1;
         }
     };
     let width = width.or_else(crossterm_width).unwrap_or(100);
-    let text = if file.ends_with(".mmd") || file.ends_with(".mermaid") { format!("```mermaid\n{text}\n```") } else { text };
-    let doc = render(&text, width);
-    use std::io::IsTerminal;
+    let doc = render(&source(text, file.as_deref()), width);
     let color = !plain && std::io::stdout().is_terminal();
-    for line in &doc.lines {
-        if color {
-            println!("{}", ansi(line));
-        } else {
-            println!("{line}");
-        }
-    }
+    let out: String = doc.lines.iter().map(|line| if color { format!("{}\n", ansi(line)) } else { format!("{line}\n") }).collect();
+    crate::cliout::write(&out);
     0
 }
 

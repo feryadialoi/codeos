@@ -198,7 +198,9 @@ diagrams are drawn as text: Mermaid flowchart, sequence, class, state, ER, C4 (C
 Container, Component, Dynamic, Deployment) and architecture, ```c4 and C4-PlantUML blocks,
 and ```openapi blocks (an OpenAPI or Swagger spec, JSON or YAML) as an index of operations,
 parameter tables and schema trees. The preview follows the text's cursor and redraws as you
-type; a wide diagram scrolls sideways. `codeos preview <file.md>` prints the same in a terminal.
+type; a wide diagram scrolls sideways. `codeos preview <file.md>` prints the same in a terminal,
+and with no file it reads a pipe: `codeos graph src/a.rs:3:7 --format mermaid | codeos preview`.
+Agents get it as the MCP tool `preview`.
 
 A Markdown viewer of your own can take its place: with `[markdown] viewer = "glow -p"` in
 config.toml, `Space v` runs that command on the file instead. A terminal viewer (`glow -p`,

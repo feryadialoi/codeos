@@ -264,6 +264,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 |---|---|
 | `definition`, `type_definition`, `refs`, `implementations`, `hover` | `codeos def`, `typedef`, `refs`, `impl`, `hover` |
 | `calls`, `impact`, `graph`, `context` | `codeos calls`, `impact`, `graph`, `context` |
+| `preview` | `codeos preview --plain`: draws Markdown or one Mermaid diagram (`text`) |
 | `symbols`, `deps`, `diagnostics`, `problems` | `codeos symbols`, `deps`, `diagnostics`, `problems` |
 | `find`, `syntax` | `codeos find`, `codeos syntax` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |

@@ -20,7 +20,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | Who calls a function, as a tree (`--outgoing`: what it calls; `--depth 2` or `3`: further up or down) | `codeos calls <file>:<line>:<col>` |
 | Before changing a function: its callers, the tests that reach it (with the command to run each) and the files that use it | `codeos impact <file>:<line>:<col>` (`--depth 2` default, up to 3) |
 | Before editing an unfamiliar function: its definition, docs, full source, types, callers and tests in one call, fitted to a token budget | `codeos context <file>:<line>:<col>` (`--budget 4000` default; the end lists what was cut) |
-| The neighborhood of a symbol as a graph: callers, callees, what implements it (`--format mermaid` for a diagram `codeos preview` draws, `json` for nodes and edges) | `codeos graph <file>:<line>:<col>` (`--depth 1` default, up to 3; MCP `graph`) |
+| The neighborhood of a symbol as a graph: callers, callees, what implements it (`--format mermaid` for a diagram, `json` for nodes and edges) | `codeos graph <file>:<line>:<col>` (`--depth 1` default, up to 3; MCP `graph`); drawn: `codeos graph <file>:<line>:<col> --format mermaid \| codeos preview` (MCP `preview` with `text`) |
 | Where a symbol is defined | `codeos def <file>:<line>:<col>` |
 | Where the type of a variable, parameter or expression is defined (`def` stops at the variable's own declaration) | `codeos typedef <file>:<line>:<col>` |
 | The types that implement an interface or trait (Go types never name the interface, so `refs` misses them); on a type, the interfaces it implements (gopls) or its impl blocks (rust-analyzer) | `codeos impl <file>:<line>:<col>` |

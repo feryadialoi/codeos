@@ -273,6 +273,19 @@ JSON: `{"nodes": [{id, name, kind, path, line}], "edges": [{from, to, kind}]}`, 
 `path:line`; with `--json` it is wrapped as `{"ok": true, "server": "...", "root": id, ...}`.
 A function that calls itself has no edge to itself.
 
+To see it drawn, pipe the Mermaid into `codeos preview`, which reads standard input when it
+is given no file (or `-`). Three or more arrows into one box with the same label share one
+line, so a function with many callers stays readable:
+
+```
+$ codeos graph src/file.rs:241:12 --format mermaid | codeos preview
+```
+
+Over MCP the `preview` tool draws the same: give it the text in `text`. In run_code,
+`tools.graph({..., format: "mermaid"})` answers the Mermaid text (a tool given `format`
+`text` or `mermaid` answers that text, not its JSON), so a program can hand it to
+`tools.preview({text})`.
+
 ### codeos typedef
 
 From a variable, parameter or expression to where its type is defined. `def` on a variable
@@ -942,6 +955,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `calls` | `file`, `line`, `column`, `outgoing`, `depth` (both optional) | `codeos calls` |
 | `impact` | `file`, `line`, `column`, `depth` (optional) | `codeos impact` |
 | `graph` | `file`, `line`, `column`, `depth`, `format` (both optional) | `codeos graph` |
+| `preview` | `text` (Markdown or one Mermaid diagram), `width` (optional) | `codeos preview --plain` |
 | `context` | `file`, `line`, `column`, `budget` (optional) | `codeos context` |
 | `symbols` | `file`, `query` (optional) | `codeos symbols` |
 | `diagnostics` | `files` (a list) | `codeos diagnostics` |

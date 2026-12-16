@@ -189,6 +189,36 @@ struct Layout {
     /// Edges drawn the other way round (they closed a cycle, or the graph goes up or left).
     flipped: Vec<bool>,
     loops: Vec<usize>,
+    /// By piece: the piece that leads its bundle, for pieces that come into a node as one.
+    bundle: Vec<Option<usize>>,
+}
+
+/// Three or more edges into the same node, one rank long, with the same label, line and
+/// heads and no end labels or frames, come in as one: one port, one track, the label once.
+/// By piece, the first piece of its bundle.
+fn bundles(g: &Graph, pieces: &[Piece], flipped: &[bool]) -> Vec<Option<usize>> {
+    let same = |j: usize, k: usize| {
+        let (p, q) = (pieces[j], pieces[k]);
+        let (e, f) = (&g.edges[p.edge], &g.edges[q.edge]);
+        p.lower == q.lower && e.label == f.label && e.stroke == f.stroke && e.head == f.head && e.tail == f.tail && flipped[p.edge] == flipped[q.edge]
+    };
+    let can = |k: usize| {
+        let (p, e) = (pieces[k], &g.edges[pieces[k].edge]);
+        p.first && p.last && p.lower < g.nodes.len() && e.from_label.is_empty() && e.to_label.is_empty() && e.from_frame.is_none() && e.to_frame.is_none()
+    };
+    let mut out = vec![None; pieces.len()];
+    for k in (0..pieces.len()).filter(|&k| can(k)) {
+        if out[k].is_some() {
+            continue;
+        }
+        let members: Vec<usize> = (k..pieces.len()).filter(|&j| can(j) && same(j, k)).collect();
+        if members.len() >= 3 {
+            for j in members {
+                out[j] = Some(k);
+            }
+        }
+    }
+    out
 }
 
 /// The diagram drawn as lines of text.
@@ -339,10 +369,12 @@ fn layout(g: &Graph) -> Layout {
         }
         pieces.push(Piece { edge: k, upper: prev, lower: b, first: prev == a, last: true });
     }
+    let bundle = bundles(g, &pieces, &flipped);
     // A side with more lines than room gets longer, so each line has its own row (going
-    // across) or column, with a space between.
+    // across) or column, with a space between. A bundle is one line.
     for (i, it) in items.iter_mut().enumerate().take(n) {
-        let most = [true, false].map(|upper| pieces.iter().filter(|p| if upper { p.upper == i } else { p.lower == i }).count()).into_iter().max().unwrap_or(0);
+        let ports = |upper: bool| (0..pieces.len()).filter(|&k| if upper { pieces[k].upper == i } else { pieces[k].lower == i && bundle[k].is_none_or(|lead| lead == k) }).count();
+        let most = ports(true).max(ports(false));
         it.wide = it.wide.max(2 * most + 1);
     }
     // Going down, a label may sit right of the line into the end of the edge's first piece,
@@ -376,7 +408,7 @@ fn layout(g: &Graph) -> Layout {
     for (i, it) in items.iter().enumerate() {
         ranks[it.rank].push(i);
     }
-    Layout { items, ranks, pieces, flipped, loops }
+    Layout { items, ranks, pieces, flipped, loops, bundle }
 }
 
 /// The order in each rank: few crossings, clusters kept together in their given order.
@@ -735,13 +767,23 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
     let mut enter: HashMap<usize, usize> = HashMap::new();
     for (i, it) in l.items.iter().enumerate() {
         for (map, leaving) in [(&mut leave, true), (&mut enter, false)] {
-            let mut ps: Vec<usize> = l.pieces.iter().enumerate().filter(|(_, p)| if leaving { p.upper == i } else { p.lower == i }).map(|(k, _)| k).collect();
-            ps.sort_by_key(|&k| {
-                let p = l.pieces[k];
-                mid(if leaving { p.lower } else { p.upper })
-            });
-            let n = ps.len();
-            for (j, k) in ps.into_iter().enumerate() {
+            let ps: Vec<usize> = l.pieces.iter().enumerate().filter(|(_, p)| if leaving { p.upper == i } else { p.lower == i }).map(|(k, _)| k).collect();
+            // One port per piece, or per bundle coming in, ordered by where the other ends
+            // are (a bundle's middle one).
+            let slot = |k: usize| if leaving { k } else { l.bundle[k].unwrap_or(k) };
+            let other = |k: usize| mid(if leaving { l.pieces[k].lower } else { l.pieces[k].upper });
+            let mut slots: Vec<(usize, usize)> = Vec::new();
+            for &k in &ps {
+                if !slots.iter().any(|&(s, _)| s == slot(k)) {
+                    let mut ends: Vec<usize> = ps.iter().filter(|&&j| slot(j) == slot(k)).map(|&j| other(j)).collect();
+                    ends.sort_unstable();
+                    slots.push((slot(k), ends[ends.len() / 2]));
+                }
+            }
+            slots.sort_by_key(|&(_, at)| at);
+            let n = slots.len();
+            for k in ps {
+                let j = slots.iter().position(|&(s, _)| s == slot(k)).unwrap_or(0);
                 let at = if it.kind == Kind::Dummy || n == 1 {
                     mid(i)
                 } else {
@@ -755,9 +797,17 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
     }
     // Tracks in each gap: a piece that bends gets a row (a column going across) where it runs
     // sideways and its label sits; pieces whose spans do not overlap share one.
+    // A bundle's label is its lead's.
     let label_of = |k: usize| -> &str {
         let p = l.pieces[k];
-        if p.first { &g.edges[p.edge].label } else { "" }
+        if p.first && l.bundle[k].is_none_or(|lead| lead == k) { &g.edges[p.edge].label } else { "" }
+    };
+    // The pieces that share a track with `k`: its bundle, or itself.
+    let members = |k: usize| -> Vec<usize> {
+        match l.bundle[k] {
+            Some(lead) => (0..l.pieces.len()).filter(|&j| l.bundle[j] == Some(lead)).collect(),
+            None => vec![k],
+        }
     };
     let mut tracks: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n_ranks];
     let mut track_of: HashMap<usize, usize> = HashMap::new();
@@ -841,7 +891,7 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         // another crosses it where the other's line from the upper rank passes its track, and
         // where its own line down to the lower rank passes the other's track; of two pieces,
         // the one that crosses less goes above.
-        let span_of = |k: usize| (leave[&k].min(enter[&k]), leave[&k].max(enter[&k]));
+        let span_of = |k: usize| members(k).into_iter().fold((usize::MAX, 0), |(lo, hi), j| (lo.min(leave[&j]).min(enter[&j]), hi.max(leave[&j]).max(enter[&j])));
         let inside = |x: usize, (lo, hi): (usize, usize)| x > lo && x < hi;
         let cost = |p: usize, q: usize| usize::from(inside(leave[&q], span_of(p))) + usize::from(inside(enter[&p], span_of(q)));
         let mut seq: Vec<usize> = ps.iter().map(|&(_, _, k)| k).collect();
@@ -863,12 +913,21 @@ fn route_and_draw(g: &Graph, l: &Layout, canvas: &mut Canvas) {
         }
         // Rows in that order: a piece goes below every earlier one it would touch, and shares
         // a row with the ones it does not.
+        // A bundle takes one row, its whole span.
         let mut row_of: Vec<(usize, (usize, usize))> = Vec::new();
+        let mut bundle_row: HashMap<usize, usize> = HashMap::new();
         for &k in &seq {
+            if let Some(&t) = l.bundle[k].and_then(|lead| bundle_row.get(&lead)) {
+                track_of.insert(k, t);
+                continue;
+            }
             let (lo, hi) = span_of(k);
             let t = row_of.iter().filter(|(_, (l0, h0))| lo <= h0 + 1 && *l0 <= hi + 1).map(|(t, _)| t + 1).max().unwrap_or(0);
             row_of.push((t, (lo, hi)));
             track_of.insert(k, t);
+            if let Some(lead) = l.bundle[k] {
+                bundle_row.insert(lead, t);
+            }
         }
         let n_rows = row_of.iter().map(|(t, _)| t + 1).max().unwrap_or(0);
         tracks[r] = vec![(0, 0); n_rows];
@@ -1241,6 +1300,34 @@ mod tests {
         assert!(text.contains("ok") && text.contains("bad"), "{text}");
         assert_eq!(out.iter().filter(|l| l.contains('▼')).count(), 1, "{text}");
         assert_eq!(out.last().unwrap().matches('┘').count(), 2, "{text}");
+    }
+
+    /// `callers` nodes each joined to one target `T` going right.
+    fn fan_in(callers: usize) -> Vec<String> {
+        let mut nodes: Vec<Node> = (0..callers).map(|i| Node::text(&format!("C{i}"))).collect();
+        nodes.push(Node::text("T"));
+        let edges = (0..callers).map(|i| edge(i, callers, "calls")).collect();
+        plain(&Graph { dir: Dir::Right, nodes, edges, ..Graph::default() })
+    }
+
+    #[test]
+    fn three_or_more_arrows_into_one_box_share_a_line_and_a_label() {
+        // spec: preview-pipes.AC-005
+        let six = fan_in(6);
+        let text = six.join("\n");
+        assert_eq!(text.matches("calls").count(), 1, "{text}");
+        assert_eq!(text.matches('▶').count(), 1, "{text}");
+        let width = |out: &[String]| out.iter().map(|l| text_width(l)).max().unwrap_or(0);
+        // One lane however many come in.
+        assert_eq!(width(&six), width(&fan_in(3)), "{text}");
+        assert!(width(&six) < width(&fan_in(2)) + 2, "{text}");
+    }
+
+    #[test]
+    fn two_arrows_into_one_box_stay_apart() {
+        // spec: preview-pipes.AC-006
+        let text = fan_in(2).join("\n");
+        assert_eq!(text.matches("calls").count(), 2, "{text}");
     }
 
     #[test]

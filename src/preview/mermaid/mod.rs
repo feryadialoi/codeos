@@ -13,6 +13,32 @@ use ratatui::text::Line;
 
 use crate::theme::theme;
 
+/// The first words of the diagrams `render` draws.
+const KINDS: [&str; 15] = [
+    "sequenceDiagram",
+    "flowchart",
+    "graph",
+    "classDiagram",
+    "classDiagram-v2",
+    "stateDiagram",
+    "stateDiagram-v2",
+    "erDiagram",
+    "C4Context",
+    "C4Container",
+    "C4Component",
+    "C4Dynamic",
+    "C4Deployment",
+    "architecture-beta",
+    "architecture",
+];
+
+/// Whether `src` is one diagram `render` draws: its first word, after front matter and `%%`
+/// lines, names one.
+pub fn is_diagram(src: &str) -> bool {
+    let (_, body) = clean(src);
+    body.split_whitespace().next().is_some_and(|kind| KINDS.contains(&kind))
+}
+
 /// A diagram, `width` columns wide when it can be: a diagram that needs more keeps its size
 /// and the preview scrolls sideways. An error says what could not be read.
 pub fn render(src: &str, width: usize) -> Result<Vec<Line<'static>>, String> {
@@ -63,5 +89,16 @@ mod tests {
         let (title, body) = clean("---\ntitle: Orders\n---\n%%{init: {}}%%\nflowchart LR\n  %% a note\n  A --> B");
         assert_eq!(title.as_deref(), Some("Orders"));
         assert_eq!(body, "flowchart LR\n  A --> B");
+    }
+
+    #[test]
+    fn every_kind_is_drawn_and_only_those_are_diagrams() {
+        for kind in KINDS {
+            let err = render(kind, 80).err().unwrap_or_default();
+            assert!(!err.contains("are not drawn"), "{kind}: {err}");
+            assert!(is_diagram(&format!("%% note\n{kind}")), "{kind}");
+        }
+        assert!(!is_diagram("# Title\n\nflowchart words"));
+        assert!(!is_diagram("pie title Pets"));
     }
 }

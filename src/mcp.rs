@@ -137,6 +137,19 @@ fn tools() -> Value {
             "annotations": read_only,
         },
         {
+            "name": "preview",
+            "description": "Draws Markdown, or one Mermaid diagram such as graph's mermaid, as plain text: boxes, arrows, tables.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string" },
+                    "width": { "type": "integer", "minimum": 20, "description": "Columns, default 100" },
+                },
+                "required": ["text"],
+            },
+            "annotations": read_only,
+        },
+        {
             "name": "context",
             "description": "Everything about the symbol at a position before editing it, in one call: definition, docs, source, types used, callers and tests, fitted to a token budget.",
             "inputSchema": position_schema(json!({
@@ -647,6 +660,10 @@ fn script_call(name: &str, args: &Value, sessions: &mut Sessions) -> Result<Valu
     if a.refused {
         return Err(a.text);
     }
+    // A format that asks for text (graph: text or mermaid) gets that text.
+    if matches!(args["format"].as_str(), Some("text" | "mermaid")) {
+        return Ok(json!(a.text));
+    }
     Ok(match a.json {
         Value::Null => json!(a.text),
         mut v => {
@@ -688,6 +705,10 @@ fn answer(name: &str, args: &Value, sessions: &mut Sessions) -> Result<Answer, S
     }
     if name == "deps" {
         return crate::deps::query(&string_arg(args, "file")?).map(Answer::from);
+    }
+    if name == "preview" {
+        let width = args["width"].as_u64().map_or(100, |w| w as usize);
+        return Ok(Answer::text(crate::preview::draw_plain(&string_arg(args, "text")?, width)));
     }
     if name == "move" {
         let report = crate::mv::run(&string_arg(args, "from")?, &string_arg(args, "to")?, args["dry_run"] == true)?;
@@ -1062,7 +1083,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports", "run_code"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "preview", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports", "run_code"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -1117,6 +1138,44 @@ mod tests {
         let missing = call("run_code", &json!({}), &mut s);
         assert_eq!(missing["isError"], true);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_docs_show_the_preview_pipe_and_tool() {
+        // spec: preview-pipes.AC-009
+        for f in ["docs/agents.md", "README.md", "skills/codeos-code-intel/SKILL.md"] {
+            let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap();
+            assert!(text.contains("| codeos preview") && text.contains("`preview`"), "{f} does not show the preview pipe and tool");
+        }
+    }
+
+    #[test]
+    fn preview_draws_a_diagram_as_text() {
+        // spec: preview-pipes.AC-007
+        let mut s = Sessions::default();
+        let reply = call("preview", &json!({ "text": "flowchart LR\n  A --> B" }), &mut s);
+        assert_eq!(reply["isError"], false, "{reply}");
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("│ A ├") && text.contains("▶│ B │"), "{text}");
+    }
+
+    #[test]
+    fn run_code_gives_graph_mermaid_as_text() {
+        // spec: preview-pipes.AC-008
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = root.join("src/pr.rs");
+        let source = std::fs::read_to_string(&file).unwrap();
+        let (line, text) = source.lines().enumerate().find(|(_, l)| l.contains("pub trait Source")).unwrap();
+        let column = text.find("Source").unwrap() + 1;
+        let code = format!("return await tools.graph({{ file: {:?}, line: {}, column: {column}, format: 'mermaid' }});", file.to_string_lossy(), line + 1);
+        let mut s = Sessions::default();
+        let reply = call("run_code", &json!({ "code": code }), &mut s);
+        let body: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+        if body["error"].as_str().is_some_and(|e| e.contains("not installed")) {
+            return;
+        }
+        let result = body["result"].as_str().unwrap_or_else(|| panic!("not a string: {body}"));
+        assert!(result.starts_with("flowchart"), "{result}");
     }
 
     #[test]

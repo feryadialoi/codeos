@@ -237,17 +237,17 @@ pub fn print(command: &str, as_json: bool, result: Result<Output, String>) -> i3
             if as_json {
                 let mut v = out.json;
                 v["ok"] = json!(ok);
-                println!("{v}");
+                crate::cliout::write(&format!("{v}\n"));
             } else if out.text.is_empty() {
                 eprintln!("codeos {command}: nothing found");
             } else {
-                print!("{}", out.text);
+                crate::cliout::write(&out.text);
             }
             if ok { 0 } else { 1 }
         }
         Err(e) => {
             if as_json {
-                println!("{}", json!({ "ok": false, "error": e }));
+                crate::cliout::write(&format!("{}\n", json!({ "ok": false, "error": e })));
             } else {
                 eprintln!("codeos {command}: {e}");
             }
