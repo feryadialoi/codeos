@@ -6,7 +6,7 @@ Hands-on walkthroughs of every CodeOS feature. Each one has steps to follow in t
 
 | Tutorial | What you learn |
 |---|---|
-| [1. Getting started](01-getting-started.md) | Install, open a project, the two key modes, the Command Palette, settings, updates |
+| [1. Getting started](01-getting-started.md) | Install, open a project, the two key modes, All Commands, settings, updates |
 | [2. Editing](02-editing.md) | Several cursors, selections by syntax, surround, snippets, undo history |
 | [3. Navigation and search](03-navigation-and-search.md) | Go to File and Symbol, find and replace in a file and the project, jumps, folds, scrolling up, down and sideways |
 | [4. Windows, terminal and look](04-windows-terminal-and-look.md) | Splits, the Explorer, the terminal panel, Zen, themes, your own keys and Lua |

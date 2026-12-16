@@ -54,7 +54,7 @@ Then put the cursor on the link `README.md` and press `gd` (vim) or `F12` (defau
 
 ## 4. Open the Markdown Preview
 
-1. Press `Space v` (vim) or `Ctrl+Alt+V` (default). The Command Palette name is "Markdown: Open Preview to the Side".
+1. Press `Space v` (vim) or `Ctrl+Alt+V` (default). All Commands name is "Markdown: Open Preview to the Side".
 2. You see the file rendered in a split to the right. It is drawn as text, so it works in any terminal and over SSH.
 3. In the preview:
    - Paragraphs wrap to the width of the split.

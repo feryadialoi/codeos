@@ -71,7 +71,7 @@ A query may run for 60 seconds at most. It runs on a background thread, so you c
 
 - With one connection for the file's kind of database, it is used.
 - With more than one, CodeOS asks the first time you run a statement. Pick one and press `Enter`. The statement runs, and the same connection is used for the next ones.
-- To change it later, open the Command Palette (`Space Space` in vim, `Cmd+Shift+P` or `F1` with default keys) and run **Database: Choose Connection...**. The current one is marked.
+- To change it later, open All Commands (`Space Space` in vim, `Cmd+Shift+P` or `F1` with default keys) and run **Database: Choose Connection...**. The current one is marked.
 
 A `.sql` file is offered the SQL connections. A MongoDB playground is offered the MongoDB connections.
 
@@ -81,7 +81,7 @@ The result tab is titled `Result #1`, `Result #2`, and so on. It uses the same t
 
 ## 6. Browse tables
 
-1. Open the Command Palette and run **Database: Browse**.
+1. Open All Commands and run **Database: Browse**.
 2. Pick a connection and press `Enter`.
 3. You see the connection's tables.
 4. Press `Enter` on a table to see its first 100 rows.
@@ -143,6 +143,6 @@ A `.mongodb.js` (or `.mongodb`) file is a playground, as in VS Code's MongoDB ex
 |---|---|---|
 | `Space t` | `F7` | Run the statement or block under the cursor, or the selection (or click `▶ Run`) |
 | `v`, `V` | | Select text to run only that |
-| `Space Space` | `Cmd+Shift+P`, `F1` | Command Palette (Database: Choose Connection..., Database: Browse) |
+| `Space Space` | `Cmd+Shift+P`, `F1` | All Commands (Database: Choose Connection..., Database: Browse) |
 | `Enter` | `Enter` | In Browse: show the first 100 rows or documents |
 | `Tab`, or `Esc` then `d` | `Tab` | In Browse: show columns (or fields) and indexes |

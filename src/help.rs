@@ -28,7 +28,7 @@ impl Help {
         use crate::app::Focus;
         use crate::vim::Mode;
         if app.palette.is_some() {
-            return &["Command Palette", "Find"];
+            return &["All Commands", "Find"];
         }
         if app.focus == Focus::TestResults {
             return &["Test Results Panel"];
@@ -264,7 +264,7 @@ fn all_rows(app: &App) -> Vec<Row> {
                 .filter(|c| !(vim && vim_takes(c)))
                 .map(|c| c.to_string())
                 .collect();
-            let keys = if keys.is_empty() { "palette".to_string() } else { keys.join("  ") };
+            let keys = if keys.is_empty() { "All Commands".to_string() } else { keys.join("  ") };
             let what = action.title().split_once(": ").map_or(action.title(), |(_, t)| t);
             row(&mut part, &keys, what);
         }
@@ -275,7 +275,7 @@ fn all_rows(app: &App) -> Vec<Row> {
         }
     }
 
-    heading(&mut rows, "Command Palette and Go to File");
+    heading(&mut rows, "All Commands and Go to File");
     row(&mut rows, "type", "Filter by fuzzy match");
     row(&mut rows, "↑ ↓  Enter", "Choose, open");
     row(&mut rows, "@ name", "In Go to File: jump to a symbol in this file");
@@ -316,7 +316,7 @@ fn all_rows(app: &App) -> Vec<Row> {
 
     if !vim {
         heading(&mut rows, "Vim Mode");
-        row(&mut rows, "palette: Vim Mode: Toggle", "Turn vim keys on (or mode = \"vim\" in config.toml)");
+        row(&mut rows, "All Commands: Vim Mode: Toggle", "Turn vim keys on (or mode = \"vim\" in config.toml)");
         row(&mut rows, "why", "Space commands need no Cmd, which Rex and iTerm2 keep for themselves");
         vim_rows(&mut rows);
     }
@@ -327,7 +327,7 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "# @name x  {{x.response.body.$.id}}", "Use a value from an earlier named request's response");
     row(&mut rows, "Space t  ▶ Run", "In a .sql file: run the statement under the cursor (or the selection); the result opens beside it as a table");
     row(&mut rows, "Space .", "Tasks: package.json scripts, cargo, go, make, just, Taskfile, [[task]] in config.toml; Enter runs one in a terminal tab");
-    row(&mut rows, "palette: Database: Browse", "Connections, then tables: Enter shows the first 100 rows, d (or Tab) the columns and indexes");
+    row(&mut rows, "All Commands: Database: Browse", "Connections, then tables: Enter shows the first 100 rows, d (or Tab) the columns and indexes");
 
     heading(&mut rows, "This Help");
     row(&mut rows, "type", "Filter");

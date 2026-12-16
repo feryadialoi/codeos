@@ -89,7 +89,7 @@ pub enum Mode {
 impl Mode {
     pub fn title(self) -> &'static str {
         match self {
-            Mode::Commands => "Command Palette",
+            Mode::Commands => "All Commands",
             Mode::Files => "Go to File",
             Mode::Symbols => "Go to Symbol",
             Mode::Line => "Go to Line",

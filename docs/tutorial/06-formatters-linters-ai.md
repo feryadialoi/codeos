@@ -114,7 +114,7 @@ When it is on, the text of the file around the cursor is sent to the Anthropic A
 | Format Document | `Space =` | `Shift+Alt+F` |
 | Save (formats first with `format_on_save`) | `Space w` | `Cmd+S` |
 | Settings | `Space ,` | `Cmd+,` / `Ctrl+,` |
-| Line diagnostics (names the linter) | `gl` | Command Palette |
+| Line diagnostics (names the linter) | `gl` | All Commands |
 | Problems | `Space x` | `F8` |
 | Take AI suggestion | `Tab` | `Tab` |
 | Take one word of it | `Alt+Right` / `Ctrl+Right` | `Alt+Right` / `Ctrl+Right` |

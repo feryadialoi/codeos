@@ -46,7 +46,7 @@ A uv project (one with `uv.lock`, or a `[tool.uv]` table in `pyproject.toml`) ru
 
 ## 3. Pick another interpreter
 
-1. Open the Command Palette (`Space Space` in vim, `Cmd+Shift+P` or `F1` with default keys).
+1. Open All Commands (`Space Space` in vim, `Cmd+Shift+P` or `F1` with default keys).
 2. Run **Python: Select Interpreter...**.
 3. You see the project's environments and the Pythons found on the machine. The current one is marked.
 4. Choose one and press `Enter`. CodeOS remembers it for this project, and the Python language server restarts to use it.
@@ -122,7 +122,7 @@ Press `Space j` (vim) or ``Ctrl+` `` (default) to open the terminal panel. The p
 
 | Vim key | Default key | Action |
 |---|---|---|
-| `Space Space` | `Cmd+Shift+P`, `F1` | Command Palette (Python: Select Interpreter...) |
+| `Space Space` | `Cmd+Shift+P`, `F1` | All Commands (Python: Select Interpreter...) |
 | `Space t` | `F7` | Run the test at the cursor |
 | `Space T` | `Shift+F7` | Run the file's tests |
 | `Space !` | `Ctrl+F7` | Rerun the last run |

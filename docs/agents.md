@@ -993,7 +993,7 @@ Agents work best in their own git worktree (Claude Code's `isolation: worktree`,
 workers, `git worktree add`), so they never touch the checkout the person is editing.
 Review Agent Work brings that work home.
 
-**Open it:** `Space A` in vim mode, or **Git: Review Agent Work** in the Command Palette.
+**Open it:** `Space A` in vim mode, or **Git: Review Agent Work** in All Commands.
 It lists:
 
 - every other worktree of the repository (label: its branch, or its folder when detached),

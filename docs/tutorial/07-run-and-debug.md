@@ -25,7 +25,7 @@ Test runners CodeOS knows: cargo, go, pytest, jest, vitest, Playwright, `bun tes
 2. Press `Space T` (vim) or `Shift+F7` (default).
 3. Every test in the file runs, and the output goes to the Test Results panel.
 
-To run the last run again, press `Space !` (vim) or `Ctrl+F7` (default), or run **Test: Rerun Last Run** from the Command Palette.
+To run the last run again, press `Space !` (vim) or `Ctrl+F7` (default), or run **Test: Rerun Last Run** from All Commands.
 
 ## 4. Read the Test Results panel
 
@@ -34,7 +34,7 @@ The panel title shows `Test Results`, what ran, and a badge: `running`, `passed`
 1. Click the panel to focus it.
 2. Press `j` and `k` to scroll, `g` and `G` to go to the top and the bottom.
 3. Press `Esc` to go back to the editor. The panel stays open.
-4. Press `q` in the panel to close it. **Test: Close Test Results** in the Command Palette also closes it.
+4. Press `q` in the panel to close it. **Test: Close Test Results** in All Commands also closes it.
 
 ## 5. Install a debug adapter
 

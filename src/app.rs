@@ -960,7 +960,8 @@ impl App {
                 .filter(|a| a.in_palette())
                 .map(|a| Item {
                     label: a.title().to_string(),
-                    detail: self.keymap.shortcut_label(*a),
+                    // In vim mode its vim key, the one actually typed.
+                    detail: self.vim.as_ref().and_then(|_| crate::vim::key_of(*a)).unwrap_or_else(|| self.keymap.shortcut_label(*a)),
                     target: Target::Action(*a),
                 })
                 .collect(),

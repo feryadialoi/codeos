@@ -2,7 +2,7 @@
 
 In this tutorial you will learn to see, stage, commit and undo changes, read blame and history, switch branches and resolve merge conflicts without leaving CodeOS.
 
-Open a project that is a git repository. Most steps show the vim key first and then the default key or the Command Palette name. Open the Command Palette with `Space Space` in vim mode, or `Cmd+Shift+P` / `F1` in default mode.
+Open a project that is a git repository. Most steps show the vim key first and then the default key or All Commands name. Open All Commands with `Space Space` in vim mode, or `Cmd+Shift+P` / `F1` in default mode.
 
 ## 1. See your changes in the gutter
 
@@ -25,7 +25,7 @@ The marks compare the file with the git index.
 1. Press `]c` to go to the next change in the file.
 2. Press `[c` to go to the previous change.
 
-The status bar says `Change 2 of 3`. A count works: `3]c` moves three changes. In default mode, use "Git: Next Change" and "Git: Previous Change" in the Command Palette.
+The status bar says `Change 2 of 3`. A count works: `3]c` moves three changes. In default mode, use "Git: Next Change" and "Git: Previous Change" in All Commands.
 
 ## 3. Preview, stage or reset one hunk
 
@@ -44,7 +44,7 @@ If the file has unsaved edits, save it first: hunks compare the saved file with 
 1. Press `Space G` (or `Ctrl+Shift+G`). The Source Control view opens on the side.
 2. You see the changed files in two sections, staged and not staged. Files with merge conflicts show first, under MERGE CHANGES.
 3. Files show as a tree of folders. Press `h` or `l` (or Enter) on a folder to close or open it.
-4. Run "Source Control: View as Tree or List" in the Command Palette to switch to a flat list and back.
+4. Run "Source Control: View as Tree or List" in All Commands to switch to a flat list and back.
 5. Press `Space o` to move the focus from Source Control to the file or diff, and again to come back.
 
 ## 5. Read a diff
@@ -52,7 +52,7 @@ If the file has unsaved edits, save it first: hunks compare the saved file with 
 1. In Source Control, move to a file and press Enter. Its diff opens in a tab.
 2. Removed lines are on red, added lines are on green, both in their syntax colors. Changed words are brighter. You see old and new line numbers.
 3. When the window is 160 columns or wider, the diff is side by side: old on the left, new on the right. On a narrow window it is one column.
-4. Press `t` to switch between side by side and one column. The palette name is "View: Diff Side by Side or One Column".
+4. Press `t` to switch between side by side and one column. The command name is "View: Diff Side by Side or One Column".
 5. Press Enter on a diff line to open the file at that line.
 
 ## 6. Stage, discard and commit
@@ -94,7 +94,7 @@ In Source Control:
 Blame is on when CodeOS starts. The cursor line shows its author, age and commit.
 
 1. Move the cursor to a line. You see who changed it last and when.
-2. Press `gb` (or `Ctrl+Alt+B`, `Cmd+Alt+B` on macOS) to turn blame off. Press it again to turn it on. The palette name is "Git: Toggle Blame".
+2. Press `gb` (or `Ctrl+Alt+B`, `Cmd+Alt+B` on macOS) to turn blame off. Press it again to turn it on. The command name is "Git: Toggle Blame".
 
 To start with blame off, set this in `~/.config/codeos/config.toml`:
 
@@ -111,7 +111,7 @@ You can also change "blame" in Settings (`Space ,` in vim, `Cmd+,` or `Ctrl+,` i
 3. Press Enter. The whole commit opens in a tab: its message, the files it changed, and every diff.
 4. In that tab, press Enter on a file row to jump to its diff. Press Enter on a diff line to open the file at that line.
 
-To see the commits of the whole repository, run "Git: Log" in the Command Palette. It works the same way.
+To see the commits of the whole repository, run "Git: Log" in All Commands. It works the same way.
 
 ## 10. Branches
 
@@ -151,7 +151,7 @@ CodeOS does not let you commit while files are still under MERGE CHANGES.
 
 ## Keys in this tutorial
 
-| Vim key | Default key or palette | Action |
+| Vim key | Default key or command | Action |
 |---|---|---|
 | `]c` `[c` | "Git: Next Change", "Git: Previous Change" | Next or previous change |
 | `Space i` | "Git: Preview Hunk" | Preview the hunk |
