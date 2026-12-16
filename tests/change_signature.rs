@@ -32,11 +32,13 @@ impl Project {
     fn edit(&self, args: &[&str]) -> Option<(String, String, bool)> {
         let out = Command::new(env!("CARGO_BIN_EXE_codeos")).arg("edit").args(args).arg("--no-daemon").current_dir(&self.dir).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        if stderr.contains("is not installed") {
-            eprintln!("skipped: {stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        // With --json the error is on stdout.
+        if stderr.contains("is not installed") || stdout.contains("is not installed") {
+            eprintln!("skipped: {stderr}{stdout}");
             return None;
         }
-        Some((String::from_utf8_lossy(&out.stdout).into_owned(), stderr, out.status.success()))
+        Some((stdout, stderr, out.status.success()))
     }
 
     /// Like `edit`, but the command must succeed and leave no errors.

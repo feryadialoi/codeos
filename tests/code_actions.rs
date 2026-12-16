@@ -15,11 +15,13 @@ struct Out {
 fn fix(dir: &Path, args: &[&str]) -> Option<Out> {
     let out = Command::new(env!("CARGO_BIN_EXE_codeos")).arg("fix").args(args).arg("--no-daemon").current_dir(dir).output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    if stderr.contains("is not installed") {
-        eprintln!("skipped: {stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    // With --json the error is on stdout.
+    if stderr.contains("is not installed") || stdout.contains("is not installed") {
+        eprintln!("skipped: {stderr}{stdout}");
         return None;
     }
-    Some(Out { ok: out.status.success(), stdout: String::from_utf8_lossy(&out.stdout).into_owned(), stderr })
+    Some(Out { ok: out.status.success(), stdout, stderr })
 }
 
 /// A temporary folder that goes away with the test.
