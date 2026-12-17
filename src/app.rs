@@ -2623,6 +2623,9 @@ impl App {
         }
         let at = Position::new(ev.column, ev.row);
         let shift = ev.modifiers.contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
+        // A palette with a list (Go to File, Find in Project) takes the wheel. One without
+        // (Find in File, Go to Line) is a bar over the file, and the wheel scrolls the file.
+        let list_palette = self.palette.as_ref().is_some_and(|p| p.mode.has_list());
         match ev.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.message = None;
@@ -2800,7 +2803,7 @@ impl App {
             }
             // Sideways over the side panel: a trackpad's sideways swipe, or the wheel with Shift.
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                if self.palette.is_none()
+                if !list_palette
                     && self.help.is_none()
                     && self.layout.explorer.contains(at)
                     && (shift || matches!(ev.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight)) =>
@@ -2810,7 +2813,7 @@ impl App {
             }
             // Sideways over a split, the same way; the cursor stays where it is.
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                if self.palette.is_none()
+                if !list_palette
                     && self.help.is_none()
                     && (shift || matches!(ev.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight))
                     && let Some(&(rect, k)) = self.layout.panes.iter().find(|(r, _)| r.contains(at)) =>
@@ -2828,7 +2831,7 @@ impl App {
                 if let Some(h) = self.help.as_mut() {
                     // The Keyboard Shortcuts overlay is drawn over everything else.
                     h.scroll = (h.scroll as isize + lines).max(0) as usize;
-                } else if let Some(p) = self.palette.as_mut() {
+                } else if list_palette && let Some(p) = self.palette.as_mut() {
                     // The palette is drawn over the rest: the wheel moves through its list.
                     if lines < 0 { p.up() } else { p.down() }
                 } else if self.layout.terminal.contains(at) {

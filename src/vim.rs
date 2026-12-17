@@ -6201,6 +6201,27 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_scrolls_the_file_while_find_in_file_is_open() {
+        use ratatui::crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
+        let text: String = (0..100).map(|i| format!("line {i}\n")).collect();
+        let mut a = app(&text, 0);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        keys(&mut a, " f");
+        keys(&mut a, "line");
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        let at = a.layout.text;
+        let wheel = |a: &mut App, kind| a.handle(Event::Mouse(MouseEvent { kind, column: at.x + 2, row: at.y + 2, modifiers: KeyModifiers::NONE }));
+        wheel(&mut a, MouseEventKind::ScrollDown);
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        assert_eq!(a.current().unwrap().scroll_line, 3);
+        // Find in File stays open with what was typed.
+        assert_eq!(a.palette.as_ref().map(|p| p.input.as_str()), Some("line"));
+        wheel(&mut a, MouseEventKind::ScrollUp);
+        assert_eq!(a.current().unwrap().scroll_line, 0);
+    }
+
+    #[test]
     fn space_o_goes_between_source_control_and_its_diff() {
         use crate::app::Focus;
         let mut a = app("x\n", 0);
