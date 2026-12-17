@@ -610,6 +610,12 @@ codeos.opt.relative_numbers = true
 `:source` reloads init.lua and `:lua <code>` runs a line. `codeos config check` reports
 errors with their line, for CI.
 
+## 🔗 See also
+
+[ChartOS](https://github.com/feryadialoi/chartos): dashboards in the terminal from Grafana,
+Claude Code usage or JSON written by any program, drawn as kitty pixel charts or 24-bit text.
+Run it in a pane beside CodeOS to watch a service's latency while you work on it.
+
 ## 📐 Design
 
 See [DESIGN.md](DESIGN.md) for the principles, naming and the plan.
