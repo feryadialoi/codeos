@@ -434,7 +434,7 @@ there).
 | typing `(` or `,`, `Shift+Ctrl+Space` | Parameter hints for the call the cursor is in |
 | `Ctrl+Alt+Q`, vim `Space m` | Doc comments: reading mode / editing mode |
 | `Ctrl+Alt+V`, vim `Space v` | Markdown: Open Preview to the Side (diagrams, tables and OpenAPI drawn as text) |
-| `Alt+Cmd+[` / `Alt+Cmd+]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`), vim `za zc zo zM zR` | Fold / Unfold; Fold All and Unfold All in All Commands |
+| `Alt+Cmd+[` / `Alt+Cmd+]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`), vim `za zc zo zM zR`, or a click on `▾` / `▸` beside a line number | Fold / Unfold; Fold All and Unfold All in All Commands |
 
 ### Run and debug
 

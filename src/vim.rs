@@ -5006,6 +5006,39 @@ mod tests {
     }
 
     #[test]
+    fn the_gutter_arrow_folds_and_unfolds_on_click() {
+        use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let text = "fn a() {\n    one;\n    two;\n}\n";
+        let mut a = app(text, 0);
+        keys(&mut a, "jj");
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        let g = a.layout.gutter;
+        let arrow = g.right() - 2;
+        let symbol = |term: &ratatui::Terminal<ratatui::backend::TestBackend>, row: u16| term.backend().buffer()[(arrow, row)].symbol().to_string();
+        // Only the line that opens a region has an arrow.
+        assert_eq!(symbol(&term, g.y), "▾");
+        assert_eq!(symbol(&term, g.y + 1), " ");
+        let click = |a: &mut App, column: u16| {
+            a.handle(Event::Mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row: g.y, modifiers: KeyModifiers::NONE }))
+        };
+        click(&mut a, arrow);
+        let e = a.current().unwrap();
+        assert_eq!(e.folds, vec![(0, 2)]);
+        // The cursor was on a line the fold hides: it moves to the fold's first line.
+        assert_eq!(e.line_of(e.cursor), 0);
+        assert!(a.breakpoints.values().all(|b| b.is_empty()), "the arrow does not set a breakpoint");
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        assert_eq!(symbol(&term, g.y), "▸");
+        click(&mut a, arrow);
+        assert!(a.current().unwrap().folds.is_empty());
+        // The number beside it still sets a breakpoint.
+        click(&mut a, g.x);
+        assert!(a.current().unwrap().folds.is_empty());
+        assert!(a.breakpoints.values().any(|b| b.contains(&0)));
+    }
+
+    #[test]
     fn explorer_moves_with_hjkl() {
         let mut a = app("x\n", 0);
         let root = a.root.clone();

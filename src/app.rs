@@ -2736,8 +2736,15 @@ impl App {
                     if let Some(e) = self.current() {
                         let row = (ev.row - self.layout.gutter.y) as usize;
                         if let Some(&(line, _)) = self.layout.rows.get(row) {
-                            // A click on a fold's ▸ opens it; elsewhere it sets a breakpoint.
-                            if e.fold_at(line).is_some() {
+                            // The column right of the number holds the fold arrows: a click there
+                            // folds (▾) or unfolds (▸). A click on a folded line's number opens it;
+                            // elsewhere it sets a breakpoint.
+                            let arrows = ev.column + 2 == self.layout.gutter.right();
+                            if arrows && (e.fold_at(line).is_some() || e.foldable(line).is_some()) {
+                                if let Some(e) = self.editor() {
+                                    e.toggle_fold_at(line);
+                                }
+                            } else if e.fold_at(line).is_some() {
                                 if let Some(e) = self.editor() {
                                     e.folds.retain(|f| f.0 != line);
                                 }

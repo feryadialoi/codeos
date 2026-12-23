@@ -820,6 +820,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             ("▸", Style::default().fg(theme().accent))
         } else if conflict_bg.is_some_and(|b| b.1) {
             ("▶", Style::default().fg(theme().strong).bold())
+        } else if editor.foldable(line).is_some() {
+            // A click on it folds the region; dim so it does not compete with the numbers.
+            ("▾", Style::default().fg(DIM))
         } else {
             (" ", Style::default())
         };

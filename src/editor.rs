@@ -747,6 +747,20 @@ impl Editor {
         }
     }
 
+    /// Folds or unfolds the region that starts on `line`, as a click on its gutter arrow does.
+    /// A cursor the fold would hide moves to the fold's first line.
+    pub fn toggle_fold_at(&mut self, line: usize) {
+        if self.fold_at(line).is_some() {
+            self.folds.retain(|f| f.0 != line);
+        } else if let Some(r) = self.foldable(line) {
+            self.folds.push(r);
+            if self.is_hidden(self.line_of(self.cursor)) {
+                self.anchor = None;
+                self.cursor = self.line_start(line) + self.indent_of(line).unwrap_or(0).min(self.line_end(line) - self.line_start(line));
+            }
+        }
+    }
+
     pub fn fold_all(&mut self) {
         self.folds = (0..self.line_count()).filter_map(|l| self.foldable(l)).collect();
         let line = self.line_of(self.cursor);

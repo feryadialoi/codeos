@@ -109,6 +109,8 @@ Scroll down inside a long function. Its header (and the impl or class it is in) 
 | Fold, unfold | `zc`, `zo` | `Cmd+Alt+[`, `Cmd+Alt+]` (`Ctrl+Shift+[`, `Ctrl+Shift+]`) |
 | Fold all, unfold all | `zM`, `zR` | All Commands: **Fold All**, **Unfold All** |
 
+With the mouse: a line that opens a region shows a dim `▾` right of its number. Click it to fold the region; the line then shows `▸`, and a click on it unfolds. A click on the number itself still sets a breakpoint.
+
 ## 13. Go back with the jump list
 
 Big moves (`G`, `%`, `n`, marks, `H` `M` `L` and more) are saved in a jump list, across files. These keys are vim mode keys.
