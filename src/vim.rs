@@ -5014,7 +5014,9 @@ mod tests {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
         let g = a.layout.gutter;
-        let arrow = g.right() - 2;
+        // The arrow is the gutter's first column, as in AstroNvim; the sign is beside the git bar.
+        let arrow = g.x;
+        assert_eq!(g.width, 3 + 5);
         let symbol = |term: &ratatui::Terminal<ratatui::backend::TestBackend>, row: u16| term.backend().buffer()[(arrow, row)].symbol().to_string();
         // Only the line that opens a region has an arrow.
         assert_eq!(symbol(&term, g.y), "▾");
@@ -5032,10 +5034,17 @@ mod tests {
         assert_eq!(symbol(&term, g.y), "▸");
         click(&mut a, arrow);
         assert!(a.current().unwrap().folds.is_empty());
-        // The number beside it still sets a breakpoint.
-        click(&mut a, g.x);
+        // The number sets a breakpoint; its ● and the arrow show together.
+        click(&mut a, g.x + 3);
         assert!(a.current().unwrap().folds.is_empty());
         assert!(a.breakpoints.values().any(|b| b.contains(&0)));
+        term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
+        assert_eq!(symbol(&term, g.y), "▾");
+        assert_eq!(term.backend().buffer()[(g.right() - 2, g.y)].symbol(), "●");
+        // A click on the arrow column of a line with nothing to fold does nothing.
+        a.handle(Event::Mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: arrow, row: g.y + 1, modifiers: KeyModifiers::NONE }));
+        assert!(a.current().unwrap().folds.is_empty());
+        assert!(!a.breakpoints.values().any(|b| b.contains(&1)));
     }
 
     #[test]

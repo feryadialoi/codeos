@@ -109,7 +109,7 @@ Scroll down inside a long function. Its header (and the impl or class it is in) 
 | Fold, unfold | `zc`, `zo` | `Cmd+Alt+[`, `Cmd+Alt+]` (`Ctrl+Shift+[`, `Ctrl+Shift+]`) |
 | Fold all, unfold all | `zM`, `zR` | All Commands: **Fold All**, **Unfold All** |
 
-With the mouse: a line that opens a region shows a dim `▾` right of its number. Click it to fold the region; the line then shows `▸`, and a click on it unfolds. A click on the number itself still sets a breakpoint.
+With the mouse: the gutter has, from left to right, the fold arrow, the line number, the sign (`●` a breakpoint, `▶` the line the debugger stopped on) and the git bar. A line that opens a region shows a dim `▾`. Click it to fold the region; the line then shows `▸`, and a click on it unfolds. A click on the number sets or clears a breakpoint, so a folded line can have one too.
 
 ## 13. Go back with the jump list
 

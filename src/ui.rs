@@ -730,7 +730,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     editor.update_decorations(look);
     let digits = editor.line_count().to_string().len().max(3) as u16;
     // Zen keeps line numbers only when they are relative.
-    let gutter = if (zen && !app.relative_numbers) || preview { 0 } else { digits + 2 };
+    // Fold arrow and a space, the number, a space, the sign and the git bar.
+    let gutter = if (zen && !app.relative_numbers) || preview { 0 } else { digits + 5 };
     let text = Rect { x: inner.x + gutter, width: inner.width.saturating_sub(gutter), ..inner };
     editor.wrap_width = wrap.then_some(text.width as usize);
     if follow {
@@ -812,24 +813,31 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             };
             (if here { bright } else { plain }, here && part != Part::Separator)
         });
+        // The gutter, as in AstroNvim: fold arrow, number, sign (debug line, breakpoint,
+        // conflict part), git bar. A click on the arrow folds or unfolds.
+        let (arrow, arrow_style) = if folded.is_some() {
+            ("▸", Style::default().fg(theme().accent))
+        } else if editor.foldable(line).is_some() {
+            ("▾", Style::default().fg(DIM))
+        } else {
+            (" ", Style::default())
+        };
         let (mark, mark_style) = if exec_line == Some(line) {
             ("▶", Style::default().fg(Color::Yellow).bold())
         } else if marks.contains(&line) {
             ("●", Style::default().fg(Color::Red))
-        } else if folded.is_some() {
-            ("▸", Style::default().fg(theme().accent))
         } else if conflict_bg.is_some_and(|b| b.1) {
             ("▶", Style::default().fg(theme().strong).bold())
-        } else if editor.foldable(line).is_some() {
-            // A click on it folds the region; dim so it does not compete with the numbers.
-            ("▾", Style::default().fg(DIM))
         } else {
             (" ", Style::default())
         };
         // Relative: the distance from the cursor's line, which shows its own number.
         let number = if app.relative_numbers && line != cursor_line { line.abs_diff(cursor_line) } else { line + 1 };
         numbers.push(Line::from(vec![
+            Span::styled(arrow, arrow_style),
+            Span::raw(" "),
             Span::styled(format!("{:>w$}", number, w = digits as usize), style),
+            Span::raw(" "),
             Span::styled(mark, mark_style),
             match git_marks.get(line).copied().flatten() {
                 Some(crate::git::Mark::Added) => Span::styled("▎", Style::default().fg(Color::Green)),
@@ -846,7 +854,7 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
             let left = if wrap { k * w } else { editor.scroll_col };
             if k > 0 {
                 // A wrapped line's next rows have no number.
-                numbers.push(Line::styled(format!("{:>w$}  ", "", w = digits as usize), Style::default().fg(DIM)));
+                numbers.push(Line::raw(""));
             }
             let mut shown = match rendered.remove(&line) {
                 Some(doc) if k == 0 && preview => crate::preview::cut(&doc, left, w),
@@ -947,8 +955,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         let bg = Style::default().bg(crate::theme::row());
         let left = if wrap { 0 } else { editor.scroll_col };
         numbers[i] = Line::from(vec![
-            Span::styled(format!("{:>w$}", line + 1, w = digits as usize), Style::default().fg(DIM)),
             Span::raw("  "),
+            Span::styled(format!("{:>w$}", line + 1, w = digits as usize), Style::default().fg(DIM)),
+            Span::raw("   "),
         ])
         .style(bg);
         lines[i] = render_line(editor, line, left, w, &diags, None).style(bg);

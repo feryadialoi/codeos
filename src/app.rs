@@ -2733,20 +2733,14 @@ impl App {
                 } else if self.layout.gutter.contains(at) {
                     // A click on a line number sets or clears a breakpoint.
                     self.flash_at(Rect::new(self.layout.gutter.x, ev.row, self.layout.gutter.width, 1));
-                    if let Some(e) = self.current() {
+                    if self.current().is_some() {
                         let row = (ev.row - self.layout.gutter.y) as usize;
                         if let Some(&(line, _)) = self.layout.rows.get(row) {
-                            // The column right of the number holds the fold arrows: a click there
-                            // folds (▾) or unfolds (▸). A click on a folded line's number opens it;
-                            // elsewhere it sets a breakpoint.
-                            let arrows = ev.column + 2 == self.layout.gutter.right();
-                            if arrows && (e.fold_at(line).is_some() || e.foldable(line).is_some()) {
+                            // The fold arrow and the space after it, at the gutter's left: a click
+                            // folds (▾) or unfolds (▸). The number and the sign set a breakpoint.
+                            if ev.column < self.layout.gutter.x + 2 {
                                 if let Some(e) = self.editor() {
                                     e.toggle_fold_at(line);
-                                }
-                            } else if e.fold_at(line).is_some() {
-                                if let Some(e) = self.editor() {
-                                    e.folds.retain(|f| f.0 != line);
                                 }
                             } else {
                                 self.toggle_breakpoint(line);
