@@ -33,7 +33,7 @@ jobs:
     outputs:
       tag: ${{ steps.next.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: next
@@ -81,7 +81,7 @@ jobs:
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Toolchain
         run: |
           rustup toolchain install stable --profile minimal
@@ -117,7 +117,7 @@ jobs:
             tar -czf codeos-$t.tar.gz -C "target/$t/release" codeos -C "$GITHUB_WORKSPACE" skills
             $sum codeos-$t.tar.gz > codeos-$t.tar.gz.sha256
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: codeos-${{ matrix.os }}
           path: codeos-*.tar.gz*
@@ -132,7 +132,7 @@ jobs:
     env:
       TARGETS: aarch64-apple-darwin x86_64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Toolchain
         run: |
           rustup toolchain install stable --profile minimal
@@ -156,7 +156,7 @@ jobs:
             tar -czf codeos-$t.tar.gz -C "target/$t/release" codeos -C "$GITHUB_WORKSPACE" skills
             shasum -a 256 codeos-$t.tar.gz > codeos-$t.tar.gz.sha256
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: codeos-macos-15
           path: codeos-*.tar.gz*
@@ -169,7 +169,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: codeos-ubuntu-*
           path: dist
@@ -190,7 +190,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: codeos-macos-15
           path: dist
