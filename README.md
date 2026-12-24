@@ -518,7 +518,8 @@ languages CodeOS ships a grammar for.
 ## 🎨 Themes
 
 Bundled: `dark` and `light` (they follow the terminal's own colors), `one-dark`,
-`gruvbox-dark` and `gruvbox-light`; `auto` (the default) picks dark or light from the
+`gruvbox-dark`, `gruvbox-light`, and JetBrains' `jetbrains-dark`, `jetbrains-light` and
+`darcula`; `auto` (the default) picks dark or light from the
 terminal's background. Pick one with `Space C`.
 
 Your own theme is a file in `~/.config/codeos/themes/<name>.toml` that starts from a bundled

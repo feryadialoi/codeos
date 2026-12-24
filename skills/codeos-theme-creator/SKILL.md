@@ -17,8 +17,8 @@ so the person never needs to restart.
    ```sh
    codeos theme new <name> --from <base>
    ```
-   The bundled bases are `one-dark` (the default), `gruvbox-dark`, `gruvbox-light`, `dark`
-   and `light`. Pick a dark or light base to match the target. `dark` and `light` have no
+   The bundled bases are `one-dark` (the default), `gruvbox-dark`, `gruvbox-light`,
+   `jetbrains-dark`, `jetbrains-light`, `darcula`, `dark` and `light`. Pick a dark or light base to match the target. `dark` and `light` have no
    palette or syntax colors of their own; they follow the terminal's. The command prints the
    file's path. Never overwrite an existing theme file without asking.
 2. **Edit the colors** in that file. Change only values; keep the keys and the structure.

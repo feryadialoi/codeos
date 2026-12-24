@@ -20,7 +20,7 @@
 
 # The color theme. "auto" asks the terminal whether its background is dark or light and
 # picks "dark" or "light" to match. Bundled: "dark", "light", "one-dark", "gruvbox-dark",
-# "gruvbox-light"; a theme of your own in themes/<name>.toml is used by its name.
+# "gruvbox-light", "jetbrains-dark", "jetbrains-light", "darcula"; a theme of your own in themes/<name>.toml is used by its name.
 # theme = "auto"
 
 # true: the bundled themes leave the background to the terminal, so a terminal with a

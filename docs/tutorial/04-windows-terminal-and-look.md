@@ -87,7 +87,7 @@ Tabs in the panel:
 2. Move through the list. Each theme shows at once.
 3. Press `Enter` to keep it, or `Esc` to go back.
 
-Bundled themes: `dark` and `light` (they follow the terminal's own colors), `one-dark`, `gruvbox-dark`, `gruvbox-light`. `auto` (the default) picks dark or light from the terminal's background. Set one in `config.toml` with `theme = "one-dark"`. With `transparent = true`, the bundled themes leave the background to the terminal.
+Bundled themes: `dark` and `light` (they follow the terminal's own colors), `one-dark`, `gruvbox-dark`, `gruvbox-light`, `jetbrains-dark`, `jetbrains-light`, `darcula`. `auto` (the default) picks dark or light from the terminal's background. Set one in `config.toml` with `theme = "one-dark"`. With `transparent = true`, the bundled themes leave the background to the terminal.
 
 ## 8. Make your own theme
 

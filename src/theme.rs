@@ -212,8 +212,125 @@ pub const GRUVBOX_LIGHT: Theme = Theme {
     }),
 };
 
+/// JetBrains IDEs' New UI Dark scheme (IntelliJ IDEA, RustRover, GoLand): orange keywords,
+/// blue functions, green strings, teal numbers, purple fields, plain text for types and names.
+pub const JETBRAINS_DARK: Theme = Theme {
+    accent: hex(0x3574f0),
+    selection: hex(0x214283),
+    row: hex(0x26282e),
+    guides: [hex(0x403a2c), hex(0x2f3f30), hex(0x2c3a4f), hex(0x3d3245), hex(0x2a4044), hex(0x47302f)],
+    exec: hex(0x2d3f5c),
+    strong: hex(0xdfe1e5),
+    conflict: [(hex(0x293c2c), hex(0x375239)), (hex(0x2b2d30), hex(0x43454a)), (hex(0x25324d), hex(0x2f4670))],
+    reference: [hex(0x373b39), hex(0x402f33)],
+    palette: Some(Palette {
+        bg: hex(0x1e1f22),
+        fg: hex(0xbcbec4),
+        ansi: [
+            hex(0x1e1f22), hex(0xf0524f), hex(0x5c962c), hex(0xa68a0d), hex(0x3993d4), hex(0xa771bf), hex(0x00a3a3), hex(0xbcbec4),
+            hex(0x6f737a), hex(0xff4050), hex(0x4fc414), hex(0xe5bf00), hex(0x1fb0ff), hex(0xed7eed), hex(0x00e5e5), hex(0xffffff),
+        ],
+    }),
+    syntax: Some(Syntax {
+        keyword: hex(0xcf8e6d),
+        function: hex(0x56a8f5),
+        macros: hex(0x56a8f5),
+        types: hex(0xbcbec4),
+        string: hex(0x6aab73),
+        escape: hex(0xcf8e6d),
+        comment: hex(0x7a7e85),
+        number: hex(0x2aacb8),
+        property: hex(0xc77dbb),
+        attribute: hex(0xb3ae60),
+        tag: hex(0xd5b778),
+        module: hex(0xbcbec4),
+        parameter: hex(0xbcbec4),
+    }),
+};
+
+/// JetBrains IDEs' New UI Light scheme: blue keywords, green strings, teal functions, purple
+/// fields on white.
+pub const JETBRAINS_LIGHT: Theme = Theme {
+    accent: hex(0x3574f0),
+    selection: hex(0xa6d2ff),
+    row: hex(0xf5f8fe),
+    guides: [hex(0xf0e6c4), hex(0xd8ecd8), hex(0xd6e2f8), hex(0xebdcf2), hex(0xd2ecee), hex(0xf6d8d8)],
+    exec: hex(0xdbe7ff),
+    strong: hex(0x000000),
+    conflict: [(hex(0xe2f4e2), hex(0xbfe6c2)), (hex(0xf0f1f3), hex(0xdadce0)), (hex(0xe2ebfc), hex(0xbcd2f7))],
+    reference: [hex(0xedebfc), hex(0xfce8e0)],
+    palette: Some(Palette {
+        bg: hex(0xffffff),
+        fg: hex(0x080808),
+        ansi: [
+            hex(0xffffff), hex(0xc7222d), hex(0x067d17), hex(0x9e880d), hex(0x0033b3), hex(0x871094), hex(0x00627a), hex(0x6c707e),
+            hex(0x8c8c8c), hex(0xe5484d), hex(0x208a3c), hex(0xa36b00), hex(0x3574f0), hex(0xa548c0), hex(0x1a7f8e), hex(0x080808),
+        ],
+    }),
+    syntax: Some(Syntax {
+        keyword: hex(0x0033b3),
+        function: hex(0x00627a),
+        macros: hex(0x00627a),
+        types: hex(0x000000),
+        string: hex(0x067d17),
+        escape: hex(0x0037a6),
+        comment: hex(0x8c8c8c),
+        number: hex(0x1750eb),
+        property: hex(0x871094),
+        attribute: hex(0x9e880d),
+        tag: hex(0x0033b3),
+        module: hex(0x000000),
+        parameter: hex(0x080808),
+    }),
+};
+
+/// JetBrains IDEs' classic Darcula scheme: orange keywords, yellow functions, olive strings,
+/// blue numbers, purple fields.
+pub const DARCULA: Theme = Theme {
+    accent: hex(0x4a88c7),
+    selection: hex(0x214283),
+    row: hex(0x323232),
+    guides: [hex(0x45402c), hex(0x34402c), hex(0x2f3c4c), hex(0x40344a), hex(0x2c4242), hex(0x4a3230)],
+    exec: hex(0x2d4a6c),
+    strong: hex(0xdddddd),
+    conflict: [(hex(0x2f3d2a), hex(0x405636)), (hex(0x353535), hex(0x4a4a4a)), (hex(0x2b3a4f), hex(0x35507a))],
+    reference: [hex(0x344134), hex(0x40332b)],
+    palette: Some(Palette {
+        bg: hex(0x2b2b2b),
+        fg: hex(0xa9b7c6),
+        ansi: [
+            hex(0x2b2b2b), hex(0xff6b68), hex(0xa8c023), hex(0xd6bf55), hex(0x5394ec), hex(0xae8abe), hex(0x299999), hex(0xa9b7c6),
+            hex(0x606366), hex(0xff8785), hex(0xbcd42a), hex(0xffc66d), hex(0x7eaef1), hex(0xff99ff), hex(0x6cdada), hex(0xffffff),
+        ],
+    }),
+    syntax: Some(Syntax {
+        keyword: hex(0xcc7832),
+        function: hex(0xffc66d),
+        macros: hex(0xffc66d),
+        types: hex(0xa9b7c6),
+        string: hex(0x6a8759),
+        escape: hex(0xcc7832),
+        comment: hex(0x808080),
+        number: hex(0x6897bb),
+        property: hex(0x9876aa),
+        attribute: hex(0xbbb529),
+        tag: hex(0xe8bf6a),
+        module: hex(0xa9b7c6),
+        parameter: hex(0xa9b7c6),
+    }),
+};
+
 /// The themes by their config.toml name, in the order Settings goes through them.
-pub const THEMES: &[(&str, &Theme)] = &[("dark", &DARK), ("light", &LIGHT), ("one-dark", &ONE_DARK), ("gruvbox-dark", &GRUVBOX_DARK), ("gruvbox-light", &GRUVBOX_LIGHT)];
+pub const THEMES: &[(&str, &Theme)] = &[
+    ("dark", &DARK),
+    ("light", &LIGHT),
+    ("one-dark", &ONE_DARK),
+    ("gruvbox-dark", &GRUVBOX_DARK),
+    ("gruvbox-light", &GRUVBOX_LIGHT),
+    ("jetbrains-dark", &JETBRAINS_DARK),
+    ("jetbrains-light", &JETBRAINS_LIGHT),
+    ("darcula", &DARCULA),
+];
 
 /// The theme in use, by index in THEMES. AUTO: what "auto" found at startup (0 not asked,
 /// 1 dark, 2 light), so switching back to auto needs no new question to the terminal.
