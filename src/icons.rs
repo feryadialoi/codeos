@@ -34,6 +34,17 @@ impl Icons {
         }
     }
 
+    /// The gutter's fold arrow: VS Code's chevrons (codicons), which fill the cell, where
+    /// the small triangles drew at half its height.
+    pub fn fold(self, folded: bool) -> &'static str {
+        match (self, folded) {
+            (Icons::Nerd, true) => "\u{eab6}",
+            (Icons::Nerd, false) => "\u{eab4}",
+            (Icons::None, true) => "▸",
+            (Icons::None, false) => "▾",
+        }
+    }
+
     pub fn file(self, path: &Path) -> Icon {
         if self == Icons::None {
             return Icon { glyph: " ", color: Color::Reset };

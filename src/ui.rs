@@ -816,9 +816,9 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         // The gutter, as in AstroNvim: fold arrow, number, sign (debug line, breakpoint,
         // conflict part), git bar. A click on the arrow folds or unfolds.
         let (arrow, arrow_style) = if folded.is_some() {
-            ("▸", Style::default().fg(theme().accent))
+            (app.icons.fold(true), Style::default().fg(theme().accent))
         } else if editor.foldable(line).is_some() {
-            ("▾", Style::default().fg(DIM))
+            (app.icons.fold(false), Style::default().fg(DIM))
         } else {
             (" ", Style::default())
         };
