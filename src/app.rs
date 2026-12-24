@@ -1651,11 +1651,24 @@ impl App {
                 _ => {}
             },
         }
-        let typed = matches!(chord.key, KeyCode::Char(_) | KeyCode::Backspace);
-        if mode == Mode::Find && typed {
+        if matches!(chord.key, KeyCode::Char(_) | KeyCode::Backspace) {
+            self.palette_input_changed();
+        } else if mode == Mode::Replace
+            && let Some(p) = self.palette.as_ref()
+        {
+            self.replace_text = p.input.clone();
+        }
+        self.palette_preview();
+    }
+
+    /// After the palette's input changed, by typing or by a paste: Find in File and Find in
+    /// Project search again, Replace keeps the text, and Go to File follows a typed @ or :.
+    fn palette_input_changed(&mut self) {
+        let Some(mode) = self.palette.as_ref().map(|p| p.mode) else { return };
+        if mode == Mode::Find {
             self.find_live();
         }
-        if mode == Mode::Search && typed {
+        if mode == Mode::Search {
             let input = self.palette.as_ref().map(|p| p.input.clone()).unwrap_or_default();
             let items = self.search_items(&input);
             if let Some(p) = self.palette.as_mut() {
@@ -1668,10 +1681,7 @@ impl App {
         {
             self.replace_text = p.input.clone();
         }
-        if typed {
-            self.palette_retarget();
-        }
-        self.palette_preview();
+        self.palette_retarget();
     }
 
     // ---- actions ---------------------------------------------------------------------
@@ -2100,9 +2110,8 @@ impl App {
         }
         if let Some(p) = self.palette.as_mut() {
             p.insert(text);
-            if p.mode == Mode::Find {
-                self.find_live();
-            }
+            self.palette_input_changed();
+            self.palette_preview();
         } else if self.focus == Focus::Editor
             && let Some(e) = self.editor()
         {

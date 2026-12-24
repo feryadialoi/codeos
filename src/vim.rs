@@ -4702,6 +4702,29 @@ mod tests {
     }
 
     #[test]
+    fn a_paste_searches_in_every_find() {
+        use ratatui::crossterm::event::Event;
+        let mut a = app("alpha needle\nbeta\nneedle again\n", 0);
+        // Find in Project lists the matches at once, not after the next key.
+        keys(&mut a, " F");
+        a.handle(Event::Paste("needle".into()));
+        let p = a.palette.as_ref().unwrap();
+        assert_eq!(p.input, "needle");
+        assert!(!p.items.is_empty(), "Find in Project found nothing after a paste");
+        keys(&mut a, "<esc><esc>");
+        // Find in File: the matches are counted.
+        keys(&mut a, " f");
+        a.handle(Event::Paste("needle".into()));
+        assert_eq!(a.find_query, "needle");
+        assert!(a.find_status().contains("of 2"), "{}", a.find_status());
+        keys(&mut a, "<esc><esc>");
+        // Go to File filters by the pasted name.
+        keys(&mut a, " p");
+        a.handle(Event::Paste("a.rs".into()));
+        assert!(a.palette.as_ref().unwrap().items.iter().any(|i| i.label.contains("a.rs")));
+    }
+
+    #[test]
     fn space_leader_works_in_source_control() {
         let mut a = app("x\n", 0);
         a.focus = crate::app::Focus::SourceControl;
