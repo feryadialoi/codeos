@@ -1128,13 +1128,13 @@ class Loader(importlib.machinery.SourceFileLoader):
         if REACH:
             return code
         _watch_code(code, FILES[os.path.realpath(path)])
+        _trace_strays()
         _code_lines(code, _code.setdefault(FILES[os.path.realpath(path)], set()))
         return code
 
     def exec_module(self, module):
         rel = FILES[os.path.realpath(self.path)]
         if not REACH:
-            _trace_strays()
             super().exec_module(module)
             _trace_strays()
             define(rel, module)
