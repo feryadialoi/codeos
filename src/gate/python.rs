@@ -57,7 +57,7 @@ pub fn twin(tree: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// The interpreter with the project's packages, and the folder with the probe.
-fn prepare(o: &Options, top: &Path, work: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn prepare(o: &Options, top: &Path, work: &Path) -> Result<(PathBuf, PathBuf, bool), String> {
     let python = match &o.python {
         Some(p) => p.clone(),
         None => {
@@ -70,13 +70,17 @@ fn prepare(o: &Options, top: &Path, work: &Path) -> Result<(PathBuf, PathBuf), S
     };
     let probe = work.join("probe");
     std::fs::create_dir_all(&probe).and_then(|()| std::fs::write(probe.join("gate_pyprobe.py"), PROBE)).map_err(|e| e.to_string())?;
-    Ok((python, probe))
+    // Before 3.3 pytest had no --rootdir; it finds the folder by itself then.
+    let mut c = Command::new(&python);
+    c.args(["-c", "import sys, pytest; sys.exit(tuple(int(n) for n in pytest.__version__.split('.')[:2]) < (3, 3))"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let rootdir = c.status().is_ok_and(|s| s.success());
+    Ok((python, probe, rootdir))
 }
 
 /// Runs test files or folders three times at once, recording only how the tests end.
 pub fn alone(o: &Options, top: &Path, work: &Path, tree: &Path, tests: &[String]) -> Result<(Vec<Side>, Vec<Reason>), String> {
-    let (python, probe) = prepare(o, top, work)?;
-    let r = &Runner { o, python, probe, old: tree, new: tree, files: &[] };
+    let (python, probe, rootdir) = prepare(o, top, work)?;
+    let r = &Runner { o, python, probe, rootdir, old: tree, new: tree, files: &[] };
     let trees = super::alone::three(tree)?;
     let sides: Vec<Side> = std::thread::scope(|s| {
         let runs: Vec<_> = trees.iter().map(|t| s.spawn(move || r.side(t, true, &Pass::Files(tests)))).collect();
@@ -100,6 +104,7 @@ struct Runner<'a> {
     o: &'a Options,
     python: PathBuf,
     probe: PathBuf,
+    rootdir: bool,
     old: &'a Path,
     new: &'a Path,
     files: &'a [&'a Change],
@@ -110,8 +115,8 @@ struct Runner<'a> {
 /// once in both versions, looking only which of them enter what changed; those are then
 /// recorded and compared. A test that enters none of it runs the same code in both versions.
 pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files: &[&Change]) -> Result<(Vec<Reason>, Evidence), String> {
-    let (python, probe) = prepare(o, top, work)?;
-    let r = Runner { o, python, probe, old, new, files };
+    let (python, probe, rootdir) = prepare(o, top, work)?;
+    let r = Runner { o, python, probe, rootdir, old, new, files };
     let named = related(new, files);
     let is_shown = |found: &[Reason]| found.iter().any(|x| !x.function.is_empty());
     let mut runs = Runs::default();
@@ -291,7 +296,7 @@ impl Runner<'_> {
         // The project's own options stay out (coverage, parallel runs): the probe needs one process.
         // Nor does a warning fail a test: both versions would be stopped by what a newer library says.
         c.args(["-m", "pytest", "-q", "-p", "gate_pyprobe", "-p", "no:cacheprovider", "-o", "addopts=", "-W", "default", "--continue-on-collection-errors"])
-            .arg(format!("--rootdir={}", tree.display()))
+            .args(self.rootdir.then(|| format!("--rootdir={}", tree.display())))
             .current_dir(tree)
             .env_clear()
             .envs(std::env::vars_os().filter(|(k, _)| ["PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "VIRTUAL_ENV"].iter().any(|n| k == n)))

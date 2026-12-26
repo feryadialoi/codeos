@@ -1175,7 +1175,7 @@ class Loader(importlib.machinery.SourceFileLoader):
             _reached("", _entered.pop())
 
 
-HIDDEN = {"__builtins__", "__cached__", "__file__", "__loader__", "__spec__", "__path__", "__package__", "__name__", "__doc__", "__annotations__", "__annotate__", "__annotate_func__", "__conditional_annotations__", "__dict__", "__weakref__", "__module__", "__firstlineno__", "__static_attributes__", "__qualname__", "__annotations_cache__"}
+HIDDEN = {"__builtins__", "__cached__", "__file__", "__loader__", "__spec__", "__path__", "__package__", "__name__", "__doc__", "__annotations__", "__annotate__", "__annotate_func__", "__conditional_annotations__", "__dict__", "__weakref__", "__warningregistry__", "__module__", "__firstlineno__", "__static_attributes__", "__qualname__", "__annotations_cache__"}
 
 
 def _signature(f):
@@ -1402,9 +1402,12 @@ def pytest_runtest_logstart(nodeid, location):
         _start_test(nodeid)
 
 
-def pytest_runtest_logfinish(nodeid, location):
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item):
+    # Around the whole test; pytest_runtest_logfinish came only with pytest 3.4.
+    yield
     if REACH:
-        _reached(nodeid, _entered[-1])
+        _reached(item.nodeid, _entered[-1])
         _entered[-1] = set()
     else:
         _write_lines()
