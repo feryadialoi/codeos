@@ -1195,6 +1195,28 @@ def _defined(v, module):
     return render(v)
 
 
+def _imports(rel, module):
+    """The names a module only imports: 2 from outside the project, 1 from inside. A package's
+    `__init__.py` imports names to offer them, so there they are its own."""
+    if rel.endswith("__init__.py"):
+        return {}
+    try:
+        with _raw_open(module.__file__, "rb") as f:
+            tree = ast.parse(f.read())
+    except (OSError, SyntaxError, ValueError, TypeError, AttributeError):
+        return {}
+    out, own, todo = {}, module.__name__.split(".")[0], list(tree.body)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, (ast.If, ast.Try)):
+            todo.extend(n.body + n.orelse + [x for h in getattr(n, "handlers", []) for x in h.body] + getattr(n, "finalbody", []))
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for a in n.names:
+                of = a.name if isinstance(n, ast.Import) else n.module or ""
+                out[a.asname or a.name.split(".")[0]] = 1 if getattr(n, "level", 0) or of.split(".")[0] == own else 2
+    return out
+
+
 def define(rel, module):
     """What the module defines: constants with their values, functions and methods with their
     parameters and defaults, classes with their bases. Type hints and docstrings are left out."""
@@ -1220,9 +1242,10 @@ def define(rel, module):
                         add(name + "." + n, x)
             else:
                 add(name, v)
+        imports = _imports(rel, module)
         for name, text in rows.items():
             text = plain(text)
-            write({"fn": "%s::%s" % (rel, name), "k": "def", "in": "", "v": digest(text), "out": text[:SHOW], "src": "def", "t": ""})
+            write({"fn": "%s::%s" % (rel, name), "k": "def", "in": "", "v": digest(text), "out": text[:SHOW], "src": "def", "t": "", "imp": imports.get(name, 0)})
     finally:
         _tl.quiet = False
 

@@ -121,6 +121,8 @@ pub struct Evidence {
     /// Inputs left out because the old version itself answers them differently each time.
     pub unsteady: usize,
     pub lines: usize,
+    /// Tests that fail in both versions.
+    pub failing: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -250,6 +252,9 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
         match answer {
             Ok((reasons, evidence)) => {
                 found.extend(reasons);
+                for t in weaker::still_failing(top, base, merged, changes, &evidence.failing) {
+                    found.push(Reason::new("not-run", format!("the test {t} is part of the change and fails with it")));
+                }
                 report.evidence.functions += evidence.functions;
                 report.evidence.real += evidence.real;
                 report.evidence.generated += evidence.generated;

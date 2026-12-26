@@ -44,6 +44,8 @@ pub enum Source {
 pub struct Side {
     /// Function, then input hash.
     pub records: BTreeMap<String, HashMap<String, Record>>,
+    /// The names a module only imports, and whether from outside the project.
+    pub imports: BTreeMap<String, bool>,
     /// Test name: whether it passed, and why not.
     pub tests: BTreeMap<String, (bool, String)>,
     /// The lines that ran and the lines that can run, per file.
@@ -236,6 +238,9 @@ impl Side {
                 Some("def") => Source::Definition,
                 _ => Source::Real,
             };
+            if let Some(from @ 1..) = v["imp"].as_u64() {
+                self.imports.insert(f.to_string(), from == 2);
+            }
             // A real call wins over a generated one.
             let of = self.records.entry(f.to_string()).or_default();
             let r = Record { input: s("in"), answers: BTreeMap::from([(s("v"), s("out"))]), source, random: s("s"), test: s("t"), ran: v["ran"].as_array().into_iter().flatten().filter_map(|x| Some((x[0].as_str()?.to_string(), x[1].as_u64()? as usize))).collect() };
@@ -319,6 +324,8 @@ fn not_run(runs: &Runs) -> Vec<Reason> {
 /// What stops the merge, the clearest first, and what was compared. No reasons: nothing did.
 pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
     let mut e = Evidence { tests: runs.all.as_deref().map_or(&runs.new, |a| &a.1).passed(), ..Evidence::default() };
+    let last = runs.all.as_deref().map_or((&runs.old, &runs.new), |a| (&a.0, &a.1));
+    e.failing = last.1.tests.iter().filter(|(t, r)| !r.0 && last.0.tests.get(*t).is_none_or(|o| !o.0)).map(|(t, _)| t.clone()).collect();
     let mut differences = Vec::new();
     let mut unchecked = Vec::new();
     let is_new_api = |name: &str| !name.split("::").last().unwrap_or(name).split('.').any(|p| p.starts_with('_') && !p.starts_with("__"));
@@ -347,7 +354,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         let mut made: Vec<&BTreeMap<String, String>> = Vec::new();
         for (k, x) in a {
             let Some(y) = b.get(k) else {
-                if x.source == Source::Definition && !imported(x.shown(), name) {
+                if x.source == Source::Definition && !imported(x.shown(), name) && runs.old.imports.get(name) != Some(&true) {
                     differences.push((1, 0, difference("definition", name, x, None)));
                 }
                 continue;
@@ -406,7 +413,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             unchecked.push(Reason::new("unsteady", format!("{}, but that was not seen in every run", difference("answer", name, x, Some(y)).text)));
         }
         let was_defined = a.contains_key("def") || here.is_some_and(|f| f.old.is_some());
-        if !was_defined && (b.contains_key("def") || here.is_some_and(|f| f.new.is_some())) && is_new_api(name) && !b.get("def").is_some_and(|d| imported(d.shown(), name)) {
+        if !was_defined && (b.contains_key("def") || here.is_some_and(|f| f.new.is_some())) && is_new_api(name) && !b.get("def").is_some_and(|d| imported(d.shown(), name)) && !runs.new.imports.contains_key(name) {
             unchecked.push(Reason::new("new", format!("{name} is new: there is no old answer to compare it with")));
         }
         if let Some(f) = here

@@ -371,3 +371,19 @@ fn a_go_test_alone_is_run() {
     r.commit("test", &[("p/a_test.go", &test(2))]);
     assert!(r.gate().reasons[0].text.starts_with("the changed tests do not pass: a/p.TestF fails"));
 }
+
+#[test]
+fn an_import_is_no_new_name_and_a_new_test_that_fails_stops() {
+    if !has_pytest() {
+        return;
+    }
+    let test = "from shop import double\n\ndef test_double():\n    assert [double(n) for n in (1, 2, 3, 4)] == [2, 4, 6, 8]\n";
+    let r = Repo::new(&[("shop.py", "def double(n):\n    return n * 2\n"), ("tests/test_shop.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Add type hints", &[("shop.py", "from typing import TYPE_CHECKING, Optional\n\n\ndef double(n: int) -> Optional[int]:\n    return n + n\n")]);
+    let g = r.gate();
+    assert!(g.merge(), "{}", text(&g));
+    r.commit("Double text", &[("tests/test_shop.py", &format!("{test}\n\ndef test_none():\n    assert double(None) == 0\n"))]);
+    let g = r.gate();
+    assert!(g.reasons.iter().any(|r| r.text.contains("test_none is part of the change and fails")), "{}", text(&g));
+}

@@ -64,16 +64,37 @@ fn compare(old: &Files, new: &Files) -> Vec<Reason> {
     out
 }
 
+fn version(top: &Path, tree: &str, changes: &[Change]) -> Files {
+    changes
+        .iter()
+        .filter(|c| c.kind == Kind::Tests && (c.path.ends_with(".py") || c.path.ends_with(".go")))
+        .filter_map(|c| Some((c.path.clone(), read(&c.path, git(top, &["show", &format!("{tree}:{}", c.path)]).ok()?))))
+        .collect()
+}
+
 /// What the changed tests no longer check.
 pub fn check(top: &Path, base: &str, merged: &str, changes: &[Change]) -> Vec<Reason> {
-    let version = |tree: &str| -> Files {
-        changes
-            .iter()
-            .filter(|c| c.kind == Kind::Tests && (c.path.ends_with(".py") || c.path.ends_with(".go")))
-            .filter_map(|c| Some((c.path.clone(), read(&c.path, git(top, &["show", &format!("{tree}:{}", c.path)]).ok()?))))
-            .collect()
-    };
-    compare(&version(base), &version(merged))
+    compare(&version(top, base, changes), &version(top, merged, changes))
+}
+
+/// The tests a change adds or edits that fail, given all that fail in both versions: they were
+/// written for this change, so it does not do what they say.
+pub fn still_failing<'a>(top: &Path, base: &str, merged: &str, changes: &[Change], failing: &'a [String]) -> Vec<&'a String> {
+    if failing.is_empty() {
+        return Vec::new();
+    }
+    let (old, new) = (version(top, base, changes), version(top, merged, changes));
+    let edited: BTreeSet<&str> = new.iter().flat_map(|(p, (_, f))| f.iter().filter(|(n, b)| is_test_name(n) && old.get(p).and_then(|o| o.1.get(*n)) != Some(b)).map(|(n, _)| n.rsplit('.').next().unwrap_or(n))).collect();
+    failing.iter().filter(|t| edited.contains(plain_name(t))).collect()
+}
+
+/// `test_a` of `tests/test_a.py::A::test_a[1.5-x]`, `TestA` of `example.com/a/v2.TestA/part`.
+fn plain_name(test: &str) -> &str {
+    let t = test.split('[').next().unwrap_or(test);
+    match t.rsplit_once("::") {
+        Some((_, name)) => name,
+        None => t.split('/').find_map(|p| p.rsplit_once('.').map(|x| x.1).filter(|n| is_test_name(n))).unwrap_or(t),
+    }
 }
 
 #[cfg(test)]
@@ -96,6 +117,12 @@ mod tests {
         let g = "package a\n\nfunc TestA(t *testing.T) {\n\tif F() != 1 {\n\t\tt.Fatal(1)\n\t}\n}\n";
         assert_eq!(stops("a_test.go", g, &g.replace("\tif F", "\tt.Skip(\"flaky\")\n\tif F")).len(), 1);
         assert_eq!(stops("a_test.go", g, &format!("//go:build slow\n\n{g}")).len(), 1);
+    }
+
+    #[test]
+    fn a_test_run_is_matched_to_its_function() {
+        assert_eq!(plain_name("tests/test_a.py::A::test_a[1.5-x::y]"), "test_a");
+        assert_eq!(plain_name("example.com/a/v2.TestA/part.b"), "TestA");
     }
 
     #[test]
