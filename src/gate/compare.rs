@@ -25,12 +25,16 @@ pub struct Record {
     /// The state of the shared random numbers before the call, when the call drew some.
     pub random: String,
     pub test: String,
+    /// Lines that only this call, made by the gate, has run.
+    pub ran: Vec<(String, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
     Real,
     Generated,
+    /// Put together by the gate from values seen elsewhere and from type hints.
+    Made,
     /// Not a call: what a module defines (a constant, a signature).
     Definition,
 }
@@ -49,6 +53,17 @@ pub struct Side {
     pub ended: bool,
     /// The end of its output, to say why nothing ran.
     pub tail: String,
+    /// How many times a test itself passed; a skipped one does not.
+    pub passes: usize,
+    /// The tests this run was to run, in order.
+    pub collected: Vec<String>,
+    /// A pass that only looks which tests reach what: a test (or what several tests share, the
+    /// start of their names), the changed functions it entered, and the changed files.
+    pub reach: Vec<(String, BTreeSet<String>, BTreeSet<String>)>,
+    /// A changed file, and the test or test file that loaded it first.
+    pub loads: BTreeMap<String, String>,
+    /// Why the gate could make no call of a changed function.
+    pub no_call: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -56,6 +71,10 @@ pub struct Runs {
     pub old: Side,
     pub again: Side,
     pub new: Side,
+    /// All tests once in the old and the new version, when only some of them were needed above,
+    /// and the tests that were.
+    pub all: Option<Box<(Side, Side)>>,
+    pub needed: Vec<String>,
     /// Later runs of what differed, old and new. Those with one number ran the same tests;
     /// 0 is what the first runs ran.
     pub more: Vec<(usize, Side, Side)>,
@@ -167,7 +186,9 @@ impl Record {
     /// Other random numbers are another input: whoever drew more or fewer of them before is
     /// where the difference is.
     fn differs(&self, new: &Record) -> bool {
-        self.answers != new.answers && (self.random.is_empty() || new.random.is_empty() || self.random == new.random)
+        // A call the gate made up that was no good to begin with.
+        let bad = self.source == Source::Made && ["raises TypeError(", "raises AttributeError("].iter().any(|r| self.shown().starts_with(r));
+        !bad && self.answers != new.answers && (self.random.is_empty() || new.random.is_empty() || self.random == new.random)
     }
 
     fn shown(&self) -> &str {
@@ -181,6 +202,15 @@ impl Record {
 }
 
 impl Side {
+    pub fn passed_calls(&self) -> usize {
+        self.passes
+    }
+
+    /// The tests that were to run and came to no end.
+    pub fn unfinished<'a>(&'a self, of: &'a [String]) -> impl Iterator<Item = &'a String> {
+        of.iter().filter(|t| !self.tests.contains_key(*t))
+    }
+
     /// Adds the probe's files `<prefix>.<pid>`, one JSON object per line. A line cut short by
     /// a killed run is skipped.
     pub fn read(&mut self, prefix: &Path) {
@@ -202,27 +232,41 @@ impl Side {
         if let Some(f) = v["fn"].as_str() {
             let source = match v["src"].as_str() {
                 Some("gen") => Source::Generated,
+                Some("made") => Source::Made,
                 Some("def") => Source::Definition,
                 _ => Source::Real,
             };
             // A real call wins over a generated one.
             let of = self.records.entry(f.to_string()).or_default();
-            let r = Record { input: s("in"), answers: BTreeMap::from([(s("v"), s("out"))]), source, random: s("s"), test: s("t") };
+            let r = Record { input: s("in"), answers: BTreeMap::from([(s("v"), s("out"))]), source, random: s("s"), test: s("t"), ran: v["ran"].as_array().into_iter().flatten().filter_map(|x| Some((x[0].as_str()?.to_string(), x[1].as_u64()? as usize))).collect() };
             match of.get_mut(v["k"].as_str().unwrap_or_default()) {
                 Some(have) if have.source < source => {}
-                Some(have) if have.source == source => have.answers.extend(r.answers),
+                Some(have) if have.source == source => {
+                    have.answers.extend(r.answers);
+                    have.ran.extend(r.ran);
+                }
                 _ => {
                     of.insert(s("k"), r);
                 }
             }
         } else if let Some(t) = v["test"].as_str() {
             let passed = v["outcome"] != "failed";
+            self.passes += usize::from(v["outcome"] == "passed" && v["when"] != "collect");
             let e = self.tests.entry(t.to_string()).or_insert((true, String::new()));
             if !passed {
                 *e = (false, s("why"));
             }
-        } else if v.get("end").is_some() {
-            self.ended = true;
+        } else if let Some(all) = v["collected"].as_array() {
+            self.collected = all.iter().filter_map(|t| t.as_str()).map(str::to_string).collect();
+        } else if let Some(key) = v["reach"].as_str() {
+            let list = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(str::to_string).collect();
+            self.reach.push((key.to_string(), list("fns"), list("files")));
+        } else if let Some(file) = v["loads"].as_str() {
+            self.loads.entry(file.to_string()).or_insert_with(|| s("by"));
+        } else if let Some(f) = v["no"].as_str() {
+            self.no_call.insert(f.to_string(), s("why"));
+        } else if v.get("end").is_some() || v.get("lines").is_some() {
+            self.ended |= v.get("end").is_some();
             for (key, into) in [("lines", &mut self.ran), ("code", &mut self.code)] {
                 for (file, lines) in v[key].as_object().into_iter().flatten() {
                     into.entry(file.clone()).or_default().extend(lines.as_array().into_iter().flatten().filter_map(|n| n.as_u64()).map(|n| n as usize));
@@ -231,7 +275,7 @@ impl Side {
         }
     }
 
-    fn passed(&self) -> usize {
+    pub fn passed(&self) -> usize {
         self.tests.values().filter(|t| t.0).count()
     }
 }
@@ -241,21 +285,45 @@ pub const UNFINISHED: &str = "did not finish";
 /// Inputs a changed function must have been compared on, when it takes any.
 const ENOUGH: usize = 3;
 
+/// The same for calls the gate put together itself, which no test vouches for: they must have
+/// come to a result, and not always the same one.
+const ENOUGH_MADE: usize = 8;
+
+/// The runs that did not come to an end, or in which nothing passed.
+fn not_run(runs: &Runs) -> Vec<Reason> {
+    let mut out = Vec::new();
+    let (first, second) = runs.all.as_deref().map_or((&runs.old, &runs.new), |a| (&a.0, &a.1));
+    for (side, which) in [(first, "old"), (second, "new")] {
+        let left = side.unfinished(&side.collected).count();
+        let why = side.tail.trim();
+        if side.passed() == 0 {
+            out.push(Reason::new("not-run", format!("no test passed in the {which} version{}{why}", if why.is_empty() { "" } else { ": " })));
+        } else if left > 0 {
+            out.push(Reason::new("not-run", format!("{left} of {} tests of the {which} version {UNFINISHED} in time (--timeout gives them more): {}", side.collected.len(), side.unfinished(&side.collected).next().unwrap())));
+        } else if !side.ended {
+            out.push(Reason::new("not-run", format!("the tests of the {which} version {UNFINISHED}{}{why}", if why.is_empty() { "" } else { ": " })));
+        }
+    }
+    if runs.all.is_some() {
+        // A test that never enters what changed runs the same code in both versions. The ones
+        // that do must all have been compared.
+        if let Some((side, which)) = [(&runs.old, "old"), (&runs.again, "old"), (&runs.new, "new")].into_iter().max_by_key(|s| s.0.unfinished(&runs.needed).count())
+            && let Some(test) = side.unfinished(&runs.needed).next()
+        {
+            out.push(Reason::new("not-run", format!("{} of {} tests that run what changed {UNFINISHED} in the {which} version (--timeout gives them more): {test}", side.unfinished(&runs.needed).count(), runs.needed.len())));
+        }
+    }
+    out
+}
+
 /// What stops the merge, the clearest first, and what was compared. No reasons: nothing did.
 pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
-    let mut e = Evidence { tests: runs.new.passed(), ..Evidence::default() };
+    let mut e = Evidence { tests: runs.all.as_deref().map_or(&runs.new, |a| &a.1).passed(), ..Evidence::default() };
     let mut differences = Vec::new();
     let mut unchecked = Vec::new();
     let is_new_api = |name: &str| !name.split("::").last().unwrap_or(name).split('.').any(|p| p.starts_with('_') && !p.starts_with("__"));
 
-    for (side, which) in [(&runs.old, "old"), (&runs.new, "new")] {
-        if side.passed() == 0 {
-            let why = side.tail.trim();
-            unchecked.push(Reason::new("not-run", format!("no test passed in the {which} version{}{why}", if why.is_empty() { "" } else { ": " })));
-        } else if !side.ended {
-            unchecked.push(Reason::new("not-run", format!("the tests of the {which} version {UNFINISHED}")));
-        }
-    }
+    unchecked.extend(not_run(runs));
     for (fate, name) in runs.differing_tests() {
         let ((before, was), (passed, why)) = (&runs.old.tests[name], &runs.new.tests[name]);
         let say = |ok: bool, why: &str| if ok { "passes".to_string() } else { format!("fails: {why}") };
@@ -268,12 +336,15 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
 
     let changed: BTreeMap<String, &super::classify::Function> = files.iter().flat_map(|c| c.functions.iter().filter(|f| f.changed).map(|f| (format!("{}::{}", c.path, f.name), f))).collect();
     let empty = HashMap::new();
+    // The lines run by calls the gate made in both versions, with the same answer.
+    let mut both_ran: BTreeSet<(bool, &(String, usize))> = BTreeSet::new();
     let differing = runs.differing();
     let names: BTreeSet<&String> = runs.old.records.keys().chain(runs.new.records.keys()).chain(changed.keys()).collect();
     for name in names {
         let (a, b) = (runs.old.records.get(name).unwrap_or(&empty), runs.new.records.get(name).unwrap_or(&empty));
         let mut same = 0;
         let mut unsteady = 0;
+        let mut made: Vec<&BTreeMap<String, String>> = Vec::new();
         for (k, x) in a {
             let Some(y) = b.get(k) else {
                 if x.source == Source::Definition && !imported(x.shown(), name) {
@@ -286,10 +357,20 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             }
             // Unsteady is no evidence of being the same either.
             if !runs.steady(name, k) {
-                unsteady += 1;
+                // In a run that was cut short, one that is not there says nothing at all.
+                unsteady += usize::from(runs.finished() || runs.again.records.get(name).is_some_and(|r| r.contains_key(k)));
                 continue;
             }
+            both_ran.extend(x.ran.iter().map(|l| (true, l)));
+            both_ran.extend(y.ran.iter().map(|l| (false, l)));
             match x.source {
+                Source::Made => {
+                    if !x.shown().starts_with("raises ") {
+                        made.push(&x.answers);
+                        e.generated += 1;
+                    }
+                    continue;
+                }
                 Source::Real => e.real += 1,
                 Source::Generated => e.generated += 1,
                 Source::Definition => continue,
@@ -309,6 +390,9 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
                 Fate::Open if doubtful => sometimes = sometimes.or(Some((x, y))),
                 Fate::Repeats | Fate::Open => worst = worst.or(Some((x, y))),
             }
+        }
+        if same < ENOUGH && made.len() >= ENOUGH_MADE && made.iter().any(|m| *m != made[0]) {
+            same = made.len();
         }
         e.unsteady += unsteady;
         e.functions += usize::from(same > 0);
@@ -334,7 +418,8 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             if inputs == 0 && unsteady > 0 {
                 unchecked.push(Reason::new("unsteady", format!("{name} answers differently each time it runs")));
             } else if inputs == 0 {
-                unchecked.push(Reason::new("not-compared", format!("{name} changed and no input ran in both versions")));
+                let why = runs.new.no_call.get(name).map(|w| format!(" ({w})")).unwrap_or_default();
+                unchecked.push(Reason::new("not-compared", format!("{name} changed and no input ran in both versions{why}")));
             } else if inputs < ENOUGH {
                 unchecked.push(Reason::new("not-compared", format!("{name} changed and was compared on {same} input{} only", if same == 1 { "" } else { "s" })));
             }
@@ -353,9 +438,11 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
                 }
                 continue;
             };
-            let missed: Vec<usize> = ranges.iter().flat_map(|&(x, y)| x..=y).filter(|l| code.contains(l) && ran.is_none_or(|r| !r.contains(l))).collect();
+            let made: BTreeSet<usize> = both_ran.iter().filter(|(old, l)| *old != which.is_empty() && l.0 == c.path).map(|(_, l)| l.1).collect();
+            let has_run = |l: &usize| made.contains(l) || ran.is_some_and(|r| r.contains(l));
+            let missed: Vec<usize> = ranges.iter().flat_map(|&(x, y)| x..=y).filter(|l| code.contains(l) && !has_run(l)).collect();
             if which.is_empty() {
-                e.lines += ranges.iter().flat_map(|&(x, y)| x..=y).filter(|l| ran.is_some_and(|r| r.contains(l))).count();
+                e.lines += ranges.iter().flat_map(|&(x, y)| x..=y).filter(has_run).count();
             }
             if let Some(first) = missed.first() {
                 unchecked.push(Reason::new("not-run-line", format!("{which}{}:{first} changed and no test runs it{}", c.path, if missed.len() > 1 { format!(" (and {} more lines)", missed.len() - 1) } else { String::new() })));

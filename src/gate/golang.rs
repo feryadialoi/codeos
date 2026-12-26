@@ -147,7 +147,7 @@ impl Stage<'_> {
             r.side.ended &= ended;
         }
         let cut = Cut::of(&[&a, &a2, &b]);
-        let mut runs = Runs { old: self.compared(&a, &cut), again: self.compared(&a2, &cut), new: self.compared(&b, &cut), more: Vec::new() };
+        let mut runs = Runs { old: self.compared(&a, &cut), again: self.compared(&a2, &cut), new: self.compared(&b, &cut), ..Runs::default() };
         let mut olds = vec![a, a2];
         let mut round = 0;
         let rounds = if runs.finished() { 2 } else { 1 };
@@ -202,7 +202,7 @@ impl Stage<'_> {
                 if cut && answers.len() > 1 {
                     continue;
                 }
-                let r = Record { input: excerpt(&answers[0].input, None), answers: answers.iter().map(|a| (a.all.clone(), a.out.clone())).collect(), source: *source, random: String::new(), test: answers[0].test.clone() };
+                let r = Record { input: excerpt(&answers[0].input, None), answers: answers.iter().map(|a| (a.all.clone(), a.out.clone())).collect(), source: *source, random: String::new(), test: answers[0].test.clone(), ran: Vec::new() };
                 side.records.entry(f.clone()).or_default().insert(k.clone(), r);
             }
         }
@@ -567,6 +567,9 @@ fn without_module(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Ch
                 return;
             }
         }
+        if old == new {
+            return; // Copied onto itself a file is empty.
+        }
         if tree == new {
             // The old version keeps these versions, and adds only what the new one dropped.
             for f in ["go.mod", "go.sum"] {
@@ -731,6 +734,42 @@ fn plain(&self, tree: &Path, name: &str, tests: &BTreeSet<String>, whole: &BTree
     Ok(run)
 }
 
+}
+
+/// Runs the packages of these test files three times at once, without the probe.
+pub fn alone(o: &Options, work: &Path, tree: &Path, files: &[&Change]) -> Result<Vec<Side>, String> {
+    without_module(o, work, tree, tree, files);
+    let mut modules: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    for f in files {
+        let (dir, _) = module(tree, &f.path).ok_or_else(|| format!("{} is in no Go module", f.path))?;
+        let package = Path::new(&f.path).parent().and_then(|p| p.strip_prefix(&dir).ok()).unwrap_or(Path::new(""));
+        modules.entry(dir).or_default().insert(format!("./{}", package.display()));
+    }
+    let trees = super::alone::three(tree)?;
+    let one = |tree: &Path, name: String| {
+        let mut s = Side { ended: true, ..Side::default() };
+        for (i, (dir, packages)) in modules.iter().enumerate() {
+            let mut c = go(work, &name)?;
+            c.args(["test", "-json", "-vet=off", "-count=1", "-buildvcs=false"]).arg(format!("-timeout={}s", o.timeout.as_secs().max(2) - 1)).args(packages).current_dir(tree.join(dir));
+            let log = work.join(format!("go-alone-{name}-{i}.log"));
+            let tail = wait(c, &log, o.timeout + std::time::Duration::from_secs(60))?;
+            let text = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let mut crashed = BTreeSet::new();
+            let complaint = read_tests(&text, dir, &mut s, &mut crashed);
+            // A package can fail without a test that does: it does not build, or it exits.
+            let failed = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| v["Action"] == "fail" && v["Test"].is_null());
+            if tail.contains("--timeout") || text.contains("panic: test timed out") || failed && s.tests.values().all(|t| t.0) {
+                s.ended = false;
+            }
+            s.tail = complaint.unwrap_or(tail);
+        }
+        s.passes = s.tests.values().filter(|t| t.0).count();
+        Ok::<_, String>(s)
+    };
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = trees.iter().enumerate().map(|(i, t)| scope.spawn(move || one(t, format!("alone{i}")))).collect();
+        runs.into_iter().map(|r| r.join().map_err(|_| LOST.to_string())?).collect()
+    })
 }
 
 /// Matches the test functions of these tests.
@@ -931,7 +970,7 @@ mod tests {
         let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch };
         let (a, a2, b) = (recorded(old), recorded(again), recorded(new));
         let cut = Cut::of(&[&a, &a2, &b]);
-        let mut runs = Runs { old: stage.compared(&a, &cut), again: stage.compared(&a2, &cut), new: stage.compared(&b, &cut), more: Vec::new() };
+        let mut runs = Runs { old: stage.compared(&a, &cut), again: stage.compared(&a2, &cut), new: stage.compared(&b, &cut), ..Runs::default() };
         let mut olds = vec![a, a2];
         for (x, y) in more {
             let (x, y) = (recorded(x), recorded(y));

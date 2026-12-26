@@ -11,6 +11,7 @@
 //!
 //! Nothing is merged unless `--merge` is given.
 
+mod alone;
 mod classify;
 mod compare;
 mod golang;
@@ -207,6 +208,9 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     report.reasons.extend(weaker::check(top, base, merged, changes));
     let code: Vec<&Change> = changes.iter().filter(|c| matches!(c.kind, Kind::Code(_))).collect();
     if code.is_empty() {
+        if report.reasons.is_empty() {
+            (report.reasons, report.evidence.tests) = alone::check(o, top, merged, changes)?;
+        }
         return Ok(());
     }
     // Even when a file above already stops the merge, the difference in behavior is what a
@@ -232,21 +236,17 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
         if files.is_empty() {
             continue;
         }
-        // First the tests that name what changed (in Go, those of its package): most differences show there, in seconds. Only
-        // when they show none is the whole suite run, and only its answer can be a merge.
-        let related = if language == crate::syntax::Language::Python { python::related(&new, &files) } else { vec!["packages".to_string()] };
-        let runs = |tests: &[String]| match language {
-            crate::syntax::Language::Python => python::run(o, top, dir.path(), &old, &new, &files, tests),
-            _ => golang::run(o, dir.path(), &old, &new, &files, tests.is_empty()),
+        let answer = match language {
+            crate::syntax::Language::Python => python::check(o, top, dir.path(), &old, &new, &files),
+            _ => {
+                // First the tests of the changed packages: most differences show there, in
+                // seconds. Only when they show none is the whole suite run, and only its
+                // answer can be a merge. Nor does the whole suite finish when a part did not.
+                let runs = |all: bool| golang::run(o, dir.path(), &old, &new, &files, all).map(|r| compare::judge(&files, &r));
+                let quick = runs(false);
+                if matches!(&quick, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED))) { quick } else { runs(true) }
+            }
         };
-        let mut answer = Err("no test names what changed".to_string());
-        if !related.is_empty() {
-            answer = runs(&related).map(|r| compare::judge(&files, &r));
-        }
-        // Nor does the whole suite finish when a part of it did not.
-        if !matches!(&answer, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.ends_with(compare::UNFINISHED))) {
-            answer = runs(&[]).map(|r| compare::judge(&files, &r));
-        }
         match answer {
             Ok((reasons, evidence)) => {
                 found.extend(reasons);
@@ -293,7 +293,10 @@ pub fn text(r: &Report) -> String {
             out.push_str("Every answer was the same. That covers these inputs; it is not a proof.\n");
         }
     } else if r.merge() && !r.files.is_empty() {
-        out.push_str("\nNo code that runs changed.\n");
+        match e.tests {
+            0 => out.push_str("\nNo code that runs changed.\n"),
+            n => out.push_str(&format!("\nOnly tests changed: {n} passed in each of 3 runs.\n")),
+        }
     }
     if let Some(why) = &r.judged {
         out.push_str(&format!("Request: {why}\n"));
