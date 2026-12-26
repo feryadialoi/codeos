@@ -902,7 +902,9 @@ Inputs that the old version answers differently from one run to the next are lef
 With `ANTHROPIC_API_KEY` set, a difference that was found is compared with the request
 (`--request`, `--request-file`, else the branch's commit messages) by a model, and merges when
 every difference is what was asked. The diff and the request are sent to Anthropic for that. A
-model is never asked to excuse something that did not run.
+model is never asked to excuse something that did not run, nor about a change of more than 20
+lines of code or one that takes away what an old test expects: those stop. A yes is an opinion:
+measured on old changes, a model also said yes to some that were reverted later.
 
 Nothing is merged without `--merge`, which moves the base branch to exactly what was run and
 fails if the branch moved meanwhile. The same inputs giving the same answers is evidence, not
