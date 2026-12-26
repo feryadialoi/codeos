@@ -74,6 +74,10 @@ _tl = threading.local()
 _seen = {}
 _seen_gen = {}
 _calls = {}
+# Looking is counted, not timed, so that both versions stop at the same call: the values looked
+# at in all, and those for each function.
+_looked = [0]
+_cost = {}
 _gen_off = set()
 _gen_done = {}
 _gen_used = [0.0]
@@ -419,6 +423,26 @@ def render(o):
     return Render().one(o)
 
 
+class _TooBig(Exception):
+    pass
+
+
+class _Bounded(dict):
+    """What deepcopy has copied so far. It asks for every object, so this is where a copy that
+    drags in half the program (a syntax tree with links to its parents) is given up."""
+    asked = 0
+
+    def get(self, key, default=None):
+        self.asked += 1
+        if self.asked > 20000:
+            raise _TooBig()
+        return dict.get(self, key, default)
+
+
+def _copied(value):
+    return copy.deepcopy(value, _Bounded())
+
+
 def render_call(names, args, kwargs):
     r = Render()
     parts = []
@@ -427,6 +451,7 @@ def render_call(names, args, kwargs):
         parts.append("%s=%s" % (n, r.one(a)))
     for k in sorted(kwargs):
         parts.append("%s=%s" % (k, r.one(kwargs[k])))
+    _looked[0] += r.nodes
     return parts
 
 
@@ -541,7 +566,7 @@ def _generate(fn, raw, key, args, kwargs, first, defaults, times=GEN, salt=""):
             return
         t0 = _raw_time()
         try:
-            a, kw = copy.deepcopy((args, kwargs))
+            a, kw = _copied((args, kwargs))
             pick = rng.randrange(len(leaves) + len(flips))
             if pick < len(leaves):
                 p = leaves[pick]
@@ -591,7 +616,7 @@ def _begin(fn, raw, args, kwargs):
         return None
     n = _calls.get(fn, 0)
     limit, calls = (LIMIT, LIMIT * 5) if not FOCUS or fn in FOCUS else (30, 90)
-    if n > calls:
+    if n > calls or _cost.get(fn, 0) > calls * 120:
         return None
     _calls[fn] = n + 1
     seen = _seen.setdefault(fn, set())
@@ -599,7 +624,9 @@ def _begin(fn, raw, args, kwargs):
         return None
     _tl.quiet = True
     try:
+        looked = _looked[0]
         before = render_call(raw.__code__.co_varnames, args, kwargs)
+        _cost[fn] = _cost.get(fn, 0) + _looked[0] - looked
         text = plain(", ".join(before))
         key = digest(text)
         # A generated call, which may have no effects, does not stand in for a real one.
@@ -647,7 +674,7 @@ def _keep_values(before, raw, args, kwargs):
         places = [p for p in places if len(p) < 6 and text not in p]
         if places:
             try:
-                v = copy.deepcopy(v)
+                v = _copied(v)
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException:
@@ -661,7 +688,7 @@ def _keep_call(fn, args, kwargs):
     if fn in MAKE and GEN and len(_kept.setdefault(fn, [])) < 12 and not getattr(_tl, "gen", False) and not getattr(_tl, "quiet", False):
         _tl.quiet = True
         try:
-            _kept[fn].append(copy.deepcopy((args, kwargs)))
+            _kept[fn].append(_copied((args, kwargs)))
         except (KeyboardInterrupt, SystemExit):
             raise
         except BaseException:
@@ -841,8 +868,8 @@ def _made_calls():
                         have = _of_class(owner, 0)
                         if not have:
                             return
-                        args.append(copy.deepcopy(have[int(at * len(have))]))
-                for n, v in copy.deepcopy(pick).items():
+                        args.append(_copied(have[int(at * len(have))]))
+                for n, v in _copied(pick).items():
                     if signature.parameters[n].kind is inspect.Parameter.POSITIONAL_ONLY:
                         args.append(v)
                     else:
@@ -1024,7 +1051,7 @@ def wrapped(fn, first, raw):
             _tl.quiet = True
             try:
                 try:
-                    kept = copy.deepcopy((args, kwargs))
+                    kept = _copied((args, kwargs))
                     key = digest(plain(", ".join(render_call(raw.__code__.co_varnames, args, kwargs))))
                 except (KeyboardInterrupt, SystemExit):
                     raise
@@ -1036,7 +1063,7 @@ def wrapped(fn, first, raw):
                 return _record(fn, raw, args, kwargs)
             finally:
                 if kept is None:
-                    _gen_done[fn] = _gen_done.get(fn, 0) + 1
+                    _gen_done[fn] = _gen_done.get(fn, 0) + 5
                 elif len(_seen.get(fn, ())) > fresh:
                     _gen_done[fn] = _gen_done.get(fn, 0) + 1
                     if fn in MAKE and len(_kept.setdefault(fn, [])) < 12:
