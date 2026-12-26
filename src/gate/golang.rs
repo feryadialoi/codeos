@@ -43,7 +43,7 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
         (a.join(), a2.join(), b)
     });
     let lost = |_| "a run stopped unexpectedly".to_string();
-    Ok(Runs { old: a.map_err(lost)??, again: a2.map_err(lost)??, new: b? })
+    Ok(Runs { old: a.map_err(lost)??, again: a2.map_err(lost)??, new: b?, ..Runs::default() })
 }
 
 fn instrument(probe: &Path, tree: &Path, files: &[&Change]) -> Result<(), String> {

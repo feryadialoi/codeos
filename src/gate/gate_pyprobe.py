@@ -9,7 +9,12 @@ changed, the same way in both versions.
 
 Values are rendered without calling any method of the project, so looking never changes what
 is looked at. Environment: GATE_ROOT, GATE_FILES (JSON list, relative to the root), GATE_OUT,
-GATE_GEN, GATE_FOCUS, GATE_LIMIT (distinct inputs per function), GATE_SECONDS (budget of generated calls).
+GATE_GEN, GATE_FOCUS, GATE_LINES (the changed line ranges by file), GATE_LIMIT (distinct inputs per function), GATE_SECONDS (budget of generated calls).
+
+With GATE_MODE=reach nothing is wrapped: each function of those files only notes that it was
+entered, and the run says which tests reach which of them. GATE_SELECT (a file with a JSON list
+of tests) runs those tests only, in that order; GATE_FIRST (JSON list of test files) runs them
+before the others. At GATE_DEADLINE seconds the run ends by itself after the test it is in.
 """
 import ast
 import builtins
@@ -31,6 +36,9 @@ import sys
 import threading
 import time
 import types
+import typing
+
+import pytest
 
 ROOT = os.path.realpath(os.environ.get("GATE_ROOT", "."))
 FILES = {os.path.join(ROOT, f): f for f in json.loads(os.environ.get("GATE_FILES", "[]"))}
@@ -39,7 +47,16 @@ LIMIT = int(os.environ.get("GATE_LIMIT", "2000"))
 # The changed functions; a few calls of the others in their files are
 # recorded too: they show what a difference does to their callers.
 FOCUS = set(json.loads(os.environ.get("GATE_FOCUS", "[]")))
+# Those of them that both versions have.
+MAKE = set(json.loads(os.environ.get("GATE_MAKE", "[]")))
 GEN_INPUTS = 40
+# At the end, for the changed functions: calls with one argument of a kept call changed, and
+# calls put together from values seen elsewhere and from type hints.
+MORE = 60
+MADE = 40
+REACH = os.environ.get("GATE_MODE") == "reach"
+DEADLINE = float(os.environ.get("GATE_DEADLINE", "0"))
+_started = time.perf_counter()
 GEN_BUDGET = float(os.environ.get("GATE_SECONDS", "60"))
 SHOW = 400
 NODES = 800
@@ -221,7 +238,7 @@ EFFECTS = {"os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.chmod", "os.cho
 
 
 def _audit(event, args):
-    if event not in EFFECTS and event != "open":
+    if not EFFECTS or event not in EFFECTS and event != "open":
         return
     if getattr(_tl, "quiet", False):
         return
@@ -231,6 +248,7 @@ def _audit(event, args):
         if not writes or path == os.devnull:
             return
     if getattr(_tl, "gen", False):
+        _tl.blocked = True
         raise PermissionError("the gate allows no effects in generated calls")
     for s in getattr(_tl, "effects", ()):
         s.append(event)
@@ -305,9 +323,9 @@ def _replaced(o, path, rng):
     return o
 
 
-def _generate(fn, raw, key, args, kwargs, first, defaults):
+def _generate(fn, raw, key, args, kwargs, first, defaults, times=GEN, salt=""):
     """Calls `raw` again with one argument changed, the same change in both versions."""
-    rng = random.Random(digest(fn + key))
+    rng = random.Random(digest(fn + key + salt))
     leaves = []
     for i, a in enumerate(args[first:]):
         _leaves(a, (0, i + first), leaves)
@@ -318,7 +336,7 @@ def _generate(fn, raw, key, args, kwargs, first, defaults):
     if not leaves and not flips:
         return
     main = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
-    for _ in range(GEN):
+    for _ in range(times):
         if _gen_used[0] > GEN_BUDGET or fn in _gen_off:
             return
         t0 = _raw_time()
@@ -337,29 +355,34 @@ def _generate(fn, raw, key, args, kwargs, first, defaults):
         except Exception:
             _gen_off.add(fn)
             return
-        _tl.gen = True
-        old = None
+        _try(fn, lambda: _call(fn, raw, a, kw), "gen", main)
+        _gen_used[0] += _raw_time() - t0
+
+
+def _try(fn, call, source, main):
+    """One call the gate makes itself: no effects, two seconds at most."""
+    _tl.gen, _tl.blocked, _tl.ran, _tl.outer = source, False, set(), fn
+    old = None
+    try:
+        if main:
+            old = signal.signal(signal.SIGALRM, _late)
+            signal.setitimer(signal.ITIMER_REAL, 2.0)
         try:
-            if main:
-                old = signal.signal(signal.SIGALRM, _late)
-                signal.setitimer(signal.ITIMER_REAL, 2.0)
+            call()
+        except _Late:
+            _gen_off.add(fn)
+        except (KeyboardInterrupt, MemoryError):
+            raise
+        except BaseException:
+            pass
+    finally:
+        if main:
             try:
-                _record(fn, raw, a, kw)
+                signal.setitimer(signal.ITIMER_REAL, 0)
             except _Late:
-                _gen_off.add(fn)
-            except (KeyboardInterrupt, MemoryError):
-                raise
-            except BaseException:
                 pass
-        finally:
-            if main:
-                try:
-                    signal.setitimer(signal.ITIMER_REAL, 0)
-                except _Late:
-                    pass
-                signal.signal(signal.SIGALRM, old or signal.SIG_DFL)
-            _tl.gen = False
-            _gen_used[0] += _raw_time() - t0
+            signal.signal(signal.SIGALRM, old or signal.SIG_DFL)
+        _tl.gen, _tl.blocked, _tl.ran = False, False, None
 
 
 def _begin(fn, raw, args, kwargs):
@@ -382,6 +405,10 @@ def _begin(fn, raw, args, kwargs):
         if key in seen:
             return None
         seen.add(key)
+        if fn in _lacking and len(seen) > MADE:
+            _lacking.discard(fn)
+        if _lacking and len(seen) <= 4 and len(text) < 20000 and not getattr(_tl, "gen", False):
+            _keep_values(before, raw, args, kwargs)
         return before, text, key
     except RecursionError:
         return None
@@ -389,8 +416,241 @@ def _begin(fn, raw, args, kwargs):
         _tl.quiet = False
 
 
+# ---- calls for changed functions that few tests call ----
+
+_wrapped = {}
+_kept = {}
+_lacking = set(MAKE) if GEN else set()
+_by_name = {}
+_by_type = {}
+_copying = [0.0]
+
+
+def _keep_values(before, raw, args, kwargs):
+    """Remembers what the tests pass around, by parameter name and by class."""
+    if _copying[0] > 10:
+        return
+    t0 = _raw_time()
+    names = raw.__code__.co_varnames
+    values = [(names[i] if i < len(names) else "*", a) for i, a in enumerate(args)] + [(k, kwargs[k]) for k in sorted(kwargs)]
+    for text, (name, v) in zip(before, values):
+        places = [_by_name.setdefault(name, {})] if name not in ("self", "cls", "*") else []
+        if type(v).__module__ != "builtins" and not isinstance(v, type):
+            places.append(_by_type.setdefault(type(v), {}))
+        places = [p for p in places if len(p) < 6 and text not in p]
+        if places:
+            try:
+                v = copy.deepcopy(v)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:
+                continue
+            for p in places:
+                p[text] = v
+    _copying[0] += _raw_time() - t0
+
+
+def _keep_call(fn, args, kwargs):
+    if fn in MAKE and GEN and len(_kept.setdefault(fn, [])) < 12 and not getattr(_tl, "gen", False) and not getattr(_tl, "quiet", False):
+        _tl.quiet = True
+        try:
+            _kept[fn].append(copy.deepcopy((args, kwargs)))
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            pass
+        finally:
+            _tl.quiet = False
+
+
+def _call(fn, raw, args, kwargs):
+    """Calls and records; a generator is read, a coroutine is run as far as it goes alone."""
+    if inspect.isgeneratorfunction(raw):
+        for _ in itertools.islice(_wrapped[fn][0](*args, **kwargs), 500):
+            pass
+    elif inspect.iscoroutinefunction(raw):
+        c = _wrapped[fn][0](*args, **kwargs)
+        try:
+            c.send(None)
+            _tl.blocked = True
+        except StopIteration:
+            pass
+        finally:
+            c.close()
+    else:
+        _record(fn, raw, args, kwargs)
+
+
+class _NoValue(Exception):
+    pass
+
+
+def _owner(raw):
+    """The class a method is defined in."""
+    o = sys.modules.get(raw.__module__)
+    for part in raw.__qualname__.split(".")[:-1]:
+        o = getattr(o, part, None)
+    return o if isinstance(o, type) else None
+
+
+def _of_class(cls, depth):
+    """Objects of a class: those the tests used, else one made from its constructor's hints."""
+    have = [v for t, vs in _by_type.items() if issubclass(t, cls) for v in vs.values()]
+    if have or depth > 1 or cls.__module__ == "builtins" or cls.__module__.split(".")[0] in getattr(sys, "stdlib_module_names", ("pathlib", "os", "io", "socket", "threading", "subprocess")):
+        return have
+    if inspect.isabstract(cls):
+        return []
+    try:
+        init = inspect.signature(cls)
+        return [cls(**{n: v[0] for n, v in _candidates(init, _hints(cls.__init__), depth + 1).items() if init.parameters[n].default is inspect.Parameter.empty})]
+    except Exception:
+        return []
+
+
+def _hints(f):
+    try:
+        return typing.get_type_hints(f)
+    except Exception:
+        pass
+    # One name that is only imported for type checkers spoils them all: read them one by one.
+    known = getattr(f, "__globals__", {})
+
+    class Seen(dict):
+        def __missing__(self, name):
+            if name in known or hasattr(builtins, name):
+                raise KeyError(name)
+            return next(t for t in _by_type if t.__name__ == name)
+    out = {}
+    for n, h in getattr(f, "__annotations__", {}).items():
+        try:
+            out[n] = eval(h, known, Seen()) if isinstance(h, str) else h
+        except Exception:
+            pass
+    return out
+
+
+def _of_hint(h, depth=0):
+    origin, args = getattr(h, "__origin__", None), getattr(h, "__args__", None) or ()
+    simple = {bool: [True, False], int: [1, 0, 2, -1, 7, 100], float: [1.5, 0.0, -2.0, 1e6], bytes: [b"a", b"", b"hello world"], type(None): [None], None: [None]}
+    if isinstance(h, type) and h in simple or h is None:
+        return simple[h]
+    if h is str:
+        return list(dict.fromkeys([v for vs in _by_name.values() for v in vs.values() if type(v) is str][:6] + ["a", "", "hello world", "12", "A-b_c d"]))
+    if depth > 3:
+        return []
+    if origin is typing.Union or type(h).__name__ == "UnionType":
+        return [v for a in args for v in _of_hint(a, depth + 1)]
+    if type(h).__name__ in ("_LiteralGenericAlias", "_Literal"):
+        return list(args or getattr(h, "__values__", ()))
+    if isinstance(h, typing.TypeVar):
+        return _of_hint(h.__bound__ or (h.__constraints__ or (str,))[0], depth + 1)
+    kind = origin if isinstance(origin, type) else h if isinstance(h, type) else None
+    if kind is None:
+        return []
+    name = kind.__name__
+    if name in ("list", "List", "Sequence", "Iterable", "Collection", "MutableSequence", "Iterator", "set", "Set", "frozenset", "AbstractSet"):
+        x = _of_hint(args[0], depth + 1) if args and args[0] is not str else ["a", "b", "hello world"] if args else [1, 2, 3]
+        make = kind if kind in (set, frozenset) else iter if name == "Iterator" else set if "Set" in name else list
+        return [make(x[:n]) for n in (2, 0, 1, 4)] if x else []
+    if kind is tuple:
+        if len(args) == 2 and args[1] is Ellipsis:
+            x = _of_hint(args[0], depth + 1)
+            return [tuple(x[:n]) for n in (2, 0, 1)]
+        each = [_of_hint(a, depth + 1) for a in args]
+        return [tuple(e[i % len(e)] for e in each) for i in range(3)] if each and all(each) else []
+    if name in ("dict", "Dict", "Mapping", "MutableMapping"):
+        k, v = [_of_hint(a, depth + 1) for a in args] if len(args) == 2 else (["a", "b"], [1, 2])
+        return [dict(list(zip(k, v))[:n]) for n in (2, 0, 1)] if k and v else []
+    if any(c.__name__ == "Enum" for c in kind.__mro__):
+        return list(kind)[:8]
+    return _of_class(kind, depth)
+
+
+def _candidates(signature, hints, depth=0):
+    """Values for each parameter: the ones it was seen with, what its hint allows, its default."""
+    out = {}
+    for n, p in signature.parameters.items():
+        if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
+            continue
+        values = list(_by_name.get(n, {}).values()) + (_of_hint(hints[n], depth) if n in hints else [])
+        if p.default is not p.empty:
+            values.append(p.default)
+            if type(p.default) is bool:
+                values.append(not p.default)
+        if not values:
+            raise _NoValue(n)
+        out[n] = values
+    return out
+
+
+def _made_calls():
+    """After the tests: more calls of the changed functions, the same ones in both versions."""
+    budget = _raw_time() + (max(2.0, DEADLINE * 0.15) if DEADLINE else 20.0)
+    main = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    for fn in sorted(MAKE & set(_wrapped)):
+        _, raw, first, defaults = _wrapped[fn]
+        _test[0] = ""
+        for n, (args, kwargs) in enumerate(list(_kept.get(fn, []))):
+            if _raw_time() < budget:
+                _generate(fn, raw, "more", args, kwargs, first, defaults, max(1, MORE // len(_kept[fn])), str(n))
+        if "<locals>" in raw.__qualname__ or len(_seen.get(fn, ())) > MADE or fn in _gen_off:
+            continue
+        owner = _owner(raw) if "." in raw.__qualname__ else None
+        name = raw.__name__
+        ready = {}
+
+        def prepare():
+            try:
+                signature = inspect.signature(raw)
+                ready["signature"] = signature.replace(parameters=list(signature.parameters.values())[first:])
+                ready["values"] = _candidates(ready["signature"], _hints(raw))
+            except _NoValue as e:
+                ready["no"] = str(e)
+        _try(fn, prepare, "made", main)
+        if "values" not in ready:
+            if "no" in ready and not _seen.get(fn):
+                write({"no": fn, "why": "the gate has no value for its parameter %s" % ready["no"]})
+            continue
+        signature, values = ready["signature"], ready["values"]
+        rng = random.Random(digest(fn))
+        for _ in range(MADE):
+            if _raw_time() > budget or fn in _gen_off:
+                break
+            pick = {n: v[rng.randrange(len(v))] for n, v in values.items() if signature.parameters[n].default is inspect.Parameter.empty or rng.random() < 0.5}
+            at = rng.random()
+
+            def call():
+                args, kwargs = [], {}
+                if first:
+                    if owner is None:
+                        return
+                    of = inspect.getattr_static(owner, name, None)
+                    if isinstance(of, classmethod) or name in ("__new__", "__init_subclass__"):
+                        args.append(owner)
+                    elif name == "__init__":
+                        args.append(owner.__new__(owner))
+                    else:
+                        have = _of_class(owner, 0)
+                        if not have:
+                            return
+                        args.append(copy.deepcopy(have[int(at * len(have))]))
+                for n, v in copy.deepcopy(pick).items():
+                    if signature.parameters[n].kind is inspect.Parameter.POSITIONAL_ONLY:
+                        args.append(v)
+                    else:
+                        kwargs[n] = v
+                _call(fn, raw, tuple(args), kwargs)
+            _try(fn, call, "made", main)
+        if not _seen.get(fn):
+            write({"no": fn, "why": "the gate could make no %s to call it on" % owner.__name__ if owner else "no call the gate made came to an answer"})
+
+
 def _finish(fn, raw, at, args, kwargs, out, effects):
     before, text, key = at
+    gen = getattr(_tl, "gen", False)
+    if gen and getattr(_tl, "blocked", False):
+        # What the gate's own refusal made of it is not an answer.
+        return
     _tl.quiet = True
     try:
         after = render_call(raw.__code__.co_varnames, args, kwargs)
@@ -399,7 +659,11 @@ def _finish(fn, raw, at, args, kwargs, out, effects):
             out += " ; then " + ", ".join(changed)
         if effects:
             out += " ; effects " + ", ".join(sorted(set(effects)))
-        row = {"fn": fn, "k": key, "in": text[:SHOW], "v": digest(out), "out": out[:SHOW], "src": "gen" if getattr(_tl, "gen", False) else "real", "t": _test[0]}
+        row = {"fn": fn, "k": key, "in": text[:SHOW], "v": digest(out), "out": out[:SHOW], "src": gen or "real", "t": _test[0]}
+        ran = getattr(_tl, "ran", None)
+        if gen and ran and _tl.outer == fn:
+            # Lines only this call has run count when the other version was given it too.
+            row["ran"] = sorted(ran)
         if effects:
             row["fx"] = sorted(set(effects))
         write(row)
@@ -429,11 +693,11 @@ def _shown(call):
 def _record(fn, raw, args, kwargs):
     at = _begin(fn, raw, args, kwargs)
     if at is None:
-        return raw(*args, **kwargs)
+        return _run(fn, raw, args, kwargs)
     stack, mine = _effects_open()
     try:
         try:
-            value = raw(*args, **kwargs)
+            value = _run(fn, raw, args, kwargs)
         finally:
             stack.remove(mine) if mine in stack else None
     except _Late:
@@ -445,99 +709,124 @@ def _record(fn, raw, args, kwargs):
     return value
 
 
-def wrap(fn, first):
+def wrap(fn, first, seen=True):
+    """`seen`: a decorator or another module may look at it (not a plain function in a function)."""
     def deco(raw):
-        if not isinstance(raw, types.FunctionType):
-            return raw
-        if inspect.isasyncgenfunction(raw):
-            return raw
-        if inspect.iscoroutinefunction(raw):
-            @functools.wraps(raw)
-            async def call(*args, **kwargs):
-                at = _begin(fn, raw, args, kwargs)
-                if at is None:
-                    return await raw(*args, **kwargs)
-                try:
-                    value = await raw(*args, **kwargs)
-                except BaseException as e:
-                    _finish(fn, raw, at, args, kwargs, "raises " + _shown(lambda: render(e)), [])
-                    raise
-                _finish(fn, raw, at, args, kwargs, "returns " + _shown(lambda: render(value)), [])
-                return value
-            return call
-        if inspect.isgeneratorfunction(raw):
-            @functools.wraps(raw)
-            def call(*args, **kwargs):
-                at = _begin(fn, raw, args, kwargs)
-                if at is None:
-                    return (yield from raw(*args, **kwargs))
-                items = []
-
-                def note(x):
-                    if len(items) < 500:
-                        items.append(_shown(lambda: render(x)))
-                end = "stopped early"
-                it = raw(*args, **kwargs)
-                try:
-                    try:
-                        x = next(it)
-                        while True:
-                            note(x)
-                            try:
-                                sent = yield x
-                            except GeneratorExit:
-                                it.close()
-                                raise
-                            except BaseException as e:
-                                x = it.throw(e)
-                            else:
-                                x = next(it) if sent is None else it.send(sent)
-                    except StopIteration as e:
-                        end = "end " + _shown(lambda: render(e.value))
-                        return e.value
-                    except GeneratorExit:
-                        raise
-                    except BaseException as e:
-                        end = "raises " + _shown(lambda: render(e))
-                        raise
-                finally:
-                    _finish(fn, raw, at, args, kwargs, "yields [%s] %s" % (", ".join(items), end), [])
-            return call
-        defaults = {}
-        if GEN:
+        call = wrapped(fn, first, raw) if isinstance(raw, types.FunctionType) else raw
+        if seen and call is not raw:
             try:
-                for p in inspect.signature(raw).parameters.values():
-                    if type(p.default) in (bool, int, str, float) and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
-                        defaults[p.name] = p.default
-            except Exception:
+                # For decorators that look at the function itself and not at what it wraps.
+                call.__signature__ = inspect.signature(raw)
+            except (ValueError, TypeError):
                 pass
-
-        @functools.wraps(raw)
-        def call(*args, **kwargs):
-            if GEN and (not FOCUS or fn in FOCUS) and not getattr(_tl, "gen", False) and not getattr(_tl, "quiet", False) and fn not in _gen_off and _gen_done.get(fn, 0) < GEN_INPUTS:
-                fresh = len(_seen.get(fn, ()))
-                _tl.quiet = True
-                try:
-                    try:
-                        kept = copy.deepcopy((args, kwargs))
-                        key = digest(", ".join(render_call(raw.__code__.co_varnames, args, kwargs)))
-                    except (KeyboardInterrupt, SystemExit):
-                        raise
-                    except BaseException:
-                        kept = None
-                finally:
-                    _tl.quiet = False
-                try:
-                    return _record(fn, raw, args, kwargs)
-                finally:
-                    if kept is None:
-                        _gen_done[fn] = _gen_done.get(fn, 0) + 1
-                    elif len(_seen.get(fn, ())) > fresh:
-                        _gen_done[fn] = _gen_done.get(fn, 0) + 1
-                        _generate(fn, raw, key, kept[0], kept[1], first, defaults)
-            return _record(fn, raw, args, kwargs)
+            call.__defaults__, call.__kwdefaults__ = raw.__defaults__, raw.__kwdefaults__
         return call
     return deco
+
+
+def wrapped(fn, first, raw):
+    other = bool(FOCUS) and fn not in FOCUS
+    if other and _calls.get(fn, 0) > 90:
+        return raw
+    if inspect.isasyncgenfunction(raw):
+        return raw
+    if inspect.iscoroutinefunction(raw):
+        @functools.wraps(raw)
+        async def call(*args, **kwargs):
+            _keep_call(fn, args, kwargs)
+            at = _begin(fn, raw, args, kwargs)
+            if at is None:
+                return await raw(*args, **kwargs)
+            try:
+                value = await raw(*args, **kwargs)
+            except BaseException as e:
+                _finish(fn, raw, at, args, kwargs, "raises " + _shown(lambda: render(e)), [])
+                raise
+            _finish(fn, raw, at, args, kwargs, "returns " + _shown(lambda: render(value)), [])
+            return value
+        _wrapped[fn] = (call, raw, first, {})
+        return call
+    if inspect.isgeneratorfunction(raw):
+        @functools.wraps(raw)
+        def call(*args, **kwargs):
+            _keep_call(fn, args, kwargs)
+            at = _begin(fn, raw, args, kwargs)
+            if at is None:
+                return (yield from raw(*args, **kwargs))
+            items = []
+
+            def note(x):
+                if len(items) < 500:
+                    items.append(_shown(lambda: render(x)))
+            end = "stopped early"
+            it = raw(*args, **kwargs)
+            try:
+                try:
+                    x = next(it)
+                    while True:
+                        note(x)
+                        try:
+                            sent = yield x
+                        except GeneratorExit:
+                            it.close()
+                            raise
+                        except BaseException as e:
+                            x = it.throw(e)
+                        else:
+                            x = next(it) if sent is None else it.send(sent)
+                except StopIteration as e:
+                    end = "end " + _shown(lambda: render(e.value))
+                    return e.value
+                except GeneratorExit:
+                    raise
+                except BaseException as e:
+                    end = "raises " + _shown(lambda: render(e))
+                    raise
+            finally:
+                _finish(fn, raw, at, args, kwargs, "yields [%s] %s" % (", ".join(items), end), [])
+        _wrapped[fn] = (call, raw, first, {})
+        return call
+    defaults = {}
+    if GEN and (not FOCUS or fn in FOCUS):
+        try:
+            for p in inspect.signature(raw).parameters.values():
+                if type(p.default) in (bool, int, str, float) and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
+                    defaults[p.name] = p.default
+        except Exception:
+            pass
+
+
+    @functools.wraps(raw)
+    def call(*args, **kwargs):
+        if other and _calls.get(fn, 0) > 90:
+            # Enough is known of a function that did not change.
+            return raw(*args, **kwargs)
+        if GEN and (not FOCUS or fn in FOCUS) and not getattr(_tl, "gen", False) and not getattr(_tl, "quiet", False) and fn not in _gen_off and _gen_done.get(fn, 0) < GEN_INPUTS:
+            fresh = len(_seen.get(fn, ()))
+            _tl.quiet = True
+            try:
+                try:
+                    kept = copy.deepcopy((args, kwargs))
+                    key = digest(", ".join(render_call(raw.__code__.co_varnames, args, kwargs)))
+                except (KeyboardInterrupt, SystemExit):
+                    raise
+                except BaseException:
+                    kept = None
+            finally:
+                _tl.quiet = False
+            try:
+                return _record(fn, raw, args, kwargs)
+            finally:
+                if kept is None:
+                    _gen_done[fn] = _gen_done.get(fn, 0) + 1
+                elif len(_seen.get(fn, ())) > fresh:
+                    _gen_done[fn] = _gen_done.get(fn, 0) + 1
+                    if fn in MAKE and len(_kept.setdefault(fn, [])) < 12:
+                        _kept[fn].append(kept)
+                    _generate(fn, raw, key, kept[0], kept[1], first, defaults)
+        return _record(fn, raw, args, kwargs)
+    _wrapped[fn] = (call, raw, first, defaults)
+    return call
 
 
 # ---- wrapping modules as they are imported ----
@@ -563,19 +852,52 @@ class Wrapper(ast.NodeTransformer):
         self.generic_visit(node)
         self.stack.pop()
         decorated = [d.id if isinstance(d, ast.Name) else d.attr if isinstance(d, ast.Attribute) else "" for d in node.decorator_list]
-        if node.name in SKIP or "overload" in decorated:
-            return node
-        first = 1 if in_class and "staticmethod" not in decorated else 0
         # Accessors that share one name are told apart.
         kind = next((d for d in decorated if d in ("setter", "deleter")), "")
         fn = "%s::%s%s" % (self.rel, name, "." + kind if kind else "")
-        deco = ast.Call(func=ast.Name("__gate_wrap__", ast.Load()), args=[ast.Constant(fn), ast.Constant(first)], keywords=[])
+        if REACH:
+            hit = ast.Expr(_hit_call(fn))
+            for n in ast.walk(hit):
+                ast.copy_location(n, node)
+            node.body.insert(0 if ast.get_docstring(node, clean=False) is None else 1, hit)
+            return node
+        if node.name in SKIP or "overload" in decorated:
+            return node
+        first = 1 if in_class and "staticmethod" not in decorated else 0
+        deco = ast.Call(func=ast.Name("__gate_wrap__", ast.Load()), args=[ast.Constant(fn), ast.Constant(first), ast.Constant(bool(node.decorator_list) or not any(not c for _, c in self.stack))], keywords=[])
         for n in ast.walk(deco):
             ast.copy_location(n, node)
         node.decorator_list.append(deco)
         return node
 
     visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Lambda(self, node):
+        self.generic_visit(node)
+        if REACH:
+            inside = "<module>" if all(c for _, c in self.stack) else ".".join(n for n, _ in self.stack)
+            node.body = ast.Subscript(ast.Tuple([_hit_call("%s::%s" % (self.rel, inside)), node.body], ast.Load()), ast.Constant(1) if sys.version_info >= (3, 9) else ast.Index(ast.Constant(1)), ast.Load())
+            ast.fix_missing_locations(node)
+        return node
+
+
+def _hit_call(name):
+    return ast.Call(func=ast.Name("__gate_hit__", ast.Load()), args=[ast.Constant(name)], keywords=[])
+
+
+# What was entered since the test began; import, collection and shared fixtures have their own.
+_entered = [set()]
+
+
+def _hit(name):
+    _entered[-1].add(name)
+
+
+def _reached(key, names):
+    """Which changed functions `key` entered (a test, or the start of the names of the tests it
+    serves), and whether it entered another one of their files."""
+    if names:
+        write({"reach": key, "fns": sorted(n for n in names if n in FOCUS or n.endswith("::<module>")), "files": sorted({n.split("::")[0] for n in names})})
 
 
 class Loader(importlib.machinery.SourceFileLoader):
@@ -585,12 +907,27 @@ class Loader(importlib.machinery.SourceFileLoader):
         tree = ast.parse(data, path)
         Wrapper(FILES[os.path.realpath(path)]).visit(tree)
         code = compile(tree, path, "exec", dont_inherit=True)
+        if REACH:
+            return code
+        _watch_code(code, FILES[os.path.realpath(path)])
         _code_lines(code, _code.setdefault(FILES[os.path.realpath(path)], set()))
         return code
 
     def exec_module(self, module):
-        super().exec_module(module)
-        define(FILES[os.path.realpath(self.path)], module)
+        rel = FILES[os.path.realpath(self.path)]
+        if not REACH:
+            _trace_strays()
+            super().exec_module(module)
+            _trace_strays()
+            define(rel, module)
+            return
+        # What runs while a module loads is there for every test after it.
+        write({"loads": rel, "by": _test[0]})
+        _entered.append(set())
+        try:
+            super().exec_module(module)
+        finally:
+            _reached("", _entered.pop())
 
 
 HIDDEN = {"__builtins__", "__cached__", "__file__", "__loader__", "__spec__", "__path__", "__package__", "__name__", "__doc__", "__annotations__", "__annotate__", "__annotate_func__", "__conditional_annotations__", "__dict__", "__weakref__", "__module__", "__firstlineno__", "__static_attributes__", "__qualname__", "__annotations_cache__"}
@@ -675,46 +1012,152 @@ def _code_lines(code, into):
             _code_lines(c, into)
 
 
+# The changed lines of each file: only the code that holds one is watched, and only until its
+# changed lines have all run, so that the rest keeps its speed.
+CHANGED = {f: {n for a, b in of for n in range(a, b + 1)} for f, of in json.loads(os.environ.get("GATE_LINES", "{}")).items()}
+_left = {}
+
+
+# Before Python 3.12 watching slows every call in the process. It is on while a changed function
+# runs, and all the time only for the code in `_stray`, which runs in no such call.
+_stray = set()
+_trace = [None]
+
+
+def _watch_code(code, rel, name=""):
+    own = set()
+    if hasattr(code, "co_lines"):
+        own.update(n for _, _, n in code.co_lines() if n)
+    else:
+        own.update(n for _, n in dis.findlinestarts(code) if n)
+    own &= CHANGED.get(rel, own)
+    if own:
+        _left[code] = own
+        if hasattr(sys, "monitoring"):
+            sys.monitoring.set_local_events(4, code, sys.monitoring.events.LINE)
+        elif "%s::%s" % (rel, name) not in FOCUS or name.split(".")[-1] in SKIP or code.co_flags & (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR):
+            _stray.add(code)
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            _watch_code(c, rel, (name + "." if name else "") + c.co_name)
+
+
+def _run(fn, raw, args, kwargs):
+    if _trace[0] is None or fn not in FOCUS or sys.gettrace() is not None:
+        return raw(*args, **kwargs)
+    sys.settrace(_trace[0])
+    try:
+        return raw(*args, **kwargs)
+    finally:
+        sys.settrace(None)
+
+
+def _line_ran(code, number):
+    """Whether this line needs no more looking at."""
+    rel = FILES.get(code.co_filename) or FILES.get(os.path.realpath(code.co_filename))
+    if getattr(_tl, "ran", None) is None:
+        _lines.setdefault(rel, set()).add(number)
+        return True
+    # In a call of the gate's own. It stays on: a test may still come here.
+    if number not in _lines.get(rel, ()):
+        _tl.ran.add((rel, number))
+    return False
+
+
 def _watch_lines():
     mon = getattr(sys, "monitoring", None)
     if mon is not None:
-        tool = 4
-        mon.use_tool_id(tool, "codeos gate")
-
-        def line(code, number):
-            rel = FILES.get(code.co_filename) or FILES.get(os.path.realpath(code.co_filename))
-            if rel is not None and not getattr(_tl, "quiet", False):
-                _lines.setdefault(rel, set()).add(number)
-            return mon.DISABLE
-
-        mon.register_callback(tool, mon.events.LINE, line)
-        mon.set_events(tool, mon.events.LINE)
+        mon.use_tool_id(4, "codeos gate")
+        mon.register_callback(4, mon.events.LINE, lambda code, number: mon.DISABLE if _line_ran(code, number) else None)
         return
 
     def local(frame, event, arg):
         if event == "line":
-            _lines.setdefault(FILES[frame.f_code.co_filename], set()).add(frame.f_lineno)
+            left = _left.get(frame.f_code)
+            if not left:
+                return None
+            if frame.f_lineno in left and _line_ran(frame.f_code, frame.f_lineno):
+                left.discard(frame.f_lineno)
+                if not left:
+                    _stray.discard(frame.f_code)
         return local
 
     def trace(frame, event, arg):
-        return local if frame.f_code.co_filename in FILES else None
+        return local if _left and _left.get(frame.f_code) else None
 
-    sys.settrace(trace)
-    threading.settrace(trace)
+    _trace[0] = trace
+
+
+def _trace_strays():
+    if _trace[0] is not None:
+        sys.settrace(_trace[0] if _stray else None)
+        threading.settrace(_trace[0] if _stray else None)
 
 
 # ---- the pytest plugin ----
 
+_session = [None]
+
+
+def pytest_sessionstart(session):
+    _session[0] = session
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    before, _test[0] = _test[0], collector.nodeid
+    _entered.append(set())
+    yield
+    _reached(collector.nodeid, _entered.pop())
+    _test[0] = before
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    if not REACH or request.scope == "function":
+        yield
+        return
+    _entered.append(set())
+    yield
+    _reached("" if request.scope in ("session", "package") else request.node.nodeid, _entered.pop())
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items):
+    if "GATE_SELECT" in os.environ:
+        with _raw_open(os.environ["GATE_SELECT"], encoding="utf-8") as f:
+            order = {t: i for i, t in enumerate(json.load(f))}
+        items[:] = sorted((i for i in items if i.nodeid in order), key=lambda i: order[i.nodeid])
+    first = {t: i for i, t in enumerate(json.loads(os.environ.get("GATE_FIRST", "[]")))}
+    if first:
+        items.sort(key=lambda i: first.get(i.nodeid.split("::")[0], len(first)))
+    write({"collected": [i.nodeid for i in items]})
+    _reached("", _entered[-1])
+
+
 def pytest_runtest_logstart(nodeid, location):
+    if not REACH:
+        _trace_strays()
     _test[0] = nodeid
+    _entered[-1] = set()
     random.seed(0)
+
+
+def pytest_runtest_logfinish(nodeid, location):
+    if REACH:
+        _reached(nodeid, _entered[-1])
+        _entered[-1] = set()
+    else:
+        _write_lines()
+    if DEADLINE and time.perf_counter() - _started > DEADLINE:
+        _session[0].shouldstop = "the gate's time is over"
 
 
 def pytest_runtest_logreport(report):
     if report.when == "call" or report.outcome != "passed":
         row = {"test": report.nodeid, "when": report.when, "outcome": report.outcome}
         if report.outcome == "failed":
-            row["why"] = str(getattr(getattr(report.longrepr, "reprcrash", None), "message", "") or "")[:SHOW]
+            row["why"] = str(getattr(getattr(report.longrepr, "reprcrash", None), "message", "") or getattr(report.longrepr, "errorstring", ""))[:SHOW]
         write(row)
 
 
@@ -723,12 +1166,34 @@ def pytest_collectreport(report):
         write({"test": report.nodeid, "when": "collect", "outcome": "failed", "why": str(report.longrepr)[-SHOW:]})
 
 
+_written = {}
+
+
+def _write_lines():
+    """The lines that ran since the last time, so that a run that is stopped has them too."""
+    row = {"lines": {}, "code": {}}
+    for kind, of in (("lines", _lines), ("code", _code)):
+        for f, numbers in list(of.items()):
+            fresh = set(numbers) - _written.get((kind, f), set())
+            if fresh or (kind, f) not in _written:
+                row[kind][f] = sorted(fresh)
+                _written.setdefault((kind, f), set()).update(fresh)
+    if row["lines"] or row["code"]:
+        write(row)
+
+
 def pytest_sessionfinish(session, exitstatus):
-    write({"end": int(exitstatus), "lines": {f: sorted(n) for f, n in _lines.items()}, "code": {f: sorted(n) for f, n in _code.items()}, "gen_seconds": round(_gen_used[0], 2)})
+    _write_lines()
+    if GEN and MAKE and not REACH:
+        _made_calls()
+    write({"end": int(exitstatus), "gen_seconds": round(_gen_used[0], 2)})
 
 
 if FILES and "GATE_OUT" in os.environ:
-    builtins.__gate_wrap__ = wrap
     sys.meta_path.insert(0, Finder())
-    sys.addaudithook(_audit)
-    _watch_lines()
+    if REACH:
+        builtins.__gate_hit__ = _hit
+    else:
+        builtins.__gate_wrap__ = wrap
+        sys.addaudithook(_audit)
+        _watch_lines()

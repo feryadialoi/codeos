@@ -874,6 +874,10 @@ branch merged into it to two temporary folders and runs the project's tests in b
 what every function of the changed files gets and gives back. Each recorded call is also made
 again with one argument changed, the same way in both. Then it compares the answers.
 
+In Python the test files that name what changed run first, and a difference they show ends the
+run. Otherwise all tests run once in each version, and the gate notes which of them enter a
+changed function; only those are recorded and compared, for the rest runs the same code in both.
+
 ```
 $ codeos gate --base main
 STOPPED: discount(price=-1) returns -1, now returns 0
@@ -890,8 +894,13 @@ Compared: 1 functions on 4 inputs from 1 tests and 21 generated ones; 5 changed 
 The answer is `WOULD MERGE` (exit code 0) only when all of this holds, else `STOPPED` (1):
 
 - Every changed function ran in both versions, on at least 3 different inputs when it takes
-  any, and gave the same answer: result, exception, and changes to its arguments.
-- Every changed line that can run was run by a test.
+  any, and gave the same answer: result, exception, and changes to its arguments. A Python
+  function that the tests call less often is called by the gate, with values the tests passed
+  elsewhere and values its type hints allow. Such calls count from 8 results on that are not
+  all the same; a call the gate had to stop (it wrote a file, say) never counts.
+- Every changed line that can run was run by a test, or by a call the gate made in both.
+- Every test ran to its end in both versions. A run that is out of time still shows the
+  differences it found, and says how many tests are left.
 - Constants, signatures and defaults are the same, and no public name is new or gone.
 - The new version's tests pass where the old version's did.
 - No other file changed what the gate can't see: dependencies, CI, data files, other languages.
@@ -910,7 +919,8 @@ a proof: speed, memory, races, what is written to files or sent over a network, 
 nobody tried are not compared.
 
 Python needs pytest and the project's dependencies in its environment (`--python` names
-another interpreter). Go needs a `go.mod`. The tests run on this machine as they would by
+another interpreter). When a test does not load because a package is not installed, the answer
+names the package, the test and the `pip install` command. Go needs a `go.mod`. The tests run on this machine as they would by
 hand; generated calls are kept from writing files, starting programs and using the network in
 Python, and are not made at all in Go files that import such packages.
 

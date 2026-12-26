@@ -117,9 +117,89 @@ fn an_input_the_old_version_answers_differently_each_time_is_left_out() {
         s.add(&json!({ "fn": "a.py::now", "k": "1", "in": "", "v": answer, "out": answer, "src": "real", "t": "t" }));
         s
     };
-    let (reasons, e) = compare::judge(&[], &Runs { old: side("1"), again: side("2"), new: side("3") });
+    let (reasons, e) = compare::judge(&[], &Runs { old: side("1"), again: side("2"), new: side("3"), ..Runs::default() });
     assert!(reasons.is_empty(), "{reasons:?}");
     assert_eq!(e.unsteady, 1);
-    let (reasons, _) = compare::judge(&[], &Runs { old: side("1"), again: side("1"), new: side("3") });
+    let (reasons, _) = compare::judge(&[], &Runs { old: side("1"), again: side("1"), new: side("3"), ..Runs::default() });
     assert_eq!(reasons[0].text, "now() 1, now 3");
+}
+
+#[test]
+fn a_function_no_test_calls_is_called_with_what_its_hints_and_the_tests_offer() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "class Cart:\n    def __init__(self, items):\n        self.items = items\n\n    def add(self, item):\n        self.items.append(item)\n\n    def label(self, prefix: str = \"n\"):\n        return prefix + str(len(self.items))\n\ndef pad(text: str, width: int):\n    return text + \" \" * width\n\ndef guess(thing, other):\n    return thing\n";
+    let r = Repo::new(&[("shop.py", code), ("test_shop.py", "import shop\n\ndef test_add():\n    for n in range(4):\n        shop.Cart([1] * n).add(n)\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    let same = code.replace("prefix + str(len(self.items))", "f\"{prefix}{len(self.items)}\"").replace("text + \" \" * width", "\"\".join([text, \" \" * width])");
+    r.commit("Tidy", &[("shop.py", &same)]);
+    let g = r.gate();
+    assert!(g.merge() && g.evidence.functions >= 2, "{}", text(&g));
+    r.commit("Pad less", &[("shop.py", &same.replace("\" \" * width", "\" \" * min(width, 50)"))]);
+    let g = r.gate();
+    assert_eq!(g.reasons[0].function, "shop.py::pad", "{}", text(&g));
+    r.commit("Other", &[("shop.py", &same.replace("    return thing\n", "    return other\n"))]);
+    let g = r.gate();
+    assert_eq!(g.reasons[0].text, "shop.py::guess changed and no input ran in both versions (the gate has no value for its parameter thing)");
+}
+
+#[test]
+fn a_call_the_gate_had_to_stop_is_no_evidence() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "def save(name: str, text: str):\n    with open(name + '.txt', 'w') as f:\n        f.write(text)\n    return len(text)\n";
+    let r = Repo::new(&[("disk.py", code), ("test_disk.py", "import disk\n\ndef test_it():\n    assert disk.save\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("disk.py", &code.replace("'w'", "\"w\"").replace("    return len(text)", "    n = len(text)\n    return n"))]);
+    let g = r.gate();
+    assert!(g.reasons.iter().any(|r| r.kind == "not-compared"), "{}", text(&g));
+}
+
+#[test]
+fn tests_that_did_not_finish_stop_and_a_difference_before_that_is_shown() {
+    if !has_pytest() {
+        return;
+    }
+    let slow = "import time, a\n\ndef test_first():\n    assert a.f(1) and a.f(2) and a.f(3)\n\ndef test_slow():\n    time.sleep(60)\n";
+    let r = Repo::new(&[("a.py", "def f(x):\n    return x + 1\n"), ("test_a.py", slow)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    let gate = |r: &Repo| {
+        let mut o = Options::new(r.0.path().to_path_buf());
+        o.timeout = Duration::from_secs(8);
+        run(&o).unwrap()
+    };
+    r.commit("f", &[("a.py", "def f(x):\n    return 1 + x\n")]);
+    let g = gate(&r);
+    assert_eq!(g.reasons[0].text, "1 of 2 tests of the old version did not finish in time (--timeout gives them more): test_a.py::test_slow", "{}", text(&g));
+    r.commit("f", &[("a.py", "def f(x):\n    return x + 2\n")]);
+    assert_eq!(gate(&r).reasons[0].function, "a.py::f");
+}
+
+#[test]
+fn only_the_tests_that_enter_what_changed_are_recorded_and_all_are_run() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "import functools\n\ndef f(x):\n    return x + 1\n\ndef g(x):\n    return x\n";
+    let tests = |n: usize, body: &str| (0..n).map(|i| format!("def test_{i}():\n    {body}\n\n")).collect::<String>();
+    let r = Repo::new(&[("a.py", code), ("test_g.py", &format!("from a import g\n\n{}", tests(5, "g(1)"))), ("test_z.py", "import a, functools\n\ndef test_z():\n    assert [functools.partial(a.__dict__['f'], n)() for n in range(4)]\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("f", &[("a.py", &code.replace("x + 1", "1 + x"))]);
+    let g = r.gate();
+    assert!(g.merge() && g.evidence.tests == 6 && g.evidence.real == 4, "{}", text(&g));
+}
+
+#[test]
+fn a_package_that_is_not_there_is_named_with_the_command() {
+    if !has_pytest() {
+        return;
+    }
+    let r = Repo::new(&[("a.py", "def f(x):\n    return x + 1\n"), ("test_a.py", "import no_such_thing_here, a\n\ndef test_f():\n    a.f(1)\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("f", &[("a.py", "def f(x):\n    return 1 + x\n")]);
+    let g = r.gate();
+    let said = g.reasons.iter().find(|r| r.kind == "missing").unwrap_or_else(|| panic!("{}", text(&g)));
+    assert!(said.text.starts_with("no_such_thing_here is not installed (needed by test_a.py): ") && said.text.ends_with(" -m pip install no_such_thing_here"), "{}", said.text);
 }
