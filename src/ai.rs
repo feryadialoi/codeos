@@ -101,52 +101,60 @@ pub fn response_text(v: &Value) -> Result<String, String> {
 
 impl Provider for Claude {
     fn complete(&self, request: &Request, cancel: &AtomicBool) -> Result<String, String> {
-        // The key and body go in on stdin, so they never show in the process list.
-        let config = format!(
-            "url = \"https://api.anthropic.com/v1/messages\"\nheader = \"content-type: application/json\"\nheader = {}\nheader = \"anthropic-version: 2026-10-21\"\ndata-binary = {}\n",
-            curl_quote(&format!("x-api-key: {}", self.key)),
-            curl_quote(&self.body(request).to_string())
-        );
-        let mut child = Command::new("curl")
-            .args(["-sS", "--max-time", "20", "-K", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("can't run curl: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(config.as_bytes());
+        match send(&self.key, &self.body(request), 20, cancel)? {
+            Some(v) => response_text(&v),
+            None => Ok(String::new()),
         }
-        let mut stdout = child.stdout.take();
-        let reader = std::thread::spawn(move || {
-            let mut s = String::new();
-            if let Some(o) = stdout.as_mut() {
-                let _ = o.read_to_string(&mut s);
-            }
-            s
-        });
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok(String::new());
-            }
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        let out = reader.join().unwrap_or_default();
-        let v: Value = serde_json::from_str(&out).map_err(|_| {
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                let _ = e.read_to_string(&mut err);
-            }
-            format!("Claude: {}", err.trim().lines().next().unwrap_or("no answer"))
-        })?;
-        response_text(&v)
     }
+}
+
+/// Sends one Messages API request with curl and gives back the answer's JSON, or None once
+/// `cancel` is set.
+pub fn send(key: &str, body: &Value, seconds: u64, cancel: &AtomicBool) -> Result<Option<Value>, String> {
+    // The key and body go in on stdin, so they never show in the process list.
+    let config = format!(
+        "url = \"https://api.anthropic.com/v1/messages\"\nheader = \"content-type: application/json\"\nheader = {}\nheader = \"anthropic-version: 2026-10-21\"\ndata-binary = {}\n",
+        curl_quote(&format!("x-api-key: {key}")),
+        curl_quote(&body.to_string())
+    );
+    let mut child = Command::new("curl")
+        .args(["-sS", "--max-time", &seconds.to_string(), "-K", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("can't run curl: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(o) = stdout.as_mut() {
+            let _ = o.read_to_string(&mut s);
+        }
+        s
+    });
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let out = reader.join().unwrap_or_default();
+    serde_json::from_str(&out).map(Some).map_err(|_| {
+        let mut err = String::new();
+        if let Some(mut e) = child.stderr.take() {
+            let _ = e.read_to_string(&mut err);
+        }
+        format!("Claude: {}", err.trim().lines().next().unwrap_or("no answer"))
+    })
 }
 
 /// The model's text made ready to show: no code fences, no text the file already has right

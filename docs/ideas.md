@@ -25,7 +25,7 @@ code or from Claude Code's own diff view. Status says what was decided.
 | # | Idea | What it does | Status |
 |---|---|---|---|
 | 6 | **Claims vs evidence** | When the agent says fixed, tested or done, check the session: did tests and shapes run after the last edit? Stale evidence is flagged | Open |
-| 7 | **Behavior diff** | Record functions' real inputs and outputs in test and shape runs; after an edit, show only calls whose result changed | Open |
+| 7 | **Behavior diff** | Record functions' real inputs and outputs in test and shape runs; after an edit, show only calls whose result changed | In work: `codeos gate` (Go, Python) |
 | 8 | **Mutation check** | Flip conditions in changed functions and rerun the tests that reach them; report the changes no test notices | Open |
 | 9 | **Confidence gutter** | Color each changed function: green (shape and mutation pass), yellow (tested), orange (compiles only), red (errors) | Open |
 | 10 | **Adversary** | A second agent writes shape cases aimed at breaking the finished work; breaks go back to the builder as failing shapes | Open |

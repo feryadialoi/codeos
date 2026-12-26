@@ -119,6 +119,23 @@ Diagnostics
 
 Add `--base main` to also check everything since the branch split from `main`. The exit code is 0 only when there are no errors and every test passed.
 
+### Can it merge without being read
+
+`codeos verify` checks one version. `codeos gate` compares two: it runs the base branch and your branch on the same inputs and stops at the first function that answers differently.
+
+```
+$ codeos gate
+STOPPED: discount(price=-1) returns -1, now returns 0
+
+  shop.py::discount
+    input  price=-1
+    old    returns -1
+    new    returns 0
+    from   tests/test_shop.py::test_discount, one argument changed by the gate
+```
+
+Commit first: it compares commits, not uncommitted work. The answer is `WOULD MERGE` when nothing it compared came out different and every changed line ran. It only merges when you add `--merge`. See [codeos gate](../agents.md#codeos-gate) for what it can't see.
+
 ## 7. Rename a symbol
 
 Run `codeos rename` with the position and the new name:
@@ -268,6 +285,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `symbols`, `deps`, `diagnostics`, `problems` | `codeos symbols`, `deps`, `diagnostics`, `problems` |
 | `find`, `syntax` | `codeos find`, `codeos syntax` |
 | `verify`, `test`, `debug_snapshot` | `codeos verify`, `test`, `debug` |
+| `gate` | `codeos gate`, which never merges from MCP |
 | `shape_check` | `codeos shape check` |
 | `rename`, `move` | `codeos rename`, `mv` |
 | `format` | `codeos format` |
@@ -365,6 +383,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos imports <file>...` | Remove unused imports and sort the rest, save, list the lines |
 | `codeos problems [<dir>] [--severity error\|warning]` | Every error and warning in the project |
 | `codeos verify [--base <ref>]` | Is the change OK |
+| `codeos gate [--base <ref>] [--request <text>]` | Can the branch merge without a person reading it |
 | `codeos rename <file>:<line>:<col> <new_name> [--dry-run]` | Rename in every file |
 | `codeos fix <file>:<line>:<col> [--end <line>:<col>] [--apply <number\|title>]` | List or apply quick fixes and refactors |
 | `codeos mv <from> <to>` | Move a file and update references |

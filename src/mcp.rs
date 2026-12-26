@@ -243,6 +243,21 @@ fn tools() -> Value {
             "annotations": read_only,
         },
         {
+            "name": "gate",
+            "description": "Can this committed branch merge without a person reading it? Runs the base and the branch on the same inputs (Go, Python): WOULD MERGE, or STOPPED with the function, input, old and new answer. Never merges.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "base": { "type": "string", "description": "Default main" },
+                    "head": { "type": "string", "description": "Default HEAD" },
+                    "request": { "type": "string", "description": "What was asked; default the commit messages" },
+                    "root": { "type": "string", "description": "Repository folder, when not the working directory" },
+                    "timeout": { "type": "integer", "minimum": 1, "description": "Seconds per test run, default 600" },
+                },
+            },
+            "annotations": read_only,
+        },
+        {
             "name": "shape_check",
             "description": "Checks the person's wanted outputs (shapes). For each that differs, the lines to add and drop: change the code, never the .out file, until it passes.",
             "inputSchema": {
@@ -689,6 +704,15 @@ fn answer(name: &str, args: &Value, sessions: &mut Sessions) -> Result<Answer, S
         let r = crate::verify::run(args["base"].as_str().filter(|b| !b.is_empty()), root_arg(args).as_deref(), args["related"] == true, timeout, false, sessions)?;
         return Ok(Answer::text(crate::verify::text(&r, args["verbose"] == true)));
     }
+    if name == "gate" {
+        let mut o = crate::gate::Options::new(root_arg(args).unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?));
+        let given = |key: &str| args[key].as_str().filter(|v| !v.is_empty()).map(str::to_string);
+        o.base = given("base");
+        o.head = given("head").unwrap_or(o.head);
+        o.request = given("request");
+        o.timeout = std::time::Duration::from_secs(args["timeout"].as_u64().unwrap_or(600));
+        return crate::gate::run(&o).map(|r| Answer::text(crate::gate::text(&r)));
+    }
     if name == "shape_check" {
         let top = crate::shape::top(args["dir"].as_str().filter(|d| !d.is_empty()).map(std::path::Path::new));
         let names: Vec<String> = args["names"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -1083,7 +1107,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "preview", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports", "run_code"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "preview", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "gate", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports", "run_code"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }

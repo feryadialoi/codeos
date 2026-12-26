@@ -20,6 +20,7 @@ Agent skills teach agents both halves, and how to make CodeOS color themes; see
     [fix](#codeos-fix) · [edit](#codeos-edit)
   - [The background daemon](#the-background-daemon)
 - [Verify your change](#codeos-verify)
+- [Merge without reading](#codeos-gate)
 - [Debug snapshots](#debug-snapshots)
 - [MCP server](#mcp-server)
 - [Review Agent Work](#review-agent-work)
@@ -865,6 +866,63 @@ untested callers are listed but do not fail it. With nothing changed it says so 
 not be checked, such as a language server that is not installed). The tests run in your
 process; the language server half goes through the [daemon](#the-background-daemon).
 
+### codeos gate
+
+`codeos gate [--base <ref>] [--head <ref>] [--request <text>] [--merge] [--json]` answers
+whether a branch may be merged without a person reading it. It writes the base branch and the
+branch merged into it to two temporary folders and runs the project's tests in both, recording
+what every function of the changed files gets and gives back. Each recorded call is also made
+again with one argument changed, the same way in both. Then it compares the answers.
+
+```
+$ codeos gate --base main
+STOPPED: discount(price=-1) returns -1, now returns 0
+
+Compared: 1 functions on 4 inputs from 1 tests and 21 generated ones; 5 changed lines run
+
+  shop.py::discount
+    input  price=-1
+    old    returns -1
+    new    returns 0
+    from   tests/test_shop.py::test_discount, one argument changed by the gate
+```
+
+The answer is `WOULD MERGE` (exit code 0) only when all of this holds, else `STOPPED` (1):
+
+- Every changed function ran in both versions, on at least 3 different inputs when it takes
+  any, and gave the same answer: result, exception, and changes to its arguments.
+- Every changed line that can run was run by a test.
+- Constants, signatures and defaults are the same, and no public name is new or gone.
+- The new version's tests pass where the old version's did.
+- No other file changed what the gate can't see: dependencies, CI, data files, other languages.
+
+Changes to comments, docstrings, formatting, docs and tests alone merge without a run.
+Inputs that the old version answers differently from one run to the next are left out.
+
+With `ANTHROPIC_API_KEY` set, a difference that was found is compared with the request
+(`--request`, `--request-file`, else the branch's commit messages) by a model, and merges when
+every difference is what was asked. The diff and the request are sent to Anthropic for that. A
+model is never asked to excuse something that did not run.
+
+Nothing is merged without `--merge`, which moves the base branch to exactly what was run and
+fails if the branch moved meanwhile. The same inputs giving the same answers is evidence, not
+a proof: speed, memory, races, what is written to files or sent over a network, and inputs
+nobody tried are not compared.
+
+Python needs pytest and the project's dependencies in its environment (`--python` names
+another interpreter). Go needs a `go.mod`. The tests run on this machine as they would by
+hand; generated calls are kept from writing files, starting programs and using the network in
+Python, and are not made at all in Go files that import such packages.
+
+As a pull request check in GitHub Actions, after the steps that install the project:
+
+```yaml
+- uses: actions/checkout@v7
+  with: { fetch-depth: 0 }
+- run: codeos gate --base "origin/$GITHUB_BASE_REF" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+  shell: bash
+```
+
 ### codeos shape
 
 Program by showing the result instead of describing it. A shape is a command (requests to an
@@ -965,6 +1023,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `debug_snapshot` | `breakpoints` (a list of `file:line`), `when`, `run`, `hits`, `timeout` | `codeos debug` |
 | `test` | `file`, `line` (optional), `timeout`; or `changed`, `base` (optional) instead of a file | `codeos test` |
 | `verify` | `base`, `timeout` (both optional) | `codeos verify` |
+| `gate` | `base`, `head`, `request`, `root`, `timeout` (all optional); it never merges | `codeos gate` |
 | `shape_check` | `dir`, `names` (both optional) | `codeos shape check` |
 | `review_comments` | `all`, `branch` (both optional) | `codeos review comments` |
 | `review_done` | `id`, `reply` (optional), `branch` | `codeos review done` |

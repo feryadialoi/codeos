@@ -1,4 +1,6 @@
 //! CodeOS: a code editor for the terminal.
+// The list of MCP tools is one json! value, longer than the default limit takes.
+#![recursion_limit = "256"]
 
 mod actions;
 mod annotate;
@@ -67,6 +69,7 @@ mod csv;
 mod gowork;
 mod gherkin;
 mod robot;
+mod gate;
 mod gitview;
 mod branches;
 mod lazygit;
@@ -162,6 +165,7 @@ Usage: codeos [PATH]
        codeos review comments [--all] | done <id> [reply]
        codeos test <file>[:<line>] | --changed [--base <ref>] [--json]
        codeos verify [--base <ref>] [--timeout <secs>] [--json]
+       codeos gate [--base <ref>] [--head <ref>] [--request <text>] [--merge] [--json]
        codeos shape new <name> -- <command> | check [<name>...] [--json] | list
        codeos mv <from> <to> [--dry-run] [--json]
        codeos deps <file> [--json]
@@ -197,6 +201,7 @@ fn main() -> io::Result<()> {
         Some("review") => std::process::exit(comments::cli(&args[1..])),
         Some("test") => std::process::exit(testcli::cli(&args[1..])),
         Some("verify") => std::process::exit(verify::cli(&args[1..])),
+        Some("gate") => std::process::exit(gate::cli(&args[1..])),
         Some("find") => std::process::exit(structfind::find_cli(&args[1..])),
         Some("syntax") => std::process::exit(structfind::syntax_cli(&args[1..])),
         Some("shape") => std::process::exit(shape::cli(&args[1..])),

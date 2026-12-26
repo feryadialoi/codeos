@@ -292,6 +292,7 @@ the final say over what lands in your checkout.
 | Agent | Which project files a file imports and which import it | `codeos deps <file>` |
 | Agent | Before editing a function: its docs, source, types, callers and tests in one call, within a token budget | `codeos context <file>:<line>:<col> [--budget N]` |
 | Agent | After editing: is my change OK? Errors, tests of what changed, untested callers | `codeos verify [--base <ref>]` |
+| You and an agent | May this branch be merged without anyone reading it? Runs the old and the new version on the same inputs (Go, Python) and names the function and input that answer differently | `codeos gate [--base <ref>] [--request <text>] [--merge]` |
 | You and an agent | Program by showing the result: save a command's output, edit it into what it should print, and the difference is the agent's task | `codeos shape new <name> -- <command>`, `codeos shape check` |
 | Agent | Replace or insert a function by name, rename, add or remove a parameter (every call follows), then see the diagnostics | `codeos edit replace\|insert-after\|insert-before\|rename-param\|add-param\|remove-param <file> <symbol> ...`; `codeos edit safe-delete <file> <symbol>` deletes only when nothing uses it |
 | Agent | Put arguments on one line or separate lines, move an argument or statement, surround lines with `if` or `for`, remove what surrounds them (Rust, Go, Java; the tool is `structural_edit`) | `codeos edit structural <action> <file>:<line>:<col>` |
