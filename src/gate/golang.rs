@@ -55,12 +55,26 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
             (first, watch) = (shallow, stage(How::Shallow));
         }
     }
+    // Tests that failed or ended their process in one run and not in another left calls
+    // unrecorded that may be the difference. Most often two runs wanted the same port or file:
+    // once more, one after the other. What is still incomplete is no evidence.
+    let failed = |r: &Run| r.side.tests.iter().filter(|t| !t.1.0).map(|t| t.0.clone()).collect::<Vec<_>>();
+    if first.iter().all(|r| r.side.ended) && (first.iter().any(|r| r.partial) || first[1..].iter().any(|r| failed(r) != failed(&first[0]))) {
+        let second = [watch.side(old, "old", &[])?, watch.side(old, "again", &[])?, watch.side(new, "new", &[])?];
+        if second.iter().filter(|r| r.partial).count() <= first.iter().filter(|r| r.partial).count() {
+            first = second;
+        }
+    }
     let mut runs = watch.compare(first, old, new)?;
     // Then changed inputs, when nothing stops the merge yet but too few inputs. They can leave
     // the program in a state in which its tests hang or fail, so only the calls count.
     if o.generate > 0 && super::compare::judge(files, &runs).0.iter().all(|r| r.kind == "not-compared") {
         let made = stage(How::Generate);
-        let mut made = made.compare(made.three(old, new)?, old, new)?;
+        let first = made.three(old, new)?;
+        // Calls that end the new version and not the old one are a difference by themselves.
+        let ends = first[2].partial && !first[0].partial && !first[1].partial;
+        let mut made = made.compare(first, old, new)?;
+        runs.new.ended &= !ends;
         // An input that one of the tests uses as well has its answer already.
         let real: BTreeSet<(String, String)> = runs.old.records.iter().flat_map(|(f, of)| of.keys().map(|k| (f.clone(), k.clone()))).collect();
         let only_new = |s: &mut Side| s.records.iter_mut().for_each(|(f, of)| of.retain(|k, _| !real.contains(&(f.clone(), k.clone()))));
@@ -126,7 +140,12 @@ impl Stage<'_> {
         let [mut a, mut a2, mut b] = first;
         // Tests whose result with the probe says nothing.
         let mut plain: BTreeSet<String> = BTreeSet::new();
+        let ended = [&a, &a2, &b].map(|r| !r.partial);
         self.without_probe(old, new, &mut plain, &mut [(&mut a, false), (&mut a2, false), (&mut b, true)])?;
+        for (r, ended) in [&mut a, &mut a2, &mut b].into_iter().zip(ended) {
+            // Its tests may all pass without the probe; what they called is not known.
+            r.side.ended &= ended;
+        }
         let cut = Cut::of(&[&a, &a2, &b]);
         let mut runs = Runs { old: self.compared(&a, &cut), again: self.compared(&a2, &cut), new: self.compared(&b, &cut), more: Vec::new() };
         let mut olds = vec![a, a2];
@@ -938,6 +957,19 @@ mod tests {
         assert_eq!(judged(&[X], &[X], &[Y, r#"{"fn":"a.go::F","off":"real"}"#], &[], &c), ["answer"]);
         // Nor can a later run that stopped early show that the old version moves.
         assert_eq!(judged(&[X], &[X], &[Y], &[(&[X, Y, r#"{"fn":"a.go::F","off":"real"}"#], &[Y])], &c), ["answer"]);
+    }
+
+    #[test]
+    fn a_run_that_was_cut_short_is_no_evidence() {
+        let c = change("G");
+        let o = Options::new(PathBuf::new());
+        let files = [&c];
+        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch };
+        let run = |partial| Run { partial, side: Side { ended: true, ..Side::default() }, ..recorded(&[X]) };
+        let finished = |runs: [Run; 3]| stage.compare(runs, Path::new(""), Path::new("")).unwrap().finished();
+        assert!(finished([run(false), run(false), run(false)]));
+        assert!(!finished([run(true), run(false), run(false)]));
+        assert!(!finished([run(false), run(false), run(true)]));
     }
 
     #[test]
