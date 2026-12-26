@@ -92,6 +92,16 @@ func main() {
 		check(err)
 		list = strings.Split(string(data), "\n")
 	}
+	names := []string{}
+	for _, f := range list {
+		if f = strings.TrimSpace(f); strings.HasSuffix(f, ".go") {
+			names = append(names, path.Base(f))
+		}
+	}
+	if len(names) <= 50 { // a change; with the whole project no line moves between the runs
+		probe = bytes.Replace(probe, []byte("var sourceFiles []string"),
+			[]byte(fmt.Sprintf("var sourceFiles = %#v", names)), 1)
+	}
 	want := map[string]bool{}
 	for _, f := range strings.Split(*funcs, ",") {
 		if f = strings.TrimSpace(f); f != "" {
