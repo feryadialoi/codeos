@@ -235,10 +235,10 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
             _ => {
                 // First the tests of the changed packages: most differences show there, in
                 // seconds. Only when they show none is the whole suite run, and only its
-                // answer can be a merge.
+                // answer can be a merge. Nor does the whole suite finish when a part did not.
                 let runs = |all: bool| golang::run(o, dir.path(), &old, &new, &files, all).map(|r| compare::judge(&files, &r));
                 let quick = runs(false);
-                if matches!(&quick, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty())) { quick } else { runs(true) }
+                if matches!(&quick, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED))) { quick } else { runs(true) }
             }
         };
         match answer {

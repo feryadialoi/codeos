@@ -230,7 +230,10 @@ fn a_difference_is_dropped_only_when_the_old_version_differs_from_itself() {
     assert_eq!(judged(vec![(1, ran(&["3"], true), ran(&["2"], true))]).0, ["answer"]);
     // Only the new version is unsteady: the change may have made it so.
     assert_eq!(judged(vec![(1, ran(&["1"], true), ran(&["2"], true)), (1, ran(&["1"], true), ran(&["1"], true))]).0, ["unsteady"]);
-    // Not seen again: it stands.
+    // Not seen again, by the old version not even in the second run.
+    let once = Runs { old: ran(&["1"], true), again: ran(&[], true), new: ran(&["2"], true), more: vec![(0, ran(&[], true), ran(&[], true))], ..Runs::default() };
+    assert_eq!(compare::judge(&[], &once).0[0].kind, "unsteady");
+    // Seen twice and then no more, because the test ran alone: it stands.
     assert_eq!(judged(vec![(1, ran(&[], true), ran(&[], true))]).0, ["answer"]);
 }
 
@@ -245,6 +248,18 @@ fn a_test_that_fails_now_and_then_only_with_the_change_stops() {
     assert_eq!(judged(false, vec![pair(true, true)]), ["unsteady"]);
     assert_eq!(judged(true, vec![pair(true, false), pair(true, true)]), ["unsteady"]);
     assert_eq!(judged(false, vec![pair(true, true), pair(false, true)]), Vec::<&str>::new());
+}
+
+#[test]
+fn a_function_that_differs_from_itself_still_stops_on_a_difference_seen_once() {
+    let side = |one: &str, two: &str| {
+        let mut s = ran(&[one], true);
+        s.add(&json!({ "fn": "a.py::f", "k": "2", "in": "x=2", "v": two, "out": two, "src": "real", "t": "t" }));
+        s
+    };
+    let judged = |more| compare::judge(&[], &Runs { old: side("1", "a"), again: side("1", "b"), new: side("2", "c"), more, ..Runs::default() }).0;
+    assert_eq!(judged(Vec::new())[0].kind, "unsteady");
+    assert_eq!(judged(vec![(0, side("1", "d"), side("2", "e"))])[0].kind, "answer");
 }
 
 #[test]

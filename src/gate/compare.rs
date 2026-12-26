@@ -91,6 +91,10 @@ enum Fate {
 }
 
 impl Runs {
+    pub fn finished(&self) -> bool {
+        self.old.ended && self.again.ended && self.new.ended
+    }
+
     /// `get` finds the answer in a run, if it has one.
     fn fate<'a, T: PartialEq + 'a>(&'a self, get: impl Fn(&'a Side) -> Option<T>) -> Fate {
         let mut old = vec![(0, get(&self.old)), (0, get(&self.again))];
@@ -105,6 +109,9 @@ impl Runs {
         if varies(&old) {
             Fate::Noise
         } else if varies(&new) || again.iter().any(|(a, b)| a.1 == b.1) {
+            Fate::Sometimes
+        } else if again.is_empty() && !self.more.is_empty() && old[1..].iter().all(|a| a.1.is_none()) {
+            // Not even the old version comes to this input twice (a counter, a goroutine's turn).
             Fate::Sometimes
         } else if again.is_empty() {
             Fate::Open
@@ -266,6 +273,8 @@ impl Side {
     }
 }
 
+pub const UNFINISHED: &str = "did not finish";
+
 /// Inputs a changed function must have been compared on, when it takes any.
 const ENOUGH: usize = 3;
 
@@ -283,9 +292,9 @@ fn not_run(runs: &Runs) -> Vec<Reason> {
         if side.passed() == 0 {
             out.push(Reason::new("not-run", format!("no test passed in the {which} version{}{why}", if why.is_empty() { "" } else { ": " })));
         } else if left > 0 {
-            out.push(Reason::new("not-run", format!("{left} of {} tests of the {which} version did not finish in time (--timeout gives them more): {}", side.collected.len(), side.unfinished(&side.collected).next().unwrap())));
+            out.push(Reason::new("not-run", format!("{left} of {} tests of the {which} version {UNFINISHED} in time (--timeout gives them more): {}", side.collected.len(), side.unfinished(&side.collected).next().unwrap())));
         } else if !side.ended {
-            out.push(Reason::new("not-run", format!("the tests of the {which} version did not finish{}{why}", if why.is_empty() { "" } else { ": " })));
+            out.push(Reason::new("not-run", format!("the tests of the {which} version {UNFINISHED}{}{why}", if why.is_empty() { "" } else { ": " })));
         }
     }
     if runs.all.is_some() {
@@ -294,7 +303,7 @@ fn not_run(runs: &Runs) -> Vec<Reason> {
         if let Some((side, which)) = [(&runs.old, "old"), (&runs.again, "old"), (&runs.new, "new")].into_iter().max_by_key(|s| s.0.unfinished(&runs.needed).count())
             && let Some(test) = side.unfinished(&runs.needed).next()
         {
-            out.push(Reason::new("not-run", format!("{} of {} tests that run what changed did not finish in the {which} version (--timeout gives them more): {test}", side.unfinished(&runs.needed).count(), runs.needed.len())));
+            out.push(Reason::new("not-run", format!("{} of {} tests that run what changed {UNFINISHED} in the {which} version (--timeout gives them more): {test}", side.unfinished(&runs.needed).count(), runs.needed.len())));
         }
     }
     out
@@ -313,7 +322,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         let say = |ok: bool, why: &str| if ok { "passes".to_string() } else { format!("fails: {why}") };
         match fate {
             Fate::Noise => {}
-            Fate::Sometimes => unchecked.push(Reason::new("unsteady", format!("test {name} {} with the change, but not in every run", if *passed { "passes" } else { "fails" }))),
+            Fate::Sometimes => unchecked.push(Reason::new("unsteady", format!("test {name} {} with the change, but that was not seen in every run", if *passed { "passes" } else { "fails" }))),
             Fate::Repeats | Fate::Open => differences.push((2, name.len(), Reason { kind: "test", text: format!("test {name} {}", if *passed { "passes only with the change" } else { "fails with the change" }), function: format!("test {name}"), input: String::new(), old: say(*before, was), new: say(*passed, why), ..Reason::default() })),
         }
     }
@@ -341,7 +350,8 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             }
             // Unsteady is no evidence of being the same either.
             if !runs.steady(name, k) {
-                unsteady += 1;
+                // In a run that was cut short, one that is not there says nothing at all.
+                unsteady += usize::from(runs.finished() || runs.again.records.get(name).is_some_and(|r| r.contains_key(k)));
                 continue;
             }
             both_ran.extend(x.ran.iter().map(|l| (true, l)));
@@ -362,11 +372,15 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         }
         let mut worst = None;
         let mut sometimes = None;
+        // Where the old version differs from itself, a difference that was not seen again is
+        // most likely more of that. It still stops, and does not claim to know why.
+        let doubtful = unsteady > 0 || differing.get(name).is_some_and(|d| d.iter().any(|d| d.0 == Fate::Noise));
         for (fate, _, x, y) in differing.get(name).into_iter().flatten() {
             match fate {
                 Fate::Noise => unsteady += 1,
                 _ if x.source == Source::Definition => differences.push((1, x.shown().len(), difference("definition", name, x, Some(y)))),
                 Fate::Sometimes => sometimes = sometimes.or(Some((x, y))),
+                Fate::Open if doubtful => sometimes = sometimes.or(Some((x, y))),
                 Fate::Repeats | Fate::Open => worst = worst.or(Some((x, y))),
             }
         }
@@ -382,7 +396,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             differences.push((if here.is_some() { 0 } else { 3 }, x.input.len(), difference("answer", name, x, Some(y))));
         } else if let Some((x, y)) = sometimes {
             // The change may have made it so: a race, or an answer that now depends on chance.
-            unchecked.push(Reason::new("unsteady", format!("{}, but not in every run", difference("answer", name, x, Some(y)).text)));
+            unchecked.push(Reason::new("unsteady", format!("{}, but that was not seen in every run", difference("answer", name, x, Some(y)).text)));
         }
         let was_defined = a.contains_key("def") || here.is_some_and(|f| f.old.is_some());
         if !was_defined && (b.contains_key("def") || here.is_some_and(|f| f.new.is_some())) && is_new_api(name) && !b.get("def").is_some_and(|d| imported(d.shown(), name)) {

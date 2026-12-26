@@ -45,8 +45,10 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
     });
     let mut runs = Runs { old: a.map_err(lost)??, again: a2.map_err(lost)??, new: b?, ..Runs::default() };
     let mut round = 0;
-    // The probe does not say which test made a call, so all of them run again.
-    runs.settle(2, |_| {
+    // The probe does not say which test made a call, so all of them run again; once only when
+    // they take longer than there is time for, which stops the merge already.
+    let rounds = if runs.finished() { 2 } else { 1 };
+    runs.settle(rounds, |_| {
         round += 1;
         let (a, b) = std::thread::scope(|s| {
             let a = s.spawn(|| one(old, &format!("old-{round}")));

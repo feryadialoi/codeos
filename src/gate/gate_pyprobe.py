@@ -1240,10 +1240,11 @@ _left = {}
 # Before Python 3.12 watching slows every call in the process. It is on while a changed function
 # runs, and all the time only for the code in `_stray`, which runs in no such call.
 _stray = set()
+_own = {}       # changed function: its code and that of its comprehensions
 _trace = [None]
 
 
-def _watch_code(code, rel, name=""):
+def _watch_code(code, rel, name="", owner=None):
     own = set()
     if hasattr(code, "co_lines"):
         own.update(n for _, _, n in code.co_lines() if n)
@@ -1254,15 +1255,26 @@ def _watch_code(code, rel, name=""):
         _left[code] = own
         if hasattr(sys, "monitoring"):
             sys.monitoring.set_local_events(4, code, sys.monitoring.events.LINE)
-        elif "%s::%s" % (rel, name) not in FOCUS or name.split(".")[-1] in SKIP or code.co_flags & (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR):
+        elif owner:
+            _own.setdefault(owner, []).append(code)
+        else:
             _stray.add(code)
     for c in code.co_consts:
         if isinstance(c, types.CodeType):
-            _watch_code(c, rel, (name + "." if name else "") + c.co_name)
+            if c.co_name in ("<listcomp>", "<setcomp>", "<dictcomp>", "<genexpr>"):
+                _watch_code(c, rel, name, owner)
+                continue
+            inner = (name + "." if name else "") + c.co_name
+            fn = "%s::%s" % (rel, inner)
+            known = fn in FOCUS and c.co_name not in SKIP and not c.co_flags & (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR)
+            _watch_code(c, rel, inner, fn if known else None)
 
 
 def _run(fn, raw, args, kwargs):
-    if _trace[0] is None or fn not in FOCUS or sys.gettrace() is not None:
+    if _trace[0] is None or fn not in _own or sys.gettrace() is not None:
+        return raw(*args, **kwargs)
+    if not any(_left.get(c) for c in _own[fn]):
+        del _own[fn]
         return raw(*args, **kwargs)
     sys.settrace(_trace[0])
     try:

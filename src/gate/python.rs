@@ -237,7 +237,9 @@ impl Runner<'_> {
         let (a, a2, b) = three(pass)?;
         let mut runs = Runs { old: a, again: a2, new: b, ..Runs::default() };
         let mut new_again = None;
-        runs.settle(3, |only| {
+        // Runs that are out of time stop the merge already: once more is enough for what they show.
+        let rounds = if runs.finished() { 3 } else { 1 };
+        runs.settle(rounds, |only| {
             let twice = match &new_again {
                 Some(t) => t,
                 None => new_again.insert(twin(self.new, "ne2")?),
