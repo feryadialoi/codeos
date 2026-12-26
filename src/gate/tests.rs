@@ -150,7 +150,10 @@ fn a_difference_is_dropped_only_when_the_old_version_differs_from_itself() {
     assert_eq!(judged(vec![(1, ran(&["3"], true), ran(&["2"], true))]).0, ["answer"]);
     // Only the new version is unsteady: the change may have made it so.
     assert_eq!(judged(vec![(1, ran(&["1"], true), ran(&["2"], true)), (1, ran(&["1"], true), ran(&["1"], true))]).0, ["unsteady"]);
-    // Not seen again: it stands.
+    // Not seen again, by the old version not even in the second run.
+    let once = Runs { old: ran(&["1"], true), again: ran(&[], true), new: ran(&["2"], true), more: vec![(0, ran(&[], true), ran(&[], true))] };
+    assert_eq!(compare::judge(&[], &once).0[0].kind, "unsteady");
+    // Seen twice and then no more, because the test ran alone: it stands.
     assert_eq!(judged(vec![(1, ran(&[], true), ran(&[], true))]).0, ["answer"]);
 }
 

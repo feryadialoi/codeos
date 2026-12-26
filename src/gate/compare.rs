@@ -74,6 +74,10 @@ enum Fate {
 }
 
 impl Runs {
+    pub fn finished(&self) -> bool {
+        self.old.ended && self.again.ended && self.new.ended
+    }
+
     /// `get` finds the answer in a run, if it has one.
     fn fate<'a, T: PartialEq + 'a>(&'a self, get: impl Fn(&'a Side) -> Option<T>) -> Fate {
         let mut old = vec![(0, get(&self.old)), (0, get(&self.again))];
@@ -88,6 +92,9 @@ impl Runs {
         if varies(&old) {
             Fate::Noise
         } else if varies(&new) || again.iter().any(|(a, b)| a.1 == b.1) {
+            Fate::Sometimes
+        } else if again.is_empty() && !self.more.is_empty() && old[1..].iter().all(|a| a.1.is_none()) {
+            // Not even the old version comes to this input twice (a counter, a goroutine's turn).
             Fate::Sometimes
         } else if again.is_empty() {
             Fate::Open
@@ -229,6 +236,8 @@ impl Side {
     }
 }
 
+pub const UNFINISHED: &str = "did not finish";
+
 /// Inputs a changed function must have been compared on, when it takes any.
 const ENOUGH: usize = 3;
 
@@ -244,7 +253,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             let why = side.tail.trim();
             unchecked.push(Reason::new("not-run", format!("no test passed in the {which} version{}{why}", if why.is_empty() { "" } else { ": " })));
         } else if !side.ended {
-            unchecked.push(Reason::new("not-run", format!("the tests of the {which} version did not finish")));
+            unchecked.push(Reason::new("not-run", format!("the tests of the {which} version {UNFINISHED}")));
         }
     }
     for (fate, name) in runs.differing_tests() {

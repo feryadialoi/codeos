@@ -241,7 +241,8 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
         if !related.is_empty() {
             answer = runs(&related).map(|r| compare::judge(&files, &r));
         }
-        if !matches!(&answer, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty())) {
+        // Nor does the whole suite finish when a part of it did not.
+        if !matches!(&answer, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.ends_with(compare::UNFINISHED))) {
             answer = runs(&[]).map(|r| compare::judge(&files, &r));
         }
         match answer {
