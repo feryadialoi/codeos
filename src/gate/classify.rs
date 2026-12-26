@@ -61,24 +61,41 @@ pub struct Change {
     pub is_new: bool,
 }
 
+fn is_terms(upper: &str) -> bool {
+    ["LICENSE", "LICENCE", "COPYING", "NOTICE", "CODEOWNERS"].iter().any(|p| upper.starts_with(p))
+}
+
 /// A file that only tells people something.
 fn is_docs(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let upper = name.to_uppercase();
     let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    // Whose terms the code is under and who must review it are for a person.
+    if is_terms(&upper) {
+        return false;
+    }
     matches!(ext, "md" | "rst" | "adoc" | "markdown")
-        || ["LICENSE", "AUTHORS", "CONTRIBUTORS", "CHANGELOG", "CHANGES", "NOTICE", "CODEOWNERS", "README", "COPYING"].iter().any(|p| upper.starts_with(p))
-        || (matches!(ext, "txt" | "png" | "svg" | "gif" | "jpg" | "jpeg" | "webp" | "css" | "html") && path.split('/').any(|d| matches!(d, "docs" | "doc")))
+        || ["AUTHORS", "CONTRIBUTORS", "CHANGELOG", "CHANGES", "README"].iter().any(|p| upper.starts_with(p) && matches!(ext, "" | "txt"))
+        || (!name.starts_with("requirements") && matches!(ext, "txt" | "png" | "svg" | "gif" | "jpg" | "jpeg" | "webp" | "css" | "html") && path.split('/').any(|d| matches!(d, "docs" | "doc")))
 }
 
-/// A test, or what tests read.
+/// A test, or what tests read. Code in a folder of tests is one only at the top of the project:
+/// deeper down it can be a testing library that the project gives its users.
 pub fn is_test(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    name.ends_with("_test.go")
-        || name.ends_with("_test.py")
-        || (name.starts_with("test_") && name.ends_with(".py"))
-        || name == "conftest.py"
-        || path.split('/').rev().skip(1).any(|d| matches!(d, "tests" | "test" | "testdata" | "test_data"))
+    let mut folders = path.split('/').rev().skip(1);
+    match name.rsplit_once('.').map_or("", |(_, e)| e) {
+        "go" => name.ends_with("_test.go") || folders.any(|d| d == "testdata"),
+        "py" => name.ends_with("_test.py") || name.starts_with("test_") || name == "conftest.py" || path.starts_with("tests/") || path.starts_with("test/"),
+        _ if Language::detect_builtin(Path::new(path)).is_some_and(|l| matches!(l, Language::Rust | Language::JavaScript | Language::TypeScript | Language::Tsx | Language::Java | Language::C | Language::Cpp)) || name.ends_with(".pyi") => false,
+        _ => folders.any(|d| matches!(d, "tests" | "test" | "testdata" | "test_data")),
+    }
+}
+
+/// The functions of a file and their lines, from 1; none when it does not parse.
+pub fn function_lines(path: &str, text: &str) -> Vec<(String, (usize, usize))> {
+    let Some(p) = Language::detect_builtin(Path::new(path)).and_then(|l| parts(l, text)) else { return Vec::new() };
+    p.functions.into_iter().map(|(n, f)| (n, f.lines)).collect()
 }
 
 /// The changed files between two trees.
@@ -149,7 +166,9 @@ fn sort(c: &mut Change, old: Option<&str>, new: Option<&str>) -> Kind {
 
 fn other(path: &str) -> &'static str {
     let name = path.rsplit('/').next().unwrap_or(path);
-    if path.starts_with(".github/") || matches!(name, ".travis.yml" | "appveyor.yml" | "azure-pipelines.yml" | ".gitlab-ci.yml") {
+    if is_terms(&name.to_uppercase()) {
+        "it changes the terms of the code or who must review it"
+    } else if path.starts_with(".github/") || matches!(name, ".travis.yml" | "appveyor.yml" | "azure-pipelines.yml" | ".gitlab-ci.yml") {
         "it changes what CI runs, which running the code can't show"
     } else if matches!(name, "go.mod" | "go.sum" | "pyproject.toml" | "setup.py" | "setup.cfg" | "package.json" | "Cargo.toml" | "Cargo.lock" | "uv.lock" | "poetry.lock" | "tox.ini") || name.starts_with("requirements") {
         "it changes dependencies or packaging, which running the code here can't show"
@@ -391,6 +410,20 @@ mod tests {
         assert!(matches!(sorted("go.mod", "module a\n", "module b\n").kind, Kind::Other(w) if w.contains("dependencies")));
         assert!(matches!(sorted("a.rs", "fn a() {}", "fn a() { b() }").kind, Kind::Other(w) if w.contains("not compared")));
         assert_eq!(sorted("a.rs", "fn a() {}", "// a\nfn a() {}").kind, Kind::Same);
+    }
+
+    #[test]
+    fn a_shipped_testing_library_and_code_owners_are_neither_tests_nor_docs() {
+        for p in ["a_test.go", "pkg/testdata/a.go", "tests/helpers.py", "pkg/tests/test_a.py", "tests/data/a.json"] {
+            assert!(is_test(p), "{p}");
+        }
+        for p in ["pkg/testing/util.py", "pkg/test/client.py", "test/server.go", "pkg/tests/base.py", "pkg/test/a.pyi"] {
+            assert!(!is_test(p), "{p}");
+        }
+        for p in ["LICENSE.md", ".github/CODEOWNERS", "docs/requirements.txt", "changes.py"] {
+            assert!(!is_docs(p), "{p}");
+        }
+        assert!(is_docs("README.md") && is_docs("CHANGES") && is_docs("docs/a.txt"));
     }
 
     #[test]

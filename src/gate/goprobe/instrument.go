@@ -65,6 +65,7 @@ func main() {
 	files := flag.String("files", "", "files relative to root, comma separated, or @file with one per line")
 	funcs := flag.String("funcs", "", "only these functions: Name, Recv.Name or file.go::Recv.Name")
 	gen := flag.Bool("gen", false, "let the wrappers make generated calls (also needs GATE_GEN at run time)")
+	tests := flag.Bool("tests", false, "mark the tests, so that a record has the name of the test that made the call")
 	rt := flag.String("runtime", "", "path of runtime.go, by default next to this file")
 	flag.Parse()
 	if *root == "" || *files == "" {
@@ -91,6 +92,16 @@ func main() {
 		data, err := os.ReadFile((*files)[1:])
 		check(err)
 		list = strings.Split(string(data), "\n")
+	}
+	names := []string{}
+	for _, f := range list {
+		if f = strings.TrimSpace(f); strings.HasSuffix(f, ".go") {
+			names = append(names, path.Base(f))
+		}
+	}
+	if len(names) <= 50 { // a change; with the whole project no line moves between the runs
+		probe = bytes.Replace(probe, []byte("var sourceFiles []string"),
+			[]byte(fmt.Sprintf("var sourceFiles = %#v", names)), 1)
 	}
 	want := map[string]bool{}
 	for _, f := range strings.Split(*funcs, ",") {
@@ -122,6 +133,11 @@ func main() {
 		if text != nil {
 			out[f] = text
 			usedMods[mod.dir] = mod
+		}
+	}
+	if *tests {
+		for _, mod := range usedMods {
+			in.tests(mod, out)
 		}
 	}
 	// Everything is computed from the original tree; only now is it changed.
@@ -494,6 +510,64 @@ func mode(t ast.Expr) byte {
 		return 't'
 	}
 	return '.'
+}
+
+var testName = regexp.MustCompile(`^(Test|Example|Fuzz)([^\p{Ll}]|$)`)
+
+// tests puts the name of each test function of a module in front of its first
+// statement. No line moves, and a file that does not parse stays as it is.
+func (in *instrumenter) tests(mod *module, out map[string][]byte) {
+	filepath.Walk(mod.dir, func(p string, i os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := i.Name()
+		if i.IsDir() {
+			if p != mod.dir && (name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || in.module(p) != mod) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !i.Mode().IsRegular() || !strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(p)
+		if err != nil || bytes.Contains(src, []byte(probeDir)) {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
+		if err != nil {
+			return nil
+		}
+		off := func(p token.Pos) int { return fset.PositionFor(p, false).Offset }
+		rel, _ := filepath.Rel(mod.dir, filepath.Dir(p))
+		var b bytes.Buffer
+		last := 0
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv != nil || fd.Body == nil || len(fd.Body.List) == 0 || fd.Name.Name == "TestMain" || !testName.MatchString(fd.Name.Name) {
+				continue
+			}
+			if last == 0 {
+				last = off(f.Name.End())
+				b.Write(src[:last])
+				b.WriteString("; import " + probeAlias + " " + strconv.Quote(path.Join(mod.path, probeDir)))
+			}
+			at := off(fd.Body.List[0].Pos())
+			b.Write(src[last:at])
+			fmt.Fprintf(&b, "%s.Test(%q); ", probeAlias, path.Join(mod.path, filepath.ToSlash(rel))+"."+fd.Name.Name)
+			last = at
+		}
+		if last > 0 {
+			b.Write(src[last:])
+			// Still used when a test is taken out.
+			b.WriteString("\nvar _ = " + probeAlias + ".Test\n")
+			file, _ := filepath.Rel(in.root, p)
+			out[filepath.ToSlash(file)] = b.Bytes()
+		}
+		return nil
+	})
 }
 
 // --- module and package facts ---

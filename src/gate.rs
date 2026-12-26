@@ -11,12 +11,14 @@
 //!
 //! Nothing is merged unless `--merge` is given.
 
+mod alone;
 mod classify;
 mod compare;
 mod golang;
 mod python;
 mod request;
 mod trees;
+mod weaker;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -203,8 +205,12 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
         let more = if paths.len() > 1 { format!(" (and {} more)", paths.len() - 1) } else { String::new() };
         report.reasons.push(Reason::new("not-code", format!("{}{more}: {why}", paths[0])));
     }
+    report.reasons.extend(weaker::check(top, base, merged, changes));
     let code: Vec<&Change> = changes.iter().filter(|c| matches!(c.kind, Kind::Code(_))).collect();
     if code.is_empty() {
+        if report.reasons.is_empty() {
+            (report.reasons, report.evidence.tests) = alone::check(o, top, merged, changes)?;
+        }
         return Ok(());
     }
     // Even when a file above already stops the merge, the difference in behavior is what a
@@ -287,7 +293,10 @@ pub fn text(r: &Report) -> String {
             out.push_str("Every answer was the same. That covers these inputs; it is not a proof.\n");
         }
     } else if r.merge() && !r.files.is_empty() {
-        out.push_str("\nNo code that runs changed.\n");
+        match e.tests {
+            0 => out.push_str("\nNo code that runs changed.\n"),
+            n => out.push_str(&format!("\nOnly tests changed: {n} passed in each of 3 runs.\n")),
+        }
     }
     if let Some(why) = &r.judged {
         out.push_str(&format!("Request: {why}\n"));

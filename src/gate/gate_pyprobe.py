@@ -1398,7 +1398,8 @@ def pytest_runtest_logstart(nodeid, location):
         _trace_strays()
     _test[0] = nodeid
     _entered[-1] = set()
-    _start_test(nodeid)
+    if FILES:
+        _start_test(nodeid)
 
 
 def pytest_runtest_logfinish(nodeid, location):

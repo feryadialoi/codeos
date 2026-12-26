@@ -332,3 +332,36 @@ fn a_python_test_the_change_makes_unsteady_stops() {
     let g = r.gate();
     assert!(!g.merge() && g.reasons.iter().any(|r| r.kind == "unsteady" || r.kind == "answer"), "{}", text(&g));
 }
+
+#[test]
+fn a_change_to_tests_alone_merges_when_they_pass_every_time() {
+    if !has_pytest() {
+        return;
+    }
+    let r = Repo::new(&[("a.py", "def f(x):\n    return x + 1\n"), ("tests/test_a.py", "from a import f\n\ndef test_f():\n    assert f(1) == 2\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("more", &[("tests/test_b.py", "import a\n\ndef test_two():\n    assert a.f(2) == 3\n")]);
+    let g = r.gate();
+    assert!(g.merge() && text(&g).contains("Only tests changed: 1 passed in each of 3 runs."), "{}", text(&g));
+    r.commit("wrong", &[("tests/test_b.py", "import a\n\ndef test_two():\n    assert a.f(2) == 3\n\ndef test_three():\n    assert a.f(3) == 5\n")]);
+    let g = r.gate();
+    assert_eq!(g.reasons[0].text, "the changed tests do not pass: tests/test_b.py::test_three fails: assert 4 == 5", "{}", text(&g));
+    // A shared fixture is tried on the tests of its folder.
+    r.commit("fixture", &[("tests/test_b.py", "import a\n\ndef test_two():\n    assert a.f(2) == 3\n"), ("tests/conftest.py", "import a\na.f = None\n")]);
+    assert!(r.gate().reasons[0].text.contains("tests/test_a.py::test_f fails"));
+}
+
+#[test]
+fn a_go_test_alone_is_run() {
+    if crate::lsp::which("go").is_none() {
+        return;
+    }
+    let test = |want: u8| format!("package a\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) {{\n\tif F() != {want} {{\n\t\tt.Fatal(\"wrong\")\n\t}}\n}}\n");
+    let r = Repo::new(&[("go.mod", "module a\n\ngo 1.18\n"), ("p/a.go", "package a\n\nfunc F() int { return 1 }\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("test", &[("p/a_test.go", &test(1))]);
+    let g = r.gate();
+    assert!(g.merge() && g.evidence.tests == 1, "{}", text(&g));
+    r.commit("test", &[("p/a_test.go", &test(2))]);
+    assert!(r.gate().reasons[0].text.starts_with("the changed tests do not pass: a/p.TestF fails"));
+}

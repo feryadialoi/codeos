@@ -12,7 +12,7 @@
 //	GATE_DEPTH      nesting depth of rendered values, default 6.
 //	GATE_CUT        length of the shown "in" and "out", default 400.
 //	GATE_BUDGET_MS  recording time per function, default 3000. After it the function only calls through.
-//	GATE_GEN_BUDGET_MS  generated calls per function, default 2000 (the whole process: 40 times that).
+//	GATE_GEN_BUDGET_MS  time for generated calls per function, default 2000 (the whole process: 40 times that).
 //	GATE_SEED       any value: crypto/rand.Reader yields the same bytes in every run.
 //
 // GODEBUG=randautoseed=0,randseednop=1 does the same for math/rand, and
@@ -65,10 +65,12 @@ const (
 	genDepth    = 10000 // wrapped calls nested in one generated call
 	genTimeout  = 2 * time.Second
 	genMaxHangs = 10
-	genMaxHeap  = 2 << 30
+	genMaxHeap  = 1 << 30
 )
 
-var worktreeRoots []string // set by instrument.go
+// Set by instrument.go: the worktree, and the names of the files it instruments.
+var worktreeRoots []string
+var sourceFiles []string
 
 var (
 	outPath   = os.Getenv("GATE_OUT")
@@ -140,6 +142,21 @@ func newMark(v string) unsafe.Pointer {
 	return m
 }
 
+// testNames has the name of the test that a mark stands for.
+var testNames sync.Map
+
+// Test marks the goroutine of a test, and those it starts, with its name. A
+// program that sets profiler labels itself takes the mark off; its calls are
+// recorded without a name.
+func Test(name string) {
+	if outPath == "" {
+		return
+	}
+	m := newMark(name)
+	testNames.Store(m, name)
+	setLabels(m)
+}
+
 // --- the records file ---
 
 var out struct {
@@ -155,12 +172,22 @@ type line struct {
 	V      string `json:"v"`
 	Out    string `json:"out"`
 	Src    string `json:"src"`
+	T      string `json:"t,omitempty"`      // the test that made the call
 	InCut  bool   `json:"incut,omitempty"`  // the input rendering is not the whole input
 	OutCut bool   `json:"outcut,omitempty"` // the output rendering is not the whole output
+	RV     string `json:"rv,omitempty"`     // hash of the results alone, when the call also changed an argument
+	Shared bool   `json:"shared,omitempty"` // the call works on a value with a lock that several goroutines use
+}
+
+// ended says in the file that a function stopped recording before the tests did,
+// because its limits were reached.
+type ended struct {
+	Fn  string `json:"fn"`
+	Off string `json:"off"`
 }
 
 // write appends one line with one system call, so that a crash loses nothing.
-func write(l *line) {
+func write(l interface{}) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
@@ -217,6 +244,8 @@ type Fn struct {
 
 // side counts one source of calls: real or generated.
 type side struct {
+	fn    string
+	src   string
 	off   int32
 	calls int32
 	spent int64
@@ -231,9 +260,8 @@ func New(name, flags, modes string) *Fn {
 	f.recv = strings.Contains(flags, "r")
 	f.variadic = strings.Contains(flags, "v")
 	f.gen = strings.Contains(flags, "g") && genPer > 0
-	if outPath == "" {
-		f.real.off = 1
-	}
+	f.real.fn, f.real.src = name, "real"
+	f.genn.fn, f.genn.src = name, "gen"
 	return f
 }
 
@@ -242,6 +270,7 @@ type Call struct {
 	f       *Fn
 	s       *side
 	src     string
+	test    string
 	mute    bool   // keep the nesting count, record nothing
 	nested  *int32 // nesting count of the generated call around this one
 	done    bool
@@ -272,7 +301,11 @@ func (f *Fn) Enter() *Call {
 	if mark == quietMark || !f.real.admit() {
 		return nil
 	}
-	return &Call{f: f, s: &f.real, src: "real"}
+	c := &Call{f: f, s: &f.real, src: "real"}
+	if t, ok := testNames.Load(mark); ok {
+		c.test = t.(string)
+	}
+	return c
 }
 
 func (s *side) admit() bool {
@@ -280,15 +313,21 @@ func (s *side) admit() bool {
 		return false
 	}
 	if atomic.AddInt32(&s.calls, 1) > maxCalls {
-		atomic.StoreInt32(&s.off, 1)
+		s.stop()
 		return false
 	}
 	return true
 }
 
+func (s *side) stop() {
+	if atomic.CompareAndSwapInt32(&s.off, 0, 1) {
+		write(&ended{s.fn, s.src})
+	}
+}
+
 func (s *side) spend(from time.Time) {
 	if atomic.AddInt64(&s.spent, int64(time.Since(from))) > int64(budget) {
-		atomic.StoreInt32(&s.off, 1)
+		s.stop()
 	}
 }
 
@@ -341,7 +380,7 @@ func (c *Call) In(args ...interface{}) {
 	outs, ok := s.seen[c.k]
 	if !ok {
 		if len(s.seen) >= maxInputs {
-			atomic.StoreInt32(&s.off, 1)
+			s.stop()
 			c.mute = true
 		} else {
 			s.seen[c.k] = map[string]bool{}
@@ -400,6 +439,7 @@ func (c *Call) Done(results ...interface{}) {
 func (c *Call) finish(r *rd, from time.Time) {
 	full := string(r.b)
 	shown := full
+	bare, rv := len(full), ""
 	for i, a := range c.args {
 		label := " mutated recv="
 		if !c.f.recv {
@@ -449,6 +489,9 @@ func (c *Call) finish(r *rd, from time.Time) {
 		shown += label + after
 	}
 	v := hash(full)
+	if len(full) > bare {
+		rv = hash(full[:bare])
+	}
 	s := c.s
 	s.mu.Lock()
 	outs := s.seen[c.k]
@@ -458,9 +501,41 @@ func (c *Call) finish(r *rd, from time.Time) {
 	}
 	s.mu.Unlock()
 	if write1 {
-		write(&line{c.f.name, c.k, cut(c.in), v, cut(shown), c.src, c.inCut, r.part})
+		write(&line{c.f.name, c.k, cut(c.in), v, cut(shown), c.src, c.test, c.inCut, r.part, rv, c.isShared()})
 	}
 	s.spend(from)
+}
+
+// owners has the goroutine that first used a value with a lock, or "" after
+// another one did.
+var owners sync.Map
+
+// isShared says whether the receiver or an argument has a lock or atomic fields and is in
+// use by more than one goroutine. What such a value holds after a call depends
+// on what the others did meanwhile.
+func (c *Call) isShared() bool {
+	me := ""
+	for _, a := range c.args {
+		if a == nil {
+			continue
+		}
+		v := reflect.ValueOf(a)
+		if v.Kind() != reflect.Ptr || v.IsNil() || v.Type().Elem().Kind() != reflect.Struct || len(info(v.Type().Elem()).locks) == 0 && !info(v.Type().Elem()).atomics {
+			continue
+		}
+		if me == "" {
+			var buf [40]byte
+			me = strings.SplitN(string(buf[:runtime.Stack(buf[:], false)]), "[", 2)[0]
+		}
+		first, seen := owners.LoadOrStore(v.Pointer(), me)
+		if seen && first != me {
+			if first != "" {
+				owners.Store(v.Pointer(), "")
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Call) argMax() int {
@@ -559,8 +634,9 @@ func (r *rd) stop() bool {
 
 const (
 	plainType = iota
-	skipType  // sync, sync/atomic: left out
-	nameType  // rendered by the type name only
+	skipType  // sync: left out
+	atomicType
+	nameType // rendered by the type name only
 	timeType
 	valueType // reflect.Value
 	rtype     // *reflect.rtype
@@ -580,6 +656,8 @@ type tinfo struct {
 	isErr   bool
 	fields  []finfo
 	locks   []int
+	atomics bool
+	place   [2]int // the fields with a file name and a line number, when it has both
 }
 
 type finfo struct {
@@ -619,8 +697,10 @@ func info(t reflect.Type) *tinfo {
 	pkg := t.PkgPath()
 	if i.special == plainType && pkg != "" && t.Kind() != reflect.Interface {
 		switch {
-		case pkg == "sync" || pkg == "sync/atomic":
+		case pkg == "sync":
 			i.special = skipType
+		case pkg == "sync/atomic" && t.Kind() == reflect.Struct:
+			i.special = atomicType
 		case t.Kind() == reflect.Struct && nameOnly(pkg, t.Name()):
 			i.special = nameType
 		}
@@ -635,8 +715,14 @@ func info(t reflect.Type) *tinfo {
 			if ft == mutexType || ft == rwType {
 				i.locks = append(i.locks, n)
 			}
-			if f.Name == "_" || ft.PkgPath() == "sync" || ft.PkgPath() == "sync/atomic" {
+			if f.Name == "_" || ft.PkgPath() == "sync" {
 				continue
+			}
+			i.atomics = i.atomics || ft.PkgPath() == "sync/atomic"
+			if k := f.Type.Kind(); k == reflect.String && (f.Name == "File" || f.Name == "Filename" || f.Name == "file") {
+				i.place[0] = len(i.fields) + 1
+			} else if k == reflect.Int && (f.Name == "Line" || f.Name == "line") {
+				i.place[1] = len(i.fields) + 1
 			}
 			if pkg == "fmt" && (t.Name() == "fmt" && (f.Name == "buf" || f.Name == "intbuf") || t.Name() == "pp" && (f.Name == "arg" || f.Name == "value")) {
 				continue // a fmt.State is reused: these hold leftovers of earlier calls
@@ -718,6 +804,10 @@ func (r *rd) val(v reflect.Value, depth int, typed bool) {
 		r.s(ti.name + "(" + quote(errorText(v)) + ")")
 		typed = false
 	}
+	if ti.special == atomicType {
+		r.atomic(v, depth)
+		return
+	}
 	if ti.special != plainType {
 		r.special(v, ti)
 		return
@@ -733,7 +823,11 @@ func (r *rd) val(v reflect.Value, depth int, typed bool) {
 		et := t.Elem()
 		if s := info(et).special; s != plainType {
 			r.s("&")
-			r.special(v.Elem(), info(et))
+			if s == atomicType {
+				r.atomic(v.Elem(), depth)
+			} else {
+				r.special(v.Elem(), info(et))
+			}
 			return
 		}
 		p := unsafe.Pointer(v.Pointer())
@@ -798,8 +892,14 @@ func (r *rd) val(v reflect.Value, depth int, typed bool) {
 	case reflect.Bool:
 		r.b = strconv.AppendBool(r.b, v.Bool())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if x := v.Int(); x > 1e9 && r.clock(x) {
+			return
+		}
 		r.b = strconv.AppendInt(r.b, v.Int(), 10)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if x := v.Uint(); x > 1e9 && x < 1<<62 && r.clock(int64(x)) {
+			return
+		}
 		r.b = strconv.AppendUint(r.b, v.Uint(), 10)
 	case reflect.Float32:
 		r.b = strconv.AppendFloat(r.b, v.Float(), 'g', -1, 32)
@@ -890,6 +990,14 @@ func (r *rd) structure(v reflect.Value, ti *tinfo, depth int) {
 	for _, i := range ti.locks {
 		r.locks = append(r.locks, open(v.Field(i)))
 	}
+	moves := false
+	if ti.place[0] > 0 && ti.place[1] > 0 {
+		f := &ti.fields[ti.place[0]-1]
+		name := field(base, f.off, f.t).String()
+		for _, s := range sourceFiles {
+			moves = moves || name == s || strings.HasSuffix(name, "/"+s)
+		}
+	}
 	r.s("{")
 	first := true
 	for i := range ti.fields {
@@ -908,6 +1016,10 @@ func (r *rd) structure(v reflect.Value, ti *tinfo, depth int) {
 		}
 		first = false
 		r.s(f.name + ":")
+		if moves && i == ti.place[1]-1 {
+			r.s("N") // see withoutLine
+			continue
+		}
 		if f.byName {
 			if e := fv.Elem(); e.IsValid() && !inMemoryType(e.Type()) {
 				r.s(typeName(e.Type()))
@@ -920,6 +1032,38 @@ func (r *rd) structure(v reflect.Value, ti *tinfo, depth int) {
 	r.s("}")
 	r.locks = r.locks[:n]
 	runtime.KeepAlive(v)
+}
+
+// atomic renders what a sync/atomic value holds, like a field of the plain type:
+// a field that becomes atomic still holds the same.
+func (r *rd) atomic(v reflect.Value, depth int) {
+	if !v.CanAddr() {
+		c := reflect.New(v.Type()).Elem()
+		c.Set(v)
+		v = c
+	}
+	if p, ok := v.Addr().Interface().(*atomic.Value); ok {
+		r.val(reflect.ValueOf(p.Load()), depth, true)
+		return
+	}
+	f, ok := v.Type().FieldByName("v")
+	if !ok {
+		r.s("atomic")
+		r.part = true
+		return
+	}
+	x := field(unsafe.Pointer(v.UnsafeAddr()), f.Offset, f.Type)
+	switch {
+	case v.Type().Name() == "Bool":
+		r.s(strconv.FormatBool(!x.IsZero()))
+	case x.Kind() == reflect.UnsafePointer:
+		// Pointer[T] starts with a field of type [0]*T.
+		if t := v.Type().Field(0).Type; t.Kind() == reflect.Array {
+			r.val(field(unsafe.Pointer(v.UnsafeAddr()), f.Offset, t.Elem()), depth, false)
+		}
+	default:
+		r.val(x, depth, false)
+	}
 }
 
 // field reads a field at an address, which also works for unexported ones.
@@ -1132,17 +1276,12 @@ func (r *rd) special(v reflect.Value, ti *tinfo) {
 // is another one in every run.
 func (r *rd) time(t time.Time) {
 	d := t.Sub(r.now)
-	near := d < time.Hour && d > -time.Hour
+	close := d < time.Hour && d > -time.Hour
 	if t.Nanosecond()%1000 != 0 {
-		near = d < 48*time.Hour && d > -48*time.Hour
+		close = d < 48*time.Hour && d > -48*time.Hour
 	}
-	if near {
-		n := int64(math.Floor(d.Seconds()/10+0.5)) * 10
-		r.s("time(now")
-		if n != 0 {
-			r.s(fmt.Sprintf("%+ds", n))
-		}
-		r.s(")")
+	if close {
+		r.s("time(now" + near(d) + ")")
 		return
 	}
 	r.s("time(" + t.UTC().Format(time.RFC3339Nano))
@@ -1150,6 +1289,81 @@ func (r *rd) time(t time.Time) {
 		r.s(" " + l)
 	}
 	r.s(")")
+}
+
+// clock renders a number that is the time of this run in seconds, milli-, micro-
+// or nanoseconds since 1970 by its distance from the call, like time does.
+func (r *rd) clock(x int64) bool {
+	unit := int64(1)
+	for unit < int64(time.Second) && x/unit > 1e10 {
+		unit *= 1000
+	}
+	d := time.Duration(x/unit-r.now.Unix()) * time.Second
+	if d > time.Hour || d < -time.Hour {
+		return false
+	}
+	r.s("clock(" + strconv.FormatInt(unit, 10) + near(d) + ")")
+	return true
+}
+
+// near is a distance from now in steps of 10 seconds, "" for none. The steps
+// end at odd places, because distances such as 5 or 60 seconds are common.
+func near(d time.Duration) string {
+	if n := int64(math.Floor((d.Seconds()+4.6)/10)) * 10; n != 0 {
+		return fmt.Sprintf("%+ds", n)
+	}
+	return ""
+}
+
+// stamps are the usual texts of a moment, with the layouts to read them.
+var stamps = []struct {
+	re      *regexp.Regexp
+	layouts []string
+}{
+	{regexp.MustCompile(`[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} (?:[A-Z]{3}|[+-][0-9]{4})`), []string{time.RFC1123, time.RFC1123Z}},
+	{regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?`), []string{time.RFC3339, "2006-01-02T15:04:05Z0700", "2006-01-02 15:04:05Z07:00", "2006-01-02T15:04:05", "2006-01-02 15:04:05"}},
+	{regexp.MustCompile(`[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?`), []string{"2006/01/02 15:04:05"}},
+}
+
+// thisYear is what a text must contain to be looked at for a moment of this run.
+var thisYear = strconv.Itoa(startTime.Year())
+
+// moments replaces the texts of moments within an hour of this run. The digits
+// become 0, so that a change of the layout still shows.
+func moments(s string) string {
+	now := time.Now()
+	for _, st := range stamps {
+		s = st.re.ReplaceAllStringFunc(s, func(m string) string {
+			for _, l := range st.layouts {
+				for _, zone := range []*time.Location{time.UTC, time.Local} {
+					t, err := time.ParseInLocation(l, m, zone)
+					if err != nil {
+						break
+					}
+					if d := t.Sub(now); d < time.Hour && d > -time.Hour {
+						b := []byte(m)
+						for i := range b {
+							if b[i] >= '0' && b[i] <= '9' {
+								b[i] = '0'
+							}
+						}
+						text := string(b)
+						if i := strings.IndexByte(text, '.'); i > 0 {
+							// Trailing zeros of a fraction are often not written.
+							j := i + 1
+							for j < len(text) && text[j] == '0' {
+								j++
+							}
+							text = text[:i+1] + "000000000"[:(j-i+1)/3*3] + text[j:]
+						}
+						return "now" + near(d) + "(" + text + ")"
+					}
+				}
+			}
+			return m
+		})
+	}
+	return s
 }
 
 func errorText(v reflect.Value) (s string) {
@@ -1174,6 +1388,7 @@ func quote(s string) string {
 }
 
 var (
+	pointer = regexp.MustCompile(`\)\(0x[0-9a-f]{6,12}\)`)
 	address = regexp.MustCompile(`0x[0-9a-f]{6,12}\b`)
 	stack   = regexp.MustCompile(`goroutine [0-9]+ \[[^\]\n]*\]:\n(?:[^\n]+\n?)*`)
 	tempDir = regexp.MustCompile(`(/tmp/[^/\s"']*?)[0-9]{6,}`)
@@ -1182,9 +1397,13 @@ var (
 var heapObject = uint64(uintptr(unsafe.Pointer(New("heap", "", ""))))
 
 // normalize takes out what differs from run to run: heap and function addresses,
-// stack traces, the place of the worktree and the random numbers of temporary
+// lines of the changed files,
+// stack traces, the current time, the place of the worktree and the random numbers of temporary
 // directories.
 func normalize(s string) string {
+	if strings.Contains(s, ")(0x") {
+		s = pointer.ReplaceAllString(s, ")(0xADDR)") // the pointers of %#v
+	}
 	if strings.Contains(s, "0x") {
 		s = address.ReplaceAllStringFunc(s, func(m string) string {
 			// The heap starts at a random place since Go 1.26: only a number
@@ -1203,6 +1422,14 @@ func normalize(s string) string {
 	if strings.Contains(s, "goroutine ") {
 		s = stack.ReplaceAllString(s, "goroutine N [stack]")
 	}
+	if strings.Contains(s, ".go:") {
+		for _, name := range sourceFiles {
+			s = withoutLine(s, name)
+		}
+	}
+	if len(s) >= 19 && strings.Contains(s, thisYear) {
+		s = moments(s)
+	}
 	if strings.IndexByte(s, '/') >= 0 {
 		for _, root := range worktreeRoots {
 			if strings.Contains(s, root) {
@@ -1214,6 +1441,36 @@ func normalize(s string) string {
 		}
 	}
 	return s
+}
+
+// withoutLine takes the line numbers out of `name:123`. They are places in the
+// changed files, which move with every line that is added above them.
+func withoutLine(s, name string) string {
+	if !strings.Contains(s, name+":") {
+		return s
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, name+":")
+		if i < 0 {
+			break
+		}
+		end := i + len(name) + 1
+		b.WriteString(s[:end])
+		whole := i == 0 || !(s[i-1] == '_' || s[i-1] == '-' || s[i-1] == '.' || s[i-1] >= '0' && s[i-1] <= '9' || s[i-1] >= 'a' && s[i-1] <= 'z' || s[i-1] >= 'A' && s[i-1] <= 'Z')
+		s = s[end:]
+		if whole {
+			n := 0
+			for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+				n++
+			}
+			if n > 0 {
+				b.WriteByte('N')
+				s = s[n:]
+			}
+		}
+	}
+	return b.String() + s
 }
 
 // --- in-memory readers and writers ---

@@ -53,6 +53,8 @@ pub struct Side {
     pub ended: bool,
     /// The end of its output, to say why nothing ran.
     pub tail: String,
+    /// How many times a test itself passed; a skipped one does not.
+    pub passes: usize,
     /// The tests this run was to run, in order.
     pub collected: Vec<String>,
     /// A pass that only looks which tests reach what: a test (or what several tests share, the
@@ -200,6 +202,10 @@ impl Record {
 }
 
 impl Side {
+    pub fn passed_calls(&self) -> usize {
+        self.passes
+    }
+
     /// The tests that were to run and came to no end.
     pub fn unfinished<'a>(&'a self, of: &'a [String]) -> impl Iterator<Item = &'a String> {
         of.iter().filter(|t| !self.tests.contains_key(*t))
@@ -245,6 +251,7 @@ impl Side {
             }
         } else if let Some(t) = v["test"].as_str() {
             let passed = v["outcome"] != "failed";
+            self.passes += usize::from(v["outcome"] == "passed" && v["when"] != "collect");
             let e = self.tests.entry(t.to_string()).or_insert((true, String::new()));
             if !passed {
                 *e = (false, s("why"));

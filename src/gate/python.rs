@@ -44,7 +44,7 @@ fn related(new: &Path, files: &[&Change]) -> Vec<String> {
 const QUICK: usize = 8;
 
 /// A copy of a tree beside it, in a folder whose name is as long.
-fn twin(tree: &Path, name: &str) -> Result<PathBuf, String> {
+pub fn twin(tree: &Path, name: &str) -> Result<PathBuf, String> {
     let to = tree.parent().and_then(Path::parent).ok_or("no folder")?.join(name).join(tree.file_name().unwrap_or_default());
     if !to.exists() {
         std::fs::create_dir_all(to.parent().unwrap_or(&to)).map_err(|e| e.to_string())?;
@@ -54,6 +54,36 @@ fn twin(tree: &Path, name: &str) -> Result<PathBuf, String> {
         }
     }
     Ok(to)
+}
+
+/// The interpreter with the project's packages, and the folder with the probe.
+fn prepare(o: &Options, top: &Path, work: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let python = match &o.python {
+        Some(p) => p.clone(),
+        None => {
+            let env = crate::python::project_env(top);
+            if !env.exists() {
+                return Err(format!("{} does not exist: create the project's environment, or give --python", env.python.display()));
+            }
+            env.python
+        }
+    };
+    let probe = work.join("probe");
+    std::fs::create_dir_all(&probe).and_then(|()| std::fs::write(probe.join("gate_pyprobe.py"), PROBE)).map_err(|e| e.to_string())?;
+    Ok((python, probe))
+}
+
+/// Runs test files or folders three times at once, recording only how the tests end.
+pub fn alone(o: &Options, top: &Path, work: &Path, tree: &Path, tests: &[String]) -> Result<(Vec<Side>, Vec<Reason>), String> {
+    let (python, probe) = prepare(o, top, work)?;
+    let r = &Runner { o, python, probe, old: tree, new: tree, files: &[] };
+    let trees = super::alone::three(tree)?;
+    let sides: Vec<Side> = std::thread::scope(|s| {
+        let runs: Vec<_> = trees.iter().map(|t| s.spawn(move || r.side(t, true, &Pass::Files(tests)))).collect();
+        runs.into_iter().map(|r| r.join().map_err(|_| "a run stopped unexpectedly".to_string())?).collect::<Result<_, String>>()
+    })?;
+    let lacks = missing(&sides[0], &r.python);
+    Ok((sides, lacks))
 }
 
 /// What one run of pytest is for.
@@ -80,18 +110,7 @@ struct Runner<'a> {
 /// once in both versions, looking only which of them enter what changed; those are then
 /// recorded and compared. A test that enters none of it runs the same code in both versions.
 pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files: &[&Change]) -> Result<(Vec<Reason>, Evidence), String> {
-    let python = match &o.python {
-        Some(p) => p.clone(),
-        None => {
-            let env = crate::python::project_env(top);
-            if !env.exists() {
-                return Err(format!("{} does not exist: create the project's environment, or give --python", env.python.display()));
-            }
-            env.python
-        }
-    };
-    let probe = work.join("probe");
-    std::fs::create_dir_all(&probe).and_then(|()| std::fs::write(probe.join("gate_pyprobe.py"), PROBE)).map_err(|e| e.to_string())?;
+    let (python, probe) = prepare(o, top, work)?;
     let r = Runner { o, python, probe, old, new, files };
     let named = related(new, files);
     let is_shown = |found: &[Reason]| found.iter().any(|x| !x.function.is_empty());
@@ -118,7 +137,7 @@ pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files
     runs.all = Some(Box::new((first, second)));
     let (mut reasons, evidence) = super::compare::judge(files, &runs);
     if reasons.iter().any(|x| matches!(x.kind, "not-run" | "not-compared" | "not-run-line")) {
-        reasons.extend(missing(&runs, &r.python));
+        reasons.extend(missing(runs.all.as_deref().map_or(&runs.new, |a| &a.1), &r.python));
     }
     Ok((reasons, evidence))
 }
@@ -161,8 +180,7 @@ fn needed(files: &[&Change], old: &Side, new: &Side) -> Vec<String> {
 }
 
 /// What the tests' environment lacks, with the command that adds it.
-fn missing(runs: &Runs, python: &Path) -> Vec<Reason> {
-    let side = runs.all.as_deref().map_or(&runs.new, |a| &a.1);
+fn missing(side: &Side, python: &Path) -> Vec<Reason> {
     let mut lacks: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     let failed = side.tests.iter().filter(|(_, t)| !t.0).map(|(name, t)| (name.as_str(), t.1.as_str()));
     for (test, why) in failed {
@@ -281,7 +299,7 @@ impl Runner<'_> {
             .env("TMPDIR", &tmp)
             .env("GATE_NOW", super::trees::now().to_string())
             .env("PYTHONPATH", std::env::join_paths(path).map_err(|e| e.to_string())?)
-            .env("PYTHONHASHSEED", "0")
+            .env("PYTHONHASHSEED", if self.files.is_empty() { "random" } else { "0" })
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("GATE_ROOT", tree)
             .env("GATE_FILES", json!(paths).to_string())
