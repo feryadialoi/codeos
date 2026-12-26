@@ -587,8 +587,9 @@ fn module_path(tree: &Path) -> String {
         }
         let text = std::fs::read_to_string(e.path()).unwrap_or_default();
         if !rel.to_string_lossy().contains('/') && name.ends_with(".go") && !name.ends_with("_test.go") && !text.lines().any(|l| l.starts_with("package main")) {
-            // A package cannot import itself.
-            others.extend(text.lines().filter(|l| l.starts_with("import") || l.starts_with(['\t', ' '])).filter_map(|l| l.split('"').nth(1)).map(str::to_string));
+            // A package cannot import itself. What comes before the package clause is its
+            // documentation, which shows how to import it.
+            others.extend(text.lines().skip_while(|l| !l.starts_with("package ")).filter(|l| l.starts_with("import") || l.starts_with(['\t', ' '])).filter_map(|l| l.split('"').nth(1)).map(str::to_string));
         }
         for path in text.split(|c| !word(c)) {
             let path = path.trim_end_matches(['.', '/']);
@@ -887,7 +888,7 @@ mod tests {
         std::fs::write(t.join("README.md"), "    go get github.com/me/b\n").unwrap();
         assert_eq!(module_path(t), "github.com/me/b");
         std::fs::write(t.join("README.md"), "github.com/x/fast github.com/x/fast github.com/me/b").unwrap();
-        std::fs::write(t.join("b.go"), "package b\nimport \"github.com/x/fast\"\n").unwrap();
+        std::fs::write(t.join("b.go"), "/*\n\timport \"github.com/me/b\"\n*/\npackage b\nimport \"github.com/x/fast\"\n").unwrap();
         assert_eq!(module_path(t), "github.com/me/b");
     }
 
