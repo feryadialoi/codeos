@@ -895,8 +895,11 @@ The answer is `WOULD MERGE` (exit code 0) only when all of this holds, else `STO
 - Constants, signatures and defaults are the same, and no public name is new or gone.
 - The new version's tests pass where the old version's did.
 - No other file changed what the gate can't see: dependencies, CI, data files, other languages.
+- No test is removed, newly skipped or allowed to fail, and none checks less (`weaker-test`).
 
-Changes to comments, docstrings, formatting, docs and tests alone merge without a run.
+Changes to comments, docstrings, formatting, docs and tests alone merge without a run. Licences,
+code owner files and testing code that the project ships to its users do not count as docs or
+tests.
 
 A difference has to come from the change. In Python every test sees the same clock, random
 numbers, ids and folders in all runs. The old version always runs twice, and the tests that

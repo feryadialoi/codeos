@@ -17,6 +17,7 @@ mod golang;
 mod python;
 mod request;
 mod trees;
+mod weaker;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -203,6 +204,7 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
         let more = if paths.len() > 1 { format!(" (and {} more)", paths.len() - 1) } else { String::new() };
         report.reasons.push(Reason::new("not-code", format!("{}{more}: {why}", paths[0])));
     }
+    report.reasons.extend(weaker::check(top, base, merged, changes));
     let code: Vec<&Change> = changes.iter().filter(|c| matches!(c.kind, Kind::Code(_))).collect();
     if code.is_empty() {
         return Ok(());
