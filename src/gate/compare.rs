@@ -217,7 +217,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         }
     }
 
-    differences.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    differences.sort_by_key(|d| (d.0, d.1));
     let mut reasons: Vec<Reason> = differences.into_iter().map(|d| d.2).collect();
     reasons.extend(unchecked);
     (reasons, e)

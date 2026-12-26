@@ -81,7 +81,8 @@ fn side(o: &Options, python: &Path, probe: &Path, work: &Path, tree: &Path, name
     path.retain(|p| p.is_dir());
     let mut c = Command::new(python);
     // The project's own options stay out (coverage, parallel runs): the probe needs one process.
-    c.args(["-m", "pytest", "-q", "-p", "gate_pyprobe", "-p", "no:cacheprovider", "-o", "addopts=", "--continue-on-collection-errors"])
+    // Nor does a warning fail a test: both versions would be stopped by what a newer library says.
+    c.args(["-m", "pytest", "-q", "-p", "gate_pyprobe", "-p", "no:cacheprovider", "-o", "addopts=", "-W", "default", "--continue-on-collection-errors"])
         .args(tests)
         .current_dir(tree)
         .env_clear()

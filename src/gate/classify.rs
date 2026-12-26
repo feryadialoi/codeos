@@ -43,6 +43,9 @@ pub struct Function {
     pub changed: bool,
 }
 
+/// Line ranges, from 1, both ends in.
+pub type Lines = Vec<(usize, usize)>;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub path: String,
@@ -53,8 +56,8 @@ pub struct Change {
     /// Whether anything outside functions is different.
     pub outside: bool,
     /// The changed line ranges, in the old and in the new file.
-    pub old_lines: Vec<(usize, usize)>,
-    pub new_lines: Vec<(usize, usize)>,
+    pub old_lines: Lines,
+    pub new_lines: Lines,
     pub is_new: bool,
 }
 
@@ -323,7 +326,7 @@ impl Walk<'_> {
 }
 
 /// The changed line ranges of a `-U0` diff of one file: in the old version, in the new one.
-fn hunks(diff: &str) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+fn hunks(diff: &str) -> (Lines, Lines) {
     let range = |s: &str| -> Option<(usize, usize)> {
         let (start, count) = s.split_once(',').map_or((s, "1"), |(a, b)| (a, b));
         let (start, count): (usize, usize) = (start.parse().ok()?, count.parse().ok()?);

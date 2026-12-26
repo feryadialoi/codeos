@@ -317,7 +317,7 @@ def _generate(fn, raw, key, args, kwargs, first, defaults):
     flips = [n for n in defaults if n not in given]
     if not leaves and not flips:
         return
-    main = threading.current_thread() is threading.main_thread()
+    main = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
     for _ in range(GEN):
         if _gen_used[0] > GEN_BUDGET or fn in _gen_off:
             return
