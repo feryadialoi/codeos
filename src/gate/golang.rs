@@ -66,6 +66,12 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
         }
     }
     let mut runs = watch.compare(first, old, new)?;
+    for c in files {
+        let text = |tree: &str| std::fs::read_to_string(probe.join(tree).join(&c.path)).unwrap_or_default();
+        let (before, after) = (text("old"), text("new"));
+        run_imports(&mut runs.old, &c.path, &before, &after);
+        run_imports(&mut runs.new, &c.path, &after, &before);
+    }
     // Then changed inputs, when nothing stops the merge yet but too few inputs. They can leave
     // the program in a state in which its tests hang or fail, so only the calls count.
     if o.generate > 0 && super::compare::judge(files, &runs).0.iter().all(|r| r.kind == "not-compared") {
@@ -100,6 +106,65 @@ thread_local! {
     /// What the first stage found, when its packages are the only ones with tests: running
     /// all packages would do the same once more.
     static SAME: std::cell::RefCell<Option<(PathBuf, Runs)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The imports of a file: the line, the name it is used by if that can be told, and its text.
+fn imports(text: &str) -> Vec<(usize, Option<String>, String)> {
+    let mut out = Vec::new();
+    let mut block = false;
+    let mut comment = false;
+    for (i, l) in text.lines().enumerate() {
+        let l = l.trim();
+        if comment || l.starts_with("/*") {
+            comment = !l.contains("*/");
+            continue;
+        }
+        if ["func ", "var ", "const ", "type "].iter().any(|w| l.starts_with(w)) {
+            break;
+        }
+        let spec = match l.strip_prefix("import") {
+            Some(rest) if rest.trim_start().starts_with('(') => {
+                block = true;
+                rest.trim_start()[1..].trim()
+            }
+            Some(rest) => rest.trim(),
+            None if block => l,
+            None => continue,
+        };
+        block &= !spec.starts_with(')');
+        let mut parts = spec.split(['"', '`']);
+        let (Some(alias), Some(path)) = (parts.next().map(str::trim), parts.next()) else { continue };
+        if alias.starts_with("//") {
+            continue;
+        }
+        let name = match alias {
+            // Runs by being there, or without its name being seen.
+            "_" | "." => None,
+            "" => {
+                let version = |p: &&str| p.len() > 1 && p.starts_with('v') && p[1..].chars().all(|c| c.is_ascii_digit());
+                path.split('/').rev().find(|p| !version(p)).map(|p| p.split(".v").next().unwrap_or(p).to_string())
+            }
+            a => Some(a.to_string()),
+        };
+        out.push((i + 1, name, format!("{alias} {path}")));
+    }
+    out
+}
+
+/// An import that the other version does not have changes every line that uses it, though
+/// those lines look the same. Its own line counts as run when all of them have run.
+fn run_imports(s: &mut Side, file: &str, text: &str, other: &str) {
+    let have: BTreeSet<String> = imports(other).into_iter().map(|i| i.2).collect();
+    let Some(code) = s.code.get(file).cloned() else { return };
+    let ran = s.ran.get(file).cloned().unwrap_or_default();
+    for (line, name, _) in imports(text).into_iter().filter(|i| !have.contains(&i.2)) {
+        let uses = |l: &str| name.as_ref().is_some_and(|n| l.match_indices(&format!("{n}.")).any(|(at, _)| !l[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.')));
+        let used: Vec<usize> = text.lines().enumerate().filter(|(i, l)| code.contains(&(i + 1)) && uses(l)).map(|(i, _)| i + 1).collect();
+        s.code.entry(file.to_string()).or_default().insert(line);
+        if !used.is_empty() && used.iter().all(|l| ran.contains(l)) {
+            s.ran.entry(file.to_string()).or_default().insert(line);
+        }
+    }
 }
 
 fn covers_all(tree: &Path, files: &[&Change]) -> bool {
@@ -1009,6 +1074,22 @@ mod tests {
         assert!(finished([run(false), run(false), run(false)]));
         assert!(!finished([run(true), run(false), run(false)]));
         assert!(!finished([run(false), run(false), run(true)]));
+    }
+
+    #[test]
+    fn an_import_that_changes_has_run_when_all_its_uses_have() {
+        let old = "// Doc\npackage a\n\nimport (\n\t\"fmt\"\n\t\"x.y/rand/v2\"\n)\n\nfunc F() {\n\trand.A()\n}\nfunc G() {\n\tfmt.B(brand.C)\n\tfmt.D(rand.E)\n}\n";
+        let new = old.replace("x.y/rand/v2", "math/rand");
+        assert_eq!(imports(old).into_iter().map(|i| (i.0, i.1.unwrap())).collect::<Vec<_>>(), [(5, "fmt".to_string()), (6, "rand".to_string())]);
+        let run = |ran: &[usize], new: &str| {
+            let mut s = Side { code: HashMap::from([("a.go".to_string(), BTreeSet::from([10, 13, 14]))]), ran: HashMap::from([("a.go".to_string(), ran.iter().copied().collect())]), ..Side::default() };
+            run_imports(&mut s, "a.go", new, old);
+            (s.code["a.go"].contains(&6), s.ran["a.go"].contains(&6))
+        };
+        assert_eq!(run(&[10, 14], &new), (true, true));
+        assert_eq!(run(&[10, 13], &new), (true, false));
+        assert_eq!(run(&[10, 13, 14], old), (false, false));
+        assert_eq!(run(&[10, 13, 14], &old.replace("\"x.y", "_ \"x.y")), (true, false));
     }
 
     #[test]
