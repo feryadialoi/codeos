@@ -103,7 +103,7 @@ pub fn check(o: &Options, top: &Path, merged: &str, changes: &[Change]) -> Resul
         judged("Python", python::alone(o, top, dir.path(), &tree, &tests));
     }
     if !t.go.is_empty() {
-        let files: Vec<Change> = t.go.iter().map(|p| Change { path: p.clone(), kind: Kind::Tests, functions: Vec::new(), declarations: Vec::new(), outside: false, old_lines: Vec::new(), new_lines: Vec::new(), is_new: false }).collect();
+        let files: Vec<Change> = t.go.iter().map(|p| Change { path: p.clone(), kind: Kind::Tests, functions: Vec::new(), declarations: Vec::new(), outside: false, assigned: Vec::new(), loose: Vec::new(), old_lines: Vec::new(), new_lines: Vec::new(), is_new: false }).collect();
         judged("Go", golang::alone(o, dir.path(), &tree, &files.iter().collect::<Vec<_>>()).map(|r| (r, Vec::new())));
     }
     Ok((reasons, passed))

@@ -387,3 +387,18 @@ fn an_import_is_no_new_name_and_a_new_test_that_fails_stops() {
     let g = r.gate();
     assert!(g.reasons.iter().any(|r| r.text.contains("test_none is part of the change and fails")), "{}", text(&g));
 }
+
+#[test]
+fn a_table_in_a_class_in_a_class_is_compared() {
+    if !has_pytest() {
+        return;
+    }
+    let words = (0..300).map(|i| format!("            'w{i}': {i},\n")).collect::<String>();
+    let sql = format!("class Dialect:\n    class Tokenizer:\n        WORDS = {{\n{words}        }}\n\n    def find(self, w):\n        return self.Tokenizer.WORDS.get(w)\n");
+    let test = "from sql import Dialect\n\ndef test_find():\n    assert [Dialect().find(w) for w in ('w1', 'w2', 'x', 'y')] == [1, 2, None, None]\n";
+    let r = Repo::new(&[("sql.py", &sql), ("tests/test_sql.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Add a word", &[("sql.py", &sql.replace("'w299': 299,", "'w299': 299,\n            'z': 1,"))]);
+    let g = r.gate();
+    assert!(g.reasons.iter().any(|r| r.kind == "definition" && r.function == "sql.py::Dialect.Tokenizer.WORDS"), "{}", text(&g));
+}

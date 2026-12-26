@@ -327,18 +327,34 @@ def _state(o):
 
 
 class Render:
-    def __init__(self):
+    """The text of a value. `cut` tells that some of it is not in the text."""
+
+    def __init__(self, nodes=NODES, depth=DEPTH):
         self.nodes = 0
         self.open = {}
+        self.most = (nodes, depth)
+        self.cut = False
 
     def many(self, items, d):
-        out = []
+        out, items = [], iter(items)
         for i, x in enumerate(items):
-            if i >= 200 or self.nodes > NODES:
-                out.append("...")
+            if i >= max(200, self.most[0] // 100) or self.nodes > self.most[0]:
+                out.append("...%s" % self.rest(itertools.chain([x], items)))
                 break
             out.append(self.one(x, d))
         return out
+
+    def rest(self, items):
+        """What is left of a long list: a hash when it is plain values."""
+        h, n = hashlib.md5(), 0
+        for x in items:
+            for y in x if type(x) is tuple else (x,):
+                if n > 200000 or y is not None and type(y) not in (str, int, bool, float, bytes):
+                    self.cut = True
+                    return ""
+                n += 1
+                h.update(plain(repr(y)).encode("utf-8", "surrogatepass"))
+        return h.hexdigest()[:12]
 
     def one(self, o, d=0):
         self.nodes += 1
@@ -355,7 +371,8 @@ class Render:
                 return repr(o)
             whole = plain(o if t is str else o.decode("latin-1"))
             return "%r...(%d, %s)" % (o[:200], len(whole), hashlib.md5(whole.encode("utf-8", "surrogatepass")).hexdigest())
-        if self.nodes > NODES or d > DEPTH:
+        if self.nodes > self.most[0] or d > self.most[1]:
+            self.cut = True
             return "<%s ...>" % _type_name(t)
         if isinstance(o, type):
             return "<class %s>" % _type_name(o)
@@ -388,7 +405,12 @@ class Render:
         if t is set or t is frozenset:
             return "%s{%s}" % (t.__name__, ", ".join(sorted(self.many(list(o), d))))
         if t is dict:
-            return "{%s}" % ", ".join("%s: %s" % (self.one(k, d), self.one(v, d)) for k, v in itertools.islice(list(dict.items(o)), 200))
+            items = list(dict.items(o))
+            most = max(200, self.most[0] // 100)
+            out = ["%s: %s" % (self.one(k, d), self.one(v, d)) for k, v in items[:most]]
+            if len(items) > most:
+                out.append("...%s" % self.rest(items[most:]))
+            return "{%s}" % ", ".join(out)
         if isinstance(o, BaseException):
             return "%s(%s)" % (_type_name(t), ", ".join(self.many(BaseException.args.__get__(o), d)))
         if isinstance(o, (types.GeneratorType, types.CoroutineType, types.AsyncGeneratorType)):
@@ -1186,13 +1208,13 @@ def _signature(f):
     return "def(%s)" % ", ".join(parts)
 
 
-def _defined(v, module):
+def _defined(v, module, r):
     f = v.__func__ if isinstance(v, (staticmethod, classmethod)) else v
     if isinstance(f, types.FunctionType):
         return type(v).__name__ + " " + _signature(f)
     if isinstance(v, property):
         return "property"
-    return render(v)
+    return r.one(v)
 
 
 def _imports(rel, module):
@@ -1222,30 +1244,41 @@ def define(rel, module):
     parameters and defaults, classes with their bases. Type hints and docstrings are left out."""
     _tl.quiet = True
     try:
-        rows = {}
+        rows, cut = {}, set()
 
         def add(name, v):
+            r = Render(60000, 12)
             try:
-                rows[name] = _defined(v, module)
+                rows[name] = _defined(v, module, r)
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException as e:
                 rows[name] = "<not readable: %s>" % type(e).__name__
+                r.cut = True
+            if r.cut:
+                cut.add(name)
+
+        def of_class(name, v, d):
+            rows[name] = "class(%s)" % ", ".join(_type_name(b) for b in type.__getattribute__(v, "__bases__"))
+            for n, x in list(type.__getattribute__(v, "__dict__").items()):
+                if n in HIDDEN or type(x) is types.MemberDescriptorType or type(x) is types.GetSetDescriptorType or n.startswith("_abc_"):
+                    continue
+                if d < 5 and isinstance(x, type) and type.__getattribute__(x, "__module__") == module.__name__:
+                    of_class(name + "." + n, x, d + 1)
+                else:
+                    add(name + "." + n, x)
 
         for name, v in list(vars(module).items()):
             if name in HIDDEN:
                 continue
             if isinstance(v, type) and type.__getattribute__(v, "__module__") == module.__name__:
-                rows[name] = "class(%s)" % ", ".join(_type_name(b) for b in type.__getattribute__(v, "__bases__"))
-                for n, x in list(type.__getattribute__(v, "__dict__").items()):
-                    if n not in HIDDEN and type(x) is not types.MemberDescriptorType and type(x) is not types.GetSetDescriptorType and not n.startswith("_abc_"):
-                        add(name + "." + n, x)
+                of_class(name, v, 0)
             else:
                 add(name, v)
         imports = _imports(rel, module)
         for name, text in rows.items():
             text = plain(text)
-            write({"fn": "%s::%s" % (rel, name), "k": "def", "in": "", "v": digest(text), "out": text[:SHOW], "src": "def", "t": "", "imp": imports.get(name, 0)})
+            write({"fn": "%s::%s" % (rel, name), "k": "def", "in": "", "v": digest(text), "out": text[:SHOW], "src": "def", "t": "", "imp": imports.get(name, 0), "cut": name in cut})
     finally:
         _tl.quiet = False
 

@@ -31,7 +31,7 @@ pub const USAGE: &str = "\
 Usage:
   codeos gate [--base <ref>] [--head <ref>] [--request <text> | --request-file <file>]
               [--generate <n>] [--timeout <seconds>] [--python <interpreter>]
-              [--merge] [--json]
+              [--question <file>] [--merge] [--json]
 
 May this branch be merged without a person reading it? The gate writes the base branch and the
 branch merged into it to two temporary folders, runs both on the same inputs (every call the
@@ -53,6 +53,7 @@ were run; it is not a proof.
   --generate <n>         Changed calls made for each recorded one (default 6, 0 for none)
   --timeout <seconds>    Limit of each test run (default 600)
   --python <path>        The interpreter with the project's dependencies installed
+  --question <file>      Write what the model would be asked to a file, and send nothing
   --merge                Merge into the base branch when the answer is MERGE
   --json                 One JSON object
 
@@ -69,11 +70,13 @@ pub struct Options {
     pub timeout: Duration,
     pub python: Option<PathBuf>,
     pub merge: bool,
+    /// Where to write what a model would be asked, instead of asking it.
+    pub question: Option<PathBuf>,
 }
 
 impl Options {
     pub fn new(root: PathBuf) -> Options {
-        Options { root, base: None, head: "HEAD".into(), request: None, generate: 6, timeout: Duration::from_secs(600), python: None, merge: false }
+        Options { root, base: None, head: "HEAD".into(), request: None, generate: 6, timeout: Duration::from_secs(600), python: None, merge: false, question: None }
     }
 }
 
@@ -174,7 +177,7 @@ pub fn run(o: &Options) -> Result<Report, String> {
     }
     if request::can_ask(&report.reasons) {
         let diff = trees::git(&top, &["diff", "--no-color", "--no-ext-diff", &base, &merged])?;
-        match request::ask(&report.request, &diff, &report.reasons) {
+        match request::ask(&report.request, &diff, &report.reasons, o.question.as_deref()) {
             None => {}
             Some(Ok(v)) => {
                 if v.as_requested {
@@ -365,6 +368,7 @@ fn options(args: &[String]) -> Result<(Options, bool), String> {
                 let f = value()?;
                 o.request = Some(std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?);
             }
+            "--question" => o.question = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),
             "--generate" => o.generate = value()?.parse().map_err(|_| "--generate needs a number")?,
             "--timeout" => o.timeout = Duration::from_secs(value()?.parse().map_err(|_| "--timeout needs seconds")?),
             "--python" => o.python = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),

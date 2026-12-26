@@ -2,6 +2,7 @@
 //! came out different gets here: a model can say that a difference was requested, never that
 //! something the gate could not run is fine. Without a key every difference stops the merge.
 
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde_json::{Value, json};
@@ -47,7 +48,7 @@ pub struct Verdict {
 
 /// The reasons a model may weigh: a difference that was seen, or a new function that ran.
 pub fn can_ask(reasons: &[Reason]) -> bool {
-    !reasons.is_empty() && reasons.iter().all(|r| matches!(r.kind, "answer" | "definition" | "new") || (r.kind == "test" && r.new == "passes"))
+    !reasons.is_empty() && reasons.iter().all(|r| matches!(r.kind, "answer" | "definition" | "declaration" | "new") || (r.kind == "test" && r.new == "passes"))
 }
 
 /// Why a change is for a person whatever a model would say of it: it is large, or it takes away
@@ -127,9 +128,13 @@ fn read(v: &Value) -> Result<Verdict, String> {
     Ok(Verdict { as_requested: a["answer"] == "as_requested" && problems.is_empty(), why })
 }
 
-/// Asks the model, or None when there is no key.
-pub fn ask(request: &str, diff: &str, reasons: &[Reason]) -> Option<Result<Verdict, String>> {
-    let key = std::env::var("ANTHROPIC_API_KEY").ok().filter(|k| !k.is_empty())?;
+/// Asks the model, or None when there is no key. With `question` the request to the model is
+/// written to that file instead, and nothing is sent.
+pub fn ask(request: &str, diff: &str, reasons: &[Reason], question: Option<&Path>) -> Option<Result<Verdict, String>> {
+    let key = std::env::var("ANTHROPIC_API_KEY").ok().filter(|k| !k.is_empty());
+    if key.is_none() && question.is_none() {
+        return None;
+    }
     if request.trim().is_empty() {
         return Some(Err("there is no request to compare it with".into()));
     }
@@ -139,7 +144,11 @@ pub fn ask(request: &str, diff: &str, reasons: &[Reason]) -> Option<Result<Verdi
     if let Some(why) = for_a_person(diff) {
         return Some(Err(why));
     }
-    let answer = crate::ai::send(&key, &body(request, diff, reasons), 300, &AtomicBool::new(false));
+    if let Some(file) = question {
+        let written = std::fs::write(file, format!("{:#}\n", body(request, diff, reasons)));
+        return Some(Err(written.map_or_else(|e| format!("{}: {e}", file.display()), |()| format!("the question is in {} and was not sent", file.display()))));
+    }
+    let answer = crate::ai::send(&key?, &body(request, diff, reasons), 300, &AtomicBool::new(false));
     Some(answer.and_then(|v| read(&v.unwrap_or_default())))
 }
 
@@ -181,7 +190,7 @@ mod tests {
     #[test]
     fn a_model_is_never_asked_about_what_did_not_run() {
         assert!(can_ask(&[Reason::new("answer", "f(1) was 1, now 2"), Reason::new("new", "g is new")]));
-        for kind in ["not-run", "not-compared", "not-run-line", "not-code", "unsteady", "conflict", "declaration"] {
+        for kind in ["not-run", "not-compared", "not-run-line", "not-code", "unsteady", "conflict", "weaker-test", "tests-alone"] {
             assert!(!can_ask(&[Reason::new("answer", ""), Reason::new(kind, "")]), "{kind}");
         }
         // A test that breaks is no wish of the request.

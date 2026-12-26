@@ -46,6 +46,8 @@ pub struct Side {
     pub records: BTreeMap<String, HashMap<String, Record>>,
     /// The names a module only imports, and whether from outside the project.
     pub imports: BTreeMap<String, bool>,
+    /// Definitions whose value is not wholly in the record.
+    pub cut: BTreeSet<String>,
     /// Test name: whether it passed, and why not.
     pub tests: BTreeMap<String, (bool, String)>,
     /// The lines that ran and the lines that can run, per file.
@@ -238,6 +240,9 @@ impl Side {
                 Some("def") => Source::Definition,
                 _ => Source::Real,
             };
+            if v["cut"] == true {
+                self.cut.insert(f.to_string());
+            }
             if let Some(from @ 1..) = v["imp"].as_u64() {
                 self.imports.insert(f.to_string(), from == 2);
             }
@@ -435,6 +440,18 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
 
     // Every changed line that can run has run.
     for c in files {
+        for n in &c.assigned {
+            let name = format!("{}::{n}", c.path);
+            let there = |s: &Side| s.records.get(&name).is_some_and(|r| r.contains_key("def")) && !s.cut.contains(&name);
+            if !(there(&runs.old) && there(&runs.new)) {
+                unchecked.push(Reason::new("not-compared", if let Some(i) = n.strip_prefix("import ") { format!("{}: {i} is imported from somewhere else", c.path) } else { format!("{}: {n} is set differently, and its value could not be compared", c.path) }));
+            }
+        }
+        if let Some(t) = c.loose.first() {
+            let more = if c.loose.len() > 1 { format!(" (and {} more)", c.loose.len() - 1) } else { String::new() };
+            let t = if t.chars().count() > 80 { format!("{}...", t.chars().take(77).collect::<String>()) } else { t.clone() };
+            unchecked.push(Reason::new("not-compared", format!("{}: code outside functions is different: {t}{more}", c.path)));
+        }
         for d in &c.declarations {
             unchecked.push(Reason::new("declaration", format!("{}: {d} is declared differently", c.path)));
         }

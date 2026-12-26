@@ -55,6 +55,10 @@ pub struct Change {
     pub declarations: Vec<String>,
     /// Whether anything outside functions is different.
     pub outside: bool,
+    /// Python names set outside functions in another way than before (`LIMIT`, `A.B.WORDS`).
+    pub assigned: Vec<String>,
+    /// Other Python code outside functions that is different, as text.
+    pub loose: Vec<String>,
     /// The changed line ranges, in the old and in the new file.
     pub old_lines: Lines,
     pub new_lines: Lines,
@@ -111,7 +115,7 @@ pub fn changes(top: &Path, base: &str, new: &str) -> Result<Vec<Change>, String>
         } else {
             None
         };
-        let mut c = Change { path: path.to_string(), kind: Kind::Docs, functions: Vec::new(), declarations: Vec::new(), outside: false, old_lines: Vec::new(), new_lines: Vec::new(), is_new: false };
+        let mut c = Change { path: path.to_string(), kind: Kind::Docs, functions: Vec::new(), declarations: Vec::new(), outside: false, assigned: Vec::new(), loose: Vec::new(), old_lines: Vec::new(), new_lines: Vec::new(), is_new: false };
         c.kind = match kind {
             Some(k) => k,
             None => {
@@ -161,7 +165,90 @@ fn sort(c: &mut Change, old: Option<&str>, new: Option<&str>) -> Kind {
         .collect();
     c.declarations = a.declarations.iter().filter(|(n, shape)| b.declarations.get(*n) != Some(shape)).map(|(n, _)| n.clone()).collect();
     c.outside = a.rest != b.rest;
+    if language == Language::Python && c.outside {
+        let (x, y) = (outside(old.unwrap_or("")), outside(new.unwrap_or("")));
+        c.assigned = x.names.iter().filter(|(n, v)| y.names.get(*n).is_some_and(|w| w != *v)).map(|(n, _)| n.clone()).collect();
+        c.loose = x.loose.iter().filter(|t| !y.loose.contains(t)).chain(y.loose.iter().filter(|t| !x.loose.contains(t))).cloned().collect();
+        // Of a file that is there in both versions, the order of these matters too.
+        if c.loose.is_empty() && x.loose != y.loose {
+            c.loose = y.loose.into_iter().take(1).collect();
+        }
+    }
     Kind::Code(language)
+}
+
+/// The Python code outside functions: what each name is set to, and the rest.
+#[derive(Default)]
+struct Outside {
+    names: BTreeMap<String, Vec<String>>,
+    loose: Vec<String>,
+}
+
+fn outside(text: &str) -> Outside {
+    let mut out = Outside::default();
+    if let Some(tree) = syntax::parse(Language::Python, text.as_bytes()) {
+        statements(tree.root_node(), text, "", &mut out);
+    }
+    out
+}
+
+fn statements(body: Node, text: &str, scope: &str, out: &mut Outside) {
+    let slice = |n: Node| text[n.byte_range()].split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut cursor = body.walk();
+    for n in body.named_children(&mut cursor) {
+        let d = n.child_by_field_name("definition").unwrap_or(n);
+        match d.kind() {
+            "comment" | "function_definition" | "pass_statement" | "future_import_statement" => {}
+            "class_definition" => {
+                let name = format!("{scope}{}", d.child_by_field_name("name").map(slice).unwrap_or_default());
+                if d != n {
+                    let mut c = n.walk();
+                    out.loose.extend(n.children(&mut c).filter(|x| x.kind() == "decorator").map(|x| format!("{} class {name}", slice(x))));
+                }
+                if let Some(s) = d.child_by_field_name("superclasses") {
+                    // A metaclass or an argument for it is not seen in the bases.
+                    let all = slice(s);
+                    if all.contains('=') { out.loose.push(format!("class {name}{all}")) } else { out.names.entry(name.clone()).or_default().push(all) }
+                }
+                if let Some(b) = d.child_by_field_name("body") {
+                    statements(b, text, &format!("{name}."), out);
+                }
+            }
+            "import_statement" | "import_from_statement" => {
+                let from = d.child_by_field_name("module_name").map(slice).unwrap_or_default();
+                let mut c = d.walk();
+                let mut any = false;
+                for x in d.children_by_field_name("name", &mut c) {
+                    any = true;
+                    let (what, name) = (x.child_by_field_name("name").map(slice).unwrap_or_else(|| slice(x)), x.child_by_field_name("alias").map(slice).unwrap_or_else(|| slice(x)));
+                    out.names.entry(format!("import {scope}{name}")).or_default().push(format!("{from} {what}"));
+                }
+                if !any {
+                    out.loose.push(slice(d));
+                }
+            }
+            "expression_statement" if d.named_child(0).is_some_and(|x| x.kind() == "string") => {}
+            "expression_statement" if d.named_child_count() == 1 && d.named_child(0).is_some_and(|x| x.kind() == "assignment") => {
+                let a = d.named_child(0).unwrap_or(d);
+                let (left, right) = (a.child_by_field_name("left"), a.child_by_field_name("right"));
+                match (left, right) {
+                    // A type hint in a class can be read by what decorates or makes the class, and
+                    // the inside of a lambda is not in its value.
+                    (Some(l), Some(r)) if l.kind() == "identifier" && !(a.child_by_field_name("type").is_some() && !scope.is_empty()) && !text[r.byte_range()].contains("lambda") && r.kind() != "assignment" => {
+                        out.names.entry(format!("{scope}{}", slice(l))).or_default().push(slice(r));
+                    }
+                    _ => out.loose.push(format!("{scope}{}", slice(d))),
+                }
+            }
+            _ => {
+                let t = slice(d);
+                // Only a type checker enters this.
+                if !t.starts_with("if TYPE_CHECKING:") && !t.starts_with("if typing.TYPE_CHECKING:") {
+                    out.loose.push(format!("{scope}{t}"));
+                }
+            }
+        }
+    }
 }
 
 fn other(path: &str) -> &'static str {
@@ -365,7 +452,7 @@ mod tests {
     use super::*;
 
     fn sorted(path: &str, old: &str, new: &str) -> Change {
-        let mut c = Change { path: path.into(), kind: Kind::Docs, functions: Vec::new(), declarations: Vec::new(), outside: false, old_lines: Vec::new(), new_lines: Vec::new(), is_new: false };
+        let mut c = Change { path: path.into(), kind: Kind::Docs, functions: Vec::new(), declarations: Vec::new(), outside: false, assigned: Vec::new(), loose: Vec::new(), old_lines: Vec::new(), new_lines: Vec::new(), is_new: false };
         c.kind = sort(&mut c, Some(old), Some(new));
         c
     }
@@ -424,6 +511,23 @@ mod tests {
             assert!(!is_docs(p), "{p}");
         }
         assert!(is_docs("README.md") && is_docs("CHANGES") && is_docs("docs/a.txt"));
+    }
+
+    #[test]
+    fn python_code_outside_functions_is_named_or_loose() {
+        let old = "import a\nfrom b import c\nX = 1\nY = 2\n\nclass A(B):\n    class T:\n        WORDS = {1: 2}\n    f: int = 1\n\nif X:\n    Y = 3\n";
+        let of = |new: &str| {
+            let c = sorted("a.py", old, new);
+            (c.assigned.join(","), c.loose.join(","))
+        };
+        let is = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(of(&old.replace("{1: 2}", "{1: 2, 3: 4}")), is("A.T.WORDS", ""));
+        assert_eq!(of(&old.replace("from b", "from d")), is("import c", ""));
+        assert_eq!(of(&old.replace("A(B)", "A(C)")), is("A", ""));
+        assert_eq!(of(&old.replace("import a\n", "import a\nimport z\n")), is("", ""));
+        assert_eq!(of(&old.replace("f: int", "f: str")), is("", "A.f: int = 1,A.f: str = 1"));
+        assert_eq!(of(&old.replace("    Y = 3", "    Y = 4")), is("", "if X: Y = 3,if X: Y = 4"));
+        assert_eq!(of(&old.replace("Y = 2", "Y = lambda: 2")), is("", "Y = lambda: 2"));
     }
 
     #[test]

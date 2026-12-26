@@ -902,6 +902,7 @@ The answer is `WOULD MERGE` (exit code 0) only when all of this holds, else `STO
 - Every test ran to its end in both versions. A run that is out of time still shows the
   differences it found, and says how many tests are left.
 - Constants, signatures and defaults are the same, and no public name is new or gone.
+- Every changed piece of Python code outside functions set a name whose value was compared.
 - The new version's tests pass where the old version's did.
 - No other file changed what the gate can't see: dependencies, CI, data files, other languages.
 - No test is removed, newly skipped or allowed to fail, and none checks less (`weaker-test`).
@@ -921,7 +922,8 @@ answer is `STOPPED` (`unsteady`).
 
 With `ANTHROPIC_API_KEY` set, a difference that was found is compared with the request
 (`--request`, `--request-file`, else the branch's commit messages) by a model, and merges when
-every difference is what was asked. The diff and the request are sent to Anthropic for that. A
+every difference is what was asked. The diff and the request are sent to Anthropic for that;
+`--question <file>` writes what would be sent to a file and sends nothing. A
 model is never asked to excuse something that did not run, nor about a change of more than 20
 lines of code or one that takes away what an old test expects: those stop. A yes is an opinion:
 measured on old changes, a model also said yes to some that were reverted later.
@@ -933,7 +935,7 @@ nobody tried are not compared.
 
 Python needs pytest and the project's dependencies in its environment (`--python` names
 another interpreter). When a test does not load because a package is not installed, the answer
-names the package, the test and the `pip install` command. Go needs a `go.mod`. The tests run on this machine as they would by
+names the package, the test and the `pip install` command. The tests run on this machine as they would by
 hand; generated calls are kept from writing files, starting programs and using the network in
 Python, and are not made at all in Go files that import such packages.
 

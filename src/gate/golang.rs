@@ -831,10 +831,8 @@ pub fn alone(o: &Options, work: &Path, tree: &Path, files: &[&Change]) -> Result
         s.passes = s.tests.values().filter(|t| t.0).count();
         Ok::<_, String>(s)
     };
-    std::thread::scope(|scope| {
-        let runs: Vec<_> = trees.iter().enumerate().map(|(i, t)| scope.spawn(move || one(t, format!("alone{i}")))).collect();
-        runs.into_iter().map(|r| r.join().map_err(|_| LOST.to_string())?).collect()
-    })
+    // One after the other: Go tests often listen on a fixed port.
+    trees.iter().enumerate().map(|(i, t)| one(t, format!("alone{i}"))).collect()
 }
 
 /// Matches the test functions of these tests.
@@ -1025,7 +1023,7 @@ mod tests {
 
     fn change(function: &str) -> Change {
         let f = super::super::classify::Function { name: function.into(), old: Some((1, 2)), new: Some((1, 2)), changed: true };
-        Change { path: "a.go".into(), kind: super::super::classify::Kind::Code(crate::syntax::Language::Go), functions: vec![f], declarations: vec![], outside: false, old_lines: vec![], new_lines: vec![], is_new: false }
+        Change { path: "a.go".into(), kind: super::super::classify::Kind::Code(crate::syntax::Language::Go), functions: vec![f], declarations: vec![], outside: false, assigned: vec![], loose: vec![], old_lines: vec![], new_lines: vec![], is_new: false }
     }
 
     /// The kinds of reasons, with the old version run twice and later runs of both.
