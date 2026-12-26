@@ -41,46 +41,40 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
         return Ok(runs);
     }
     // First only the tests' own calls: they decide, and nothing disturbs them.
-    let mut runs = three(o, work, old, new, files, all, How::Watch)?;
-    if runs[..2].iter().any(|r| r.stale) && mend(o, work, old, files, all)? {
-        runs = three(o, work, old, new, files, all, How::Watch)?;
+    let stage = |how: How| Stage { o, work, files, all, how };
+    let mut watch = stage(How::Watch);
+    let mut first = watch.three(old, new)?;
+    if first[..2].iter().any(|r| r.stale) && mend(o, work, old, files, all)? {
+        first = watch.three(old, new)?;
     }
-    if runs.iter().any(|r| r.map_race) {
+    if first.iter().any(|r| r.map_race) {
         // Reading a map while the program writes it can end the process: once more, with less
         // of that.
-        let shallow = three(o, work, old, new, files, all, How::Shallow)?;
+        let shallow = stage(How::Shallow).three(old, new)?;
         if !shallow.iter().any(|r| r.map_race) {
-            runs = shallow;
+            (first, watch) = (shallow, stage(How::Shallow));
         }
     }
-    let more = again(o, work, old, files, all, How::Watch, &runs)?;
-    let [mut a, mut a2, mut b] = runs;
-    without_probe(o, work, old, new, files, [&mut a, &mut a2, &mut b])?;
-    settle(&mut a, &mut a2, &mut b, &more, files);
-    let mut runs = Runs { old: a.side, again: a2.side, new: b.side };
+    let mut runs = watch.compare(first, old, new)?;
     // Then changed inputs, when nothing stops the merge yet but too few inputs. They can leave
     // the program in a state in which its tests hang or fail, so only the calls count.
     if o.generate > 0 && super::compare::judge(files, &runs).0.iter().all(|r| r.kind == "not-compared") {
-        let mut made = three(o, work, old, new, files, all, How::Generate)?;
-        let mut more = again(o, work, old, files, all, How::Generate, &made)?;
-        for r in made.iter_mut().chain(&mut more) {
-            r.side = Side::default();
-            r.calls.values_mut().for_each(|of| of.retain(|k, _| k.1 == Source::Generated));
-        }
-        let [mut a, mut a2, mut b] = made;
-        settle(&mut a, &mut a2, &mut b, &more, files);
+        let made = stage(How::Generate);
+        let mut made = made.compare(made.three(old, new)?, old, new)?;
         // An input that one of the tests uses as well has its answer already.
         let real: BTreeSet<(String, String)> = runs.old.records.iter().flat_map(|(f, of)| of.keys().map(|k| (f.clone(), k.clone()))).collect();
-        for (to, from) in [(&mut runs.old, a.side), (&mut runs.again, a2.side), (&mut runs.new, b.side)] {
+        let only_new = |s: &mut Side| s.records.iter_mut().for_each(|(f, of)| of.retain(|k, _| !real.contains(&(f.clone(), k.clone()))));
+        for (to, mut from) in [(&mut runs.old, made.old), (&mut runs.again, made.again), (&mut runs.new, made.new)] {
+            only_new(&mut from);
             for (f, of) in from.records {
-                let have = to.records.entry(f.clone()).or_default();
-                for (k, r) in of {
-                    if !real.contains(&(f.clone(), k.clone())) {
-                        have.entry(k).or_insert(r);
-                    }
-                }
+                to.records.entry(f).or_default().extend(of);
             }
         }
+        made.more.iter_mut().for_each(|(_, a, b)| {
+            only_new(a);
+            only_new(b);
+        });
+        runs.more.extend(made.more);
     }
     if !all && covers_all(old, files) && covers_all(new, files) {
         SAME.with(|l| *l.borrow_mut() = Some((work.to_path_buf(), runs.clone())));
@@ -104,32 +98,160 @@ fn covers_all(tree: &Path, files: &[&Change]) -> bool {
     })
 }
 
-/// Runs the old version twice and the new one, side by side.
-fn three(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], all: bool, how: How) -> Result<[Run; 3], String> {
-    let one = |tree: &Path, name: &str| side(o, work, tree, name, files, all, how);
-    let (a, a2, b) = std::thread::scope(|s| {
-        let a = s.spawn(|| one(old, "old"));
-        let a2 = s.spawn(|| one(old, "again"));
-        let b = one(new, "new");
-        (a.join(), a2.join(), b)
-    });
-    let lost = |_| "a run stopped unexpectedly".to_string();
-    Ok([a.map_err(lost)??, a2.map_err(lost)??, b?])
+/// What stays the same in all runs of one kind.
+struct Stage<'a> {
+    o: &'a Options,
+    work: &'a Path,
+    files: &'a [&'a Change],
+    all: bool,
+    how: How,
 }
 
-/// Before a difference that could be noise stops the merge, the old version runs twice more:
-/// what it does not repeat by itself says nothing about the change.
-fn again(o: &Options, work: &Path, old: &Path, files: &[&Change], all: bool, how: How, runs: &[Run; 3]) -> Result<Vec<Run>, String> {
-    if !doubtful(runs, files) {
-        return Ok(Vec::new());
+const LOST: &str = "a run stopped unexpectedly";
+
+impl Stage<'_> {
+    /// Runs the old version twice and the new one, side by side.
+    fn three(&self, old: &Path, new: &Path) -> Result<[Run; 3], String> {
+        let (a, a2, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| self.side(old, "old", &[]));
+            let a2 = s.spawn(|| self.side(old, "again", &[]));
+            let b = self.side(new, "new", &[]);
+            (a.join(), a2.join(), b)
+        });
+        Ok([a.map_err(|_| LOST)??, a2.map_err(|_| LOST)??, b?])
     }
-    let one = |name: &str| side(o, work, old, name, files, all, how);
-    let (x, y) = std::thread::scope(|s| {
-        let x = s.spawn(|| one("third"));
-        let y = one("fourth");
-        (x.join(), y)
-    });
-    Ok(vec![x.map_err(|_| "a run stopped unexpectedly".to_string())??, y?])
+
+    /// Turns the first runs into what is compared, and runs again what differs.
+    fn compare(&self, first: [Run; 3], old: &Path, new: &Path) -> Result<Runs, String> {
+        let [mut a, mut a2, mut b] = first;
+        // Tests whose result with the probe says nothing.
+        let mut plain: BTreeSet<String> = BTreeSet::new();
+        self.without_probe(old, new, &mut plain, &mut [(&mut a, false), (&mut a2, false), (&mut b, true)])?;
+        let cut = Cut::of(&[&a, &a2, &b]);
+        let mut runs = Runs { old: self.compared(&a, &cut), again: self.compared(&a2, &cut), new: self.compared(&b, &cut), more: Vec::new() };
+        let mut olds = vec![a, a2];
+        let mut round = 0;
+        let rounds = if runs.finished() { 2 } else { 1 };
+        runs.settle(rounds, |only| {
+            round += 1;
+            let names: Vec<String> = ["old", "new", "old-2", "new-2"].iter().map(|n| format!("{n}-{round}")).collect();
+            let two = |i: usize| -> Result<(Run, Run), String> {
+                let (a, b) = std::thread::scope(|s| {
+                    let a = s.spawn(|| self.side(old, &names[i], only));
+                    (a.join(), self.side(new, &names[i + 1], only))
+                });
+                Ok((a.map_err(|_| LOST)??, b?))
+            };
+            let mut pairs = vec![two(0)?];
+            if !only.is_empty() {
+                // A test can go another way when it runs without the others, so only runs of
+                // the same tests say whether a version differs from itself.
+                pairs.push(two(2)?);
+            }
+            let mut of: Vec<(&mut Run, bool)> = pairs.iter_mut().flat_map(|(a, b)| [(a, false), (b, true)]).collect();
+            self.without_probe(old, new, &mut plain, &mut of)?;
+            let mut out = Vec::new();
+            for (a, b) in pairs {
+                out.push((self.compared(&a, &cut), self.compared(&b, &cut)));
+                olds.push(a);
+            }
+            Ok((only.is_empty(), out))
+        });
+        forget_shared_state(&mut runs, &olds, &b, self.files);
+        point_out(&mut runs);
+        Ok(runs)
+    }
+
+    /// The answers of a run in the form that is compared. A function whose recording ended
+    /// early may lack some of the answers to an input, so there only inputs with one count.
+    fn compared(&self, run: &Run, first: &Cut) -> Side {
+        let mut side = if self.how == How::Generate { Side { ended: run.side.ended, ..Side::default() } } else { run.side.clone() };
+        let own = Cut::of(&[run]);
+        for (f, of) in &run.calls {
+            let cut = first.has(f);
+            if own.has(f) && !cut {
+                continue;
+            }
+            for (k, source) in of.keys() {
+                // The tests' own calls count before generated ones, which may have run with
+                // other state.
+                let real = of.contains_key(&(k.clone(), Source::Real));
+                if (self.how == How::Generate) != (*source == Source::Generated) || self.how == How::Generate && real {
+                    continue;
+                }
+                let answers = &of[&(k.clone(), *source)];
+                if cut && answers.len() > 1 {
+                    continue;
+                }
+                let r = Record { input: excerpt(&answers[0].input, None), answers: answers.iter().map(|a| (a.all.clone(), a.out.clone())).collect(), source: *source, random: String::new(), test: answers[0].test.clone() };
+                side.records.entry(f.clone()).or_default().insert(k.clone(), r);
+            }
+        }
+        side
+    }
+}
+
+/// Functions with answers that may be missing.
+struct Cut {
+    all: bool,
+    functions: BTreeSet<String>,
+}
+
+impl Cut {
+    fn of(runs: &[&Run]) -> Cut {
+        Cut { all: runs.iter().any(|r| r.partial), functions: runs.iter().flat_map(|r| r.cut.iter().cloned()).collect() }
+    }
+
+    fn has(&self, function: &str) -> bool {
+        self.all || self.functions.contains(function)
+    }
+}
+
+/// What a function leaves in a value that other goroutines use as well depends on them. Once
+/// the old version alone showed that for a function that did not change itself, inputs where
+/// only that state differs are not compared: neither a difference nor evidence.
+fn forget_shared_state(runs: &mut Runs, olds: &[Run], new: &Run, files: &[&Change]) {
+    let changed: BTreeSet<String> = files.iter().flat_map(|c| c.functions.iter().filter(|f| f.changed).map(|f| format!("{}::{}", c.path, f.name))).collect();
+    // Every result came with the same results in both, and something else is not the same.
+    let only_state = |x: &[Answer], y: &[Answer]| {
+        let set = |a: &[Answer], results: bool| a.iter().map(|a| if results { a.results.clone() } else { a.all.clone() }).collect::<BTreeSet<_>>();
+        set(x, true) == set(y, true) && set(x, false) != set(y, false)
+    };
+    for (f, of) in &olds[0].calls {
+        if changed.contains(f) || !olds.iter().chain([new]).any(|r| r.shared.contains(f)) {
+            continue;
+        }
+        let moves = olds[1..].iter().filter_map(|o| o.calls.get(f)).any(|o| of.iter().any(|(k, x)| o.get(k).is_some_and(|y| only_state(x, y))));
+        if let (true, Some(b), Some(shown)) = (moves, new.calls.get(f), runs.new.records.get_mut(f)) {
+            shown.retain(|k, _| [Source::Real, Source::Generated].into_iter().all(|s| !matches!((of.get(&(k.clone(), s)), b.get(&(k.clone(), s))), (Some(x), Some(y)) if only_state(x, y))));
+        }
+    }
+}
+
+/// Cuts long answers down to the place where the two versions differ.
+fn point_out(runs: &mut Runs) {
+    let mut shown: HashMap<(String, String), BTreeMap<String, String>> = HashMap::new();
+    for (f, of) in &runs.old.records {
+        for (k, x) in of {
+            let Some(y) = runs.new.records.get(f).and_then(|b| b.get(k)) else { continue };
+            let alone = |x: &Record, y: &Record| x.answers.iter().find(|a| !y.answers.contains_key(a.0)).or(x.answers.iter().next()).map(|(v, out)| (v.clone(), out.clone()));
+            if let (true, Some((v, out)), Some((w, now))) = (x.answers != y.answers, alone(x, y), alone(y, x)) {
+                shown.insert((f.clone(), k.clone()), BTreeMap::from([(v, excerpt(&out, Some(&now))), (w, excerpt(&now, Some(&out)))]));
+            }
+        }
+    }
+    // In every run alike: runs are compared with each other by what they say.
+    let more = runs.more.iter_mut().flat_map(|(_, a, b)| [a, b]);
+    for side in [&mut runs.old, &mut runs.again, &mut runs.new].into_iter().chain(more) {
+        for (f, of) in &mut side.records {
+            for (k, r) in of {
+                let short = shown.get(&(f.clone(), k.clone()));
+                for (v, out) in &mut r.answers {
+                    *out = short.and_then(|s| s.get(v)).cloned().unwrap_or_else(|| excerpt(out, None));
+                }
+            }
+        }
+    }
 }
 
 /// How much the probe does besides recording the tests' own calls.
@@ -166,6 +288,7 @@ struct Answer {
     /// Hash of everything, and of the results alone.
     all: String,
     results: String,
+    test: String,
     input: String,
     out: String,
 }
@@ -200,132 +323,7 @@ impl Run {
         let results = v["rv"].as_str().unwrap_or(&all).to_string();
         let answers = self.calls.entry(name).or_default().entry((s("k"), source)).or_default();
         if answers.iter().all(|a| a.all != all) {
-            answers.push(Answer { all, results, input: excerpt(&s("in"), None), out: s("out") });
-        }
-    }
-
-    /// Every answer to an input. The tests' own calls count before generated ones, which may
-    /// have run with other state.
-    fn answers(&self, function: &str, k: &str) -> Option<(Source, &Vec<Answer>)> {
-        let of = self.calls.get(function)?;
-        [Source::Real, Source::Generated].into_iter().find_map(|s| of.get(&(k.to_string(), s)).map(|a| (s, a)))
-    }
-}
-
-/// How two runs answered the same input.
-#[derive(Debug, PartialEq)]
-enum Same {
-    Yes,
-    /// Only what the call left in its receiver or arguments differs.
-    Results,
-    No,
-    /// One run stopped recording before it saw the answers of the other.
-    Unknown,
-}
-
-fn same(a: &[Answer], b: &[Answer], cut: bool) -> Same {
-    let set = |x: &[Answer], results: bool| x.iter().map(|a| if results { a.results.clone() } else { a.all.clone() }).collect::<BTreeSet<_>>();
-    let (x, y) = (set(a, false), set(b, false));
-    if x == y {
-        Same::Yes
-    } else if cut && (x.is_subset(&y) || y.is_subset(&x)) {
-        Same::Unknown
-    } else if set(a, true) == set(b, true) {
-        Same::Results
-    } else {
-        Same::No
-    }
-}
-
-/// The changed functions, named like the probe names them.
-fn changed(files: &[&Change]) -> BTreeSet<String> {
-    files.iter().flat_map(|c| c.functions.iter().filter(|f| f.changed).map(|f| format!("{}::{}", c.path, f.name))).collect()
-}
-
-/// Whether what differs could be noise. It is not when a changed function itself, on a value
-/// that is no other goroutine's, returns something else: then nothing is worth another run.
-fn doubtful([a, a2, b]: &[Run; 3], files: &[&Change]) -> bool {
-    let changed = changed(files);
-    let mut found = b.side.tests.iter().any(|(t, x)| a.side.tests.get(t).is_some_and(|y| y.0 != x.0) && a2.side.tests.get(t).map(|y| y.0) == a.side.tests.get(t).map(|y| y.0));
-    for (f, of) in &a.calls {
-        let cut = [a, a2, b].iter().any(|r| r.partial || r.cut.contains(f));
-        for (k, _) in of.keys() {
-            let (Some((_, x)), Some((_, y))) = (a.answers(f, k), b.answers(f, k)) else { continue };
-            if a2.answers(f, k).is_some_and(|(_, z)| same(x, z, cut) != Same::Yes) {
-                continue;
-            }
-            match same(x, y, cut) {
-                Same::No if changed.contains(f) && !a.shared.contains(f) => return false,
-                Same::No | Same::Results => found = true,
-                _ => {}
-            }
-        }
-    }
-    found
-}
-
-/// Brings the answers into the form that is compared: one per input, equal when all answers
-/// to the input are. An input that the old version answers differently from run to run gets
-/// another answer in the second old run, which marks it as unsteady.
-fn settle(a: &mut Run, a2: &mut Run, b: &mut Run, more: &[Run], files: &[&Change]) {
-    let changed = changed(files);
-    for extra in more {
-        for (t, x) in &extra.side.tests {
-            if a.side.tests.get(t).is_some_and(|y| y.0 != x.0) {
-                a2.side.tests.insert(t.clone(), x.clone());
-            }
-        }
-    }
-    let functions: Vec<String> = a.calls.keys().chain(b.calls.keys()).cloned().collect::<BTreeSet<_>>().into_iter().collect();
-    for f in functions {
-        let cut = [&*a, &*a2, &*b].into_iter().chain(more).any(|r| r.partial || r.cut.contains(&f));
-        let shared = [&*a, &*a2, &*b].into_iter().chain(more).any(|r| r.shared.contains(&f));
-        let keys: BTreeSet<String> = [&*a, &*b].iter().filter_map(|r| r.calls.get(&f)).flat_map(|of| of.keys().map(|(k, _)| k.clone())).collect();
-        let mut inputs = Vec::new();
-        // Whether the old version by itself leaves different state behind.
-        let mut state_moves = false;
-        for k in keys {
-            let x = a.answers(&f, &k);
-            let y = b.answers(&f, &k);
-            let mut steady = true;
-            if let Some((_, x)) = x {
-                for z in std::iter::once(&*a2).chain(more).filter_map(|r| r.answers(&f, &k)) {
-                    let s = same(x, z.1, cut);
-                    steady &= s == Same::Yes;
-                    state_moves |= s == Same::Results;
-                }
-            }
-            let s = match (x, y) {
-                (Some(x), Some(y)) => same(x.1, y.1, cut),
-                _ => Same::Yes,
-            };
-            inputs.push((k, steady, s));
-        }
-        for (k, steady, s) in inputs {
-            let (x, y) = (a.answers(&f, &k).map(|(s, x)| (s, x.clone())), b.answers(&f, &k).map(|(s, y)| (s, y.clone())));
-            // What an unchanged function leaves in a value that other goroutines use as well
-            // is noise once the old version alone showed it to move. Such an input counts as
-            // not compared, never as equal.
-            let noise = s == Same::Unknown || s == Same::Results && shared && state_moves && !changed.contains(&f);
-            let id = |x: &[Answer]| x.iter().map(|a| a.all.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" ");
-            // Of several answers, show one that the other version does not give.
-            let record = |source: Source, of: &[Answer], other: Option<&[Answer]>| {
-                let alone = |of: &[Answer], other: &[Answer]| of.iter().find(|a| other.iter().all(|b| b.all != a.all)).or(of.first()).cloned();
-                let shown = alone(of, other.unwrap_or(&[]))?;
-                let twin = other.and_then(|o| alone(o, of)).filter(|t| t.all != shown.all);
-                Some(Record { input: shown.input.clone(), answer: id(of), out: excerpt(&shown.out, twin.as_ref().map(|t| t.out.as_str())), source, test: String::new() })
-            };
-            if let Some(r) = x.as_ref().and_then(|(s, x)| record(*s, x, y.as_ref().map(|y| y.1.as_slice()))) {
-                let mut again = r.clone();
-                if !steady || noise {
-                    again.answer.push_str(" unsteady");
-                }
-                a2.side.records.entry(f.clone()).or_default().insert(k.clone(), again);
-                a.side.records.entry(f.clone()).or_default().insert(k.clone(), r);
-            }
-            if let Some(r) = y.as_ref().and_then(|(s, y)| record(*s, y, x.as_ref().map(|x| x.1.as_slice()))) {
-                b.side.records.entry(f.clone()).or_default().insert(k, r);
-            }
+            answers.push(Answer { all, results, test: s("t"), input: s("in"), out: s("out") });
         }
     }
 }
@@ -350,42 +348,42 @@ fn swap(files: &[&Change], from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A test that fails or never ends with the probe says nothing yet: it may count allocations or stack
-/// frames, or a generated call left something behind. Such tests run again on the code as it
-/// is, and that result counts.
-fn without_probe(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], runs: [&mut Run; 3]) -> Result<(), String> {
-    let mut wanted: BTreeSet<String> = BTreeSet::new();
-    let mut whole: BTreeSet<(PathBuf, String)> = BTreeSet::new();
-    for r in &runs {
-        wanted.extend(r.side.tests.iter().filter(|t| !t.1.0).map(|t| t.0.clone()));
-        whole.extend(r.crashed.iter().cloned());
-    }
-    if wanted.is_empty() && whole.is_empty() {
-        return Ok(());
-    }
-    let probe = work.join("goprobe");
-    for (tree, name) in [(old, "old"), (new, "new")] {
-        swap(files, tree, &probe.join(format!("{name}-wrapped")))?;
-        swap(files, &probe.join(name), tree)?;
-    }
-    let tests: Vec<&str> = wanted.iter().map(String::as_str).collect();
-    let plain = |tree: &Path, name: &str| plain(o, work, tree, name, files, &tests, &whole);
-    // One after the other: what failed may have wanted the same port or file as its twin.
-    let result = [plain(old, "old"), plain(old, "again"), plain(new, "new")];
-    for (tree, name) in [(old, "old"), (new, "new")] {
-        swap(files, &probe.join(format!("{name}-wrapped")), tree)?;
-    }
-    for (r, p) in runs.into_iter().zip(result) {
-        let p = p?;
-        // Subtests too: with the probe a test may stop before its last ones.
-        let failed: Vec<String> = r.side.tests.keys().filter(|t| wanted.contains(*t)).cloned().collect();
-        for t in failed {
-            r.side.tests.remove(&t);
+impl Stage<'_> {
+    /// A test that fails or never ends with the probe says nothing yet: it may count allocations
+    /// or stack frames. Such tests run again on the code as it is, and that result counts.
+    fn without_probe(&self, old: &Path, new: &Path, known: &mut BTreeSet<String>, runs: &mut [(&mut Run, bool)]) -> Result<(), String> {
+        if self.how == How::Generate {
+            return Ok(());
         }
-        r.side.tests.extend(p.side.tests);
-        r.side.ended = p.side.ended && (r.side.ended || p.crashed.is_empty());
+        let mut whole: BTreeSet<(PathBuf, String)> = BTreeSet::new();
+        for (r, _) in runs.iter() {
+            known.extend(r.side.tests.iter().filter(|t| !t.1.0).map(|t| t.0.clone()));
+            whole.extend(r.crashed.iter().cloned());
+        }
+        let wanted: BTreeSet<&String> = runs.iter().flat_map(|r| r.0.side.tests.keys()).filter(|t| known.contains(*t)).collect();
+        let wanted: BTreeSet<String> = wanted.into_iter().cloned().collect();
+        if wanted.is_empty() && whole.is_empty() {
+            return Ok(());
+        }
+        let probe = self.work.join("goprobe");
+        for (tree, name) in [(old, "old"), (new, "new")] {
+            swap(self.files, tree, &probe.join(format!("{name}-wrapped")))?;
+            swap(self.files, &probe.join(name), tree)?;
+        }
+        // One after the other: what failed may have wanted the same port or file as its twin.
+        let results: Vec<_> = runs.iter().map(|(_, is_new)| if *is_new { self.plain(new, "new", &wanted, &whole) } else { self.plain(old, "old", &wanted, &whole) }).collect();
+        for (tree, name) in [(old, "old"), (new, "new")] {
+            swap(self.files, &probe.join(format!("{name}-wrapped")), tree)?;
+        }
+        for ((r, _), p) in runs.iter_mut().zip(results) {
+            let p = p?;
+            // Subtests too: with the probe a test may stop before its last ones.
+            r.side.tests.retain(|t, _| !wanted.contains(t));
+            r.side.tests.extend(p.side.tests);
+            r.side.ended = p.side.ended && (r.side.ended || p.crashed.is_empty());
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn instrument(probe: &Path, tree: &Path, files: &[&Change]) -> Result<(), String> {
@@ -395,7 +393,7 @@ fn instrument(probe: &Path, tree: &Path, files: &[&Change]) -> Result<(), String
     }
     let list = probe.join("files");
     std::fs::write(&list, here.join("\n")).map_err(|e| e.to_string())?;
-    let out = Command::new(probe.join("instrument")).arg("-root").arg(tree).arg("-files").arg(format!("@{}", list.display())).arg("-gen").arg("-runtime").arg(probe.join("runtime.go")).output().map_err(|e| e.to_string())?;
+    let out = Command::new(probe.join("instrument")).arg("-root").arg(tree).arg("-files").arg(format!("@{}", list.display())).arg("-gen").arg("-tests").arg("-runtime").arg(probe.join("runtime.go")).output().map_err(|e| e.to_string())?;
     if out.status.success() { Ok(()) } else { Err(format!("the probe: {}", String::from_utf8_lossy(&out.stderr).trim())) }
 }
 
@@ -614,7 +612,10 @@ fn module_path(tree: &Path) -> String {
     votes.into_iter().filter(|v| !others.contains(&v.0)).max_by_key(|v| v.1).map_or("gate.invalid/project".into(), |v| v.0)
 }
 
-fn side(o: &Options, work: &Path, tree: &Path, name: &str, files: &[&Change], all: bool, how: How) -> Result<Run, String> {
+impl Stage<'_> {
+/// One run of the tests, or of `only` some by their names with the package in front.
+fn side(&self, tree: &Path, name: &str, only: &[String]) -> Result<Run, String> {
+    let Stage { o, work, files, all, how } = *self;
     let stage = if all { "all" } else { "near" };
     let mut outs = Vec::new();
     let mut run = Run { side: Side { ended: true, ..Side::default() }, ..Run::default() };
@@ -627,12 +628,25 @@ fn side(o: &Options, work: &Path, tree: &Path, name: &str, files: &[&Change], al
         let id = format!("go-{stage}-{name}-{}{i}", match how { How::Watch => "", How::Shallow => "shallow-", How::Generate => "made-" });
         let (out, cover, log) = (work.join(&id), work.join(format!("{id}.cover")), work.join(format!("{id}.log")));
         let packages: Vec<String> = packages.into_iter().collect();
+        for f in std::fs::read_dir(work).into_iter().flatten().flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&format!("{id}."))) {
+            let _ = std::fs::remove_file(f.path());
+        }
+        let run_these = if only.is_empty() {
+            if all { dependents(o, work, tree, name, &dir, &module, &packages) } else { packages.clone() }
+        } else {
+            // Only what is in this module.
+            only.iter().filter_map(|t| split_test(t)).map(|t| t.0).filter(|p| *p == module || p.starts_with(&format!("{module}/"))).map(str::to_string).collect::<BTreeSet<_>>().into_iter().collect()
+        };
+        if run_these.is_empty() {
+            continue;
+        }
         let mut c = go(work, name)?;
         c.args(["test", "-json", "-vet=off", "-count=1", "-buildvcs=false", "-p=2", "-covermode=set"])
             .arg(format!("-timeout={}s", o.timeout.as_secs().max(2) - 1))
             .arg(format!("-coverpkg={}", packages.join(",")))
             .arg(format!("-coverprofile={}", cover.display()))
-            .args(if all { dependents(o, work, tree, name, &dir, &module, &packages) } else { packages })
+            .args(if only.is_empty() { None } else { Some(format!("-run={}", pattern(only))) })
+            .args(run_these)
             .current_dir(tree.join(&dir))
             // Collecting garbage empties the pools of the program at a moment that differs from
             // run to run, and with them what a reused value still holds.
@@ -666,7 +680,8 @@ fn side(o: &Options, work: &Path, tree: &Path, name: &str, files: &[&Change], al
 }
 
 /// Some tests, by their names with the package in front, and some whole packages, without the probe.
-fn plain(o: &Options, work: &Path, tree: &Path, name: &str, files: &[&Change], tests: &[&str], whole: &BTreeSet<(PathBuf, String)>) -> Result<Run, String> {
+fn plain(&self, tree: &Path, name: &str, tests: &BTreeSet<String>, whole: &BTreeSet<(PathBuf, String)>) -> Result<Run, String> {
+    let Stage { o, work, files, .. } = *self;
     let mut run = Run { side: Side { ended: true, ..Side::default() }, ..Run::default() };
     let modules: BTreeMap<PathBuf, String> = files.iter().filter_map(|c| module(tree, &c.path)).collect();
     // Package, and its tests to run; no tests: all.
@@ -694,6 +709,14 @@ fn plain(o: &Options, work: &Path, tree: &Path, name: &str, files: &[&Change], t
         }
     }
     Ok(run)
+}
+
+}
+
+/// Matches the test functions of these tests.
+fn pattern(tests: &[String]) -> String {
+    let names: BTreeSet<&str> = tests.iter().filter_map(|t| split_test(t)).map(|t| t.1).collect();
+    format!("^({})$", names.into_iter().collect::<Vec<_>>().join("|"))
 }
 
 /// `example.com/a/b.TestX/case 1.5` is TestX of package example.com/a/b.
@@ -881,12 +904,23 @@ mod tests {
         Change { path: "a.go".into(), kind: super::super::classify::Kind::Code(crate::syntax::Language::Go), functions: vec![f], declarations: vec![], outside: false, old_lines: vec![], new_lines: vec![], is_new: false }
     }
 
-    fn judged(old: &[&str], again: &[&str], new: &[&str], more: &[&[&str]], c: &Change) -> (String, String, String) {
-        let (mut a, mut a2, mut b) = (recorded(old), recorded(again), recorded(new));
-        let more: Vec<Run> = more.iter().map(|m| recorded(m)).collect();
-        settle(&mut a, &mut a2, &mut b, &more, &[c]);
-        let of = |r: &Run| r.side.records["a.go::F"]["1"].answer.clone();
-        (of(&a), of(&a2), of(&b))
+    /// The kinds of reasons, with the old version run twice and later runs of both.
+    fn judged(old: &[&str], again: &[&str], new: &[&str], more: &[(&[&str], &[&str])], c: &Change) -> Vec<&'static str> {
+        let o = Options::new(PathBuf::new());
+        let files = [c];
+        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch };
+        let (a, a2, b) = (recorded(old), recorded(again), recorded(new));
+        let cut = Cut::of(&[&a, &a2, &b]);
+        let mut runs = Runs { old: stage.compared(&a, &cut), again: stage.compared(&a2, &cut), new: stage.compared(&b, &cut), more: Vec::new() };
+        let mut olds = vec![a, a2];
+        for (x, y) in more {
+            let (x, y) = (recorded(x), recorded(y));
+            runs.more.push((0, stage.compared(&x, &cut), stage.compared(&y, &cut)));
+            olds.push(x);
+        }
+        forget_shared_state(&mut runs, &olds, &b, &files);
+        point_out(&mut runs);
+        super::super::compare::judge(&files, &runs).0.into_iter().map(|r| r.kind).filter(|k| !matches!(*k, "not-run" | "not-compared")).collect()
     }
 
     const X: &str = r#"{"fn":"a.go::F","k":"1","in":"i","v":"x","out":"X","src":"real"}"#;
@@ -896,25 +930,13 @@ mod tests {
     fn compares_all_answers_to_an_input() {
         let c = change("G");
         // The order of the calls is no difference, a missing answer is one.
-        let (a, a2, b) = judged(&[X, Y], &[Y, X], &[Y, X], &[], &c);
-        assert!(a == a2 && a == b);
-        let (a, a2, b) = judged(&[X, Y], &[X, Y], &[X], &[], &c);
-        assert!(a == a2 && a != b);
+        assert!(judged(&[X, Y], &[Y, X], &[Y, X], &[], &c).is_empty());
+        assert_eq!(judged(&[X, Y], &[X, Y], &[X], &[], &c), ["answer"]);
         // Unless the probe stopped recording early: then it is not known.
-        let (a, a2, _) = judged(&[X, Y], &[X, Y], &[X, r#"{"fn":"a.go::F","off":"real"}"#], &[], &c);
-        assert_ne!(a, a2);
-    }
-
-    #[test]
-    fn another_old_run_can_show_that_an_answer_moves() {
-        let c = change("F");
-        let (a, a2, b) = judged(&[X], &[X], &[Y], &[], &c);
-        assert!(a == a2 && a != b);
-        let (a, a2, _) = judged(&[X], &[X], &[Y], &[&[X], &[Y]], &c);
-        assert_ne!(a, a2);
-        assert!(!doubtful(&[recorded(&[X]), recorded(&[X]), recorded(&[Y])], &[&c]));
-        assert!(doubtful(&[recorded(&[X]), recorded(&[X]), recorded(&[Y])], &[&change("G")]));
-        assert!(!doubtful(&[recorded(&[X]), recorded(&[X]), recorded(&[X])], &[&change("G")]));
+        assert!(judged(&[X, Y], &[X, Y], &[X, r#"{"fn":"a.go::F","off":"real"}"#], &[], &c).is_empty());
+        assert_eq!(judged(&[X], &[X], &[Y, r#"{"fn":"a.go::F","off":"real"}"#], &[], &c), ["answer"]);
+        // Nor can a later run that stopped early show that the old version moves.
+        assert_eq!(judged(&[X], &[X], &[Y], &[(&[X, Y, r#"{"fn":"a.go::F","off":"real"}"#], &[Y])], &c), ["answer"]);
     }
 
     #[test]
@@ -923,12 +945,9 @@ mod tests {
         let (one, two, moved, still) = (state("1", "p"), state("1", "q"), state("2", "m"), state("2", "n"));
         let g = change("G");
         // Input 2 moves in the old version, so the state after input 1 is not compared either.
-        let (a, a2, _) = judged(&[&one, &moved], &[&one, &still], &[&two, &moved], &[], &g);
-        assert_ne!(a, a2);
+        assert!(judged(&[&one, &moved], &[&one, &still], &[&two, &moved], &[], &g).is_empty());
         // Without that, or in a changed function, it is a difference.
-        let (a, a2, b) = judged(&[&one, &moved], &[&one, &moved], &[&two, &moved], &[], &g);
-        assert!(a == a2 && a != b);
-        let (a, a2, b) = judged(&[&one, &moved], &[&one, &still], &[&two, &moved], &[], &change("F"));
-        assert!(a == a2 && a != b);
+        assert_eq!(judged(&[&one, &moved], &[&one, &moved], &[&two, &moved], &[], &g), ["answer"]);
+        assert!(!judged(&[&one, &moved], &[&one, &still], &[&two, &moved], &[], &change("F")).is_empty());
     }
 }

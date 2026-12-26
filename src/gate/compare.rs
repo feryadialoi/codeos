@@ -1,6 +1,11 @@
 //! Joins what the probes recorded in the two versions and says what stops the merge. A record
 //! is one call: function, input, answer. The old version runs twice, and an input it answers
 //! differently by itself (a clock, a random number, an address) says nothing about the change.
+//! Two runs can agree by luck, so `settle` runs what differed again before it is reported.
+//!
+//! Only the old version can clear a difference, by being seen to differ from itself. When the
+//! new version alone is unsteady, the change may have made it so, and it stops as `unsteady`.
+//! What was cleared is never counted as the same.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -13,10 +18,12 @@ use super::{Evidence, Reason};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub input: String,
-    /// A hash of the whole answer; `out` may be cut.
-    pub answer: String,
-    pub out: String,
+    /// Every answer this input got in the run, by the hash of the whole answer: a function with
+    /// state behind it (a cache, a pool) gives several. What is shown may be cut.
+    pub answers: BTreeMap<String, String>,
     pub source: Source,
+    /// The state of the shared random numbers before the call, when the call drew some.
+    pub random: String,
     pub test: String,
 }
 
@@ -49,6 +56,128 @@ pub struct Runs {
     pub old: Side,
     pub again: Side,
     pub new: Side,
+    /// Later runs of what differed, old and new. Those with one number ran the same tests;
+    /// 0 is what the first runs ran.
+    pub more: Vec<(usize, Side, Side)>,
+}
+
+/// What the later runs say about a difference, the most certain first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fate {
+    Repeats,
+    /// Not run again, or not seen again.
+    Open,
+    /// The old version is steady and the new one is not, or the difference did not come back.
+    Sometimes,
+    /// The old version differs from itself.
+    Noise,
+}
+
+impl Runs {
+    pub fn finished(&self) -> bool {
+        self.old.ended && self.again.ended && self.new.ended
+    }
+
+    /// `get` finds the answer in a run, if it has one.
+    fn fate<'a, T: PartialEq + 'a>(&'a self, get: impl Fn(&'a Side) -> Option<T>) -> Fate {
+        let mut old = vec![(0, get(&self.old)), (0, get(&self.again))];
+        let mut new = vec![(0, get(&self.new))];
+        for (n, a, b) in &self.more {
+            old.push((*n, get(a)));
+            new.push((*n, get(b)));
+        }
+        // Compared within runs of the same tests only: a test can go another way when it runs alone.
+        let varies = |runs: &[(usize, Option<T>)]| runs.iter().enumerate().any(|(i, x)| x.1.is_some() && runs[..i].iter().any(|y| x.0 == y.0 && y.1.is_some() && x.1 != y.1));
+        let again: Vec<_> = old[2..].iter().zip(&new[1..]).filter(|(a, b)| a.1.is_some() && b.1.is_some()).collect();
+        if varies(&old) {
+            Fate::Noise
+        } else if varies(&new) || again.iter().any(|(a, b)| a.1 == b.1) {
+            Fate::Sometimes
+        } else if again.is_empty() && !self.more.is_empty() && old[1..].iter().all(|a| a.1.is_none()) {
+            // Not even the old version comes to this input twice (a counter, a goroutine's turn).
+            Fate::Sometimes
+        } else if again.is_empty() {
+            Fate::Open
+        } else {
+            Fate::Repeats
+        }
+    }
+
+    fn fate_of(&self, name: &str, key: &str) -> Fate {
+        self.fate(|s| Some(&s.records.get(name)?.get(key)?.answers))
+    }
+
+    /// Whether an input that got the same answers in the first runs got them every time.
+    fn steady(&self, name: &str, key: &str) -> bool {
+        let get = |s: &Side| s.records.get(name).and_then(|r| r.get(key)).map(|r| r.answers.clone());
+        let same = |a: &Side, b: &Side| matches!((get(a), get(b)), (Some(a), Some(b)) if a == b);
+        same(&self.old, &self.again) && self.more.iter().all(|(_, a, b)| get(a).is_none() || get(b).is_none() || same(a, b)) && self.fate_of(name, key) != Fate::Noise
+    }
+
+    /// The inputs of each function that differ, the clearest first.
+    fn differing(&self) -> BTreeMap<&String, Vec<(Fate, &String, &Record, &Record)>> {
+        let mut all = BTreeMap::new();
+        for (name, a) in &self.old.records {
+            let Some(b) = self.new.records.get(name) else { continue };
+            let mut of: Vec<_> = a.iter().filter_map(|(k, x)| Some((k, x, b.get(k)?))).filter(|(_, x, y)| x.differs(y)).map(|(k, x, y)| (self.fate_of(name, k), k, x, y)).collect();
+            of.sort_by_key(|(fate, k, x, _)| (*fate, x.source, x.input.len(), *k));
+            if !of.is_empty() {
+                all.insert(name, of);
+            }
+        }
+        all
+    }
+
+    fn differing_tests(&self) -> Vec<(Fate, &String)> {
+        let outcome = |s: &Side, t: &str| s.tests.get(t).map(|t| t.0);
+        self.new.tests.keys().filter(|t| self.old.tests.contains_key(*t)).filter(|t| outcome(&self.old, t) != outcome(&self.new, t) || self.more.iter().any(|(_, a, b)| outcome(a, t).is_some() && outcome(b, t).is_some() && outcome(a, t) != outcome(b, t))).map(|t| (self.fate(|s| outcome(s, t)), t)).collect()
+    }
+
+    /// Runs what differed again until each difference has come back or turned out to be noise.
+    /// `run` gets the tests that showed them, none when the probe does not say which, and gives
+    /// back pairs of runs, old and new, and whether they ran the same tests as the first runs.
+    pub fn settle(&mut self, rounds: usize, mut run: impl FnMut(&[String]) -> Result<(bool, Vec<(Side, Side)>), String>) {
+        let mut tried: BTreeSet<(String, String)> = BTreeSet::new();
+        for round in 1..=rounds {
+            let mut tests = BTreeSet::new();
+            let mut unnamed = false;
+            for (name, inputs) in self.differing() {
+                // One that came back is enough to stop on, and is the one that is shown.
+                if inputs[0].0 == Fate::Repeats {
+                    continue;
+                }
+                let open: Vec<_> = inputs.iter().filter(|(fate, k, x, _)| x.source != Source::Definition && (*fate == Fate::Sometimes || *fate == Fate::Open && !tried.contains(&(name.clone(), k.to_string())))).take(3).collect();
+                for (_, k, x, _) in open {
+                    tried.insert((name.clone(), k.to_string()));
+                    if x.test.is_empty() { unnamed = true } else { _ = tests.insert(x.test.clone()) }
+                }
+            }
+            tests.extend(self.differing_tests().into_iter().filter(|t| matches!(t.0, Fate::Open | Fate::Sometimes)).map(|t| t.1.clone()));
+            let tests: Vec<String> = tests.into_iter().take(40).collect();
+            if tests.is_empty() && !unnamed {
+                return;
+            }
+            let Ok((same, pairs)) = run(&tests) else { return };
+            self.more.extend(pairs.into_iter().map(|(a, b)| (if same { 0 } else { round }, a, b)));
+        }
+    }
+}
+
+impl Record {
+    /// Other random numbers are another input: whoever drew more or fewer of them before is
+    /// where the difference is.
+    fn differs(&self, new: &Record) -> bool {
+        self.answers != new.answers && (self.random.is_empty() || new.random.is_empty() || self.random == new.random)
+    }
+
+    fn shown(&self) -> &str {
+        self.answers.values().next().map_or("", String::as_str)
+    }
+
+    /// An answer that `other` does not have.
+    fn unlike<'a>(&'a self, other: &Record) -> &'a str {
+        self.answers.iter().find(|(k, _)| !other.answers.contains_key(*k)).map_or(self.shown(), |(_, out)| out)
+    }
 }
 
 impl Side {
@@ -76,11 +205,12 @@ impl Side {
                 Some("def") => Source::Definition,
                 _ => Source::Real,
             };
-            // The first answer to an input counts; a real call wins over a generated one.
+            // A real call wins over a generated one.
             let of = self.records.entry(f.to_string()).or_default();
-            let r = Record { input: s("in"), answer: s("v"), out: s("out"), source, test: s("t") };
-            match of.get(v["k"].as_str().unwrap_or_default()) {
-                Some(have) if have.source <= source => {}
+            let r = Record { input: s("in"), answers: BTreeMap::from([(s("v"), s("out"))]), source, random: s("s"), test: s("t") };
+            match of.get_mut(v["k"].as_str().unwrap_or_default()) {
+                Some(have) if have.source < source => {}
+                Some(have) if have.source == source => have.answers.extend(r.answers),
                 _ => {
                     of.insert(s("k"), r);
                 }
@@ -106,6 +236,8 @@ impl Side {
     }
 }
 
+pub const UNFINISHED: &str = "did not finish";
+
 /// Inputs a changed function must have been compared on, when it takes any.
 const ENOUGH: usize = 3;
 
@@ -121,62 +253,76 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             let why = side.tail.trim();
             unchecked.push(Reason::new("not-run", format!("no test passed in the {which} version{}{why}", if why.is_empty() { "" } else { ": " })));
         } else if !side.ended {
-            unchecked.push(Reason::new("not-run", format!("the tests of the {which} version did not finish")));
+            unchecked.push(Reason::new("not-run", format!("the tests of the {which} version {UNFINISHED}")));
         }
     }
-    for (name, (passed, why)) in &runs.new.tests {
-        let steady = runs.old.tests.get(name).map(|t| t.0) == runs.again.tests.get(name).map(|t| t.0);
-        match runs.old.tests.get(name) {
-            Some((before, was)) if before != passed && steady => {
-                let say = |ok: bool, why: &str| if ok { "passes".to_string() } else { format!("fails: {why}") };
-                differences.push((2, name.len(), Reason { kind: "test", text: format!("test {name} {}", if *passed { "passes only with the change" } else { "fails with the change" }), function: format!("test {name}"), input: String::new(), old: say(*before, was), new: say(*passed, why), ..Reason::default() }));
-            }
-            _ => {}
+    for (fate, name) in runs.differing_tests() {
+        let ((before, was), (passed, why)) = (&runs.old.tests[name], &runs.new.tests[name]);
+        let say = |ok: bool, why: &str| if ok { "passes".to_string() } else { format!("fails: {why}") };
+        match fate {
+            Fate::Noise => {}
+            Fate::Sometimes => unchecked.push(Reason::new("unsteady", format!("test {name} {} with the change, but that was not seen in every run", if *passed { "passes" } else { "fails" }))),
+            Fate::Repeats | Fate::Open => differences.push((2, name.len(), Reason { kind: "test", text: format!("test {name} {}", if *passed { "passes only with the change" } else { "fails with the change" }), function: format!("test {name}"), input: String::new(), old: say(*before, was), new: say(*passed, why), ..Reason::default() })),
         }
     }
 
     let changed: BTreeMap<String, &super::classify::Function> = files.iter().flat_map(|c| c.functions.iter().filter(|f| f.changed).map(|f| (format!("{}::{}", c.path, f.name), f))).collect();
     let empty = HashMap::new();
+    let differing = runs.differing();
     let names: BTreeSet<&String> = runs.old.records.keys().chain(runs.new.records.keys()).chain(changed.keys()).collect();
     for name in names {
-        let (a, a2, b) = (runs.old.records.get(name).unwrap_or(&empty), runs.again.records.get(name).unwrap_or(&empty), runs.new.records.get(name).unwrap_or(&empty));
+        let (a, b) = (runs.old.records.get(name).unwrap_or(&empty), runs.new.records.get(name).unwrap_or(&empty));
         let mut same = 0;
         let mut unsteady = 0;
-        let mut worst: Option<(Source, usize, &Record, &Record)> = None;
         for (k, x) in a {
-            if a2.get(k).is_some_and(|y| y.answer != x.answer) {
-                unsteady += 1;
-                continue;
-            }
             let Some(y) = b.get(k) else {
-                if x.source == Source::Definition && !imported(&x.out, name) {
-                    differences.push((1, 0, difference("definition", name, x, "removed")));
+                if x.source == Source::Definition && !imported(x.shown(), name) {
+                    differences.push((1, 0, difference("definition", name, x, None)));
                 }
                 continue;
             };
-            if x.answer == y.answer {
-                match x.source {
-                    Source::Real => e.real += 1,
-                    Source::Generated => e.generated += 1,
-                    Source::Definition => continue,
-                }
-                same += 1;
-            } else if x.source == Source::Definition {
-                differences.push((1, x.out.len(), difference("definition", name, x, &y.out)));
-            } else if worst.as_ref().is_none_or(|w| (x.source, x.input.len()) < (w.0, w.1)) {
-                worst = Some((x.source, x.input.len(), x, y));
+            if x.answers != y.answers {
+                continue;
+            }
+            // Unsteady is no evidence of being the same either.
+            if !runs.steady(name, k) {
+                unsteady += 1;
+                continue;
+            }
+            match x.source {
+                Source::Real => e.real += 1,
+                Source::Generated => e.generated += 1,
+                Source::Definition => continue,
+            }
+            same += 1;
+        }
+        let mut worst = None;
+        let mut sometimes = None;
+        // Where the old version differs from itself, a difference that was not seen again is
+        // most likely more of that. It still stops, and does not claim to know why.
+        let doubtful = unsteady > 0 || differing.get(name).is_some_and(|d| d.iter().any(|d| d.0 == Fate::Noise));
+        for (fate, _, x, y) in differing.get(name).into_iter().flatten() {
+            match fate {
+                Fate::Noise => unsteady += 1,
+                _ if x.source == Source::Definition => differences.push((1, x.shown().len(), difference("definition", name, x, Some(y)))),
+                Fate::Sometimes => sometimes = sometimes.or(Some((x, y))),
+                Fate::Open if doubtful => sometimes = sometimes.or(Some((x, y))),
+                Fate::Repeats | Fate::Open => worst = worst.or(Some((x, y))),
             }
         }
         e.unsteady += unsteady;
         e.functions += usize::from(same > 0);
         let here = changed.get(name);
         let is_different = worst.is_some();
-        if let Some((_, len, x, y)) = worst {
+        if let Some((x, y)) = worst {
             // The changed function itself says more than the ones that call it.
-            differences.push((if here.is_some() { 0 } else { 3 }, len, difference("answer", name, x, &y.out)));
+            differences.push((if here.is_some() { 0 } else { 3 }, x.input.len(), difference("answer", name, x, Some(y))));
+        } else if let Some((x, y)) = sometimes {
+            // The change may have made it so: a race, or an answer that now depends on chance.
+            unchecked.push(Reason::new("unsteady", format!("{}, but that was not seen in every run", difference("answer", name, x, Some(y)).text)));
         }
         let was_defined = a.contains_key("def") || here.is_some_and(|f| f.old.is_some());
-        if !was_defined && (b.contains_key("def") || here.is_some_and(|f| f.new.is_some())) && is_new_api(name) && !b.get("def").is_some_and(|d| imported(&d.out, name)) {
+        if !was_defined && (b.contains_key("def") || here.is_some_and(|f| f.new.is_some())) && is_new_api(name) && !b.get("def").is_some_and(|d| imported(d.shown(), name)) {
             unchecked.push(Reason::new("new", format!("{name} is new: there is no old answer to compare it with")));
         }
         if let Some(f) = here
@@ -230,8 +376,9 @@ fn imported(shown: &str, name: &str) -> bool {
     !path.ends_with("__init__.py") && (shown.starts_with("<module ") || shown.starts_with("<class ") || shown.starts_with("__future__."))
 }
 
-fn difference(kind: &'static str, name: &str, old: &Record, new: &str) -> Reason {
-    let mut r = Reason { kind, function: name.to_string(), input: old.input.clone(), old: old.out.clone(), new: new.to_string(), test: old.test.clone(), generated: old.source == Source::Generated, ..Reason::default() };
+fn difference(kind: &'static str, name: &str, old: &Record, new: Option<&Record>) -> Reason {
+    let (was, now) = new.map_or((old.shown(), "removed"), |new| (old.unlike(new), new.unlike(old)));
+    let mut r = Reason { kind, function: name.to_string(), input: old.input.clone(), old: was.to_string(), new: now.to_string(), test: old.test.clone(), generated: old.source == Source::Generated, ..Reason::default() };
     if r.old == r.new {
         // Both are cut for display, and the difference is further on.
         r.new.push_str(" (different further on)");

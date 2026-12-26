@@ -897,7 +897,13 @@ The answer is `WOULD MERGE` (exit code 0) only when all of this holds, else `STO
 - No other file changed what the gate can't see: dependencies, CI, data files, other languages.
 
 Changes to comments, docstrings, formatting, docs and tests alone merge without a run.
-Inputs that the old version answers differently from one run to the next are left out.
+
+A difference has to come from the change. In Python every test sees the same clock, random
+numbers, ids and folders in all runs. The old version always runs twice, and the tests that
+showed a difference run again, old and new. When the old version is seen to differ from
+itself on an input, that input is left out: it is no difference, and no evidence of being the
+same either. When only the new version is unsteady, the change may have made it so, and the
+answer is `STOPPED` (`unsteady`).
 
 With `ANTHROPIC_API_KEY` set, a difference that was found is compared with the request
 (`--request`, `--request-file`, else the branch's commit messages) by a model, and merges when

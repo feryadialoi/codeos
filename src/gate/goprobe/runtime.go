@@ -142,6 +142,21 @@ func newMark(v string) unsafe.Pointer {
 	return m
 }
 
+// testNames has the name of the test that a mark stands for.
+var testNames sync.Map
+
+// Test marks the goroutine of a test, and those it starts, with its name. A
+// program that sets profiler labels itself takes the mark off; its calls are
+// recorded without a name.
+func Test(name string) {
+	if outPath == "" {
+		return
+	}
+	m := newMark(name)
+	testNames.Store(m, name)
+	setLabels(m)
+}
+
 // --- the records file ---
 
 var out struct {
@@ -157,6 +172,7 @@ type line struct {
 	V      string `json:"v"`
 	Out    string `json:"out"`
 	Src    string `json:"src"`
+	T      string `json:"t,omitempty"`      // the test that made the call
 	InCut  bool   `json:"incut,omitempty"`  // the input rendering is not the whole input
 	OutCut bool   `json:"outcut,omitempty"` // the output rendering is not the whole output
 	RV     string `json:"rv,omitempty"`     // hash of the results alone, when the call also changed an argument
@@ -254,6 +270,7 @@ type Call struct {
 	f       *Fn
 	s       *side
 	src     string
+	test    string
 	mute    bool   // keep the nesting count, record nothing
 	nested  *int32 // nesting count of the generated call around this one
 	done    bool
@@ -284,7 +301,11 @@ func (f *Fn) Enter() *Call {
 	if mark == quietMark || !f.real.admit() {
 		return nil
 	}
-	return &Call{f: f, s: &f.real, src: "real"}
+	c := &Call{f: f, s: &f.real, src: "real"}
+	if t, ok := testNames.Load(mark); ok {
+		c.test = t.(string)
+	}
+	return c
 }
 
 func (s *side) admit() bool {
@@ -480,7 +501,7 @@ func (c *Call) finish(r *rd, from time.Time) {
 	}
 	s.mu.Unlock()
 	if write1 {
-		write(&line{c.f.name, c.k, cut(c.in), v, cut(shown), c.src, c.inCut, r.part, rv, c.isShared()})
+		write(&line{c.f.name, c.k, cut(c.in), v, cut(shown), c.src, c.test, c.inCut, r.part, rv, c.isShared()})
 	}
 	s.spend(from)
 }
@@ -489,7 +510,7 @@ func (c *Call) finish(r *rd, from time.Time) {
 // another one did.
 var owners sync.Map
 
-// isShared says whether the receiver or an argument is guarded by a lock and in
+// isShared says whether the receiver or an argument has a lock or atomic fields and is in
 // use by more than one goroutine. What such a value holds after a call depends
 // on what the others did meanwhile.
 func (c *Call) isShared() bool {
@@ -499,7 +520,7 @@ func (c *Call) isShared() bool {
 			continue
 		}
 		v := reflect.ValueOf(a)
-		if v.Kind() != reflect.Ptr || v.IsNil() || v.Type().Elem().Kind() != reflect.Struct || len(info(v.Type().Elem()).locks) == 0 {
+		if v.Kind() != reflect.Ptr || v.IsNil() || v.Type().Elem().Kind() != reflect.Struct || len(info(v.Type().Elem()).locks) == 0 && !info(v.Type().Elem()).atomics {
 			continue
 		}
 		if me == "" {
@@ -613,8 +634,9 @@ func (r *rd) stop() bool {
 
 const (
 	plainType = iota
-	skipType  // sync, sync/atomic: left out
-	nameType  // rendered by the type name only
+	skipType  // sync: left out
+	atomicType
+	nameType // rendered by the type name only
 	timeType
 	valueType // reflect.Value
 	rtype     // *reflect.rtype
@@ -634,6 +656,8 @@ type tinfo struct {
 	isErr   bool
 	fields  []finfo
 	locks   []int
+	atomics bool
+	place   [2]int // the fields with a file name and a line number, when it has both
 }
 
 type finfo struct {
@@ -673,8 +697,10 @@ func info(t reflect.Type) *tinfo {
 	pkg := t.PkgPath()
 	if i.special == plainType && pkg != "" && t.Kind() != reflect.Interface {
 		switch {
-		case pkg == "sync" || pkg == "sync/atomic":
+		case pkg == "sync":
 			i.special = skipType
+		case pkg == "sync/atomic" && t.Kind() == reflect.Struct:
+			i.special = atomicType
 		case t.Kind() == reflect.Struct && nameOnly(pkg, t.Name()):
 			i.special = nameType
 		}
@@ -689,8 +715,14 @@ func info(t reflect.Type) *tinfo {
 			if ft == mutexType || ft == rwType {
 				i.locks = append(i.locks, n)
 			}
-			if f.Name == "_" || ft.PkgPath() == "sync" || ft.PkgPath() == "sync/atomic" {
+			if f.Name == "_" || ft.PkgPath() == "sync" {
 				continue
+			}
+			i.atomics = i.atomics || ft.PkgPath() == "sync/atomic"
+			if k := f.Type.Kind(); k == reflect.String && (f.Name == "File" || f.Name == "Filename" || f.Name == "file") {
+				i.place[0] = len(i.fields) + 1
+			} else if k == reflect.Int && (f.Name == "Line" || f.Name == "line") {
+				i.place[1] = len(i.fields) + 1
 			}
 			if pkg == "fmt" && (t.Name() == "fmt" && (f.Name == "buf" || f.Name == "intbuf") || t.Name() == "pp" && (f.Name == "arg" || f.Name == "value")) {
 				continue // a fmt.State is reused: these hold leftovers of earlier calls
@@ -772,6 +804,10 @@ func (r *rd) val(v reflect.Value, depth int, typed bool) {
 		r.s(ti.name + "(" + quote(errorText(v)) + ")")
 		typed = false
 	}
+	if ti.special == atomicType {
+		r.atomic(v, depth)
+		return
+	}
 	if ti.special != plainType {
 		r.special(v, ti)
 		return
@@ -787,7 +823,11 @@ func (r *rd) val(v reflect.Value, depth int, typed bool) {
 		et := t.Elem()
 		if s := info(et).special; s != plainType {
 			r.s("&")
-			r.special(v.Elem(), info(et))
+			if s == atomicType {
+				r.atomic(v.Elem(), depth)
+			} else {
+				r.special(v.Elem(), info(et))
+			}
 			return
 		}
 		p := unsafe.Pointer(v.Pointer())
@@ -950,6 +990,14 @@ func (r *rd) structure(v reflect.Value, ti *tinfo, depth int) {
 	for _, i := range ti.locks {
 		r.locks = append(r.locks, open(v.Field(i)))
 	}
+	moves := false
+	if ti.place[0] > 0 && ti.place[1] > 0 {
+		f := &ti.fields[ti.place[0]-1]
+		name := field(base, f.off, f.t).String()
+		for _, s := range sourceFiles {
+			moves = moves || name == s || strings.HasSuffix(name, "/"+s)
+		}
+	}
 	r.s("{")
 	first := true
 	for i := range ti.fields {
@@ -968,6 +1016,10 @@ func (r *rd) structure(v reflect.Value, ti *tinfo, depth int) {
 		}
 		first = false
 		r.s(f.name + ":")
+		if moves && i == ti.place[1]-1 {
+			r.s("N") // see withoutLine
+			continue
+		}
 		if f.byName {
 			if e := fv.Elem(); e.IsValid() && !inMemoryType(e.Type()) {
 				r.s(typeName(e.Type()))
@@ -980,6 +1032,38 @@ func (r *rd) structure(v reflect.Value, ti *tinfo, depth int) {
 	r.s("}")
 	r.locks = r.locks[:n]
 	runtime.KeepAlive(v)
+}
+
+// atomic renders what a sync/atomic value holds, like a field of the plain type:
+// a field that becomes atomic still holds the same.
+func (r *rd) atomic(v reflect.Value, depth int) {
+	if !v.CanAddr() {
+		c := reflect.New(v.Type()).Elem()
+		c.Set(v)
+		v = c
+	}
+	if p, ok := v.Addr().Interface().(*atomic.Value); ok {
+		r.val(reflect.ValueOf(p.Load()), depth, true)
+		return
+	}
+	f, ok := v.Type().FieldByName("v")
+	if !ok {
+		r.s("atomic")
+		r.part = true
+		return
+	}
+	x := field(unsafe.Pointer(v.UnsafeAddr()), f.Offset, f.Type)
+	switch {
+	case v.Type().Name() == "Bool":
+		r.s(strconv.FormatBool(!x.IsZero()))
+	case x.Kind() == reflect.UnsafePointer:
+		// Pointer[T] starts with a field of type [0]*T.
+		if t := v.Type().Field(0).Type; t.Kind() == reflect.Array {
+			r.val(field(unsafe.Pointer(v.UnsafeAddr()), f.Offset, t.Elem()), depth, false)
+		}
+	default:
+		r.val(x, depth, false)
+	}
 }
 
 // field reads a field at an address, which also works for unexported ones.
