@@ -261,7 +261,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         let say = |ok: bool, why: &str| if ok { "passes".to_string() } else { format!("fails: {why}") };
         match fate {
             Fate::Noise => {}
-            Fate::Sometimes => unchecked.push(Reason::new("unsteady", format!("test {name} {} with the change, but not in every run", if *passed { "passes" } else { "fails" }))),
+            Fate::Sometimes => unchecked.push(Reason::new("unsteady", format!("test {name} {} with the change, but that was not seen in every run", if *passed { "passes" } else { "fails" }))),
             Fate::Repeats | Fate::Open => differences.push((2, name.len(), Reason { kind: "test", text: format!("test {name} {}", if *passed { "passes only with the change" } else { "fails with the change" }), function: format!("test {name}"), input: String::new(), old: say(*before, was), new: say(*passed, why), ..Reason::default() })),
         }
     }
@@ -298,11 +298,15 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         }
         let mut worst = None;
         let mut sometimes = None;
+        // Where the old version differs from itself, a difference that was not seen again is
+        // most likely more of that. It still stops, and does not claim to know why.
+        let doubtful = unsteady > 0 || differing.get(name).is_some_and(|d| d.iter().any(|d| d.0 == Fate::Noise));
         for (fate, _, x, y) in differing.get(name).into_iter().flatten() {
             match fate {
                 Fate::Noise => unsteady += 1,
                 _ if x.source == Source::Definition => differences.push((1, x.shown().len(), difference("definition", name, x, Some(y)))),
                 Fate::Sometimes => sometimes = sometimes.or(Some((x, y))),
+                Fate::Open if doubtful => sometimes = sometimes.or(Some((x, y))),
                 Fate::Repeats | Fate::Open => worst = worst.or(Some((x, y))),
             }
         }
@@ -315,7 +319,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             differences.push((if here.is_some() { 0 } else { 3 }, x.input.len(), difference("answer", name, x, Some(y))));
         } else if let Some((x, y)) = sometimes {
             // The change may have made it so: a race, or an answer that now depends on chance.
-            unchecked.push(Reason::new("unsteady", format!("{}, but not in every run", difference("answer", name, x, Some(y)).text)));
+            unchecked.push(Reason::new("unsteady", format!("{}, but that was not seen in every run", difference("answer", name, x, Some(y)).text)));
         }
         let was_defined = a.contains_key("def") || here.is_some_and(|f| f.old.is_some());
         if !was_defined && (b.contains_key("def") || here.is_some_and(|f| f.new.is_some())) && is_new_api(name) && !b.get("def").is_some_and(|d| imported(d.shown(), name)) {

@@ -171,6 +171,18 @@ fn a_test_that_fails_now_and_then_only_with_the_change_stops() {
 }
 
 #[test]
+fn a_function_that_differs_from_itself_still_stops_on_a_difference_seen_once() {
+    let side = |one: &str, two: &str| {
+        let mut s = ran(&[one], true);
+        s.add(&json!({ "fn": "a.py::f", "k": "2", "in": "x=2", "v": two, "out": two, "src": "real", "t": "t" }));
+        s
+    };
+    let judged = |more| compare::judge(&[], &Runs { old: side("1", "a"), again: side("1", "b"), new: side("2", "c"), more }).0;
+    assert_eq!(judged(Vec::new())[0].kind, "unsteady");
+    assert_eq!(judged(vec![(0, side("1", "d"), side("2", "e"))])[0].kind, "answer");
+}
+
+#[test]
 fn all_the_answers_to_one_input_are_compared() {
     let judge = |old: &[&str], again: &[&str], new: &[&str]| compare::judge(&[], &Runs { old: ran(old, true), again: ran(again, true), new: ran(new, true), more: Vec::new() });
     // In another order, as goroutines finish.
