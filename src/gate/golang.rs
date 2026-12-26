@@ -548,6 +548,9 @@ fn without_module(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Ch
                 return;
             }
         }
+        if old == new {
+            return; // Copied onto itself a file is empty.
+        }
         if tree == new {
             // The old version keeps these versions, and adds only what the new one dropped.
             for f in ["go.mod", "go.sum"] {

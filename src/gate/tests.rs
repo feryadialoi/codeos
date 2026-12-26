@@ -362,6 +362,12 @@ fn a_go_test_alone_is_run() {
     r.commit("test", &[("p/a_test.go", &test(1))]);
     let g = r.gate();
     assert!(g.merge() && g.evidence.tests == 1, "{}", text(&g));
+    // A project from before modules.
+    let bare = Repo::new(&[("a.go", "package a\n\nfunc F() int { return 1 }\n")]);
+    bare.git(&["checkout", "-q", "-b", "work"]);
+    bare.commit("test", &[("a_test.go", &test(1))]);
+    let g = bare.gate();
+    assert!(g.merge() && g.evidence.tests == 1, "{}", text(&g));
     r.commit("test", &[("p/a_test.go", &test(2))]);
     assert!(r.gate().reasons[0].text.starts_with("the changed tests do not pass: a/p.TestF fails"));
 }
