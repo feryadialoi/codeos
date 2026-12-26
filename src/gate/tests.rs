@@ -184,9 +184,9 @@ fn only_the_tests_that_enter_what_changed_are_recorded_and_all_are_run() {
     }
     let code = "import functools\n\ndef f(x):\n    return x + 1\n\ndef g(x):\n    return x\n";
     let tests = |n: usize, body: &str| (0..n).map(|i| format!("def test_{i}():\n    {body}\n\n")).collect::<String>();
-    let r = Repo::new(&[("a.py", code), ("test_g.py", &format!("from a import g\n\n{}", tests(5, "g(1)"))), ("test_z.py", "import a, functools\n\ndef test_z():\n    assert [functools.partial(a.__dict__['f'], n)() for n in range(4)]\n")]);
+    let r = Repo::new(&[("utils.py", code), ("test_g.py", &format!("from utils import g\n\n{}", tests(5, "g(1)"))), ("test_z.py", "import utils, functools\n\ndef test_z():\n    assert [functools.partial(utils.__dict__['f'], n)() for n in range(4)]\n")]);
     r.git(&["checkout", "-q", "-b", "work"]);
-    r.commit("f", &[("a.py", &code.replace("x + 1", "1 + x"))]);
+    r.commit("f", &[("utils.py", &code.replace("x + 1", "1 + x"))]);
     let g = r.gate();
     assert!(g.merge() && g.evidence.tests == 6 && g.evidence.real == 4, "{}", text(&g));
 }
@@ -202,4 +202,118 @@ fn a_package_that_is_not_there_is_named_with_the_command() {
     let g = r.gate();
     let said = g.reasons.iter().find(|r| r.kind == "missing").unwrap_or_else(|| panic!("{}", text(&g)));
     assert!(said.text.starts_with("no_such_thing_here is not installed (needed by test_a.py): ") && said.text.ends_with(" -m pip install no_such_thing_here"), "{}", said.text);
+}
+
+/// One run of one version: what `f(1)` answered and whether test `t` passed.
+fn ran(answers: &[&str], passed: bool) -> Side {
+    let mut s = Side { ended: true, ..Side::default() };
+    s.add(&json!({ "test": "ok", "outcome": "passed" }));
+    s.add(&json!({ "test": "t", "outcome": if passed { "passed" } else { "failed" } }));
+    for a in answers {
+        s.add(&json!({ "fn": "a.py::f", "k": "1", "in": "x=1", "v": a, "out": a, "src": "real", "t": "t" }));
+    }
+    s
+}
+
+#[test]
+fn a_difference_is_dropped_only_when_the_old_version_differs_from_itself() {
+    let judged = |more: Vec<(usize, Side, Side)>| {
+        let (reasons, e) = compare::judge(&[], &Runs { old: ran(&["1"], true), again: ran(&["1"], true), new: ran(&["2"], true), more, ..Runs::default() });
+        (reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), e.unsteady, e.real)
+    };
+    assert_eq!(judged(vec![]), (vec!["answer"], 0, 0));
+    // It came back.
+    assert_eq!(judged(vec![(1, ran(&["1"], true), ran(&["2"], true))]).0, ["answer"]);
+    // A clock: every run has another answer. Neither a difference nor evidence.
+    assert_eq!(judged(vec![(1, ran(&["3"], true), ran(&["4"], true)), (1, ran(&["5"], true), ran(&["6"], true))]), (vec![], 1, 0));
+    // The test alone gives another answer than all of them together: that is no noise.
+    assert_eq!(judged(vec![(1, ran(&["3"], true), ran(&["2"], true))]).0, ["answer"]);
+    // Only the new version is unsteady: the change may have made it so.
+    assert_eq!(judged(vec![(1, ran(&["1"], true), ran(&["2"], true)), (1, ran(&["1"], true), ran(&["1"], true))]).0, ["unsteady"]);
+    // Not seen again: it stands.
+    assert_eq!(judged(vec![(1, ran(&[], true), ran(&[], true))]).0, ["answer"]);
+}
+
+#[test]
+fn a_test_that_fails_now_and_then_only_with_the_change_stops() {
+    let judged = |new: bool, more: Vec<(usize, Side, Side)>| {
+        let (reasons, _) = compare::judge(&[], &Runs { old: ran(&[], true), again: ran(&[], true), new: ran(&[], new), more, ..Runs::default() });
+        reasons.iter().map(|r| r.kind).collect::<Vec<_>>()
+    };
+    let pair = |old, new| (1, ran(&[], old), ran(&[], new));
+    assert_eq!(judged(false, vec![pair(true, false)]), ["test"]);
+    assert_eq!(judged(false, vec![pair(true, true)]), ["unsteady"]);
+    assert_eq!(judged(true, vec![pair(true, false), pair(true, true)]), ["unsteady"]);
+    assert_eq!(judged(false, vec![pair(true, true), pair(false, true)]), Vec::<&str>::new());
+}
+
+#[test]
+fn all_the_answers_to_one_input_are_compared() {
+    let judge = |old: &[&str], again: &[&str], new: &[&str]| compare::judge(&[], &Runs { old: ran(old, true), again: ran(again, true), new: ran(new, true), ..Runs::default() });
+    // In another order, as goroutines finish.
+    let (reasons, e) = judge(&["1", "2"], &["2", "1"], &["2", "1"]);
+    assert_eq!((reasons.len(), e.real, e.unsteady), (0, 1, 0));
+    let (reasons, _) = judge(&["1", "2"], &["1", "2"], &["1", "3"]);
+    assert_eq!((reasons[0].old.as_str(), reasons[0].new.as_str()), ("2", "3"));
+}
+
+#[test]
+fn settling_runs_the_tests_that_showed_a_difference_until_it_is_clear() {
+    let start = || Runs { old: ran(&["1"], true), again: ran(&["1"], true), new: ran(&["2"], true), ..Runs::default() };
+    let mut asked = Vec::new();
+    start().settle(3, |tests| {
+        asked.push(tests.to_vec());
+        Ok((false, vec![(ran(&["1"], true), ran(&["2"], true))]))
+    });
+    assert_eq!(asked, [["t"]]);
+    let mut same = Runs { new: ran(&["1"], true), ..start() };
+    same.settle(3, |_| panic!("nothing differs"));
+}
+
+#[test]
+fn python_sees_the_same_time_ids_and_folders_in_both_versions() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "import os, random, tempfile, time, uuid\nfrom datetime import datetime\n\ndef mark(n):\n    return n, time.time(), datetime.now(), uuid.uuid4().hex, tempfile.mkdtemp(), os.getcwd(), random.random(), os.stat(__file__).st_mtime\n";
+    let test = "import pytest, time\nfrom stamp import mark\n\n@pytest.mark.parametrize('n', range(4))\ndef test_mark(n):\n    a = mark(n)[1]\n    time.sleep(0.01)\n    assert mark(-n - 1)[1] - a >= 0.01\n";
+    let r = Repo::new(&[("stamp.py", code), ("test_stamp.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("stamp.py", &code.replace("    return n, ", "    first = n\n    return first, "))]);
+    let g = r.gate();
+    assert!(g.merge(), "{}", text(&g));
+    assert_eq!((g.evidence.unsteady, g.evidence.real), (0, 8), "{}", text(&g));
+    // One more random number: the answers are the same, what the next call draws is not.
+    r.commit("Draw", &[("stamp.py", &code.replace("    return n, ", "    n = n\n    t = tempfile.gettempdir()\n    return n, ").replace("random.random(), os.stat", "(random.random(), random.random())[0], os.stat"))]);
+    let g = r.gate();
+    assert_eq!((g.reasons[0].kind, g.reasons.iter().filter(|r| r.kind == "answer").count()), ("answer", 1), "{}", text(&g));
+}
+
+#[test]
+fn a_line_that_only_moved_is_no_difference() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "import traceback\n\ndef trace(n):\n    try:\n        return 1 // n\n    except ZeroDivisionError:\n        return traceback.format_exc()\n\ndef f(n):\n    return n\n";
+    let test = "from t import trace, f\n\ndef test_t():\n    for n in range(4):\n        trace(n), f(n)\n";
+    let r = Repo::new(&[("t.py", code), ("test_t.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("t.py", &code.replace("import traceback\n", "import traceback\n# This module\n# traces.\n").replace("    return n\n", "    m = n\n    return m\n"))]);
+    let g = r.gate();
+    assert!(g.merge(), "{}", text(&g));
+}
+
+#[test]
+fn a_python_test_the_change_makes_unsteady_stops() {
+    if !has_pytest() {
+        return;
+    }
+    // Which of the two is first depends on the process id: no seed holds that.
+    let code = "import os\n\ndef pick(n):\n    return n\n";
+    let test = "from pick import pick\n\ndef test_pick():\n    for n in range(5):\n        pick(n)\n";
+    let r = Repo::new(&[("pick.py", code), ("test_pick.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("pick.py", "import os\n\ndef pick(n):\n    return n if n != 3 else os.getpid()\n")]);
+    let g = r.gate();
+    assert!(!g.merge() && g.reasons.iter().any(|r| r.kind == "unsteady" || r.kind == "answer"), "{}", text(&g));
 }

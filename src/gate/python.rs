@@ -43,6 +43,19 @@ fn related(new: &Path, files: &[&Change]) -> Vec<String> {
 /// Test files run at once, before anything is known of the others.
 const QUICK: usize = 8;
 
+/// A copy of a tree beside it, in a folder whose name is as long.
+fn twin(tree: &Path, name: &str) -> Result<PathBuf, String> {
+    let to = tree.parent().and_then(Path::parent).ok_or("no folder")?.join(name).join(tree.file_name().unwrap_or_default());
+    if !to.exists() {
+        std::fs::create_dir_all(to.parent().unwrap_or(&to)).map_err(|e| e.to_string())?;
+        let out = Command::new("cp").arg("-a").arg(tree).arg(&to).output().map_err(|e| format!("cp: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("cp: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+    }
+    Ok(to)
+}
+
 /// What one run of pytest is for.
 enum Pass<'a> {
     /// Record what the changed files answer, in these test files.
@@ -57,7 +70,6 @@ struct Runner<'a> {
     o: &'a Options,
     python: PathBuf,
     probe: PathBuf,
-    work: &'a Path,
     old: &'a Path,
     new: &'a Path,
     files: &'a [&'a Change],
@@ -80,7 +92,7 @@ pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files
     };
     let probe = work.join("probe");
     std::fs::create_dir_all(&probe).and_then(|()| std::fs::write(probe.join("gate_pyprobe.py"), PROBE)).map_err(|e| e.to_string())?;
-    let r = Runner { o, python, probe, work, old, new, files };
+    let r = Runner { o, python, probe, old, new, files };
     let named = related(new, files);
     let is_shown = |found: &[Reason]| found.iter().any(|x| !x.function.is_empty());
     let mut runs = Runs::default();
@@ -92,8 +104,8 @@ pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files
         }
     }
     let (first, second) = std::thread::scope(|s| {
-        let a = s.spawn(|| r.side(old, "old", &Pass::Reach(&named)));
-        let b = r.side(new, "new", &Pass::Reach(&named));
+        let a = s.spawn(|| r.side(old, false, &Pass::Reach(&named)));
+        let b = r.side(new, true, &Pass::Reach(&named));
         (a.join().unwrap_or_else(|_| Err("a run stopped unexpectedly".into())), b)
     });
     let (first, second) = (first?, second?);
@@ -207,29 +219,52 @@ fn lacking(why: &str) -> Option<String> {
 }
 
 impl Runner<'_> {
+    /// Runs the old version twice and the new one once, then what differs again.
     fn record(&self, pass: &Pass) -> Result<Runs, String> {
-        // Side by side also in time: a clock or a busy machine is the same for both.
-        let (a, a2, b) = std::thread::scope(|s| {
-            let a = s.spawn(|| self.side(self.old, "old", pass));
-            let a2 = s.spawn(|| self.side(self.old, "again", pass));
-            let b = self.side(self.new, "new", pass);
-            (a.join(), a2.join(), b)
+        // The second run has a folder of its own: what tests write into the project would meet.
+        let again = twin(self.old, "ol2")?;
+        // Side by side also in time: a busy machine is the same for all.
+        let three = |pass: &Pass| {
+            let (a, b, c) = std::thread::scope(|s| {
+                let a = s.spawn(|| self.side(self.old, false, pass));
+                let b = s.spawn(|| self.side(&again, false, pass));
+                let c = self.side(self.new, true, pass);
+                (a.join(), b.join(), c)
+            });
+            let lost = |_| "a run stopped unexpectedly".to_string();
+            Ok::<_, String>((a.map_err(lost)??, b.map_err(lost)??, c?))
+        };
+        let (a, a2, b) = three(pass)?;
+        let mut runs = Runs { old: a, again: a2, new: b, ..Runs::default() };
+        let mut new_again = None;
+        runs.settle(3, |only| {
+            let twice = match &new_again {
+                Some(t) => t,
+                None => new_again.insert(twin(self.new, "ne2")?),
+            };
+            // Both versions twice: a test can go another way when it runs without the others, so
+            // only runs of the same tests say whether a version differs from itself. A call the
+            // gate made up has no test, and needs all of them for the same values.
+            let some = Pass::Tests(only);
+            let pass = if only.is_empty() { pass } else { &some };
+            let (a, a2, b) = three(pass)?;
+            Ok((only.is_empty(), vec![(a, b), (a2, self.side(twice, true, pass)?)]))
         });
-        let lost = |_| "a run stopped unexpectedly".to_string();
-        Ok(Runs { old: a.map_err(lost)??, again: a2.map_err(lost)??, new: b?, ..Runs::default() })
+        Ok(runs)
     }
 
-    fn side(&self, tree: &Path, name: &str, pass: &Pass) -> Result<Side, String> {
+    /// One run in a tree.
+    fn side(&self, tree: &Path, is_new: bool, pass: &Pass) -> Result<Side, String> {
         let paths: Vec<&str> = self.files.iter().map(|c| c.path.as_str()).collect();
         let functions = |both: bool| -> Vec<String> { self.files.iter().flat_map(|c| c.functions.iter().filter(move |f| f.changed && (!both || f.old.is_some() && f.new.is_some())).map(|f| format!("{}::{}", c.path, f.name))).collect() };
-        let stage = match pass {
-            Pass::Files(_) => "files",
-            Pass::Tests(_) => "tests",
-            Pass::Reach(_) => "reach",
-        };
-        let out = self.work.join(format!("py-{stage}-{name}"));
-        let home = self.work.join(format!("home-{name}"));
-        std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+        // Everything a run writes is beside its tree and new for each run. The folders of the two
+        // versions differ in one name of the same length, which the probe takes out of the answers.
+        let own = tree.parent().ok_or("no folder")?.join("run");
+        let _ = std::fs::remove_dir_all(&own);
+        let (home, tmp, out) = (own.join("home"), own.join("tmp"), own.join("out"));
+        for d in [&home, &tmp] {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
         let mut path = vec![self.probe.clone(), tree.join("src"), tree.to_path_buf()];
         path.retain(|p| p.is_dir());
         let mut c = Command::new(&self.python);
@@ -239,8 +274,10 @@ impl Runner<'_> {
             .arg(format!("--rootdir={}", tree.display()))
             .current_dir(tree)
             .env_clear()
-            .envs(std::env::vars_os().filter(|(k, _)| ["PATH", "LANG", "LC_ALL", "TMPDIR", "LD_LIBRARY_PATH", "VIRTUAL_ENV"].iter().any(|n| k == n)))
+            .envs(std::env::vars_os().filter(|(k, _)| ["PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "VIRTUAL_ENV"].iter().any(|n| k == n)))
             .env("HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("GATE_NOW", super::trees::now().to_string())
             .env("PYTHONPATH", std::env::join_paths(path).map_err(|e| e.to_string())?)
             .env("PYTHONHASHSEED", "0")
             .env("PYTHONDONTWRITEBYTECODE", "1")
@@ -248,7 +285,7 @@ impl Runner<'_> {
             .env("GATE_FILES", json!(paths).to_string())
             .env("GATE_FOCUS", json!(functions(false)).to_string())
             .env("GATE_MAKE", json!(functions(true)).to_string())
-            .env("GATE_LINES", json!(self.files.iter().map(|c| (c.path.as_str(), if name == "new" { &c.new_lines } else { &c.old_lines })).collect::<BTreeMap<_, _>>()).to_string())
+            .env("GATE_LINES", json!(self.files.iter().map(|c| (c.path.as_str(), if is_new { &c.new_lines } else { &c.old_lines })).collect::<BTreeMap<_, _>>()).to_string())
             .env("GATE_GEN", self.o.generate.to_string())
             // The run ends by itself before it is stopped, and what it has is written.
             .env("GATE_DEADLINE", (self.o.timeout.as_secs_f64() * 0.8).to_string())
@@ -258,7 +295,7 @@ impl Runner<'_> {
                 c.args(*files);
             }
             Pass::Tests(tests) => {
-                let select = self.work.join(format!("py-select-{name}"));
+                let select = own.join("select");
                 std::fs::write(&select, json!(tests).to_string()).map_err(|e| e.to_string())?;
                 let mut seen = BTreeSet::new();
                 c.env("GATE_SELECT", select).args(tests.iter().map(|t| t.split("::").next().unwrap_or(t)).filter(|f| seen.insert(*f)));
@@ -269,7 +306,7 @@ impl Runner<'_> {
         }
         // `python -m pytest` starts in the tree: a package folder there is found before the
         // installed one.
-        let tail = wait(c, &self.work.join(format!("py-{stage}-{name}.log")), self.o.timeout)?;
+        let tail = wait(c, &own.join("log"), self.o.timeout)?;
         let mut s = Side { tail, ..Side::default() };
         s.read(&out);
         Ok(s)
