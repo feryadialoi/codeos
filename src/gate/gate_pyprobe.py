@@ -8,8 +8,12 @@ input. With GATE_GEN=<n>, each recorded call is also repeated n times with one a
 changed, the same way in both versions.
 
 Values are rendered without calling any method of the project, so looking never changes what
-is looked at. Environment: GATE_ROOT, GATE_FILES (JSON list, relative to the root), GATE_OUT,
-GATE_GEN, GATE_FOCUS, GATE_LIMIT (distinct inputs per function), GATE_SECONDS (budget of generated calls).
+is looked at.
+
+What makes a program answer differently by itself is held still, so that every run sees the
+same: each test starts at GATE_NOW and time passes only as it sleeps (see `_now`), and every
+source of random numbers starts again from the test's name. Environment: GATE_ROOT, GATE_FILES (JSON list, relative to the root), GATE_OUT,
+GATE_GEN, GATE_FOCUS, GATE_NOW (seconds), GATE_ONLY (JSON list of the tests to run), GATE_LIMIT (distinct inputs per function), GATE_SECONDS (budget of generated calls).
 """
 import ast
 import builtins
@@ -25,6 +29,7 @@ import itertools
 import json
 import os
 import random
+import _random
 import re
 import signal
 import sys
@@ -41,6 +46,8 @@ LIMIT = int(os.environ.get("GATE_LIMIT", "2000"))
 FOCUS = set(json.loads(os.environ.get("GATE_FOCUS", "[]")))
 GEN_INPUTS = 40
 GEN_BUDGET = float(os.environ.get("GATE_SECONDS", "60"))
+NOW = int(os.environ.get("GATE_NOW", "0"))
+ONLY = set(json.loads(os.environ.get("GATE_ONLY", "[]")))
 SHOW = 400
 NODES = 800
 DEPTH = 7
@@ -49,6 +56,7 @@ _out = None
 _lock = threading.RLock()
 _tl = threading.local()
 _seen = {}
+_seen_gen = {}
 _calls = {}
 _gen_off = set()
 _gen_done = {}
@@ -71,9 +79,194 @@ def digest(text):
     return hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=10).hexdigest()
 
 
+# ---- the clock and the random numbers ----
+
+class _Held:
+    """Stands in for a built-in function. An object, not a function: a class that keeps one
+    as an attribute would turn a function into a method."""
+
+    def __init__(self, raw, do):
+        self.__name__ = self.__qualname__ = raw.__name__
+        self.__module__ = raw.__module__
+        self.__doc__ = raw.__doc__
+        self.do = do
+
+    def __call__(self, *args, **kwargs):
+        return self.do(*args, **kwargs)
+
+    def __repr__(self):
+        return "<built-in function %s>" % self.__name__
+
+    def __reduce__(self):
+        return self.__name__
+
+
+class _hold:
+    test = 0            # counts the tests; 0 while they are collected
+    began = 0.0
+    reads = 0
+    free = False        # the clock runs again
+
+
+_raw_monotonic = time.monotonic
+_raw_sleep = time.sleep
+_raw_urandom = os.urandom
+HELD_READS = 20000      # a loop that waits for the clock to move
+HELD_SECONDS = 5.0      # a test that waits for something else
+
+
+def _slept():
+    test, seconds = getattr(_tl, "slept", (0, 0.0))
+    return seconds if test == _hold.test else 0.0
+
+
+def _passed(since, seconds):
+    """This thread has waited: only its own clock moves, so that no thread changes what
+    another one reads. A little more than asked, as a real one."""
+    _tl.slept = (_hold.test, max(_slept(), since + max(seconds, 0) + 0.001))
+
+
+def _now():
+    """The time in ns. A test that reads it very often or takes long waits for it to pass."""
+    past = _slept()
+    if not _hold.free:
+        _hold.reads += 1
+        if _hold.reads > HELD_READS or (_hold.test and _raw_monotonic() - _hold.began > HELD_SECONDS):
+            _hold.free = True
+    if _hold.free:
+        past = max(past, _raw_monotonic() - _hold.began)
+    return NOW * 10 ** 9 + 123456000 + int(past * 10 ** 6) * 1000
+
+
+def _hold_clock():
+    if importlib.util.find_spec("time_machine"):
+        return      # it writes into the built-in functions themselves
+    raw = types.SimpleNamespace(**{n: getattr(time, n, None) for n in ("localtime", "gmtime", "ctime", "asctime", "strftime", "clock_gettime", "clock_gettime_ns")})
+
+    def seconds():
+        return _now() / 1e9
+
+    def sleep(secs):
+        since = _slept()
+        _raw_sleep(secs)
+        _passed(since, float(secs))
+
+    do = {
+        "time": seconds,
+        "time_ns": _now,
+        "sleep": sleep,
+        "localtime": lambda secs=None: raw.localtime(seconds() if secs is None else secs),
+        "gmtime": lambda secs=None: raw.gmtime(seconds() if secs is None else secs),
+        "ctime": lambda secs=None: raw.ctime(seconds() if secs is None else secs),
+        "asctime": lambda *t: raw.asctime(*t or (raw.localtime(seconds()),)),
+        "strftime": lambda f, *t: raw.strftime(f, *t or (raw.localtime(seconds()),)),
+    }
+    if raw.clock_gettime:
+        do["clock_gettime"] = lambda c: seconds() if c == time.CLOCK_REALTIME else raw.clock_gettime(c)
+        do["clock_gettime_ns"] = lambda c: _now() if c == time.CLOCK_REALTIME else raw.clock_gettime_ns(c)
+    for n, f in do.items():
+        setattr(time, n, _Held(getattr(time, n), f))
+
+    # datetime.now reads the system's clock in C. The class must stay the same object, so its
+    # two methods are changed in place; date.today and datetime.today ask time.time.
+    import ctypes
+    import datetime
+    import gc
+    import warnings
+    cls = datetime.datetime
+    fields = next(x for x in gc.get_referents(cls.__dict__) if type(x) is dict)
+    at = cls.__dict__["fromtimestamp"]
+
+    def now(cls, tz=None):
+        return at.__get__(None, cls)(seconds(), tz)
+
+    def utcnow(cls):
+        if sys.version_info >= (3, 12):
+            warnings.warn("datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).", DeprecationWarning, stacklevel=2)
+        return at.__get__(None, cls)(seconds(), datetime.timezone.utc).replace(tzinfo=None)
+
+    fields["now"] = classmethod(now)
+    fields["utcnow"] = classmethod(utcnow)
+    ctypes.pythonapi.PyType_Modified(ctypes.py_object(cls))
+
+    import asyncio
+    raw_wait = asyncio.sleep
+
+    @functools.wraps(raw_wait)
+    async def wait(delay, *args, **kwargs):
+        since = _slept()
+        value = await raw_wait(delay, *args, **kwargs)
+        _passed(since, float(delay))
+        return value
+
+    asyncio.sleep = asyncio.tasks.sleep = wait
+
+
+_entropy = _random.Random(0)
+
+
+def _hold_random():
+    """os.urandom and what is made of it (uuid4, secrets, SystemRandom, names of temporary
+    files, a Random without a seed) give the same bytes in every run."""
+    def urandom(size):
+        if type(size) is not int or size <= 0:
+            return _raw_urandom(size)
+        return _entropy.getrandbits(size * 8).to_bytes(size, "little")
+
+    os.urandom = random._urandom = _Held(_raw_urandom, urandom)
+    raw_seed = random.Random.seed
+
+    @functools.wraps(raw_seed)
+    def seed(self, a=None, version=2):
+        raw_seed(self, _entropy.getrandbits(256) if a is None else a, version)
+
+    random.Random.seed = seed
+    random.seed = random._inst.seed
+    if hasattr(os, "register_at_fork"):
+        # A child must not make the names and ids its parent makes.
+        os.register_at_fork(after_in_child=lambda: _entropy.seed(int.from_bytes(_raw_urandom(32), "little")))
+
+
+def _start_test(name):
+    _hold.test += 1
+    _hold.began, _hold.reads, _hold.free = _raw_monotonic(), 0, False
+    _entropy.seed(int(digest(name), 16))
+    random.seed(0)
+    import tempfile
+    tempfile._name_sequence = None
+    numpy = sys.modules.get("numpy.random")
+    if numpy is not None:
+        try:
+            numpy.seed(0)
+        except Exception:
+            pass
+
+
+def _random_state():
+    """Where the shared random numbers are: an input that no argument shows."""
+    numpy = sys.modules.get("numpy.random")
+    try:
+        other = numpy.get_state()[1:3] if numpy is not None else None
+        return random.getstate(), other and (other[0].tobytes(), other[1])
+    except Exception:
+        return None
+
+
 # ---- rendering ----
 
 ADDRESS = re.compile(r"\b0x[0-9a-fA-F]{6,}\b")
+# The folder of this run's project, home and temporary files; the other runs have another.
+OWN = os.path.dirname(ROOT)
+# Where a changed file says something of itself (a traceback, a warning): the line moves with
+# every line added above it.
+LINE = re.compile(r"(<gate>/%s/(?:%s)(?::|\"?,? line ))\d+" % (re.escape(os.path.basename(ROOT)), "|".join(map(re.escape, FILES.values()))))
+
+
+def plain(text):
+    """Without the places that are others in every run: folders and addresses."""
+    if OWN in text and len(OWN) > 1:
+        text = LINE.sub(r"\1", text.replace(OWN, "<gate>"))
+    return re.sub(r" at 0x[0-9a-fA-F]{6,}", " at 0x", text) if " at 0x" in text else text
 _getattribute = object.__getattribute__
 
 
@@ -138,11 +331,18 @@ class Render:
         if t is float or t is complex:
             return repr(o)
         if t is str or t is bytes:
-            return repr(o) if len(o) <= 2000 else "%r...(%d, %s)" % (o[:200], len(o), hashlib.md5(o if t is bytes else o.encode("utf-8", "surrogatepass")).hexdigest())
+            if len(o) <= 2000:
+                return repr(o)
+            whole = plain(o if t is str else o.decode("latin-1"))
+            return "%r...(%d, %s)" % (o[:200], len(whole), hashlib.md5(whole.encode("utf-8", "surrogatepass")).hexdigest())
         if self.nodes > NODES or d > DEPTH:
             return "<%s ...>" % _type_name(t)
         if isinstance(o, type):
             return "<class %s>" % _type_name(o)
+        if t is _Held:
+            return "<function %s>" % o.__name__
+        if isinstance(o, _random.Random) and not isinstance(o, random.SystemRandom):
+            return "%s(state %s)" % (_type_name(t), digest(repr(_random.Random.getstate(o)))[:8])
         if t in (types.FunctionType, types.BuiltinFunctionType, types.MethodType, functools.partial, types.MethodDescriptorType, types.WrapperDescriptorType):
             f = o.func if t is functools.partial else o
             return "<function %s>" % getattr(f, "__qualname__", "?")
@@ -221,7 +421,8 @@ EFFECTS = {"os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.chmod", "os.cho
 
 
 def _audit(event, args):
-    if event not in EFFECTS and event != "open":
+    # The names here are gone already when the interpreter ends.
+    if EFFECTS is None or event not in EFFECTS and event != "open":
         return
     if getattr(_tl, "quiet", False):
         return
@@ -377,20 +578,28 @@ def _begin(fn, raw, args, kwargs):
     _tl.quiet = True
     try:
         before = render_call(raw.__code__.co_varnames, args, kwargs)
-        text = ", ".join(before)
+        text = plain(", ".join(before))
         key = digest(text)
+        # A generated call, which may have no effects, does not stand in for a real one.
         if key in seen:
             return None
-        seen.add(key)
-        return before, text, key
+        if getattr(_tl, "gen", False):
+            made = _seen_gen.setdefault(fn, set())
+            if key in made or len(made) >= limit:
+                return None
+            made.add(key)
+        else:
+            seen.add(key)
+        return before, text, key, _random_state()
     except RecursionError:
         return None
     finally:
         _tl.quiet = False
 
 
-def _finish(fn, raw, at, args, kwargs, out, effects):
-    before, text, key = at
+def _finish(fn, raw, at, args, kwargs, out, effects, whole=True):
+    """Writes the record. `whole`: nothing else ran between the call and its answer."""
+    before, text, key, drawn = at
     _tl.quiet = True
     try:
         after = render_call(raw.__code__.co_varnames, args, kwargs)
@@ -399,7 +608,16 @@ def _finish(fn, raw, at, args, kwargs, out, effects):
             out += " ; then " + ", ".join(changed)
         if effects:
             out += " ; effects " + ", ".join(sorted(set(effects)))
+        left = _random_state()
+        if drawn and left and drawn[1] is None:
+            left = (left[0], None)      # numpy was imported meanwhile
+        moved = drawn != left
+        if moved and whole:
+            out += " ; random numbers left at " + digest(repr(left))[:8]
+        out = plain(out)
         row = {"fn": fn, "k": key, "in": text[:SHOW], "v": digest(out), "out": out[:SHOW], "src": "gen" if getattr(_tl, "gen", False) else "real", "t": _test[0]}
+        if moved:
+            row["s"] = digest(repr(drawn))
         if effects:
             row["fx"] = sorted(set(effects))
         write(row)
@@ -460,9 +678,9 @@ def wrap(fn, first):
                 try:
                     value = await raw(*args, **kwargs)
                 except BaseException as e:
-                    _finish(fn, raw, at, args, kwargs, "raises " + _shown(lambda: render(e)), [])
+                    _finish(fn, raw, at, args, kwargs, "raises " + _shown(lambda: render(e)), [], False)
                     raise
-                _finish(fn, raw, at, args, kwargs, "returns " + _shown(lambda: render(value)), [])
+                _finish(fn, raw, at, args, kwargs, "returns " + _shown(lambda: render(value)), [], False)
                 return value
             return call
         if inspect.isgeneratorfunction(raw):
@@ -501,7 +719,7 @@ def wrap(fn, first):
                         end = "raises " + _shown(lambda: render(e))
                         raise
                 finally:
-                    _finish(fn, raw, at, args, kwargs, "yields [%s] %s" % (", ".join(items), end), [])
+                    _finish(fn, raw, at, args, kwargs, "yields [%s] %s" % (", ".join(items), end), [], False)
             return call
         defaults = {}
         if GEN:
@@ -520,7 +738,7 @@ def wrap(fn, first):
                 try:
                     try:
                         kept = copy.deepcopy((args, kwargs))
-                        key = digest(", ".join(render_call(raw.__code__.co_varnames, args, kwargs)))
+                        key = digest(plain(", ".join(render_call(raw.__code__.co_varnames, args, kwargs))))
                     except (KeyboardInterrupt, SystemExit):
                         raise
                     except BaseException:
@@ -639,6 +857,7 @@ def define(rel, module):
             else:
                 add(name, v)
         for name, text in rows.items():
+            text = plain(text)
             write({"fn": "%s::%s" % (rel, name), "k": "def", "in": "", "v": digest(text), "out": text[:SHOW], "src": "def", "t": ""})
     finally:
         _tl.quiet = False
@@ -707,7 +926,12 @@ def _watch_lines():
 
 def pytest_runtest_logstart(nodeid, location):
     _test[0] = nodeid
-    random.seed(0)
+    _start_test(nodeid)
+
+
+def pytest_collection_modifyitems(config, items):
+    if ONLY:
+        items[:] = [i for i in items if i.nodeid in ONLY]
 
 
 def pytest_runtest_logreport(report):
@@ -732,3 +956,11 @@ if FILES and "GATE_OUT" in os.environ:
     sys.meta_path.insert(0, Finder())
     sys.addaudithook(_audit)
     _watch_lines()
+    if NOW:
+        _hold_random()
+        _start_test("")
+        _hold.test = 0
+        try:
+            _hold_clock()
+        except Exception:
+            pass

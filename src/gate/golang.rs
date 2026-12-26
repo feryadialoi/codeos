@@ -36,14 +36,25 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
         }
     }
     let one = |tree: &Path, name: &str| side(o, work, tree, name, files, all);
+    let lost = |_| "a run stopped unexpectedly".to_string();
     let (a, a2, b) = std::thread::scope(|s| {
         let a = s.spawn(|| one(old, "old"));
         let a2 = s.spawn(|| one(old, "again"));
         let b = one(new, "new");
         (a.join(), a2.join(), b)
     });
-    let lost = |_| "a run stopped unexpectedly".to_string();
-    Ok(Runs { old: a.map_err(lost)??, again: a2.map_err(lost)??, new: b? })
+    let mut runs = Runs { old: a.map_err(lost)??, again: a2.map_err(lost)??, new: b?, more: Vec::new() };
+    let mut round = 0;
+    // The probe does not say which test made a call, so all of them run again.
+    runs.settle(2, |_| {
+        round += 1;
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| one(old, &format!("old-{round}")));
+            (a.join(), one(new, &format!("new-{round}")))
+        });
+        Ok((true, vec![(a.map_err(lost)??, b?)]))
+    });
+    Ok(runs)
 }
 
 fn instrument(probe: &Path, tree: &Path, files: &[&Change]) -> Result<(), String> {

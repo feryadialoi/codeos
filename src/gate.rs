@@ -210,7 +210,8 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     // Even when a file above already stops the merge, the difference in behavior is what a
     // person wants to see first, so the code is run all the same.
     let dir = trees::Temp::new()?;
-    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    // The last name is the same in both: some programs name things after their folder.
+    let (old, new) = (dir.path().join("old").join("project"), dir.path().join("new").join("project"));
     trees::write(top, base, &old)?;
     trees::write(top, merged, &new)?;
     if code.iter().any(|c| c.kind == Kind::Code(crate::syntax::Language::Python)) {
@@ -221,6 +222,8 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     for c in changes.iter().filter(|c| c.kind == Kind::Tests) {
         trees::copy(&new, &old, &c.path);
     }
+    trees::same_age(&old);
+    trees::same_age(&new);
     let mut found = Vec::new();
     for language in [crate::syntax::Language::Python, crate::syntax::Language::Go] {
         let files: Vec<&Change> = code.iter().copied().filter(|c| c.kind == Kind::Code(language)).collect();
@@ -281,7 +284,7 @@ pub fn text(r: &Report) -> String {
             e.functions, e.real, e.tests, e.generated, e.lines
         ));
         if e.unsteady > 0 {
-            out.push_str(&format!("Left out: {} inputs the old version answers differently each time\n", e.unsteady));
+            out.push_str(&format!("Left out: {} inputs that got different answers in runs of the same version\n", e.unsteady));
         }
         if r.merge() && r.requested.is_empty() {
             out.push_str("Every answer was the same. That covers these inputs; it is not a proof.\n");

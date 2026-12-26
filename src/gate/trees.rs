@@ -99,6 +99,23 @@ pub fn built(top: &Path, to: &Path) {
     }
 }
 
+/// When this gate started, in seconds: the time every test of every run is told it is.
+pub fn now() -> u64 {
+    static NOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NOW.get_or_init(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+}
+
+/// Gives every file the same age. The two trees are written seconds apart, and servers put a
+/// file's time in their answers (Last-Modified, ETag).
+pub fn same_age(tree: &Path) {
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now().saturating_sub(3600));
+    for e in ignore::WalkBuilder::new(tree).standard_filters(false).build().flatten() {
+        if e.file_type().is_some_and(|t| t.is_file() || t.is_dir()) {
+            let _ = std::fs::File::open(e.path()).and_then(|f| f.set_modified(then));
+        }
+    }
+}
+
 /// Copies one file between the folders; a file the new version deleted is deleted.
 pub fn copy(from: &Path, to: &Path, rel: &str) {
     let (a, b) = (from.join(rel), to.join(rel));
