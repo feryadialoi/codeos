@@ -86,6 +86,11 @@ fn for_a_person(diff: &str) -> Option<String> {
     Some(format!("it takes away what an old test expects: {t}"))
 }
 
+/// Whether `ask` would put this change to the model at all.
+pub fn would_ask(request: &str, diff: &str) -> bool {
+    !request.trim().is_empty() && diff.len() + request.len() <= MOST && for_a_person(diff).is_none()
+}
+
 fn body(request: &str, diff: &str, reasons: &[Reason]) -> Value {
     let mut seen = String::new();
     for (i, r) in reasons.iter().enumerate() {

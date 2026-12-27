@@ -14,7 +14,7 @@ use super::compare::{Runs, Side};
 const PROBE: &str = include_str!("gate_pyprobe.py");
 
 /// The test files that name a changed function or a changed module, the most telling first.
-fn related(new: &Path, files: &[&Change]) -> Vec<String> {
+pub fn related(new: &Path, files: &[&Change]) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for c in files {
         let stem = c.path.rsplit('/').next().unwrap_or("").trim_end_matches(".py");
@@ -114,7 +114,7 @@ struct Runner<'a> {
 /// changed: most differences show there, in seconds. Only when they show none are all tests run
 /// once in both versions, looking only which of them enter what changed; those are then
 /// recorded and compared. A test that enters none of it runs the same code in both versions.
-pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files: &[&Change]) -> Result<(Vec<Reason>, Evidence), String> {
+pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files: &[&Change]) -> Result<(Vec<Reason>, Evidence, Runs), String> {
     let (python, probe, rootdir) = prepare(o, top, work)?;
     let r = Runner { o, python, probe, rootdir, old, new, files };
     let named = related(new, files);
@@ -124,7 +124,7 @@ pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files
         runs = r.record(&Pass::Files(&named[..named.len().min(QUICK)]))?;
         let (reasons, evidence) = super::compare::judge(files, &runs);
         if is_shown(&reasons) {
-            return Ok((reasons, evidence));
+            return Ok((reasons, evidence, runs));
         }
     }
     let (first, second) = std::thread::scope(|s| {
@@ -144,7 +144,31 @@ pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files
     if reasons.iter().any(|x| matches!(x.kind, "not-run" | "not-compared" | "not-run-line")) {
         reasons.extend(missing(runs.all.as_deref().map_or(&runs.new, |a| &a.1), &r.python));
     }
-    Ok((reasons, evidence))
+    Ok((reasons, evidence, runs))
+}
+
+/// Tests that a model wrote, put into both trees after `check`.
+pub struct Written<'a> {
+    runner: Runner<'a>,
+    /// Their paths.
+    tests: Vec<String>,
+}
+
+impl<'a> Written<'a> {
+    pub fn new(o: &'a Options, top: &Path, work: &Path, old: &'a Path, new: &'a Path, files: &'a [&'a Change], tests: &[String]) -> Result<Written<'a>, String> {
+        let (python, probe, rootdir) = prepare(o, top, work)?;
+        Ok(Written { runner: Runner { o, python, probe, rootdir, old, new, files }, tests: tests.to_vec() })
+    }
+
+    /// Both versions, the old one twice, with some of the tests; none: all.
+    pub fn runs(&self, tests: &[String]) -> Result<Runs, String> {
+        self.runner.record(&if tests.is_empty() { Pass::Files(&self.tests) } else { Pass::Tests(tests) })
+    }
+
+    /// The new version alone.
+    pub fn alone(&self, tests: &[String]) -> Result<Side, String> {
+        self.runner.side(self.runner.new, true, &Pass::Tests(tests))
+    }
 }
 
 /// The tests that enter what changed in either version, those that do not end alike in both,

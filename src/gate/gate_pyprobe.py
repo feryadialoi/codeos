@@ -675,6 +675,7 @@ def _begin(fn, raw, args, kwargs):
 # ---- calls for changed functions that few tests call ----
 
 _wrapped = {}
+_said = set()
 _kept = {}
 _lacking = set(MAKE) if GEN else set()
 _by_name = {}
@@ -996,6 +997,9 @@ def wrapped(fn, first, raw):
     if other and _calls.get(fn, 0) > 90:
         return raw
     if inspect.isasyncgenfunction(raw):
+        if fn in MAKE and fn not in _said:
+            _said.add(fn)
+            write({"no": fn, "why": "async generators are not recorded"})
         return raw
     if inspect.iscoroutinefunction(raw):
         @functools.wraps(raw)

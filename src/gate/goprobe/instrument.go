@@ -132,6 +132,8 @@ func main() {
 		text, mod := in.file(f)
 		if text != nil {
 			out[f] = text
+		}
+		if mod != nil {
 			usedMods[mod.dir] = mod
 		}
 	}
@@ -214,8 +216,9 @@ func (in *instrumenter) file(rel string) ([]byte, *module) {
 		return nil, nil
 	}
 	if bytes.Contains(src, []byte(probeDir)) {
+		// Its module may have got more tests since.
 		in.skip("", rel, "already instrumented")
-		return nil, nil
+		return nil, in.module(filepath.Dir(abs))
 	}
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, abs, src, parser.ParseComments|parser.SkipObjectResolution)

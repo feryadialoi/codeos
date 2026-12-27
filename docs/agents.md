@@ -928,6 +928,38 @@ model is never asked to excuse something that did not run, nor about a change of
 lines of code or one that takes away what an old test expects: those stop. A yes is an opinion:
 measured on old changes, a model also said yes to some that were reverted later.
 
+With the key set a model also writes tests, when a change stops only because something did not
+run: a changed line no test runs, a changed function that got no input or too few. (A new public
+name or a changed declaration may be there too, when the request can be compared afterwards.)
+It gets the diff, the changed files and up to three test files. Its tests go into the temporary
+folders, never into your repository, and run in both versions like the project's own:
+
+- What differs under a written test is reported like any other difference (`written by a model`).
+- They add inputs and lines that ran, and take nothing away. Only tests that pass in every run
+  of both versions count; one that fails, hangs or varies adds nothing. They are not among the
+  project's tests in the report.
+- A function that needs them must be compared on at least 8 inputs with different answers, and a
+  changed line counts only when written calls of its function were compared, each the same or a
+  difference that is reported.
+- A test for something new can pass only in the new version. It counts for the lines of what is
+  new, and the change still stops (`new`) until its request was compared.
+
+`--tests-question <file>` writes that question to a file and sends nothing;
+`--tests-answer <file>` runs the tests in an answer from a file
+(`{"tests": [{"folder": "tests", "code": "..."}]}`, or what the API gave back). `--json` lists the
+written tests under `written`. Equal answers to inputs a model chose are weaker evidence than a
+test that a person wrote for that code.
+
+**Written tests are code from a model that runs on your machine**, with your user's rights and
+without a look by you. They have the same protection as the project's own tests here and no more:
+a home folder of their own, an environment with only `PATH`, the language, and Go's and the
+proxy's settings (so no `ANTHROPIC_API_KEY`), and a limit of 2 minutes, at which the whole process
+tree is stopped. Nothing keeps them from
+reading or writing other files or from using the network; the model is told not to. The text of
+the change is part of the question, so whoever wrote the change can try to steer them. For
+changes from people you don't trust, run the gate in a container, as you would their tests, or
+without the key.
+
 Nothing is merged without `--merge`, which moves the base branch to exactly what was run and
 fails if the branch moved meanwhile. The same inputs giving the same answers is evidence, not
 a proof: speed, memory, races, what is written to files or sent over a network, and inputs

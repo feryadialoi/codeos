@@ -19,6 +19,7 @@ mod python;
 mod request;
 mod trees;
 mod weaker;
+mod written;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -31,7 +32,8 @@ pub const USAGE: &str = "\
 Usage:
   codeos gate [--base <ref>] [--head <ref>] [--request <text> | --request-file <file>]
               [--generate <n>] [--timeout <seconds>] [--python <interpreter>]
-              [--question <file>] [--merge] [--json]
+              [--question <file>] [--tests-question <file>] [--tests-answer <file>]
+              [--merge] [--json]
 
 May this branch be merged without a person reading it? The gate writes the base branch and the
 branch merged into it to two temporary folders, runs both on the same inputs (every call the
@@ -54,6 +56,9 @@ were run; it is not a proof.
   --timeout <seconds>    Limit of each test run (default 600)
   --python <path>        The interpreter with the project's dependencies installed
   --question <file>      Write what the model would be asked to a file, and send nothing
+  --tests-question <file>  When changed code did not run, a model writes tests that reach it, with
+                         a key set. This writes that question to a file, and sends nothing
+  --tests-answer <file>  Run the tests in this answer (the API's, or its JSON) and send nothing
   --merge                Merge into the base branch when the answer is MERGE
   --json                 One JSON object
 
@@ -72,11 +77,14 @@ pub struct Options {
     pub merge: bool,
     /// Where to write what a model would be asked, instead of asking it.
     pub question: Option<PathBuf>,
+    /// The same for the question for tests, and a file with the answer to it.
+    pub tests_question: Option<PathBuf>,
+    pub tests_answer: Option<PathBuf>,
 }
 
 impl Options {
     pub fn new(root: PathBuf) -> Options {
-        Options { root, base: None, head: "HEAD".into(), request: None, generate: 6, timeout: Duration::from_secs(600), python: None, merge: false, question: None }
+        Options { root, base: None, head: "HEAD".into(), request: None, generate: 6, timeout: Duration::from_secs(600), python: None, merge: false, question: None, tests_question: None, tests_answer: None }
     }
 }
 
@@ -93,11 +101,20 @@ pub struct Reason {
     /// The test that made the call, and whether the gate changed its argument.
     pub test: String,
     pub generated: bool,
+    /// Whether a model wrote that test.
+    pub written: bool,
+    /// What a test would have to do for this reason to go away, when one could.
+    pub gap: Option<String>,
 }
 
 impl Reason {
     pub fn new(kind: &'static str, text: impl Into<String>) -> Reason {
         Reason { kind, text: text.into(), ..Reason::default() }
+    }
+
+    /// A reason that more tests could settle, and what they would have to do.
+    pub fn gap(kind: &'static str, text: impl Into<String>, what: impl Into<String>) -> Reason {
+        Reason { gap: Some(what.into()), ..Reason::new(kind, text) }
     }
 
     fn to_json(&self) -> Value {
@@ -109,6 +126,7 @@ impl Reason {
             v["new"] = json!(self.new);
             v["test"] = json!(self.test);
             v["generated"] = json!(self.generated);
+            v["written"] = json!(self.written);
         }
         v
     }
@@ -120,6 +138,8 @@ pub struct Evidence {
     pub functions: usize,
     pub real: usize,
     pub generated: usize,
+    /// Inputs that came with tests a model wrote.
+    pub written: usize,
     pub tests: usize,
     /// Inputs left out because the old version itself answers them differently each time.
     pub unsteady: usize,
@@ -140,6 +160,8 @@ pub struct Report {
     /// The differences a model found to be what was requested, and its one sentence.
     pub requested: Vec<Reason>,
     pub judged: Option<String>,
+    /// The tests a model wrote for what had not run, and what came of them.
+    pub written: Option<written::Told>,
     pub merged: Option<String>,
     pub seconds: f64,
 }
@@ -236,6 +258,7 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     trees::same_age(&old);
     trees::same_age(&new);
     let mut found = Vec::new();
+    let mut parts: Vec<written::Part> = Vec::new();
     for language in [crate::syntax::Language::Python, crate::syntax::Language::Go] {
         let files: Vec<&Change> = code.iter().copied().filter(|c| c.kind == Kind::Code(language)).collect();
         if files.is_empty() {
@@ -247,14 +270,16 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
                 // First the tests of the changed packages: most differences show there, in
                 // seconds. Only when they show none is the whole suite run, and only its
                 // answer can be a merge. Nor does the whole suite finish when a part did not.
-                let runs = |all: bool| golang::run(o, dir.path(), &old, &new, &files, all).map(|r| compare::judge(&files, &r));
+                let runs = |all: bool| golang::run(o, dir.path(), &old, &new, &files, all).map(|r| {
+                    let (reasons, evidence) = compare::judge(&files, &r);
+                    (reasons, evidence, r)
+                });
                 let quick = runs(false);
-                if matches!(&quick, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED))) { quick } else { runs(true) }
+                if matches!(&quick, Ok((reasons, ..)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED))) { quick } else { runs(true) }
             }
         };
         match answer {
-            Ok((reasons, evidence)) => {
-                found.extend(reasons);
+            Ok((reasons, evidence, runs)) => {
                 for t in weaker::still_failing(top, base, merged, changes, &evidence.failing) {
                     found.push(Reason::new("not-run", format!("the test {t} is part of the change and fails with it")));
                 }
@@ -264,12 +289,20 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
                 report.evidence.tests += evidence.tests;
                 report.evidence.unsteady += evidence.unsteady;
                 report.evidence.lines += evidence.lines;
+                parts.push(written::Part { language, files, reasons, runs });
             }
             Err(e) => found.push(Reason::new("not-run", format!("{} could not be run: {e}", language.name()))),
         }
     }
     found.extend(std::mem::take(&mut report.reasons));
-    report.reasons = found;
+    let all: Vec<Reason> = parts.iter().flat_map(|p| p.reasons.iter().cloned()).chain(found.iter().cloned()).collect();
+    if all.iter().any(|r| r.gap.is_some()) {
+        let diff = trees::git(top, &["diff", "--no-color", "--no-ext-diff", base, merged])?;
+        if written::can_help(&all, &report.request, &diff) {
+            report.written = written::check(o, top, merged, &diff, dir.path(), &mut parts, &mut report.evidence);
+        }
+    }
+    report.reasons = parts.into_iter().flat_map(|p| p.reasons).chain(found).collect();
     Ok(())
 }
 
@@ -294,6 +327,9 @@ pub fn text(r: &Report) -> String {
             "\nCompared: {} functions on {} inputs from {} tests and {} generated ones; {} changed lines run\n",
             e.functions, e.real, e.tests, e.generated, e.lines
         ));
+        if e.written > 0 {
+            out.push_str(&format!("And on {} inputs from tests a model wrote for what no test had run\n", e.written));
+        }
         if e.unsteady > 0 {
             out.push_str(&format!("Left out: {} inputs that got different answers in runs of the same version\n", e.unsteady));
         }
@@ -305,6 +341,9 @@ pub fn text(r: &Report) -> String {
             0 => out.push_str("\nNo code that runs changed.\n"),
             n => out.push_str(&format!("\nOnly tests changed: {n} passed in each of 3 runs.\n")),
         }
+    }
+    if let Some(w) = &r.written {
+        out.push_str(&format!("Tests by a model: {}\n", w.text));
     }
     if let Some(why) = &r.judged {
         out.push_str(&format!("Request: {why}\n"));
@@ -320,7 +359,8 @@ pub fn text(r: &Report) -> String {
         }
         out.push_str(&format!("  {}\n    input  {}\n    old    {}\n    new    {}\n", x.function, if x.input.is_empty() { "(none)" } else { &x.input }, x.old, x.new));
         if !x.test.is_empty() {
-            out.push_str(&format!("    from   {}{}\n", x.test, if x.generated { ", one argument changed by the gate" } else { "" }));
+            let by = if x.written { ", written by a model" } else { "" };
+            out.push_str(&format!("    from   {}{by}{}\n", x.test, if x.generated { ", one argument changed by the gate" } else { "" }));
         }
     }
     if r.reasons.len() + r.requested.len() > SHOWN {
@@ -346,7 +386,8 @@ pub fn to_json(r: &Report) -> Value {
         "reasons": r.reasons.iter().map(Reason::to_json).collect::<Vec<_>>(),
         "requested": r.requested.iter().map(Reason::to_json).collect::<Vec<_>>(),
         "judged": r.judged,
-        "evidence": { "functions": r.evidence.functions, "real_inputs": r.evidence.real, "generated_inputs": r.evidence.generated, "tests": r.evidence.tests, "unsteady_inputs": r.evidence.unsteady, "changed_lines_run": r.evidence.lines },
+        "written": r.written.as_ref().map(|w| json!({ "result": w.text, "files": w.files.iter().map(|(p, t)| json!({ "path": p, "text": t })).collect::<Vec<_>>() })),
+        "evidence": { "functions": r.evidence.functions, "real_inputs": r.evidence.real, "generated_inputs": r.evidence.generated, "written_inputs": r.evidence.written, "tests": r.evidence.tests, "unsteady_inputs": r.evidence.unsteady, "changed_lines_run": r.evidence.lines },
         "files": r.files.iter().map(|(p, k)| json!({ "path": p, "kind": k })).collect::<Vec<_>>(),
         "seconds": (r.seconds * 10.0).round() / 10.0,
     })
@@ -369,6 +410,8 @@ fn options(args: &[String]) -> Result<(Options, bool), String> {
                 o.request = Some(std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?);
             }
             "--question" => o.question = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),
+            "--tests-question" => o.tests_question = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),
+            "--tests-answer" => o.tests_answer = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),
             "--generate" => o.generate = value()?.parse().map_err(|_| "--generate needs a number")?,
             "--timeout" => o.timeout = Duration::from_secs(value()?.parse().map_err(|_| "--timeout needs seconds")?),
             "--python" => o.python = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),

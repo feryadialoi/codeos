@@ -19,6 +19,11 @@ const RUNTIME: &str = include_str!("goprobe/runtime.go");
 /// Runs both versions, the old one twice. `all` runs every package of the modules that
 /// changed, else only the packages of the changed files.
 pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], all: bool) -> Result<Runs, String> {
+    runs(o, work, old, new, files, all, &[])
+}
+
+/// The same with only some tests, by their names with the package in front.
+fn runs(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], all: bool, only: &[String]) -> Result<Runs, String> {
     let probe = work.join("goprobe");
     if !probe.join("instrument").exists() {
         std::fs::create_dir_all(&probe).map_err(|e| e.to_string())?;
@@ -41,7 +46,7 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
         return Ok(runs);
     }
     // First only the tests' own calls: they decide, and nothing disturbs them.
-    let stage = |how: How| Stage { o, work, files, all, how };
+    let stage = |how: How| Stage { o, work, files, all, how, only };
     let mut watch = stage(How::Watch);
     let mut first = watch.three(old, new)?;
     if first[..2].iter().any(|r| r.stale) && mend(o, work, old, files, all)? {
@@ -60,21 +65,17 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
     // once more, one after the other. What is still incomplete is no evidence.
     let failed = |r: &Run| r.side.tests.iter().filter(|t| !t.1.0).map(|t| t.0.clone()).collect::<Vec<_>>();
     if first.iter().all(|r| r.side.ended) && (first.iter().any(|r| r.partial) || first[1..].iter().any(|r| failed(r) != failed(&first[0]))) {
-        let second = [watch.side(old, "old", &[])?, watch.side(old, "again", &[])?, watch.side(new, "new", &[])?];
+        let second = [watch.side(old, "old", only)?, watch.side(old, "again", only)?, watch.side(new, "new", only)?];
         if second.iter().filter(|r| r.partial).count() <= first.iter().filter(|r| r.partial).count() {
             first = second;
         }
     }
     let mut runs = watch.compare(first, old, new)?;
-    for c in files {
-        let text = |tree: &str| std::fs::read_to_string(probe.join(tree).join(&c.path)).unwrap_or_default();
-        let (before, after) = (text("old"), text("new"));
-        run_imports(&mut runs.old, &c.path, &before, &after);
-        run_imports(&mut runs.new, &c.path, &after, &before);
-    }
+    all_imports(work, files, &mut runs);
     // Then changed inputs, when nothing stops the merge yet but too few inputs. They can leave
     // the program in a state in which its tests hang or fail, so only the calls count.
-    if o.generate > 0 && super::compare::judge(files, &runs).0.iter().all(|r| r.kind == "not-compared") {
+    let is_open = |r: &super::Reason| if only.is_empty() { r.kind == "not-compared" } else { r.function.is_empty() };
+    if o.generate > 0 && super::compare::judge(files, &runs).0.iter().all(is_open) {
         let made = stage(How::Generate);
         let first = made.three(old, new)?;
         // Calls that end the new version and not the old one are a difference by themselves.
@@ -96,10 +97,82 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
         });
         runs.more.extend(made.more);
     }
-    if !all && covers_all(old, files) && covers_all(new, files) {
+    if !all && only.is_empty() && covers_all(old, files) && covers_all(new, files) {
         SAME.with(|l| *l.borrow_mut() = Some((work.to_path_buf(), runs.clone())));
     }
     Ok(runs)
+}
+
+/// Marks the imports that ran, once all runs are together.
+pub fn all_imports(work: &Path, files: &[&Change], runs: &mut Runs) {
+    for c in files {
+        let text = |tree: &str| std::fs::read_to_string(work.join("goprobe").join(tree).join(&c.path)).unwrap_or_default();
+        let (before, after) = (text("old"), text("new"));
+        run_imports(&mut runs.old, &c.path, &before, &after);
+        run_imports(&mut runs.new, &c.path, &after, &before);
+    }
+}
+
+/// Tests that a model wrote, put into both trees after `run`: `files` are the changed files,
+/// `tests` the paths of the new ones.
+pub struct Written<'a> {
+    pub o: &'a Options,
+    pub work: &'a Path,
+    pub old: &'a Path,
+    pub new: &'a Path,
+    pub files: &'a [&'a Change],
+    /// Their names, with the package in front.
+    names: Vec<String>,
+}
+
+impl<'a> Written<'a> {
+    pub fn new(o: &'a Options, work: &'a Path, old: &'a Path, new: &'a Path, files: &'a [&'a Change], tests: &[String]) -> Result<Written<'a>, String> {
+        let mut names = Vec::new();
+        for t in tests {
+            let (dir, module) = module(new, t).ok_or_else(|| format!("{t} is in no Go module"))?;
+            let package = Path::new(t).parent().and_then(|p| p.strip_prefix(&dir).ok()).unwrap_or(Path::new("")).display().to_string();
+            let package = if package.is_empty() { module } else { format!("{module}/{package}") };
+            let text = std::fs::read_to_string(new.join(t)).map_err(|e| format!("{t}: {e}"))?;
+            names.extend(test_functions(&text).into_iter().map(|f| format!("{package}.{f}")));
+        }
+        // What does not compile, in the old version what uses something new, is taken out, so
+        // that the rest of the package still runs. These trees run nothing else after this.
+        let as_changes: Vec<Change> = tests.iter().map(|t| Change { path: t.clone(), ..files[0].clone() }).collect();
+        let as_changes: Vec<&Change> = as_changes.iter().collect();
+        for (tree, name) in [(old, "old"), (new, "new")] {
+            let there: Vec<&Change> = as_changes.iter().copied().filter(|c| tree.join(&c.path).is_file()).collect();
+            instrument(&work.join("goprobe"), tree, files)?;
+            mend(o, work, tree, &there, false).map_err(|e| format!("{name}: {e}"))?;
+        }
+        Ok(Written { o, work, old, new, files, names })
+    }
+
+    /// Every test in the files, also those that do not compile and so never run.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// Both versions, the old one twice, with some of the tests; none: all.
+    pub fn runs(&self, tests: &[String]) -> Result<Runs, String> {
+        let tests = if tests.is_empty() { &self.names } else { tests };
+        if tests.is_empty() {
+            return Err("no test function in them".into());
+        }
+        runs(self.o, self.work, self.old, self.new, self.files, false, tests)
+    }
+
+    /// The new version alone.
+    pub fn alone(&self, tests: &[String]) -> Result<Side, String> {
+        let stage = Stage { o: self.o, work: self.work, files: self.files, all: false, how: How::Watch, only: tests };
+        let run = stage.side(self.new, "new", tests)?;
+        Ok(stage.compared(&run, &Cut::of(&[&run])))
+    }
+}
+
+/// The test functions of a file.
+fn test_functions(text: &str) -> Vec<String> {
+    let name = |l: &str| Some(l.strip_prefix("func ")?.split('(').next()?.trim().to_string());
+    text.lines().filter_map(name).filter(|n| ["Test", "Example", "Fuzz"].iter().any(|w| n.strip_prefix(w).is_some_and(|r| !r.starts_with(char::is_lowercase))) && n != "TestMain").collect()
 }
 
 thread_local! {
@@ -184,6 +257,8 @@ struct Stage<'a> {
     files: &'a [&'a Change],
     all: bool,
     how: How,
+    /// The only tests to run, or none for all.
+    only: &'a [String],
 }
 
 const LOST: &str = "a run stopped unexpectedly";
@@ -192,9 +267,9 @@ impl Stage<'_> {
     /// Runs the old version twice and the new one, side by side.
     fn three(&self, old: &Path, new: &Path) -> Result<[Run; 3], String> {
         let (a, a2, b) = std::thread::scope(|s| {
-            let a = s.spawn(|| self.side(old, "old", &[]));
-            let a2 = s.spawn(|| self.side(old, "again", &[]));
-            let b = self.side(new, "new", &[]);
+            let a = s.spawn(|| self.side(old, "old", self.only));
+            let a2 = s.spawn(|| self.side(old, "again", self.only));
+            let b = self.side(new, "new", self.only);
             (a.join(), a2.join(), b)
         });
         Ok([a.map_err(|_| LOST)??, a2.map_err(|_| LOST)??, b?])
@@ -267,7 +342,7 @@ impl Stage<'_> {
                 if cut && answers.len() > 1 {
                     continue;
                 }
-                let r = Record { input: excerpt(&answers[0].input, None), answers: answers.iter().map(|a| (a.all.clone(), a.out.clone())).collect(), source: *source, random: String::new(), test: answers[0].test.clone(), ran: Vec::new() };
+                let r = Record { input: excerpt(&answers[0].input, None), answers: answers.iter().map(|a| (a.all.clone(), a.out.clone())).collect(), source: *source, random: String::new(), test: answers[0].test.clone(), ran: Vec::new(), written: false };
                 side.records.entry(f.clone()).or_default().insert(k.clone(), r);
             }
         }
@@ -703,7 +778,9 @@ fn module_path(tree: &Path) -> String {
 impl Stage<'_> {
 /// One run of the tests, or of `only` some by their names with the package in front.
 fn side(&self, tree: &Path, name: &str, only: &[String]) -> Result<Run, String> {
-    let Stage { o, work, files, all, how } = *self;
+    let Stage { o, work, files, all, how, .. } = *self;
+    // None of them in a later run stands for all, which here can be only some.
+    let only = if only.is_empty() { self.only } else { only };
     let stage = if all { "all" } else { "near" };
     let mut outs = Vec::new();
     let mut run = Run { side: Side { ended: true, ..Side::default() }, ..Run::default() };
@@ -842,7 +919,7 @@ fn pattern(tests: &[String]) -> String {
 }
 
 /// `example.com/a/b.TestX/case 1.5` is TestX of package example.com/a/b.
-fn split_test(t: &str) -> Option<(&str, &str)> {
+pub fn split_test(t: &str) -> Option<(&str, &str)> {
     let at = ["Test", "Example", "Fuzz", "Benchmark"].iter().filter_map(|w| t.find(&format!(".{w}"))).min()?;
     Some((&t[..at], t[at + 1..].split('/').next().unwrap_or_default()))
 }
@@ -1030,7 +1107,7 @@ mod tests {
     fn judged(old: &[&str], again: &[&str], new: &[&str], more: &[(&[&str], &[&str])], c: &Change) -> Vec<&'static str> {
         let o = Options::new(PathBuf::new());
         let files = [c];
-        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch };
+        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch, only: &[] };
         let (a, a2, b) = (recorded(old), recorded(again), recorded(new));
         let cut = Cut::of(&[&a, &a2, &b]);
         let mut runs = Runs { old: stage.compared(&a, &cut), again: stage.compared(&a2, &cut), new: stage.compared(&b, &cut), ..Runs::default() };
@@ -1066,7 +1143,7 @@ mod tests {
         let c = change("G");
         let o = Options::new(PathBuf::new());
         let files = [&c];
-        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch };
+        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch, only: &[] };
         let run = |partial| Run { partial, side: Side { ended: true, ..Side::default() }, ..recorded(&[X]) };
         let finished = |runs: [Run; 3]| stage.compare(runs, Path::new(""), Path::new("")).unwrap().finished();
         assert!(finished([run(false), run(false), run(false)]));

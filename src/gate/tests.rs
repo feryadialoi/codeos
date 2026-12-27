@@ -403,6 +403,142 @@ fn a_table_in_a_class_in_a_class_is_compared() {
     assert!(g.reasons.iter().any(|r| r.kind == "definition" && r.function == "sql.py::Dialect.Tokenizer.WORDS"), "{}", text(&g));
 }
 
+/// Runs the gate with tests as if a model had written them, and nothing sent.
+fn with_tests(r: &Repo, tests: &[(&str, &str)]) -> Report {
+    let mut o = Options::new(r.0.path().to_path_buf());
+    let dir = trees::Temp::new().unwrap();
+    let file = dir.path().join("answer.json");
+    let tests: Vec<Value> = tests.iter().map(|(folder, code)| json!({ "folder": folder, "code": code })).collect();
+    std::fs::write(&file, json!({ "tests": tests, "why": "" }).to_string()).unwrap();
+    o.tests_answer = Some(file);
+    run(&o).unwrap()
+}
+
+const LEVEL: &str = "def level(card, n):\n    if card == 'gold':\n        return n * 2\n    return n\n";
+
+/// `level` with its first branch written in another way, which neither the project's test nor the gate's own calls take.
+fn level(changed: &str) -> Repo {
+    let r = Repo::new(&[("a.py", LEVEL), ("tests/test_a.py", "import a\n\ndef test_low():\n    assert [a.level('tin', n) for n in range(5)] == list(range(5))\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.py", &LEVEL.replace("        return n * 2\n", changed))]);
+    r
+}
+
+const HIGH: &str = "import a\n\ndef test_high():\n    for n in range(80, 100):\n        a.level('gold', n)\n";
+
+#[test]
+fn a_written_test_gives_the_missing_input_and_leaves_the_repository_alone() {
+    if !has_pytest() {
+        return;
+    }
+    let same = level("        twice = n + n\n        return twice\n");
+    let g = same.gate();
+    assert!(!g.merge() && g.reasons.iter().all(|r| r.gap.is_some()), "{}", text(&g));
+    let g = with_tests(&same, &[("tests", HIGH)]);
+    assert!(g.merge() && g.evidence.written > 0 && g.evidence.tests == 1, "{}", text(&g));
+    assert!(text(&g).contains("inputs from tests a model wrote"), "{}", text(&g));
+    assert_eq!(same.git(&["status", "--porcelain", "--ignored"]), "");
+    // The same test on a change that is wrong there: a difference like any other.
+    let g = with_tests(&level("        twice = n + n if n < 95 else n\n        return twice\n"), &[("tests", HIGH)]);
+    let seen = &g.reasons[0];
+    assert!(!g.merge() && seen.kind == "answer" && seen.written, "{}", text(&g));
+}
+
+#[test]
+fn a_written_test_that_fails_hangs_or_varies_adds_nothing() {
+    if !has_pytest() {
+        return;
+    }
+    let r = level("        twice = n + n\n        return twice\n");
+    let flaky = "import a, os\n\ndef test_high():\n    for n in range(80, 100):\n        a.level('gold', n)\n    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))\n    try:\n        os.mkdir(here + '/first')\n    except FileExistsError:\n        assert False\n";
+    for bad in [&format!("{HIGH}    assert False\n"), "import a, nothing_like_it\n", "def broken(:\n", flaky, "import a\n\ndef test_low():\n    a.level('tin', 3)\n", "import a, os\nGATE_OUT = 1\n"] {
+        let g = with_tests(&r, &[("tests", bad)]);
+        assert!(g.reasons.iter().any(|r| r.kind == "not-run-line"), "{bad}\n{}", text(&g));
+        assert!(g.written.is_some());
+    }
+    let mut o = Options::new(r.0.path().to_path_buf());
+    let dir = trees::Temp::new().unwrap();
+    let file = dir.path().join("answer.json");
+    std::fs::write(&file, json!({ "tests": [{ "folder": "tests", "code": format!("import time\n{HIGH}\ndef test_hangs():\n    time.sleep(1e6)\n    while True:\n        pass\n") }] }).to_string()).unwrap();
+    (o.tests_answer, o.timeout) = (Some(file), Duration::from_secs(8));
+    let g = run(&o).unwrap();
+    // The test before the one that hangs has ended, and counts.
+    assert!(g.merge() && g.written.as_ref().unwrap().text.contains("1 passed"), "{}", text(&g));
+    // A bad one takes nothing from a good one either.
+    let g = with_tests(&r, &[("tests", &format!("{HIGH}\ndef test_bad():\n    assert a.level('gold', 95) == 1\n"))]);
+    assert!(g.merge(), "{}", text(&g));
+}
+
+#[test]
+fn few_inputs_or_one_answer_from_a_written_test_are_not_enough() {
+    if !has_pytest() {
+        return;
+    }
+    let r = Repo::new(&[("a.py", "def f(x):\n    return x\n\ndef g(x):\n    return bool(x.name) or True\n"), ("test_a.py", "import a\n\ndef test_f():\n    assert a.f(1) == 1\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("g", &[("a.py", "def f(x):\n    return x\n\ndef g(x):\n    return True or bool(x.name)\n")]);
+    let same_answer = "import a, types\n\ndef test_g():\n    for i in range(20):\n        a.g(types.SimpleNamespace(name='n' * i))\n";
+    let g = with_tests(&r, &[(".", same_answer)]);
+    assert!(g.reasons.iter().any(|r| r.kind == "not-compared" || r.kind == "answer"), "{}", text(&g));
+}
+
+#[test]
+fn a_written_test_reaches_go_code_and_what_does_not_compile_adds_nothing() {
+    if Command::new("go").arg("version").output().is_err() {
+        return;
+    }
+    let code = "package a\n\nfunc level(n int) string {\n\tif n > 90 {\n\t\treturn \"high\"\n\t}\n\treturn \"low\"\n}\n\nfunc One(n int) string { return level(n) }\n";
+    let r = Repo::new(&[("go.mod", "module example.com/a\n\ngo 1.21\n"), ("a.go", code), ("a_test.go", "package a\n\nimport \"testing\"\n\nfunc TestLow(t *testing.T) {\n\tfor n := 0; n < 5; n++ {\n\t\tif One(n) != \"low\" {\n\t\t\tt.Fatal(n)\n\t\t}\n\t}\n}\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.go", &code.replace("\t\treturn \"high\"\n", "\t\ts := \"high\"\n\t\treturn s\n"))]);
+    assert!(r.gate().reasons.iter().any(|r| r.kind == "not-run-line"));
+    let high = "package a_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/a\"\n)\n\nfunc TestHigh(t *testing.T) {\n\tfor n := 80; n < 100; n++ {\n\t\ta.One(n)\n\t}\n}\n";
+    let g = with_tests(&r, &[(".", high)]);
+    assert!(g.merge() && g.evidence.written > 0, "{}", text(&g));
+    let g = with_tests(&r, &[(".", &format!("{high}\nfunc TestNone(t *testing.T) {{\n\ta.Two(1)\n}}\n"))]);
+    assert!(g.merge(), "what compiles still counts: {}", text(&g));
+    let g = with_tests(&r, &[(".", &high.replace("a.One(n)", "a.One(n)\n\t\tt.Fail()"))]);
+    assert!(!g.merge() && g.reasons.iter().all(|r| r.gap.is_some()), "{}", text(&g));
+    r.commit("Wrong", &[("a.go", &code.replace("\"high\"", "\"High\""))]);
+    let g = with_tests(&r, &[(".", high)]);
+    assert!(!g.merge() && g.reasons.iter().any(|r| r.kind == "answer" && r.written), "{}", text(&g));
+}
+
+#[test]
+fn a_test_for_a_new_function_counts_only_where_the_request_is_compared() {
+    if !has_pytest() {
+        return;
+    }
+    let r = Repo::new(&[("a.py", "def f(x):\n    return x\n"), ("test_a.py", "import a\n\ndef test_f():\n    assert a.f(1) == 1\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Add g", &[("a.py", "def f(x):\n    return x\n\ndef g(x):\n    y = x + 1\n    return y\n")]);
+    assert!(r.gate().reasons.iter().any(|r| r.kind == "not-run-line"));
+    let g = with_tests(&r, &[(".", "import a\n\ndef test_g():\n    a.g(1)\n")]);
+    // It still stops: there is no old answer.
+    assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["new"], "{}", text(&g));
+}
+
+#[test]
+fn the_question_for_tests_is_written_and_not_sent() {
+    if !has_pytest() {
+        return;
+    }
+    let r = level("        twice = n + n\n        return twice\n");
+    let dir = trees::Temp::new().unwrap();
+    let file = dir.path().join("q.json");
+    let mut o = Options::new(r.0.path().to_path_buf());
+    o.tests_question = Some(file.clone());
+    let g = run(&o).unwrap();
+    assert!(!g.merge() && g.written.unwrap().text.contains("was not sent"));
+    let q: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let asked = q["messages"][0]["content"].as_str().unwrap();
+    assert!(asked.contains("- run a.py 3, 4 of the new version") && asked.contains("3|         twice = n + n") && asked.contains("def test_low"), "{asked}");
+    // Another reason stops it anyway: no question.
+    std::fs::remove_file(&file).unwrap();
+    r.commit("Dependency", &[("requirements.txt", "x\n")]);
+    assert!(run(&o).unwrap().written.is_none() && !file.exists());
+}
+
 #[test]
 fn one_input_is_enough_only_for_a_function_that_takes_none() {
     if !has_pytest() {
