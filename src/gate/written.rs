@@ -59,7 +59,9 @@ is called by others, reach it through them too. Say what really happens; never p
 because it hides a difference, and never look at which version is running.
 
 Rules:
-- Give each changed function at least 8 different inputs that lead to different answers.
+- Give each changed function at least 8 different inputs that lead to different answers. Every \
+function in <wanted> needs some that the existing tests do not use, unless it takes none; when \
+one is left out, the change can't merge.
 - A test must pass in both versions, else everything it ran is thrown away. So call and do not \
 assert what comes out: the program compares it. Where a call may raise an error or panic, catch it \
 in the test, around that one call. Use many small tests, each for one thing.
@@ -99,19 +101,21 @@ pub struct Part<'a> {
     pub files: Vec<&'a Change>,
     pub reasons: Vec<Reason>,
     pub runs: Runs,
+    /// Whether all tests of the project ran, not only those nearest to the change.
+    pub whole: bool,
 }
 
 /// Whether tests could let this change merge: one of the reasons is that something did not run,
 /// and every other one is for the comparison with the request, which would not turn it down unseen.
 pub fn can_help(reasons: &[Reason], request: &str, diff: &str) -> bool {
     let (gaps, rest): (Vec<&Reason>, Vec<&Reason>) = reasons.iter().partition(|r| r.gap.is_some());
-    !gaps.is_empty() && rest.iter().all(|r| matches!(r.kind, "new" | "declaration")) && (rest.is_empty() || request::would_ask(request, diff))
+    !gaps.is_empty() && rest.iter().all(|r| matches!(r.kind, "new" | "declaration" | "hint" | "gone-test")) && (rest.is_empty() || request::would_ask(request, diff, reasons))
 }
 
 /// Whether a change with these reasons may still merge: there are none, or all go to the
 /// comparison with the request.
 pub fn may_merge(reasons: &[Reason], request: &str, diff: &str) -> bool {
-    reasons.is_empty() || request::can_ask(reasons) && request::would_ask(request, diff)
+    reasons.is_empty() || request::can_ask(reasons) && request::would_ask(request, diff, reasons)
 }
 
 /// The functions, as `path::name`, where tests must have looked for a difference: the changed
@@ -123,12 +127,28 @@ fn targets(files: &[&Change]) -> Vec<String> {
     if changed.is_empty() { of(true) } else { changed }
 }
 
-/// Which of the targets a call from tests that passed everywhere got to with the same input in
-/// every run. An input that the project's tests have looks for nothing, unless there is no other.
-fn reached<'a>(targets: &'a [String], before: &Runs, runs: &Runs) -> BTreeSet<&'a String> {
-    let had = |t: &str, k: &str| before.old.records.get(t).is_some_and(|r| r.contains_key(k));
-    let calls = |s: &Side, t: &str| -> BTreeSet<String> { s.records.get(t).into_iter().flatten().filter(|(k, r)| r.source == compare::Source::Real && (r.input.is_empty() || !had(t, k))).map(|(k, _)| k.clone()).collect() };
-    targets.iter().filter(|t| calls(&runs.old, t).iter().any(|k| [&runs.again, &runs.new].iter().all(|s| calls(s, t).contains(k)))).collect()
+/// The targets that calls from tests which passed everywhere were compared on. The function
+/// itself has to be recorded with an input that the project's tests do not have, unless it takes
+/// none, and an equal answer has to be equal every time.
+fn reached(targets: &[String], before: &Runs, runs: &Runs) -> BTreeSet<String> {
+    let had = |t: &str, k: &str| before.old.records.get(t).and_then(|r| r.get(k)).is_some_and(|r| r.source == compare::Source::Real);
+    let takes_nothing = |t: &str, input: &str| input.is_empty() && runs.old.records[t].get("def").is_none_or(|d| d.answers.values().all(|a| a.ends_with("def()")));
+    let is_compared = |t: &str| {
+        let (Some(a), Some(a2), Some(b)) = (runs.old.records.get(t), runs.again.records.get(t), runs.new.records.get(t)) else { return false };
+        let mut calls = a.iter().filter(|(k, r)| r.source == compare::Source::Real && a2.contains_key(*k) && (takes_nothing(t, &r.input) || !had(t, k)));
+        calls.any(|(k, r)| b.get(k).is_some_and(|n| n.answers != r.answers || runs.steady(t, k)))
+    };
+    targets.iter().filter(|t| is_compared(t)).cloned().collect()
+}
+
+/// What of the targets nobody looked at. Each changed function needs a look of its own; where
+/// none changed, any one will do.
+fn missed(files: &[&Change], targets: &[String], reached: &BTreeSet<String>) -> Vec<String> {
+    let is_any = !files.iter().flat_map(|c| &c.functions).any(|f| f.changed && f.old.is_some() && f.new.is_some());
+    if is_any && !reached.is_empty() {
+        return Vec::new();
+    }
+    targets.iter().filter(|t| !reached.contains(*t)).cloned().collect()
 }
 
 /// Lines `n| text` of a file: all, or the head and what is near the `near` lines.
@@ -416,8 +436,9 @@ fn join(before: &[Reason], after: Vec<Reason>, shown: Vec<Reason>) -> Vec<Reason
 }
 
 /// Runs the tests of one language and puts what they showed into `part`. Also gives back whether
-/// they looked for a difference in what changed: they showed one, or got there in both versions.
-fn run(part: &mut Part, runner: &Runner, work: &Path, evidence: &mut super::Evidence) -> Result<(String, bool), String> {
+/// the functions in which nobody looked for a difference: the tests showed none there, and did
+/// not get there in both versions.
+fn run(part: &mut Part, runner: &Runner, work: &Path, evidence: &mut super::Evidence) -> Result<(String, Vec<String>), String> {
     let files = &part.files;
     let targets = targets(files);
     let first = runner.runs(&[])?;
@@ -447,8 +468,9 @@ fn run(part: &mut Part, runner: &Runner, work: &Path, evidence: &mut super::Evid
         Some(w) => compare::with_written(files, &part.runs, w),
         None => part.runs.clone(),
     };
-    let reached = runs.as_ref().map(|w| reached(&targets, &part.runs, w)).unwrap_or_default();
-    let attacked = !shown.is_empty() || !reached.is_empty();
+    let mut reached = runs.as_ref().map(|w| reached(&targets, &part.runs, w)).unwrap_or_default();
+    reached.extend(shown.iter().map(|r| &r.function).filter(|f| targets.contains(f)).cloned());
+    let missed = missed(files, &targets, &reached);
     let mut alone = 0;
     if !only_new.is_empty() && part.reasons.iter().any(|r| r.kind == "new") {
         let side = runner.alone(&only_new).unwrap_or_default();
@@ -481,7 +503,7 @@ fn run(part: &mut Part, runner: &Runner, work: &Path, evidence: &mut super::Evid
     if let Some(t) = absent.first() {
         text.push_str(&format!(", {} did not run: they do not compile, or a crash came first ({t})", absent.len()));
     }
-    Ok((text, attacked))
+    Ok((text, missed))
 }
 
 /// Whether tests have anything to call in what changed.
@@ -497,8 +519,11 @@ pub fn check(o: &Options, top: &Path, merged: &str, diff: &str, work: &Path, par
     let tests = match ask(o, || body(top, merged, &new, python.as_deref(), diff, parts)) {
         Ok(t) => t,
         Err(e) => {
-            for part in parts.iter_mut().filter(|p| !targets(&p.files).is_empty()) {
-                part.reasons.push(not_attacked(part.language, &e));
+            for part in parts.iter_mut() {
+                let missed = targets(&part.files);
+                if !missed.is_empty() {
+                    part.reasons.push(not_attacked(&missed, &e));
+                }
             }
             only_if_last(parts);
             return Told { text: format!("none: {e}"), ..Told::default() };
@@ -509,10 +534,10 @@ pub fn check(o: &Options, top: &Path, merged: &str, diff: &str, work: &Path, par
     let mut texts = Vec::new();
     for part in parts.iter_mut() {
         let (put, wrong) = put(work, part.language, &tests);
-        let has_targets = !targets(&part.files).is_empty();
         if put.is_empty() {
-            if has_targets {
-                part.reasons.push(not_attacked(part.language, wrong.first().map_or("none was written for it", String::as_str)));
+            let missed = targets(&part.files);
+            if !missed.is_empty() {
+                part.reasons.push(not_attacked(&missed, wrong.first().map_or("none was written for it", String::as_str)));
             }
             texts.extend(wrong);
             continue;
@@ -525,9 +550,9 @@ pub fn check(o: &Options, top: &Path, merged: &str, diff: &str, work: &Path, par
             Language::Python => python::Written::new(o, top, work, &old, &new, &files, &paths).map(Runner::Python),
             _ => golang::Written::new(o, work, &old, &new, &files, &paths).map(Runner::Go),
         };
-        let (text, attacked) = runner.and_then(|r| run(part, &r, work, evidence)).unwrap_or_else(|e| (format!("not run: {e}"), false));
-        if has_targets && !attacked {
-            part.reasons.push(not_attacked(part.language, &text));
+        let (text, missed) = runner.and_then(|r| run(part, &r, work, evidence)).unwrap_or_else(|e| (format!("not run: {e}"), targets(&part.files)));
+        if !missed.is_empty() {
+            part.reasons.push(not_attacked(&missed, &text));
         }
         texts.push(text);
     }
@@ -543,9 +568,13 @@ fn only_if_last(parts: &mut [Part]) {
     }
 }
 
+/// So many functions are named in a reason.
+const NAMED: usize = 8;
+
 /// With `--write-tests` a merge says that tests looked for a difference. This is why it can't.
-fn not_attacked(language: Language, why: &str) -> Reason {
-    Reason::new("not-attacked", format!("no written test looked for a difference in the changed {} code: {why}", language.name()))
+fn not_attacked(missed: &[String], why: &str) -> Reason {
+    let more = if missed.len() > NAMED { format!(" and {} more", missed.len() - NAMED) } else { String::new() };
+    Reason::new("not-attacked", format!("no written test looked for a difference in {}{more}: {why}", missed[..missed.len().min(NAMED)].join(", ")))
 }
 
 #[cfg(test)]
@@ -580,7 +609,7 @@ mod tests {
         assert!(!may_merge(&answer, "", small));
         assert!(!may_merge(&[gap()], "ask", small));
         assert!(!may_merge(&[Reason::new("not-code", "")], "ask", small));
-        assert!(!request::can_ask(&[not_attacked(Language::Go, "")]));
+        assert!(!request::can_ask(&[not_attacked(&["a.go::F".into()], "")]));
     }
 
     #[test]

@@ -380,9 +380,13 @@ fn an_import_is_no_new_name_and_a_new_test_that_fails_stops() {
     let test = "from shop import double\n\ndef test_double():\n    assert [double(n) for n in (1, 2, 3, 4)] == [2, 4, 6, 8]\n";
     let r = Repo::new(&[("shop.py", "def double(n):\n    return n * 2\n"), ("tests/test_shop.py", test)]);
     r.git(&["checkout", "-q", "-b", "work"]);
-    r.commit("Add type hints", &[("shop.py", "from typing import TYPE_CHECKING, Optional\n\n\ndef double(n: int) -> Optional[int]:\n    return n + n\n")]);
+    r.commit("Say why", &[("shop.py", "from typing import TYPE_CHECKING, Optional\n\n\ndef double(n):\n    both: int = n + n\n    return both\n")]);
     let g = r.gate();
     assert!(g.merge(), "{}", text(&g));
+    // The same answers, but whoever checks types against it sees the hints.
+    r.commit("Add type hints", &[("shop.py", "from typing import Optional\n\n\ndef double(n: int) -> Optional[int]:\n    return n + n\n")]);
+    let g = r.gate();
+    assert_eq!(g.reasons.iter().map(|r| (r.kind, r.text.as_str())).collect::<Vec<_>>(), [("hint", "shop.py: the type hints of double are different, which the users' type checkers see")], "{}", text(&g));
     r.commit("Double text", &[("tests/test_shop.py", &format!("{test}\n\ndef test_none():\n    assert double(None) == 0\n"))]);
     let g = r.gate();
     assert!(g.reasons.iter().any(|r| r.text.contains("test_none is part of the change and fails")), "{}", text(&g));
@@ -574,6 +578,32 @@ fn a_change_that_would_merge_is_attacked_first() {
 }
 
 #[test]
+fn every_changed_function_is_attacked_and_what_the_tests_check_is_looked_at_first() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "def one(x):\n    return x == 1\n\ndef two(x=0):\n    return x == 2\n\ndef both(x):\n    return one(x) or two(x)\n";
+    let test = "import a\n\ndef test_both():\n    assert [a.both(x) for x in (0, 1, 2, 3)] == [False, True, True, False]\n    assert not a.two()\n    assert True\n";
+    let r = Repo::new(&[("a.py", code), ("tests/test_a.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.py", &code.replace("x == 1", "1 == x").replace("x == 2", "2 == x"))]);
+    // Without an input of its own that is new, one of the two is not looked at.
+    for calls in ["a.one(7)", "a.one(7)\n    a.two()", "a.one(7)\n    a.two(3)"] {
+        let g = with_tests(&r, &[("tests", &format!("import a\n\ndef test_x():\n    {calls}\n"))]);
+        assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["not-attacked"], "{calls}: {}", text(&g));
+        assert!(g.reasons[0].text.contains("difference in a.py::two:"), "{}", text(&g));
+    }
+    // Through a caller it counts, for each was recorded.
+    let through = "import a\n\ndef test_x():\n    a.both(7)\n";
+    let g = with_tests(&r, &[("tests", through)]);
+    assert!(g.merge(), "{}", text(&g));
+    // A test that checks less stops the change before a model is asked, whatever a written one checks.
+    r.commit("Quicker", &[("tests/test_a.py", &test.replace("    assert True\n", "").replace("    assert not a.two()\n", "    a.two()\n"))]);
+    let g = with_tests(&r, &[("tests", &format!("{through}    assert True\n    assert True\n"))]);
+    assert!(g.reasons.iter().any(|r| r.kind == "weaker-test") && g.written.is_none(), "{}", text(&g));
+}
+
+#[test]
 fn a_go_change_is_attacked_too() {
     if crate::lsp::which("go").is_none() {
         return;
@@ -595,6 +625,36 @@ fn a_go_change_is_attacked_too() {
     assert_eq!(g.reasons[0].kind, "answer", "{}", text(&g));
     let g = with_tests(&r, &[(".", &calls("One()"))]);
     assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["not-attacked"], "{}", text(&g));
+}
+
+#[test]
+fn a_written_go_test_that_ends_the_process_takes_no_other_along() {
+    if crate::lsp::which("go").is_none() {
+        return;
+    }
+    let code = |body: &str| format!("package a\n\nfunc F(n int) int {{\n\treturn {body}\n}}\n");
+    let test = "package a\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) {\n\tfor n := 0; n < 5; n++ {\n\t\tF(n)\n\t}\n}\n";
+    let r = Repo::new(&[("go.mod", "module a\n\ngo 1.22\n"), ("a.go", &code("n * 2")), ("a_test.go", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.go", &code("n + n"))]);
+    let ends = "package a\n\nimport \"testing\"\n\nfunc TestEnds(t *testing.T) {\n\tvar m map[int]int\n\tm[1] = 1\n}\n\nfunc TestMore(t *testing.T) {\n\tF(77)\n}\n";
+    let g = with_tests(&r, &[(".", ends)]);
+    assert!(g.merge() && g.evidence.tests == 1, "{}", text(&g));
+    let g = with_tests(&r, &[(".", &ends.replace("\tF(77)\n", ""))]);
+    assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["not-attacked"], "{}", text(&g));
+}
+
+#[test]
+fn a_part_of_a_line_can_be_run_by_a_written_test() {
+    if !has_pytest() {
+        return;
+    }
+    // Only one input takes the second part, and the gate's own calls do not have it.
+    let r = level("        return n + n if n != 4711 else n * 2\n");
+    let g = with_tests(&r, &[("tests", HIGH)]);
+    assert_eq!(g.reasons.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["a.py:3 changed and no test runs all of it"], "{}", text(&g));
+    let g = with_tests(&r, &[("tests", &format!("{HIGH}    a.level('gold', 4711)\n"))]);
+    assert!(g.merge(), "{}", text(&g));
 }
 
 #[test]
@@ -656,4 +716,122 @@ fn a_program_that_keeps_its_environment_gets_the_same_input_in_both_versions() {
     r.commit("Tidy", &[("a.py", &code.replace("        return str(x)\n", "        text = str(x)\n        return text\n"))]);
     let g = r.gate();
     assert!(g.merge(), "{}", text(&g));
+}
+
+#[test]
+fn a_new_test_that_does_not_load_with_the_old_version_takes_nothing_along() {
+    if !has_pytest() {
+        return;
+    }
+    let test = "from shop import double\n\ndef test_double():\n    assert [double(n) for n in (1, 2, 3, 4)] == [2, 4, 6, 8]\n";
+    let new_test = "from shop import double, triple\n\ndef test_double():\n    assert [double(n) for n in (1, 2, 3, 4)] == [2, 4, 6, 8]\n\ndef test_triple():\n    assert triple(2) == 6\n";
+    let r = Repo::new(&[("shop.py", "def double(n):\n    return n * 2\n"), ("tests/test_shop.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Add triple", &[("shop.py", "def double(n):\n    return n + n\n\ndef triple(n):\n    return n * 3\n"), ("tests/test_shop.py", new_test)]);
+    let g = r.gate();
+    assert_eq!(g.evidence.real, 4, "{}", text(&g));
+    assert!(!g.merge() && request::can_ask(&g.reasons), "{}", text(&g));
+    assert!(g.reasons.iter().any(|r| r.text.starts_with("tests/test_shop.py loads only with the change (1 of its tests are new)")), "{}", text(&g));
+    // What the old tests show is seen all the same.
+    r.commit("Double less", &[("shop.py", "def double(n):\n    return n + n if n < 4 else 8.0\n\ndef triple(n):\n    return n * 3\n")]);
+    assert_eq!(r.gate().reasons[0].function, "shop.py::double");
+}
+
+#[test]
+fn a_program_that_recurses_until_it_is_stopped_or_shows_its_environment_is_compared() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "import os\n\ndef deep(n):\n    return deep(n + 1)\n\ndef f(n, env):\n    try:\n        deep(n)\n    except RecursionError:\n        return n, len(env)\n";
+    let test = "import os, a\n\ndef test_f():\n    assert [a.f(n, os.environ)[0] for n in range(4)] == [0, 1, 2, 3]\n";
+    let r = Repo::new(&[("a.py", code), ("test_a.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.py", &code.replace("        return n, len(env)", "        size = len(env)\n        return n, size"))]);
+    let g = r.gate();
+    assert!(g.merge(), "{}", text(&g));
+    assert!(g.evidence.real >= 4, "{}", text(&g));
+}
+
+#[test]
+fn a_go_test_that_ends_the_process_takes_no_other_along() {
+    if crate::lsp::which("go").is_none() {
+        return;
+    }
+    let code = |body: &str| format!("package a\n\nfunc F(n int) int {{\n{body}\n}}\n");
+    let test = "package a\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestEnds(t *testing.T) {\n\tvar m map[int]int\n\tm[1] = 1\n}\n\nfunc TestF(t *testing.T) {\n\tfor n := range 5 {\n\t\tif F(n) != 2*n {\n\t\t\tt.Fatal(n)\n\t\t}\n\t}\n}\n\n// The program's own source is another in each version.\nfunc TestSource(t *testing.T) {\n\tb, _ := os.ReadFile(\"a.go\")\n\tif F(len(b)) == 0 {\n\t\tt.Fatal()\n\t}\n}\n";
+    let r = Repo::new(&[("go.mod", "module a\n\ngo 1.22\n"), ("a.go", &code("\treturn n * 2")), ("a_test.go", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.go", &code("\tm := n\n\treturn n + m"))]);
+    let g = r.gate();
+    assert!(g.merge() && g.evidence.real == 6 && g.evidence.tests == 2, "{}", text(&g));
+    // A new test that ends the old version alone.
+    r.commit("Below zero", &[("a.go", &code("\tif n == 0 {\n\t\treturn 0\n\t}\n\treturn n + n")), ("b_test.go", "package a\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) { F(1) }\n")]);
+    r.git(&["branch", "-f", "main", "HEAD~1"]);
+    let g = r.gate();
+    assert!(g.merge(), "{}", text(&g));
+    r.commit("No panic", &[("a.go", &code("\tif n < 0 {\n\t\treturn 0\n\t}\n\treturn n + n"))]);
+    r.git(&["branch", "-f", "main", "HEAD"]);
+    r.commit("Panic less", &[("a.go", &code("\tif n < 0 {\n\t\tpanic(n)\n\t}\n\treturn n + n"))]);
+    r.git(&["branch", "-f", "main", "HEAD"]);
+    r.commit("No panic", &[("a.go", &code("\tif n < 0 {\n\t\treturn 0\n\t}\n\treturn n + n")), ("b_test.go", "package a\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) { F(-1) }\n")]);
+    let g = r.gate();
+    let kinds: Vec<_> = g.reasons.iter().map(|r| (r.kind, r.function.as_str())).collect();
+    // Go says nothing about the lines that ran in a process that ends early.
+    assert_eq!(kinds, [("answer", "a.go::F"), ("test", "test a.TestB"), ("not-run-line", "")], "{}", text(&g));
+}
+
+#[test]
+fn a_public_go_name_that_goes_or_comes_is_said() {
+    if crate::lsp::which("go").is_none() {
+        return;
+    }
+    let test = "package a\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) {\n\tfor n := range 5 {\n\t\tF(n)\n\t}\n}\n";
+    let r = Repo::new(&[("go.mod", "module a\n\ngo 1.22\n"), ("a.go", "package a\n\nfunc G(n int) int { return n }\n\nfunc F(n int) int { return G(n) }\n"), ("a_test.go", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.go", "package a\n\nconst Limit = 1\n\nfunc g(n int) int { return n }\n\nfunc F(n int) int { return g(n) }\n")]);
+    let g = r.gate();
+    let said: Vec<_> = g.reasons.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(said, ["G was a public function, now removed", "a.go: Limit is new"], "{}", text(&g));
+}
+
+#[test]
+fn a_part_of_a_changed_line_that_no_test_runs_stops() {
+    if !has_pytest() {
+        return;
+    }
+    let test = "from a import f\n\ndef test_f():\n    assert [f(n) for n in (1, 2, 3, 4)] == [1, 2, 3, 4]\n";
+    let r = Repo::new(&[("a.py", "def f(n: 'int'):\n    return n\n"), ("test_a.py", test)]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    let of = |body: &str| {
+        r.commit("f", &[("a.py", &format!("def f(n: 'int'):\n    {body}\n"))]);
+        let mut o = Options::new(r.0.path().to_path_buf());
+        o.generate = 0;
+        run(&o).unwrap().reasons.into_iter().map(|r| r.text).collect::<Vec<_>>()
+    };
+    for body in ["return 0 if n == 99 else n", "return n == 99 and 7 or n", "return (lambda: n, lambda: 0)[n == 99]()", "return sum([0 for _ in range(n) if n == 99], n)", "if n == 99: return 0\n    return n"] {
+        assert_eq!(of(body), ["a.py:2 changed and no test runs all of it"], "{body}");
+    }
+    assert!(of("return n if n else 0 * n").len() == 1);
+    assert!(of("return +n if n > 2 else n").is_empty());
+}
+
+#[test]
+fn a_test_switched_off_by_data_or_by_a_flag_stops() {
+    if !has_pytest() {
+        return;
+    }
+    let helper = "import json, pathlib\n\nCASES = json.loads((pathlib.Path(__file__).parent / 'data/cases.json').read_text())\n\ndef same(a, b, execute=True):\n    if execute:\n        assert a == b\n";
+    let test = |flag: &str| format!("import pytest\nfrom helper import CASES, same\n\n@pytest.mark.parametrize('case', CASES)\ndef test_case(case):\n    if case.get('off'):\n        pytest.skip('off')\n    same(case['n'], case['n'])\n\ndef test_two():\n    same(1, 1{flag})\n    same(2, 2)\n    assert True\n");
+    let r = Repo::new(&[("a.py", "def f(n):\n    return n\n"), ("tests/helper.py", helper), ("tests/test_a.py", &test("")), ("tests/data/cases.json", "[{\"n\": 1}, {\"n\": 2}]\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Other cases", &[("tests/data/cases.json", "[{\"n\": 1}, {\"n\": 3}, {\"n\": 4}]\n")]);
+    let g = r.gate();
+    assert!(g.merge(), "{}", text(&g));
+    r.git(&["branch", "-f", "main", "HEAD"]);
+    let said = |g: &Report| g.reasons.iter().map(|r| (r.kind, r.text.clone())).collect::<Vec<_>>();
+    r.commit("Case 3", &[("tests/data/cases.json", "[{\"n\": 1}, {\"n\": 3, \"off\": true}, {\"n\": 4}]\n")]);
+    assert_eq!(said(&r.gate()), [("weaker-test", "tests/test_a.py::test_case passes with 2 cases, before with 3".to_string())]);
+    r.git(&["reset", "-q", "--hard", "main"]);
+    r.commit("Quicker", &[("tests/test_a.py", &test(", execute=False"))]);
+    assert_eq!(said(&r.gate()), [("weaker-test", "tests/test_a.py::test_two makes 2 checks, before 3".to_string())]);
 }

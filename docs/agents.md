@@ -898,20 +898,36 @@ The answer is `WOULD MERGE` (exit code 0) only when all of this holds, else `STO
   function that the tests call less often is called by the gate, with values the tests passed
   elsewhere and values its type hints allow. Such calls count from 8 results on that are not
   all the same; a call the gate had to stop (it wrote a file, say) never counts.
-- Every changed line that can run was run by a test, or by a call the gate made in both.
+- Every changed line that can run was run by a test, or by a call the gate made in both. In
+  Python that is each part of it that runs by itself: both sides of `a if b else c`, what comes
+  after `and` and `or`, a lambda's body, a statement on the line of its `if`.
 - Every test ran to its end in both versions. A run that is out of time still shows the
   differences it found, and says how many tests are left.
-- Constants, signatures and defaults are the same, and no public name is new or gone.
+- Constants, signatures and defaults are the same, and no public name is new or gone. The type
+  hints of public Python functions are the same too: no answer changes with them, but what a
+  type checker says to the project's users does (`hint`).
 - Every changed piece of Python code outside functions set a name whose value was compared.
 - The new version's tests pass where the old version's did.
 - No other file changed what the gate can't see: dependencies, CI, data files, other languages.
 - No test is removed, newly skipped or allowed to fail, and none checks less (`weaker-test`).
+  A test that only moved or got another name is not removed. When a change that would merge
+  edits tests or their data, the old tests run on the old version and the new ones on the new
+  version once more, and every test must pass with as many cases as before. In Python it must
+  also make as many checks (`assert`, `assertEqual`, `pytest.raises` and calls named like
+  them), so a mark in a data file or an `execute=False` does not switch one off unseen. Go
+  tests are compared by the cases that pass only.
 
 Changes to comments, docstrings, formatting and docs alone merge without a run. When only tests
 changed, the changed test files (in Go their packages; for a `conftest.py` or test data, the
 tests of that folder) run three times, and must end and pass each time (`tests-alone`). Licences,
 code owner files and testing code that the project ships to its users do not count as docs or
-tests.
+tests. A `.gitignore` counts as docs when it ignores the same files of the project as before.
+
+A new test file that does not load with the old version (it imports what the change adds) runs
+there as it was before the change, and the answer says so. A Go test that ends the whole test
+process (a panic in a goroutine, `os.Exit`) is left out and run alone, so that the others are
+still compared. Go tests that read the project's own source files see the new version's files
+in both runs.
 
 A difference has to come from the change. In Python every test sees the same clock, random
 numbers, ids and folders in all runs. The old version always runs twice, and the tests that
@@ -925,7 +941,8 @@ With `ANTHROPIC_API_KEY` set, a difference that was found is compared with the r
 every difference is what was asked. The diff and the request are sent to Anthropic for that;
 `--question <file>` writes what would be sent to a file and sends nothing. A
 model is never asked to excuse something that did not run, nor about a change of more than 20
-lines of code or one that takes away what an old test expects: those stop. A yes is an opinion:
+lines of code or one that takes away what an old test expects: those stop. The exception is a
+test removed together with the private function it calls (`gone-test`): that is a question. A yes is an opinion:
 measured on old changes, a model also said yes to some that were reverted later.
 
 With `--write-tests` (off by default) and the key set, a model also writes tests, in two cases:
@@ -936,11 +953,13 @@ With `--write-tests` (off by default) and the key set, a model also writes tests
   could have helped.
 - A change to code has no reason left to stop, or only ones that go to the comparison with the
   request. The tests are then to make the two versions answer differently, an attack before the
-  merge. When no test came back that got to a changed function in both versions with an input the
-  project's tests don't have, the change stops (`not-attacked`). So with the option on, a merge
-  means that somebody looked for a difference; the report says how many inputs that were. A change
-  to comments, docs or tests alone is not attacked, nor one in files without a function that both
-  versions have.
+  merge. Every changed function that both versions have must be compared on at least one written
+  input that the project's tests don't have (or take no arguments), else the change stops (`not-
+  attacked`) and the functions that were not reached are named. The project's whole suite runs
+  before a model is asked, and written tests never count as the project's own. So with the option
+  on, a merge means that somebody looked for a difference; the report says how many inputs that
+  were. A change to comments, docs or tests alone is not attacked, nor one in files without a
+  function that both versions have.
 
 The model gets the diff, the changed files and up to three test files. Its tests go into the
 temporary folders, never into your repository, and run in both versions like the project's own:

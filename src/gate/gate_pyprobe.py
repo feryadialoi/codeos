@@ -18,7 +18,8 @@ GATE_GEN, GATE_FOCUS, GATE_NOW (seconds), GATE_LINES (the changed line ranges by
 With GATE_MODE=reach nothing is wrapped: each function of those files only notes that it was
 entered, and the run says which tests reach which of them. GATE_SELECT (a file with a JSON list
 of tests) runs those tests only, in that order; GATE_FIRST (JSON list of test files) runs them
-before the others. At GATE_DEADLINE seconds the run ends by itself after the test it is in.
+before the others. With GATE_MODE=checks the run says how many checks each passing test made: the
+`assert`s and calls such as `assertEqual` in the project's test files. At GATE_DEADLINE seconds the run ends by itself after the test it is in.
 """
 import ast
 import builtins
@@ -60,10 +61,19 @@ GEN_INPUTS = 40
 MORE = 60
 MADE = 40
 REACH = os.environ.get("GATE_MODE") == "reach"
+COUNT = os.environ.get("GATE_MODE") == "checks"
 DEADLINE = float(os.environ.get("GATE_DEADLINE", "0"))
 _started = time.perf_counter()
 GEN_BUDGET = float(os.environ.get("GATE_SECONDS", "60"))
 NOW = int(os.environ.get("GATE_NOW", "0"))
+OUT = os.environ.get("GATE_OUT", "")
+SELECT = os.environ.get("GATE_SELECT", "")
+FIRST = json.loads(os.environ.get("GATE_FIRST", "[]"))
+# Which lines changed is not the same in both versions, and what a program does with its
+# environment (keeps it, prints it, gives it to a child) would show that.
+_changed_lines = json.loads(os.environ.get("GATE_LINES", "{}"))
+for _name in [n for n in os.environ if n.startswith("GATE_")]:
+    del os.environ[_name]
 SHOW = 400
 NODES = 800
 DEPTH = 7
@@ -90,7 +100,7 @@ def write(row):
     global _out
     with _lock:
         if _out is None or _out[0] != os.getpid():
-            _out = (os.getpid(), _raw_open("%s.%d" % (os.environ["GATE_OUT"], os.getpid()), "a", encoding="utf-8", errors="backslashreplace"))
+            _out = (os.getpid(), _raw_open("%s.%d" % (OUT, os.getpid()), "a", encoding="utf-8", errors="backslashreplace"))
         _out[1].write(json.dumps(row) + "\n")
         _out[1].flush()
 
@@ -479,6 +489,40 @@ def render_call(names, args, kwargs):
 
 # ---- recording ----
 
+ROOM = 500
+_room = [0, 0]          # how many use it, and the limit before
+
+
+class _Room:
+    """More stack for the probe's own work. A program that recurses until Python stops it must
+    fail as it does by itself: with the stack full the probe looks at nothing, and before
+    Python 3.9 going on there would end the whole process."""
+
+    def __enter__(self):
+        self.ok = False
+        with _lock:
+            try:
+                if not _room[0]:
+                    _room[1] = sys.getrecursionlimit()
+                    # Refused when the stack is nearly full.
+                    sys.setrecursionlimit(_room[1])
+                    sys.setrecursionlimit(_room[1] + ROOM)
+                _room[0] += 1
+                self.ok = True
+            except RecursionError:
+                pass
+        return self.ok
+
+    def __exit__(self, *_):
+        if self.ok:
+            with _lock:
+                _room[0] -= 1
+                if not _room[0]:
+                    try:
+                        sys.setrecursionlimit(_room[1])
+                    except RecursionError:
+                        pass
+
 EFFECTS = {"os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.chmod", "os.chown", "os.link", "os.symlink", "os.truncate", "os.system", "os.exec", "os.fork", "os.posix_spawn", "os.kill", "os.putenv", "os.unsetenv",
            "subprocess.Popen", "socket.connect", "socket.bind", "socket.sendto", "shutil.rmtree", "shutil.move", "shutil.copyfile", "shutil.copytree", "ftplib.connect", "smtplib.connect", "sqlite3.connect", "webbrowser.open", "signal.pthread_kill"}
 
@@ -644,6 +688,11 @@ def _begin(fn, raw, args, kwargs):
     seen = _seen.setdefault(fn, set())
     if len(seen) >= limit:
         return None
+    with _Room() as is_room:
+        return _look(fn, raw, args, kwargs, seen, limit) if is_room else None
+
+
+def _look(fn, raw, args, kwargs, seen, limit):
     _tl.quiet = True
     try:
         looked = _looked[0]
@@ -709,15 +758,17 @@ def _keep_values(before, raw, args, kwargs):
 
 def _keep_call(fn, args, kwargs):
     if fn in MAKE and GEN and len(_kept.setdefault(fn, [])) < 12 and not getattr(_tl, "gen", False) and not getattr(_tl, "quiet", False):
-        _tl.quiet = True
-        try:
-            _kept[fn].append(_copied((args, kwargs)))
-        except (KeyboardInterrupt, SystemExit):
-            raise
-        except BaseException:
-            pass
-        finally:
-            _tl.quiet = False
+        with _Room() as is_room:
+            _tl.quiet = True
+            try:
+                if is_room:
+                    _kept[fn].append(_copied((args, kwargs)))
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:
+                pass
+            finally:
+                _tl.quiet = False
 
 
 def _call(fn, raw, args, kwargs):
@@ -903,8 +954,14 @@ def _made_calls():
             write({"no": fn, "why": "the gate could make no %s to call it on" % owner.__name__ if owner else "no call the gate made came to an answer"})
 
 
-def _finish(fn, raw, at, args, kwargs, out, effects, whole=True):
-    """Writes the record. `whole`: nothing else ran between the call and its answer."""
+def _finish(*args):
+    with _Room() as is_room:
+        if is_room:
+            _write_record(*args)
+
+
+def _write_record(fn, raw, at, args, kwargs, out, effects, whole=True):
+    """`whole`: nothing else ran between the call and its answer."""
     before, text, key, drawn = at
     gen = getattr(_tl, "gen", False)
     if gen and getattr(_tl, "blocked", False):
@@ -951,11 +1008,12 @@ def _effects_open():
 
 
 def _shown(call):
-    _tl.quiet = True
-    try:
-        return call()
-    finally:
-        _tl.quiet = False
+    with _Room() as is_room:
+        _tl.quiet = True
+        try:
+            return call() if is_room else "<no stack left to look>"
+        finally:
+            _tl.quiet = False
 
 
 def _record(fn, raw, args, kwargs):
@@ -1074,17 +1132,19 @@ def wrapped(fn, first, raw):
             return raw(*args, **kwargs)
         if GEN and (not FOCUS or fn in FOCUS) and not getattr(_tl, "gen", False) and not getattr(_tl, "quiet", False) and fn not in _gen_off and _gen_done.get(fn, 0) < GEN_INPUTS:
             fresh = len(_seen.get(fn, ()))
-            _tl.quiet = True
-            try:
+            kept = None
+            with _Room() as is_room:
+                _tl.quiet = True
                 try:
-                    kept = _copied((args, kwargs))
-                    key = digest(plain(", ".join(render_call(raw.__code__.co_varnames, args, kwargs))))
+                    if is_room:
+                        kept = _copied((args, kwargs))
+                        key = digest(plain(", ".join(render_call(raw.__code__.co_varnames, args, kwargs))))
                 except (KeyboardInterrupt, SystemExit):
                     raise
                 except BaseException:
                     kept = None
-            finally:
-                _tl.quiet = False
+                finally:
+                    _tl.quiet = False
             try:
                 return _record(fn, raw, args, kwargs)
             finally:
@@ -1105,10 +1165,90 @@ def wrapped(fn, first, raw):
 SKIP = {"__getattribute__", "__getattr__", "__setattr__", "__delattr__", "__del__", "__hash__", "__instancecheck__", "__subclasscheck__", "__reduce__", "__reduce_ex__", "__deepcopy__", "__copy__", "__getstate__", "__setstate__", "__sizeof__", "__class_getitem__"}
 
 
+# Parts of a changed line that run or not by themselves (`b` in `a or b`) are numbered from here
+# on, on top of their line.
+PART = 1000000
+
+
 class Wrapper(ast.NodeTransformer):
     def __init__(self, rel):
         self.rel = rel
         self.stack = []
+        self.parts = {}
+
+    def part(self, whole, node, n):
+        """The call that notes that this part of a changed line ran, or None for other lines."""
+        lines = range(getattr(node, "lineno", 0), getattr(node, "end_lineno", None) or getattr(node, "lineno", 0))
+        line = next((i for i in itertools.chain(lines, [lines.stop]) if i in CHANGED.get(self.rel, ())), None)
+        if REACH or line is None:
+            return None
+        while line + PART * n in self.parts:
+            n += 1
+        self.parts[line + PART * n] = digest("%s %s" % (".".join(x for x, _ in self.stack), whole))
+        return ast.Call(func=ast.Name("__gate_part__", ast.Load()), args=[ast.Constant(self.rel), ast.Constant(line + PART * n)], keywords=[])
+
+    def noted(self, whole, node, n=1):
+        call = self.part(whole, node, n)
+        if call is None:
+            return node
+        one = ast.Subscript(ast.Tuple([call, node], ast.Load()), ast.Constant(1) if sys.version_info >= (3, 9) else ast.Index(ast.Constant(1)), ast.Load())
+        for n in (one, one.value, one.slice, call, *ast.walk(call)):
+            ast.copy_location(n, node)
+        return ast.fix_missing_locations(one)
+
+    def whole(self, node):
+        return "" if REACH or self.rel not in CHANGED else ast.dump(node)
+
+    def visit_IfExp(self, node):
+        text = self.whole(node)
+        self.generic_visit(node)
+        node.body, node.orelse = self.noted(text + " then", node.body), self.noted(text + " else", node.orelse)
+        return node
+
+    def visit_BoolOp(self, node):
+        text = self.whole(node)
+        self.generic_visit(node)
+        node.values = node.values[:1] + [self.noted("%s %d" % (text, i), v) for i, v in enumerate(node.values[1:], 1)]
+        return node
+
+    def visit_ListComp(self, node):
+        text = self.whole(node)
+        self.generic_visit(node)
+        node.elt = self.noted(text, node.elt)
+        return node
+
+    visit_SetComp = visit_GeneratorExp = visit_ListComp
+
+    def visit_DictComp(self, node):
+        text = self.whole(node)
+        self.generic_visit(node)
+        node.value = self.noted(text, node.value)
+        return node
+
+    def visit_If(self, node):
+        """And whatever else can have its statements on its own line."""
+        text = self.whole(node)
+        self.generic_visit(node)
+        for name in ("body", "orelse", "finalbody"):
+            of = getattr(node, name, None)
+            if of and isinstance(of, list) and of[0].lineno == node.lineno:
+                call = self.part("%s %s" % (text, name), of[0], 1)
+                if call is not None:
+                    note = ast.Expr(call)
+                    for n in ast.walk(note):
+                        ast.copy_location(n, of[0])
+                    of.insert(0, note)
+        return node
+
+    visit_While = visit_For = visit_AsyncFor = visit_With = visit_AsyncWith = visit_Try = visit_ExceptHandler = visit_If
+
+    def visit_arg(self, node):
+        return node     # a type hint can be kept as text
+
+    def visit_AnnAssign(self, node):
+        if node.value is not None:
+            node.value = self.visit(node.value)
+        return node
 
     def visit_ClassDef(self, node):
         self.stack.append((node.name, True))
@@ -1120,7 +1260,9 @@ class Wrapper(ast.NodeTransformer):
         in_class = bool(self.stack) and self.stack[-1][1]
         name = ".".join([n for n, _ in self.stack] + [node.name])
         self.stack.append((node.name, False))
+        returns, node.returns = node.returns, None
         self.generic_visit(node)
+        node.returns = returns
         self.stack.pop()
         decorated = [d.id if isinstance(d, ast.Name) else d.attr if isinstance(d, ast.Attribute) else "" for d in node.decorator_list]
         # Accessors that share one name are told apart.
@@ -1144,7 +1286,9 @@ class Wrapper(ast.NodeTransformer):
     visit_AsyncFunctionDef = visit_FunctionDef
 
     def visit_Lambda(self, node):
+        text = self.whole(node)
         self.generic_visit(node)
+        node.body = self.noted(text, node.body)
         if REACH:
             inside = "<module>" if all(c for _, c in self.stack) else ".".join(n for n, _ in self.stack)
             node.body = ast.Subscript(ast.Tuple([_hit_call("%s::%s" % (self.rel, inside)), node.body], ast.Load()), ast.Constant(1) if sys.version_info >= (3, 9) else ast.Index(ast.Constant(1)), ast.Load())
@@ -1176,13 +1320,18 @@ class Loader(importlib.machinery.SourceFileLoader):
         path = self.get_filename(fullname)
         data = self.get_data(path)
         tree = ast.parse(data, path)
-        Wrapper(FILES[os.path.realpath(path)]).visit(tree)
+        rel = FILES[os.path.realpath(path)]
+        wrapper = Wrapper(rel)
+        wrapper.visit(tree)
         code = compile(tree, path, "exec", dont_inherit=True)
         if REACH:
             return code
-        _watch_code(code, FILES[os.path.realpath(path)])
+        _watch_code(code, rel)
         _trace_strays()
-        _code_lines(code, _code.setdefault(FILES[os.path.realpath(path)], set()))
+        _code_lines(code, _code.setdefault(rel, set()))
+        if wrapper.parts:
+            _code[rel].update(wrapper.parts)
+            write({"parts": rel, "of": {str(n): d for n, d in wrapper.parts.items()}})
         return code
 
     def exec_module(self, module):
@@ -1320,9 +1469,7 @@ def _code_lines(code, into):
 
 # The changed lines of each file: only the code that holds one is watched, and only until its
 # changed lines have all run, so that the rest keeps its speed.
-# Taken out of the environment: the two versions have other lines, and a program that keeps its
-# environment in a value would get another input in each.
-CHANGED = {f: {n for a, b in of for n in range(a, b + 1)} for f, of in json.loads(os.environ.pop("GATE_LINES", "{}")).items()}
+CHANGED = {f: {n for a, b in of for n in range(a, b + 1)} for f, of in _changed_lines.items()}
 _left = {}
 
 
@@ -1374,7 +1521,10 @@ def _run(fn, raw, args, kwargs):
 
 def _line_ran(code, number):
     """Whether this line needs no more looking at."""
-    rel = FILES.get(code.co_filename) or FILES.get(os.path.realpath(code.co_filename))
+    return _note(FILES.get(code.co_filename) or FILES.get(os.path.realpath(code.co_filename)), number)
+
+
+def _note(rel, number):
     if getattr(_tl, "ran", None) is None:
         _lines.setdefault(rel, set()).add(number)
         return True
@@ -1414,6 +1564,72 @@ def _trace_strays():
         threading.settrace(_trace[0] if _stray else None)
 
 
+# ---- how much the tests check ----
+
+_checks = {}
+CHECK = re.compile(r"_*(assert|check|expect|verify)|(raises|warns|fail)$", re.I)
+
+
+def _checked(at):
+    _checks[at] = _checks.get(at, 0) + 1
+
+
+class Counter(ast.NodeTransformer):
+    def __init__(self, path):
+        self.path = path
+
+    def _call(self, node):
+        at = "%s:%d:%d" % (self.path, node.lineno, node.col_offset)
+        return ast.Call(func=ast.Name("__gate_checked__", ast.Load()), args=[ast.Constant(at)], keywords=[])
+
+    def visit_Assert(self, node):
+        self.generic_visit(node)
+        note = ast.Expr(self._call(node))
+        for n in ast.walk(note):
+            ast.copy_location(n, node)
+        return [note, node]
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+        if not CHECK.match(name):
+            return node
+        call = self._call(node)
+        one = ast.Subscript(ast.Tuple([call, node], ast.Load()), ast.Constant(1) if sys.version_info >= (3, 9) else ast.Index(ast.Constant(1)), ast.Load())
+        for n in (one, one.value, one.slice, *ast.walk(one.slice), *ast.walk(call)):
+            ast.copy_location(n, node)
+        return one
+
+
+def _is_test_file(path):
+    rel = os.path.relpath(os.path.realpath(path), ROOT)
+    parts = rel.split(os.sep)
+    return parts[0] != ".." and "site-packages" not in parts and (any(p in ("test", "tests", "testing") for p in parts[:-1]) or parts[-1].startswith(("test", "conftest")) or parts[-1].endswith(("_test.py", "_tests.py")))
+
+
+def _count_checks():
+    import _pytest.assertion.rewrite as rewrite
+    builtins.__gate_checked__ = _checked
+    raw = rewrite.rewrite_asserts
+
+    def rewrite_asserts(mod, *args, **kwargs):
+        # Older versions give the path after the tree, newer ones after the source.
+        path = next((os.fsdecode(a) for a in (*args, *kwargs.values()) if isinstance(a, (str, os.PathLike))), "")
+        if _is_test_file(path):
+            Counter(path).visit(mod)
+        return raw(mod, *args, **kwargs)
+    rewrite.rewrite_asserts = rewrite_asserts
+    code = importlib.machinery.SourceFileLoader.source_to_code
+
+    def source_to_code(self, data, path, *args, **kwargs):
+        if isinstance(path, str) and _is_test_file(path) and not isinstance(data, ast.AST):
+            data = ast.parse(data, path)
+            Counter(path).visit(data)
+        return code(self, data, path, *args, **kwargs)
+    importlib.machinery.SourceFileLoader.source_to_code = source_to_code
+
+
 # ---- the pytest plugin ----
 
 _session = [None]
@@ -1444,11 +1660,11 @@ def pytest_fixture_setup(fixturedef, request):
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(items):
-    if "GATE_SELECT" in os.environ:
-        with _raw_open(os.environ["GATE_SELECT"], encoding="utf-8") as f:
+    if SELECT:
+        with _raw_open(SELECT, encoding="utf-8") as f:
             order = {t: i for i, t in enumerate(json.load(f))}
         items[:] = sorted((i for i in items if i.nodeid in order), key=lambda i: order[i.nodeid])
-    first = {t: i for i, t in enumerate(json.loads(os.environ.get("GATE_FIRST", "[]")))}
+    first = {t: i for i, t in enumerate(FIRST)}
     if first:
         items.sort(key=lambda i: first.get(i.nodeid.split("::")[0], len(first)))
     write({"collected": [i.nodeid for i in items]})
@@ -1460,14 +1676,19 @@ def pytest_runtest_logstart(nodeid, location):
         _trace_strays()
     _test[0] = nodeid
     _entered[-1] = set()
-    if FILES:
+    if FILES or COUNT:
         _start_test(nodeid)
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item):
     # Around the whole test; pytest_runtest_logfinish came only with pytest 3.4.
+    _checks.clear()
     yield
+    if COUNT and _test[0] in _passing:
+        # How often a property is tried is up to its library: there each check counts once.
+        tried = hasattr(getattr(item, "obj", None), "hypothesis") or getattr(getattr(item, "obj", None), "is_hypothesis_test", False)
+        write({"checks": item.nodeid, "n": len(_checks) if tried else sum(_checks.values())})
     if REACH:
         _reached(item.nodeid, _entered[-1])
         _entered[-1] = set()
@@ -1477,7 +1698,12 @@ def pytest_runtest_protocol(item):
         _session[0].shouldstop = "the gate's time is over"
 
 
+_passing = set()
+
+
 def pytest_runtest_logreport(report):
+    if report.when == "call" and report.outcome == "passed" and not hasattr(report, "wasxfail"):
+        _passing.add(report.nodeid)
     if report.when == "call" or report.outcome != "passed":
         row = {"test": report.nodeid, "when": report.when, "outcome": report.outcome}
         if report.outcome == "failed":
@@ -1513,14 +1739,18 @@ def pytest_sessionfinish(session, exitstatus):
     write({"end": int(exitstatus), "gen_seconds": round(_gen_used[0], 2)})
 
 
-if FILES and "GATE_OUT" in os.environ:
+if FILES and OUT:
     sys.meta_path.insert(0, Finder())
     if REACH:
         builtins.__gate_hit__ = _hit
     else:
         builtins.__gate_wrap__ = wrap
+        builtins.__gate_part__ = _note
         sys.addaudithook(_audit)
         _watch_lines()
+if COUNT and OUT:
+    _count_checks()
+if (FILES or COUNT) and OUT:
     if NOW:
         _hold_random()
         _start_test("")

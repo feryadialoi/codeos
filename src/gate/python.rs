@@ -90,6 +90,14 @@ pub fn alone(o: &Options, top: &Path, work: &Path, tree: &Path, tests: &[String]
     Ok((sides, lacks))
 }
 
+/// Runs the tests of two versions, each with its own files, and counts what they check.
+pub fn counted(o: &Options, top: &Path, work: &Path, versions: [(&Path, &[String]); 2]) -> Result<[Side; 2], String> {
+    let (python, probe, rootdir) = prepare(o, top, work)?;
+    let r = &Runner { o, python, probe, rootdir, old: versions[0].0, new: versions[1].0, files: &[] };
+    let [old, new] = std::thread::scope(|s| versions.map(|(tree, tests)| s.spawn(move || r.side(tree, true, &Pass::Checks(tests)))).map(|t| t.join().unwrap_or_else(|_| Err("a run stopped unexpectedly".into()))));
+    Ok([old?, new?])
+}
+
 /// What one run of pytest is for.
 enum Pass<'a> {
     /// Record what the changed files answer, in these test files.
@@ -98,6 +106,8 @@ enum Pass<'a> {
     Tests(&'a [String]),
     /// Only look which tests enter what changed, in all tests, these files first.
     Reach(&'a [String]),
+    /// Only count what the tests in these files and folders check.
+    Checks(&'a [String]),
 }
 
 struct Runner<'a> {
@@ -110,21 +120,72 @@ struct Runner<'a> {
     files: &'a [&'a Change],
 }
 
+/// The changed test files, and the version they were in before.
+pub struct Tests<'a> {
+    pub base: &'a str,
+    pub changed: Vec<&'a str>,
+}
+
+/// New tests are inputs for both versions, but one that imports what the change adds does not
+/// load with the old version, and neither does anything else in its file. There the old version
+/// gets the file as it was: what the old tests call is compared all the same. When that is not
+/// enough (what the test files share does not load), it gets all of them. Says which.
+fn mend(top: &Path, t: &Tests, trees: &[&Path], old: &Side, new: &Side) -> Vec<(String, String)> {
+    let broken: Vec<(&str, &str)> = old.tests.iter().filter(|(f, r)| !r.0 && !f.contains("::") && new.tests.get(*f).is_none_or(|n| n.0)).map(|(f, r)| (f.as_str(), r.1.as_str())).collect();
+    let nothing = old.passed() == 0 && new.passed() > 0;
+    if broken.is_empty() && !nothing {
+        return Vec::new();
+    }
+    let all = nothing || broken.iter().any(|b| !t.changed.contains(&b.0));
+    let line = |w: &str| w.lines().rev().map(|l| l.trim_start_matches('E').trim()).find(|l| !l.is_empty()).unwrap_or("no test of it ran").to_string();
+    let why = |f: &str| line(broken.iter().find(|b| b.0 == f).or(broken.first()).map_or(old.tail.as_str(), |b| b.1));
+    let mut out = Vec::new();
+    for f in t.changed.iter().filter(|f| all || broken.iter().any(|b| b.0 == **f)) {
+        // One that is new has nothing to be compared with, and would not load any better.
+        let text = super::trees::git(top, &["show", &format!("{}:{f}", t.base)]).ok();
+        for tree in trees {
+            let at = tree.join(f);
+            let _ = match &text {
+                Some(text) => std::fs::write(at, text),
+                None => std::fs::remove_file(at),
+            };
+        }
+        if f.ends_with(".py") {
+            out.push((f.to_string(), why(f)));
+        }
+    }
+    out
+}
+
 /// Runs both versions, the old one twice, and compares. First the test files that name what
 /// changed: most differences show there, in seconds. Only when they show none are all tests run
 /// once in both versions, looking only which of them enter what changed; those are then
 /// recorded and compared. A test that enters none of it runs the same code in both versions.
-pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files: &[&Change]) -> Result<(Vec<Reason>, Evidence, Runs), String> {
+/// Also says whether all tests ran.
+pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files: &[&Change], tests: &Tests) -> Result<(Vec<Reason>, Evidence, Runs, bool), String> {
     let (python, probe, rootdir) = prepare(o, top, work)?;
     let r = Runner { o, python, probe, rootdir, old, new, files };
     let named = related(new, files);
-    let is_shown = |found: &[Reason]| found.iter().any(|x| !x.function.is_empty());
+    // A difference that the request may have asked for does not end the run: a merge needs all tests.
+    let is_shown = |found: &[Reason]| found.iter().any(|x| !x.function.is_empty()) && !super::request::can_ask(found);
+    let again = twin(old, "ol2")?;
     let mut runs = Runs::default();
+    let mut as_before: Vec<(String, String)> = Vec::new();
     if !named.is_empty() {
-        runs = r.record(&Pass::Files(&named[..named.len().min(QUICK)]))?;
+        let quick = Pass::Files(&named[..named.len().min(QUICK)]);
+        runs = r.record(&quick)?;
+        for _ in 0..2 {
+            let more: Vec<_> = mend(top, tests, &[old, &again], &runs.old, &runs.new).into_iter().filter(|m| !as_before.iter().any(|b| b.0 == m.0)).collect();
+            if more.is_empty() {
+                break;
+            }
+            as_before.extend(more);
+            runs = r.record(&quick)?;
+        }
+        runs.as_before.clone_from(&as_before);
         let (reasons, evidence) = super::compare::judge(files, &runs);
         if is_shown(&reasons) {
-            return Ok((reasons, evidence, runs));
+            return Ok((reasons, evidence, runs, false));
         }
     }
     let (first, second) = std::thread::scope(|s| {
@@ -132,19 +193,30 @@ pub fn check(o: &Options, top: &Path, work: &Path, old: &Path, new: &Path, files
         let b = r.side(new, true, &Pass::Reach(&named));
         (a.join().unwrap_or_else(|_| Err("a run stopped unexpectedly".into())), b)
     });
-    let (first, second) = (first?, second?);
+    let (mut first, second) = (first?, second?);
+    for _ in 0..2 {
+        let more: Vec<_> = mend(top, tests, &[old, &again], &first, &second).into_iter().filter(|m| !as_before.iter().any(|b| b.0 == m.0)).collect();
+        if more.is_empty() {
+            break;
+        }
+        as_before.extend(more);
+        runs = Runs::default();
+        first = r.side(old, false, &Pass::Reach(&named))?;
+    }
     let needed = needed(files, &first, &second);
-    let has = |s: &Side| s.unfinished(&needed).next().is_none();
+    let of_old: Vec<String> = needed.iter().filter(|t| first.collected.contains(t) || !as_before.iter().any(|(f, _)| t.starts_with(&format!("{f}::")))).cloned().collect();
+    let has = |s: &Side| s.unfinished(if std::ptr::eq(s, &runs.new) { &needed } else { &of_old }).next().is_none();
     if !needed.is_empty() && !(has(&runs.old) && has(&runs.again) && has(&runs.new)) {
         runs = r.record(&Pass::Tests(&needed))?;
     }
     runs.needed = needed;
+    runs.as_before = as_before;
     runs.all = Some(Box::new((first, second)));
     let (mut reasons, evidence) = super::compare::judge(files, &runs);
     if reasons.iter().any(|x| matches!(x.kind, "not-run" | "not-compared" | "not-run-line")) {
         reasons.extend(missing(runs.all.as_deref().map_or(&runs.new, |a| &a.1), &r.python));
     }
-    Ok((reasons, evidence, runs))
+    Ok((reasons, evidence, runs, true))
 }
 
 /// Tests that a model wrote, put into both trees after `check`.
@@ -328,7 +400,7 @@ impl Runner<'_> {
             .env("TMPDIR", &tmp)
             .env("GATE_NOW", super::trees::now().to_string())
             .env("PYTHONPATH", std::env::join_paths(path).map_err(|e| e.to_string())?)
-            .env("PYTHONHASHSEED", if self.files.is_empty() { "random" } else { "0" })
+            .env("PYTHONHASHSEED", if self.files.is_empty() && !matches!(pass, Pass::Checks(_)) { "random" } else { "0" })
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("GATE_ROOT", tree)
             .env("GATE_FILES", json!(paths).to_string())
@@ -348,6 +420,9 @@ impl Runner<'_> {
                 std::fs::write(&select, json!(tests).to_string()).map_err(|e| e.to_string())?;
                 let mut seen = BTreeSet::new();
                 c.env("GATE_SELECT", select).args(tests.iter().map(|t| t.split("::").next().unwrap_or(t)).filter(|f| seen.insert(*f)));
+            }
+            Pass::Checks(files) => {
+                c.env("GATE_MODE", "checks").args(*files);
             }
             Pass::Reach(first) => {
                 c.env("GATE_MODE", "reach").env("GATE_FIRST", json!(first).to_string());

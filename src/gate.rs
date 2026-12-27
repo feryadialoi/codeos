@@ -163,7 +163,7 @@ pub struct Report {
     pub base: String,
     pub head: String,
     pub request: String,
-    /// The changed files by what they are: `docs`, `tests`, `same code`, `code`, `other`.
+    /// The changed files by what they are: `docs`, `tests`, `same code`, `code`, `version`, `other`.
     pub files: Vec<(String, &'static str)>,
     pub reasons: Vec<Reason>,
     pub evidence: Evidence,
@@ -242,11 +242,17 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
         let more = if paths.len() > 1 { format!(" (and {} more)", paths.len() - 1) } else { String::new() };
         report.reasons.push(Reason::new("not-code", format!("{}{more}: {why}", paths[0])));
     }
+    report.reasons.extend(changes.iter().filter_map(|c| if let Kind::Version(how) = &c.kind { Some(Reason::new("definition", how.clone())) } else { None }));
     report.reasons.extend(weaker::check(top, base, merged, changes));
     let code: Vec<&Change> = changes.iter().filter(|c| matches!(c.kind, Kind::Code(_))).collect();
     if code.is_empty() {
-        if report.reasons.is_empty() {
-            (report.reasons, report.evidence.tests) = alone::check(o, top, merged, changes)?;
+        if may_merge(&report.reasons) {
+            let (found, tests) = alone::check(o, top, merged, changes)?;
+            report.reasons.extend(found);
+            report.evidence.tests = tests;
+        }
+        if may_merge(&report.reasons) {
+            report.reasons.extend(less(o, top, base, merged, changes)?);
         }
         return Ok(());
     }
@@ -275,21 +281,22 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
             continue;
         }
         let answer = match language {
-            crate::syntax::Language::Python => python::check(o, top, dir.path(), &old, &new, &files),
+            crate::syntax::Language::Python => python::check(o, top, dir.path(), &old, &new, &files, &python::Tests { base, changed: changes.iter().filter(|c| c.kind == Kind::Tests).map(|c| c.path.as_str()).collect() }),
             _ => {
                 // First the tests of the changed packages: most differences show there, in
-                // seconds. Only when they show none is the whole suite run, and only its
-                // answer can be a merge. Nor does the whole suite finish when a part did not.
+                // seconds. The whole suite is run when they show none, or only what the request
+                // may have asked for: only its answer can be a merge. Nor does the whole suite
+                // finish when a part did not.
                 let runs = |all: bool| golang::run(o, dir.path(), &old, &new, &files, all).map(|r| {
                     let (reasons, evidence) = compare::judge(&files, &r);
-                    (reasons, evidence, r)
+                    (reasons, evidence, r, all)
                 });
                 let quick = runs(false);
-                if matches!(&quick, Ok((reasons, ..)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED))) { quick } else { runs(true) }
+                if matches!(&quick, Ok((reasons, ..)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED)) && !request::can_ask(reasons)) { quick } else { runs(true) }
             }
         };
         match answer {
-            Ok((reasons, evidence, runs)) => {
+            Ok((reasons, evidence, runs, whole)) => {
                 for t in weaker::still_failing(top, base, merged, changes, &evidence.failing) {
                     found.push(Reason::new("not-run", format!("the test {t} is part of the change and fails with it")));
                 }
@@ -299,7 +306,7 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
                 report.evidence.tests += evidence.tests;
                 report.evidence.unsteady += evidence.unsteady;
                 report.evidence.lines += evidence.lines;
-                parts.push(written::Part { language, files, reasons, runs });
+                parts.push(written::Part { language, files, reasons, runs, whole });
             }
             Err(e) => found.push(Reason::new("not-run", format!("{} could not be run: {e}", language.name()))),
         }
@@ -307,16 +314,22 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     found.extend(std::mem::take(&mut report.reasons));
     let all: Vec<Reason> = parts.iter().flat_map(|p| p.reasons.iter().cloned()).chain(found.iter().cloned()).collect();
     let has_gap = all.iter().any(|r| r.gap.is_some());
-    if !parts.is_empty() && (has_gap || o.writes_tests()) {
-        let diff = trees::git(top, &["diff", "--no-color", "--no-ext-diff", base, merged])?;
-        let told = |text: &str| Some(written::Told { text: text.into(), ..Default::default() });
-        if has_gap && written::can_help(&all, &report.request, &diff) {
-            report.written = if o.writes_tests() {
-                Some(written::check(o, top, merged, &diff, dir.path(), &mut parts, &mut report.evidence))
-            } else {
-                told("not asked for. With --write-tests one writes tests for what did not run, and they run on this machine")
-            };
-        } else if !has_gap && written::may_merge(&all, &report.request, &diff) {
+    let diff = if parts.is_empty() || !has_gap && !o.writes_tests() { String::new() } else { trees::git(top, &["diff", "--no-color", "--no-ext-diff", base, merged])? };
+    // Nothing is asked of a model before all tests ran.
+    let can_help = !diff.is_empty() && has_gap && parts.iter().all(|p| p.whole) && written::can_help(&all, &report.request, &diff);
+    // What the tests check is looked at first, in trees of its own that no written test is ever
+    // put into: when they check less, nobody has to be asked.
+    if may_merge(&all) || can_help && o.writes_tests() {
+        found.extend(less(o, top, base, merged, changes)?);
+    }
+    let told = |text: &str| Some(written::Told { text: text.into(), ..Default::default() });
+    if can_help && !o.writes_tests() {
+        report.written = told("not asked for. With --write-tests one writes tests for what did not run, and they run on this machine");
+    } else if o.writes_tests() && !diff.is_empty() {
+        let all: Vec<Reason> = parts.iter().flat_map(|p| p.reasons.iter().cloned()).chain(found.iter().cloned()).collect();
+        if has_gap && can_help && written::can_help(&all, &report.request, &diff) {
+            report.written = Some(written::check(o, top, merged, &diff, dir.path(), &mut parts, &mut report.evidence));
+        } else if !has_gap && parts.iter().all(|p| p.whole) && written::may_merge(&all, &report.request, &diff) {
             // The last look before a merge.
             report.written = if written::can_attack(&parts) {
                 Some(written::check(o, top, merged, &diff, dir.path(), &mut parts, &mut report.evidence))
@@ -327,6 +340,16 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     }
     report.reasons = parts.into_iter().flat_map(|p| p.reasons).chain(found).collect();
     Ok(())
+}
+
+/// Whether nothing stops the merge for good yet.
+fn may_merge(reasons: &[Reason]) -> bool {
+    reasons.is_empty() || request::can_ask(reasons)
+}
+
+/// Only for what would merge without it: whether the project's tests still check as much.
+fn less(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change]) -> Result<Vec<Reason>, String> {
+    if changes.iter().any(|c| c.kind == Kind::Tests) { alone::less(o, top, base, merged, changes) } else { Ok(Vec::new()) }
 }
 
 // ---- output ----
