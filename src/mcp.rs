@@ -244,7 +244,7 @@ fn tools() -> Value {
         },
         {
             "name": "gate",
-            "description": "Can this committed branch merge without a person reading it? Runs the base and the branch on the same inputs (Go, Python): WOULD MERGE, or STOPPED with the function, input, old and new answer. Never merges.",
+            "description": "Can this committed branch merge without a person reading it? Runs the base and the branch on the same inputs (Go, Python): WOULD MERGE, or STOPPED with the function, input, old and new answer. Never merges, and never runs tests written by a model (`codeos gate --write-tests` does).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

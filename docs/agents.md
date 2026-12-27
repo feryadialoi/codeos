@@ -928,11 +928,22 @@ model is never asked to excuse something that did not run, nor about a change of
 lines of code or one that takes away what an old test expects: those stop. A yes is an opinion:
 measured on old changes, a model also said yes to some that were reverted later.
 
-With the key set a model also writes tests, when a change stops only because something did not
-run: a changed line no test runs, a changed function that got no input or too few. (A new public
-name or a changed declaration may be there too, when the request can be compared afterwards.)
-It gets the diff, the changed files and up to three test files. Its tests go into the temporary
-folders, never into your repository, and run in both versions like the project's own:
+With `--write-tests` (off by default) and the key set, a model also writes tests, in two cases:
+
+- A change stops only because something did not run: a changed line no test runs, a changed
+  function that got no input or too few. (A new public name or a changed declaration may be there
+  too, when the request can be compared afterwards.) Without the option the report says that it
+  could have helped.
+- A change to code has no reason left to stop, or only ones that go to the comparison with the
+  request. The tests are then to make the two versions answer differently, an attack before the
+  merge. When no test came back that got to a changed function in both versions with an input the
+  project's tests don't have, the change stops (`not-attacked`). So with the option on, a merge
+  means that somebody looked for a difference; the report says how many inputs that were. A change
+  to comments, docs or tests alone is not attacked, nor one in files without a function that both
+  versions have.
+
+The model gets the diff, the changed files and up to three test files. Its tests go into the
+temporary folders, never into your repository, and run in both versions like the project's own:
 
 - What differs under a written test is reported like any other difference (`written by a model`).
 - They add inputs and lines that ran, and take nothing away. Only tests that pass in every run
@@ -946,7 +957,7 @@ folders, never into your repository, and run in both versions like the project's
 
 `--tests-question <file>` writes that question to a file and sends nothing;
 `--tests-answer <file>` runs the tests in an answer from a file
-(`{"tests": [{"folder": "tests", "code": "..."}]}`, or what the API gave back). `--json` lists the
+(`{"tests": [{"folder": "tests", "code": "..."}]}`, or what the API gave back). Both turn the option on. `--json` lists the
 written tests under `written`. Equal answers to inputs a model chose are weaker evidence than a
 test that a person wrote for that code.
 
@@ -958,7 +969,7 @@ tree is stopped. Nothing keeps them from
 reading or writing other files or from using the network; the model is told not to. The text of
 the change is part of the question, so whoever wrote the change can try to steer them. For
 changes from people you don't trust, run the gate in a container, as you would their tests, or
-without the key.
+without `--write-tests`. The MCP tool `gate` never runs written tests.
 
 Nothing is merged without `--merge`, which moves the base branch to exactly what was run and
 fails if the branch moved meanwhile. The same inputs giving the same answers is evidence, not

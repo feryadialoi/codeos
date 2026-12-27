@@ -436,7 +436,7 @@ fn a_written_test_gives_the_missing_input_and_leaves_the_repository_alone() {
     assert!(!g.merge() && g.reasons.iter().all(|r| r.gap.is_some()), "{}", text(&g));
     let g = with_tests(&same, &[("tests", HIGH)]);
     assert!(g.merge() && g.evidence.written > 0 && g.evidence.tests == 1, "{}", text(&g));
-    assert!(text(&g).contains("inputs from tests a model wrote"), "{}", text(&g));
+    assert!(text(&g).contains("more inputs from tests a model wrote"), "{}", text(&g));
     assert_eq!(same.git(&["status", "--porcelain", "--ignored"]), "");
     // The same test on a change that is wrong there: a difference like any other.
     let g = with_tests(&level("        twice = n + n if n < 95 else n\n        return twice\n"), &[("tests", HIGH)]);
@@ -513,7 +513,7 @@ fn a_test_for_a_new_function_counts_only_where_the_request_is_compared() {
     r.git(&["checkout", "-q", "-b", "work"]);
     r.commit("Add g", &[("a.py", "def f(x):\n    return x\n\ndef g(x):\n    y = x + 1\n    return y\n")]);
     assert!(r.gate().reasons.iter().any(|r| r.kind == "not-run-line"));
-    let g = with_tests(&r, &[(".", "import a\n\ndef test_g():\n    a.g(1)\n")]);
+    let g = with_tests(&r, &[(".", "import a\n\ndef test_g():\n    a.g(1)\n\ndef test_f():\n    a.f(2)\n")]);
     // It still stops: there is no old answer.
     assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["new"], "{}", text(&g));
 }
@@ -537,6 +537,94 @@ fn the_question_for_tests_is_written_and_not_sent() {
     std::fs::remove_file(&file).unwrap();
     r.commit("Dependency", &[("requirements.txt", "x\n")]);
     assert!(run(&o).unwrap().written.is_none() && !file.exists());
+}
+
+/// A change that shows only for an empty `bytes`, which the project's tests do not have.
+fn empty() -> Repo {
+    let r = Repo::new(&[("a.py", "def none(x):\n    return x is None or x == ''\n"), ("tests/test_a.py", "import a\n\ndef test_none():\n    assert [a.none(x) for x in ['', None, 'a', 'b', 'c']] == [True, True, False, False, False]\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.py", "def none(x):\n    return x is None or x in ('', b'')\n")]);
+    r
+}
+
+#[test]
+fn a_change_that_would_merge_is_attacked_first() {
+    if !has_pytest() {
+        return;
+    }
+    let r = empty();
+    // Without the option nothing is asked, and nothing said of it.
+    let g = r.gate();
+    assert!(g.merge() && g.written.is_none(), "{}", text(&g));
+    // A difference that the tests find stops it like any other.
+    let g = with_tests(&r, &[("tests", "import a\n\ndef test_bytes():\n    a.none(b'')\n")]);
+    assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["answer"], "{}", text(&g));
+    assert!(g.reasons[0].written);
+    // Tests that find none let it merge, and the report says how many inputs that were.
+    let g = with_tests(&r, &[("tests", "import a\n\ndef test_more():\n    a.none('x')\n    a.none(7)\n")]);
+    assert!(g.merge() && g.evidence.written >= 2, "{}", text(&g));
+    assert!(text(&g).contains("reached 1 of 1 functions"), "{}", text(&g));
+    // No test, one that fails, one that goes elsewhere, one with nothing new: no attack.
+    for none in ["def test_x():\n    pass\n", "import a\n\ndef test_x():\n    a.none('x')\n    assert False\n", "import a\n\ndef test_x():\n    a.none('b')\n", "nonsense("] {
+        let g = with_tests(&r, &[("tests", none)]);
+        assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["not-attacked"], "{none}: {}", text(&g));
+    }
+    let g = with_tests(&r, &[]);
+    assert_eq!(g.reasons[0].kind, "not-attacked", "{}", text(&g));
+}
+
+#[test]
+fn a_go_change_is_attacked_too() {
+    if crate::lsp::which("go").is_none() {
+        return;
+    }
+    let code = |some: &str, one: &str| format!("package a\n\nfunc Some(s string) bool {{\n\treturn {some}\n}}\n\nfunc One() int {{\n\treturn {one}\n}}\n");
+    let test = "package a\n\nimport \"testing\"\n\nfunc TestAll(t *testing.T) {\n\tfor _, s := range []string{\"\", \"a\", \"b\", \"c\"} {\n\t\tSome(s)\n\t}\n\tOne()\n}\n";
+    let of = |some: &str, one: &str| {
+        let r = Repo::new(&[("go.mod", "module example.com/a\n\ngo 1.21\n"), ("a.go", &code("s != \"\"", "1 + 0")), ("a_test.go", test)]);
+        r.git(&["checkout", "-q", "-b", "work"]);
+        r.commit("Tidy", &[("a.go", &code(some, one))]);
+        r
+    };
+    let calls = |call: &str| format!("package a\n\nimport \"testing\"\n\nfunc TestMore(t *testing.T) {{\n\t{call}\n}}\n");
+    // A function without arguments has one input, which the project's test has too.
+    let g = with_tests(&of("s != \"\"", "0 + 1"), &[(".", &calls("One()"))]);
+    assert!(g.merge(), "{}", text(&g));
+    let r = of("s != \"\" && s != \"gold\"", "1 + 0");
+    let g = with_tests(&r, &[(".", &calls("Some(\"gold\")"))]);
+    assert_eq!(g.reasons[0].kind, "answer", "{}", text(&g));
+    let g = with_tests(&r, &[(".", &calls("One()"))]);
+    assert_eq!(g.reasons.iter().map(|r| r.kind).collect::<Vec<_>>(), ["not-attacked"], "{}", text(&g));
+}
+
+#[test]
+fn the_question_of_an_attack_names_the_changed_function() {
+    if !has_pytest() {
+        return;
+    }
+    let r = empty();
+    let dir = trees::Temp::new().unwrap();
+    let file = dir.path().join("q.json");
+    let mut o = Options::new(r.0.path().to_path_buf());
+    o.tests_question = Some(file.clone());
+    assert_eq!(run(&o).unwrap().reasons[0].kind, "not-attacked");
+    let q: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(q["messages"][0]["content"].as_str().unwrap().contains("<wanted>\n- find an input that a.py::none answers differently in the two versions\n</wanted>"));
+    // Only a comment: nothing that runs changed, so there is nothing to attack.
+    std::fs::remove_file(&file).unwrap();
+    r.git(&["reset", "-q", "--hard", "main"]);
+    r.commit("Comment", &[("a.py", "# Says whether it is none.\ndef none(x):\n    return x is None or x == ''\n")]);
+    let g = run(&o).unwrap();
+    assert!(g.merge() && g.written.is_none() && !file.exists(), "{}", text(&g));
+}
+
+#[test]
+fn a_report_says_when_written_tests_could_have_helped() {
+    if !has_pytest() {
+        return;
+    }
+    let g = level("        twice = n + n\n        return twice\n").gate();
+    assert!(!g.merge() && text(&g).contains("With --write-tests"), "{}", text(&g));
 }
 
 #[test]

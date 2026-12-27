@@ -835,7 +835,7 @@ fn side(&self, tree: &Path, name: &str, only: &[String]) -> Result<Run, String> 
             s.tail = failed_to_build.unwrap_or(if text.contains("\"Action\":\"pass\"") { "no test reaches the changed packages".into() } else { tail });
         }
         outs.push(out);
-        read_cover(&std::fs::read_to_string(&cover).unwrap_or_default(), &module, &dir, s);
+        read_cover(&std::fs::read_to_string(&cover).unwrap_or_default(), &module, &dir, s, |f| std::fs::read_to_string(tree.join(f)).ok());
     }
     run.partial = !run.side.ended || !run.crashed.is_empty();
     for out in outs {
@@ -1000,17 +1000,22 @@ fn read_tests(text: &str, dir: &Path, s: &mut Side, crashed: &mut BTreeSet<(Path
 }
 
 /// Reads a cover profile: `path/file.go:3.20,5.2 2 1` is a block of code and whether it ran.
-fn read_cover(text: &str, module: &str, dir: &Path, s: &mut Side) {
+/// `source` gives the text of a file as it was compiled.
+fn read_cover(text: &str, module: &str, dir: &Path, s: &mut Side, source: impl Fn(&str) -> Option<String>) {
+    let mut texts: HashMap<String, Option<Vec<String>>> = HashMap::new();
     for l in text.lines().skip(1) {
         let Some((file, rest)) = l.rsplit_once(':') else { continue };
         let Some(rel) = file.strip_prefix(module).map(|f| f.trim_start_matches('/')) else { continue };
         let mut it = rest.split([',', ' ']);
-        let line = |s: Option<&str>| s.and_then(|p| p.split('.').next()).and_then(|n| n.parse::<usize>().ok());
-        let (Some(from), Some(to)) = (line(it.next()), line(it.next())) else { continue };
+        let mut place = || it.next().and_then(|p| p.split_once('.')).and_then(|(l, c)| Some((l.parse::<usize>().ok()?, c.parse::<usize>().ok()?)));
+        let (Some((from, _)), Some((to, column))) = (place(), place()) else { continue };
         let ran = it.next_back().is_some_and(|n| n != "0");
         let file = dir.join(rel).display().to_string();
-        // The block's last line is often only its brace, which the next block shares.
-        let lines = from..=to.saturating_sub(1).max(from);
+        let text = texts.entry(file.clone()).or_insert_with(|| source(&file).map(|t| t.lines().map(str::to_string).collect()));
+        // Up to where the block ends, its last line is often only its brace, which the next
+        // block shares. In `if x {` it is the condition, which runs with this block.
+        let brace = text.as_ref().and_then(|t| t.get(to - 1)?.get(..column - 1)).is_none_or(|t| matches!(t.trim(), "" | "}"));
+        let lines = from..=if brace { to.saturating_sub(1).max(from) } else { to };
         s.code.entry(file.clone()).or_default().extend(lines.clone());
         let hit = s.ran.entry(file).or_default();
         if ran {
@@ -1033,12 +1038,22 @@ mod tests {
         assert_eq!(s.tests["a.TestA"], (true, String::new()));
         assert_eq!(s.tests["a.TestB"], (false, "a_test.go:9: got 2".to_string()));
         assert_eq!(read_tests("# a\n./a.go:3:1: undefined: x\n", Path::new(""), &mut s, &mut crashed).as_deref(), Some("./a.go:3:1: undefined: x"));
-        read_cover("mode: set\nexample.com/a/b/c.go:3.20,5.2 2 1\nexample.com/a/b/c.go:7.2,9.3 1 0\n", "example.com/a", Path::new("x"), &mut s);
+        read_cover("mode: set\nexample.com/a/b/c.go:3.20,5.2 2 1\nexample.com/a/b/c.go:7.2,9.3 1 0\n", "example.com/a", Path::new("x"), &mut s, |_| None);
         assert_eq!(s.ran["x/b/c.go"].iter().copied().collect::<Vec<_>>(), [3, 4]);
         assert!(s.code["x/b/c.go"].contains(&8));
         let log = "{\"Action\":\"output\",\"Package\":\"a\",\"Test\":\"TestC\",\"Output\":\"fatal error: stack overflow\\n\"}\n{\"Action\":\"fail\",\"Package\":\"a\",\"Test\":\"TestC\"}\n{\"Action\":\"fail\",\"Package\":\"a\"}\n";
         read_tests(log, Path::new("m"), &mut s, &mut crashed);
         assert_eq!(crashed, BTreeSet::from([(PathBuf::from("m"), "a".to_string())]));
+    }
+
+    #[test]
+    fn a_condition_at_the_end_of_a_block_has_to_run() {
+        let text = "package c\n\nfunc F(a int) int {\n\tb := a\n\tif b > 10 {\n\t\treturn 1\n\t} else if b > 9 {\n\t\treturn 2\n\t}\n\treturn b\n}\n";
+        let cover = "mode: set\nm/c.go:4.2,5.12 2 1\nm/c.go:6.3,7.1 1 1\nm/c.go:7.9,7.18 1 0\nm/c.go:8.3,9.1 1 0\nm/c.go:10.2,10.10 1 0\n";
+        let mut s = Side::default();
+        read_cover(cover, "m", Path::new(""), &mut s, |f| (f == "c.go").then(|| text.to_string()));
+        assert_eq!(s.code["c.go"], BTreeSet::from([4, 5, 6, 7, 8, 10]));
+        assert_eq!(s.ran["c.go"], BTreeSet::from([4, 5, 6]));
     }
 
     #[test]

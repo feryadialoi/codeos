@@ -32,8 +32,8 @@ pub const USAGE: &str = "\
 Usage:
   codeos gate [--base <ref>] [--head <ref>] [--request <text> | --request-file <file>]
               [--generate <n>] [--timeout <seconds>] [--python <interpreter>]
-              [--question <file>] [--tests-question <file>] [--tests-answer <file>]
-              [--merge] [--json]
+              [--write-tests] [--tests-question <file>] [--tests-answer <file>]
+              [--question <file>] [--merge] [--json]
 
 May this branch be merged without a person reading it? The gate writes the base branch and the
 branch merged into it to two temporary folders, runs both on the same inputs (every call the
@@ -56,9 +56,13 @@ were run; it is not a proof.
   --timeout <seconds>    Limit of each test run (default 600)
   --python <path>        The interpreter with the project's dependencies installed
   --question <file>      Write what the model would be asked to a file, and send nothing
-  --tests-question <file>  When changed code did not run, a model writes tests that reach it, with
-                         a key set. This writes that question to a file, and sends nothing
-  --tests-answer <file>  Run the tests in this answer (the API's, or its JSON) and send nothing
+  --write-tests          Let a model write tests, with an ANTHROPIC_API_KEY set: for changed code
+                         that did not run, and to look for a difference before a change to code
+                         merges. When none looked, the change stops. This runs code from a model
+                         on this machine, with your rights (off by default)
+  --tests-question <file>  The same, but write that question to a file and send nothing
+  --tests-answer <file>  The same, but run the tests in this answer (the API's, or its JSON) and
+                         send nothing
   --merge                Merge into the base branch when the answer is MERGE
   --json                 One JSON object
 
@@ -77,14 +81,20 @@ pub struct Options {
     pub merge: bool,
     /// Where to write what a model would be asked, instead of asking it.
     pub question: Option<PathBuf>,
-    /// The same for the question for tests, and a file with the answer to it.
+    /// Whether tests that a model wrote may run here. The two below say so too.
+    pub write_tests: bool,
+    /// Where to write the question for tests instead of asking it, and a file with an answer.
     pub tests_question: Option<PathBuf>,
     pub tests_answer: Option<PathBuf>,
 }
 
 impl Options {
     pub fn new(root: PathBuf) -> Options {
-        Options { root, base: None, head: "HEAD".into(), request: None, generate: 6, timeout: Duration::from_secs(600), python: None, merge: false, question: None, tests_question: None, tests_answer: None }
+        Options { root, base: None, head: "HEAD".into(), request: None, generate: 6, timeout: Duration::from_secs(600), python: None, merge: false, question: None, write_tests: false, tests_question: None, tests_answer: None }
+    }
+
+    fn writes_tests(&self) -> bool {
+        self.write_tests || self.tests_question.is_some() || self.tests_answer.is_some()
     }
 }
 
@@ -160,7 +170,7 @@ pub struct Report {
     /// The differences a model found to be what was requested, and its one sentence.
     pub requested: Vec<Reason>,
     pub judged: Option<String>,
-    /// The tests a model wrote for what had not run, and what came of them.
+    /// The tests a model wrote, and what came of them, or why there are none.
     pub written: Option<written::Told>,
     pub merged: Option<String>,
     pub seconds: f64,
@@ -296,10 +306,23 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     }
     found.extend(std::mem::take(&mut report.reasons));
     let all: Vec<Reason> = parts.iter().flat_map(|p| p.reasons.iter().cloned()).chain(found.iter().cloned()).collect();
-    if all.iter().any(|r| r.gap.is_some()) {
+    let has_gap = all.iter().any(|r| r.gap.is_some());
+    if !parts.is_empty() && (has_gap || o.writes_tests()) {
         let diff = trees::git(top, &["diff", "--no-color", "--no-ext-diff", base, merged])?;
-        if written::can_help(&all, &report.request, &diff) {
-            report.written = written::check(o, top, merged, &diff, dir.path(), &mut parts, &mut report.evidence);
+        let told = |text: &str| Some(written::Told { text: text.into(), ..Default::default() });
+        if has_gap && written::can_help(&all, &report.request, &diff) {
+            report.written = if o.writes_tests() {
+                Some(written::check(o, top, merged, &diff, dir.path(), &mut parts, &mut report.evidence))
+            } else {
+                told("not asked for. With --write-tests one writes tests for what did not run, and they run on this machine")
+            };
+        } else if !has_gap && written::may_merge(&all, &report.request, &diff) {
+            // The last look before a merge.
+            report.written = if written::can_attack(&parts) {
+                Some(written::check(o, top, merged, &diff, dir.path(), &mut parts, &mut report.evidence))
+            } else {
+                told("not asked for: no changed file has a function that both versions have")
+            };
         }
     }
     report.reasons = parts.into_iter().flat_map(|p| p.reasons).chain(found).collect();
@@ -328,7 +351,7 @@ pub fn text(r: &Report) -> String {
             e.functions, e.real, e.tests, e.generated, e.lines
         ));
         if e.written > 0 {
-            out.push_str(&format!("And on {} inputs from tests a model wrote for what no test had run\n", e.written));
+            out.push_str(&format!("And on {} more inputs from tests a model wrote\n", e.written));
         }
         if e.unsteady > 0 {
             out.push_str(&format!("Left out: {} inputs that got different answers in runs of the same version\n", e.unsteady));
@@ -410,6 +433,7 @@ fn options(args: &[String]) -> Result<(Options, bool), String> {
                 o.request = Some(std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?);
             }
             "--question" => o.question = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),
+            "--write-tests" => o.write_tests = true,
             "--tests-question" => o.tests_question = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),
             "--tests-answer" => o.tests_answer = Some(std::path::absolute(value()?).map_err(|e| e.to_string())?),
             "--generate" => o.generate = value()?.parse().map_err(|_| "--generate needs a number")?,
