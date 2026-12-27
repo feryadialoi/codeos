@@ -66,6 +66,7 @@ func main() {
 	funcs := flag.String("funcs", "", "only these functions: Name, Recv.Name or file.go::Recv.Name")
 	gen := flag.Bool("gen", false, "let the wrappers make generated calls (also needs GATE_GEN at run time)")
 	tests := flag.Bool("tests", false, "mark the tests, so that a record has the name of the test that made the call")
+	also := flag.String("also", "", "another folder the tests see the worktree in")
 	rt := flag.String("runtime", "", "path of runtime.go, by default next to this file")
 	flag.Parse()
 	if *root == "" || *files == "" {
@@ -81,6 +82,9 @@ func main() {
 	check(err)
 	probe = bytes.Replace(probe, []byte("//go:build ignore\n\n"), nil, 1)
 	roots := []string{abs}
+	if *also != "" {
+		roots = append(roots, *also)
+	}
 	if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
 		roots = append(roots, real)
 	}

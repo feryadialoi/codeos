@@ -103,10 +103,54 @@ pub fn check(o: &Options, top: &Path, merged: &str, changes: &[Change]) -> Resul
         judged("Python", python::alone(o, top, dir.path(), &tree, &tests));
     }
     if !t.go.is_empty() {
-        let files: Vec<Change> = t.go.iter().map(|p| Change { path: p.clone(), kind: Kind::Tests, functions: Vec::new(), declarations: Vec::new(), outside: false, assigned: Vec::new(), loose: Vec::new(), old_lines: Vec::new(), new_lines: Vec::new(), is_new: false }).collect();
+        let files: Vec<Change> = t.go.iter().map(|p| Change { path: p.clone(), kind: Kind::Tests, ..Change::default() }).collect();
         judged("Go", golang::alone(o, dir.path(), &tree, &files.iter().collect::<Vec<_>>()).map(|r| (r, Vec::new())));
     }
     Ok((reasons, passed))
+}
+
+/// Whether the tests check as much as before when both versions run, each with its own test
+/// files. New files of tests take nothing away and are not a reason to look.
+pub fn less(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change]) -> Result<Vec<Reason>, String> {
+    let had = |p: &str| trees::git(top, &["cat-file", "-e", &format!("{base}:{p}")]).is_ok();
+    let paths: Vec<&str> = changes.iter().filter(|c| c.kind == Kind::Tests).map(|c| c.path.as_str()).collect();
+    if paths.iter().all(|p| (is_go_test(p) || is_python_test(p)) && !had(p)) {
+        return Ok(Vec::new());
+    }
+    let dir = trees::Temp::new()?;
+    let (old, new) = (dir.path().join("old").join("project"), dir.path().join("new").join("project"));
+    trees::write(top, base, &old)?;
+    trees::write(top, merged, &new)?;
+    let before = targets(&old, &paths);
+    let mut after = targets(&new, &paths);
+    let there = |of: &BTreeSet<String>| of.iter().filter(|p| new.join(p).exists()).cloned().collect::<Vec<_>>();
+    after.python.extend(there(&before.python));
+    after.go.extend(there(&before.go));
+    let gone = super::weaker::gone(top, base, merged, changes);
+    let mut out = Vec::new();
+    let mut judged = |name: &str, runs: Result<[Side; 2], String>| match runs {
+        Ok(runs) => {
+            let left = runs.iter().find(|r| !r.ended || r.unfinished(&r.collected).next().is_some());
+            // Without a test that passed before, nothing can be less.
+            if let Some(r) = left.filter(|_| !runs[0].checks.is_empty()) {
+                out.push(Reason::new("not-run", format!("whether the changed tests check less than before is not known: they {UNFINISHED}: {}", r.tail.trim())));
+            } else {
+                out.extend(super::weaker::switched_off(&runs[0].checks, &runs[1].checks, &gone));
+            }
+        }
+        Err(e) => out.push(Reason::new("not-run", format!("{name} could not be run: {e}"))),
+    };
+    if !before.python.is_empty() {
+        trees::built(top, &old);
+        trees::built(top, &new);
+        let [a, b] = [&before, &after].map(|t| t.python.iter().cloned().collect::<Vec<_>>());
+        judged("Python", python::counted(o, top, dir.path(), [(&old, &a), (&new, &b)]));
+    }
+    if !before.go.is_empty() {
+        let [a, b] = [&before, &after].map(|t| t.go.iter().map(|p| Change { path: p.clone(), kind: Kind::Tests, ..Change::default() }).collect::<Vec<_>>());
+        judged("Go", golang::counted(o, dir.path(), [(&old, &a.iter().collect::<Vec<_>>()), (&new, &b.iter().collect::<Vec<_>>())]));
+    }
+    Ok(out)
 }
 
 /// Runs of the same tests: each must end, and pass each time.

@@ -2,7 +2,7 @@
 //! (tests), which are code to run, and which functions in them are different. Decided from the
 //! syntax tree, not from the diff, so moving a line or rewrapping a comment is no change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
@@ -11,13 +11,16 @@ use tree_sitter::Node;
 use super::trees::git;
 use crate::syntax::{self, Language};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Kind {
+    #[default]
     Docs,
     Tests,
     /// Code whose syntax tree is the same: comments, docstrings, spacing.
     Same,
     Code(Language),
+    /// A file where only the project's version number is another, and how it changed.
+    Version(String),
     /// Something the gate can't run, and why that stops the merge.
     Other(String),
 }
@@ -29,6 +32,7 @@ impl Kind {
             Kind::Tests => "tests",
             Kind::Same => "same code",
             Kind::Code(_) => "code",
+            Kind::Version(_) => "version",
             Kind::Other(_) => "other",
         }
     }
@@ -46,13 +50,17 @@ pub struct Function {
 /// Line ranges, from 1, both ends in.
 pub type Lines = Vec<(usize, usize)>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Change {
     pub path: String,
     pub kind: Kind,
     pub functions: Vec<Function>,
     /// Declarations outside functions (Go constants, variables, types) changed or removed.
     pub declarations: Vec<String>,
+    /// Those that are new and that other packages can use.
+    pub new_declarations: Vec<String>,
+    /// Python names that users see and whose type hints are others than before.
+    pub hints: Vec<String>,
     /// Whether anything outside functions is different.
     pub outside: bool,
     /// Python names set outside functions in another way than before (`LIMIT`, `A.B.WORDS`).
@@ -78,8 +86,10 @@ fn is_docs(path: &str) -> bool {
     if is_terms(&upper) {
         return false;
     }
+    // Read by editors and by git when it shows a history, and by nothing else.
     matches!(ext, "md" | "rst" | "adoc" | "markdown")
-        || ["AUTHORS", "CONTRIBUTORS", "CHANGELOG", "CHANGES", "README"].iter().any(|p| upper.starts_with(p) && matches!(ext, "" | "txt"))
+        || matches!(name, ".editorconfig" | ".mailmap" | ".git-blame-ignore-revs")
+        || ["AUTHORS", "CONTRIBUTORS", "CHANGELOG", "CHANGES", "README", "HISTORY", "NEWS", "TODO"].iter().any(|p| upper.starts_with(p) && matches!(ext, "" | "txt"))
         || (!name.starts_with("requirements") && matches!(ext, "txt" | "png" | "svg" | "gif" | "jpg" | "jpeg" | "webp" | "css" | "html") && path.split('/').any(|d| matches!(d, "docs" | "doc")))
 }
 
@@ -88,11 +98,15 @@ fn is_docs(path: &str) -> bool {
 pub fn is_test(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let mut folders = path.split('/').rev().skip(1);
+    // A folder of data by its name, whatever is in it: no program or user imports from there.
+    if path.split('/').rev().skip(1).any(|d| matches!(d, "testdata" | "test-data" | "test_data")) {
+        return true;
+    }
     match name.rsplit_once('.').map_or("", |(_, e)| e) {
-        "go" => name.ends_with("_test.go") || folders.any(|d| d == "testdata"),
+        "go" => name.ends_with("_test.go"),
         "py" => name.ends_with("_test.py") || name.starts_with("test_") || name == "conftest.py" || path.starts_with("tests/") || path.starts_with("test/"),
         _ if Language::detect_builtin(Path::new(path)).is_some_and(|l| matches!(l, Language::Rust | Language::JavaScript | Language::TypeScript | Language::Tsx | Language::Java | Language::C | Language::Cpp)) || name.ends_with(".pyi") => false,
-        _ => folders.any(|d| matches!(d, "tests" | "test" | "testdata" | "test_data")),
+        _ => folders.any(|d| matches!(d, "tests" | "test")),
     }
 }
 
@@ -115,13 +129,17 @@ pub fn changes(top: &Path, base: &str, new: &str) -> Result<Vec<Change>, String>
         } else {
             None
         };
-        let mut c = Change { path: path.to_string(), kind: Kind::Docs, functions: Vec::new(), declarations: Vec::new(), outside: false, assigned: Vec::new(), loose: Vec::new(), old_lines: Vec::new(), new_lines: Vec::new(), is_new: false };
+        let mut c = Change { path: path.to_string(), ..Change::default() };
         c.kind = match kind {
             Some(k) => k,
             None => {
                 let (old, new_text) = (show(base), show(new));
                 c.is_new = old.is_none();
-                sort(&mut c, old.as_deref(), new_text.as_deref())
+                if path.rsplit('/').next() == Some(".gitignore") && ignores_the_same(top, new, path, old.as_deref(), new_text.as_deref()) {
+                    Kind::Docs
+                } else {
+                    sort(&mut c, old.as_deref(), new_text.as_deref())
+                }
             }
         };
         if matches!(c.kind, Kind::Code(_)) {
@@ -133,11 +151,69 @@ pub fn changes(top: &Path, base: &str, new: &str) -> Result<Vec<Change>, String>
     Ok(out)
 }
 
+/// Whether the files that git has in a tree are ignored by the new `.gitignore` as they were by
+/// the old one. Some build tools leave ignored files out of a package; without that the file
+/// only says what people do not commit.
+fn ignores_the_same(top: &Path, tree: &str, path: &str, old: Option<&str>, new: Option<&str>) -> bool {
+    let Ok(list) = git(top, &["ls-tree", "-r", "-z", "--name-only", tree]) else { return false };
+    let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+    let below: Vec<&str> = list.split('\0').filter_map(|f| if dir.is_empty() { Some(f) } else { f.strip_prefix(dir)?.strip_prefix('/') }).filter(|f| !f.is_empty()).collect();
+    match (ignored(old.unwrap_or(""), &below), ignored(new.unwrap_or(""), &below)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn ignored<'a>(text: &str, files: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut b = ignore::gitignore::GitignoreBuilder::new("/");
+    for l in text.lines() {
+        b.add_line(None, l).ok()?;
+    }
+    let g = b.build().ok()?;
+    Some(files.iter().copied().filter(|f| g.matched_path_or_any_parents(Path::new("/").join(f), false).is_ignore()).collect())
+}
+
+/// How the project's version number changed, when that is all that is different in a file that
+/// holds it.
+fn version_only(path: &str, old: &str, new: &str) -> Option<String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let whole = matches!(name.to_uppercase().as_str(), "VERSION" | "VERSION.TXT");
+    if !whole && !matches!(name, ".bumpversion.cfg" | ".bumpversion.toml" | "pyproject.toml" | "setup.cfg") {
+        return None;
+    }
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let mut changed = a.iter().zip(&b).filter(|(x, y)| x != y);
+    let (x, y) = changed.next()?;
+    if a.len() != b.len() || changed.next().is_some() {
+        return None;
+    }
+    // A dependency can have a line that looks the same, under another heading.
+    let at = a.iter().zip(&b).position(|(x, y)| x != y)?;
+    let heading = a[..at].iter().rev().map(|l| l.trim()).find(|l| l.starts_with('[')).unwrap_or("");
+    if !whole && !["[project]", "[metadata]", "[tool.poetry]", "[bumpversion]", "[tool.bumpversion]", "[tool.commitizen]"].contains(&heading) {
+        return None;
+    }
+    let value = |l: &str| -> Option<String> {
+        let v = match l.split_once('=') {
+            Some((key, v)) if !whole && matches!(key.trim(), "version" | "current_version") => v,
+            None if whole => l,
+            _ => return None,
+        };
+        let v = v.trim().trim_matches(['"', '\'']);
+        let parts = v.trim_start_matches('v');
+        (parts.starts_with(|c: char| c.is_ascii_digit()) && parts.contains('.') && parts.chars().all(|c| c.is_ascii_alphanumeric() || ".+-_".contains(c))).then(|| v.to_string())
+    };
+    Some(format!("{path}: the version was {}, now {}", value(x)?, value(y)?))
+}
+
 /// The kind of a file by its two versions; fills in the functions of `c`.
 fn sort(c: &mut Change, old: Option<&str>, new: Option<&str>) -> Kind {
     let language = Language::detect_builtin(Path::new(&c.path));
     if old == new {
         return Kind::Other("its mode or type changed".into());
+    }
+    if let Some(v) = old.zip(new).and_then(|(a, b)| version_only(&c.path, a, b)) {
+        return Kind::Version(v);
     }
     let Some(language) = language.filter(|l| matches!(l, Language::Go | Language::Python | Language::Rust | Language::JavaScript | Language::TypeScript | Language::Tsx | Language::Java | Language::C | Language::Cpp)) else {
         return Kind::Other(other(&c.path).into());
@@ -164,7 +240,14 @@ fn sort(c: &mut Change, old: Option<&str>, new: Option<&str>) -> Kind {
         })
         .collect();
     c.declarations = a.declarations.iter().filter(|(n, shape)| b.declarations.get(*n) != Some(shape)).map(|(n, _)| n.clone()).collect();
+    // For its own package only, a name is seen through the functions that use it. Without any
+    // function beside it, or without a name, it may be there for what it does when it is made.
+    c.new_declarations = b.declarations.keys().filter(|n| language == Language::Go && !a.declarations.contains_key(*n) && (n.starts_with(char::is_uppercase) || b.functions.is_empty() || n.starts_with('_') && b.acts.contains(*n))).cloned().collect();
     c.outside = a.rest != b.rest;
+    if language == Language::Python {
+        let (x, y) = (hints(old.unwrap_or("")), hints(new.unwrap_or("")));
+        c.hints = x.iter().filter(|(n, h)| y.get(*n).is_some_and(|i| i != *h)).map(|(n, _)| n.clone()).collect();
+    }
     if language == Language::Python && c.outside {
         let (x, y) = (outside(old.unwrap_or("")), outside(new.unwrap_or("")));
         c.assigned = x.names.iter().filter(|(n, v)| y.names.get(*n).is_some_and(|w| w != *v)).map(|(n, _)| n.clone()).collect();
@@ -177,11 +260,65 @@ fn sort(c: &mut Change, old: Option<&str>, new: Option<&str>) -> Kind {
     Kind::Code(language)
 }
 
+/// Whether a dotted Python name is one that users may use.
+pub fn is_public(name: &str) -> bool {
+    !name.split('.').any(|p| p.starts_with('_') && !(p.starts_with("__") && p.ends_with("__")))
+}
+
+/// The type hints of the public functions, attributes and names of a Python file: a type checker
+/// of whoever uses the project reads them.
+fn hints(text: &str) -> BTreeMap<String, String> {
+    fn walk(n: Node, text: &str, scope: &str, out: &mut BTreeMap<String, String>) {
+        let slice = |n: Node| text[n.byte_range()].split_whitespace().collect::<String>();
+        let mut put = |name: Option<Node>, hint: String| {
+            let mut name = format!("{scope}{}", name.map(slice).unwrap_or_default());
+            while out.contains_key(&name) {
+                name.push('\'');
+            }
+            if is_public(&name) {
+                out.insert(name, hint);
+            }
+        };
+        match n.kind() {
+            "function_definition" => {
+                let mut of = Vec::new();
+                if let Some(p) = n.child_by_field_name("parameters") {
+                    let mut c = p.walk();
+                    of.extend(p.named_children(&mut c).filter_map(|x| Some(format!("{}:{}", x.child_by_field_name("name").or_else(|| x.named_child(0)).map(slice)?, slice(x.child_by_field_name("type")?)))));
+                }
+                of.extend(n.child_by_field_name("return_type").map(|t| format!("->{}", slice(t))));
+                put(n.child_by_field_name("name"), of.join(","));
+                return;
+            }
+            "assignment" => {
+                if let Some(t) = n.child_by_field_name("type") {
+                    put(n.child_by_field_name("left"), slice(t));
+                }
+                return;
+            }
+            _ => {}
+        }
+        let inner = if n.kind() == "class_definition" { format!("{scope}{}.", n.child_by_field_name("name").map(slice).unwrap_or_default()) } else { scope.to_string() };
+        let mut c = n.walk();
+        for x in n.named_children(&mut c) {
+            walk(x, text, &inner, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    if let Some(tree) = syntax::parse(Language::Python, text.as_bytes()) {
+        walk(tree.root_node(), text, "", &mut out);
+    }
+    out
+}
+
 /// The Python code outside functions: what each name is set to, and the rest.
 #[derive(Default)]
 struct Outside {
     names: BTreeMap<String, Vec<String>>,
     loose: Vec<String>,
+    /// Classes that nothing makes or decorates that could read their type hints: without a
+    /// decorator and a base from elsewhere.
+    plain: BTreeSet<String>,
 }
 
 fn outside(text: &str) -> Outside {
@@ -201,6 +338,12 @@ fn statements(body: Node, text: &str, scope: &str, out: &mut Outside) {
             "comment" | "function_definition" | "pass_statement" | "future_import_statement" => {}
             "class_definition" => {
                 let name = format!("{scope}{}", d.child_by_field_name("name").map(slice).unwrap_or_default());
+                let bases = d.child_by_field_name("superclasses").map(slice).unwrap_or_default();
+                if d == n && bases.trim_matches(['(', ')']).split(',').map(str::trim).all(|b| b.is_empty() || b == "object" || out.plain.contains(b)) {
+                    out.plain.insert(name.clone());
+                } else {
+                    out.plain.remove(&name);
+                }
                 if d != n {
                     let mut c = n.walk();
                     out.loose.extend(n.children(&mut c).filter(|x| x.kind() == "decorator").map(|x| format!("{} class {name}", slice(x))));
@@ -231,10 +374,13 @@ fn statements(body: Node, text: &str, scope: &str, out: &mut Outside) {
             "expression_statement" if d.named_child_count() == 1 && d.named_child(0).is_some_and(|x| x.kind() == "assignment") => {
                 let a = d.named_child(0).unwrap_or(d);
                 let (left, right) = (a.child_by_field_name("left"), a.child_by_field_name("right"));
+                let unread = scope.is_empty() || out.plain.contains(scope.trim_end_matches('.'));
                 match (left, right) {
+                    // Only a hint, which sets nothing.
+                    (Some(l), None) if l.kind() == "identifier" && unread => {}
                     // A type hint in a class can be read by what decorates or makes the class, and
                     // the inside of a lambda is not in its value.
-                    (Some(l), Some(r)) if l.kind() == "identifier" && !(a.child_by_field_name("type").is_some() && !scope.is_empty()) && !text[r.byte_range()].contains("lambda") && r.kind() != "assignment" => {
+                    (Some(l), Some(r)) if l.kind() == "identifier" && (a.child_by_field_name("type").is_none() || unread) && !text[r.byte_range()].contains("lambda") && r.kind() != "assignment" => {
                         out.names.entry(format!("{scope}{}", slice(l))).or_default().push(slice(r));
                     }
                     _ => out.loose.push(format!("{scope}{}", slice(d))),
@@ -273,6 +419,8 @@ struct Part {
 struct Parts {
     functions: BTreeMap<String, Part>,
     declarations: BTreeMap<String, u64>,
+    /// Those that call something when the program starts.
+    acts: BTreeSet<String>,
     /// Everything outside functions.
     rest: u64,
 }
@@ -288,10 +436,10 @@ fn parts(language: Language, text: &str) -> Option<Parts> {
     if tree.root_node().has_error() {
         return None;
     }
-    let mut w = Walk { language, text, functions: BTreeMap::new(), declarations: BTreeMap::new(), scope: Vec::new() };
+    let mut w = Walk { language, text, functions: BTreeMap::new(), declarations: BTreeMap::new(), acts: BTreeSet::new(), scope: Vec::new() };
     let mut h = DefaultHasher::new();
     w.node(tree.root_node(), 0, &mut h);
-    Some(Parts { functions: w.functions, declarations: w.declarations, rest: h.finish() })
+    Some(Parts { functions: w.functions, declarations: w.declarations, acts: w.acts, rest: h.finish() })
 }
 
 struct Walk<'a> {
@@ -299,6 +447,7 @@ struct Walk<'a> {
     text: &'a str,
     functions: BTreeMap<String, Part>,
     declarations: BTreeMap<String, u64>,
+    acts: BTreeSet<String>,
     /// Names of the classes and functions around.
     scope: Vec<String>,
 }
@@ -364,6 +513,9 @@ impl Walk<'_> {
                     // `var _ Interface = ...` may stand there many times.
                     while self.declarations.contains_key(&key) {
                         key.push('\'');
+                    }
+                    if n.kind() == "var_spec" && self.slice(n).contains('(') {
+                        self.acts.insert(key.clone());
                     }
                     self.declarations.insert(key, shape);
                 }
@@ -452,7 +604,7 @@ mod tests {
     use super::*;
 
     fn sorted(path: &str, old: &str, new: &str) -> Change {
-        let mut c = Change { path: path.into(), kind: Kind::Docs, functions: Vec::new(), declarations: Vec::new(), outside: false, assigned: Vec::new(), loose: Vec::new(), old_lines: Vec::new(), new_lines: Vec::new(), is_new: false };
+        let mut c = Change { path: path.into(), ..Change::default() };
         c.kind = sort(&mut c, Some(old), Some(new));
         c
     }
@@ -500,8 +652,33 @@ mod tests {
     }
 
     #[test]
+    fn a_version_line_and_an_ignore_list_are_told_from_what_matters() {
+        let of = |old: &str, new: &str| version_only("pyproject.toml", old, new);
+        assert!(of("[project]\nname = \"a\"\nversion = \"1.0\"\n", "[project]\nname = \"a\"\nversion = \"1.1\"\n").is_some());
+        assert_eq!(of("[project]\nname = \"a\"\nversion = \"1.0\"\n", "[project]\nname = \"b\"\nversion = \"1.1\"\n"), None);
+        // A dependency has a line that looks the same.
+        assert_eq!(of("[tool.poetry.dependencies.b]\nversion = \"1.0\"\n", "[tool.poetry.dependencies.b]\nversion = \"1.1\"\n"), None);
+        assert_eq!(version_only("other.toml", "[project]\nversion = \"1.0\"\n", "[project]\nversion = \"1.1\"\n"), None);
+        let files = ["a.py", "build/b.py"];
+        assert_eq!(ignored("*.pyc\n", &files), ignored("*.pyc\n.venv/\n", &files));
+        assert_ne!(ignored("*.pyc\n", &files), ignored("*.pyc\nbuild/\n", &files));
+    }
+
+    #[test]
+    fn public_hints_are_said_and_private_ones_are_not() {
+        let of = |old: &str, new: &str| sorted("a.py", old, new).hints;
+        assert_eq!(of("def f(a: int):\n    return a\n", "def f(a: str) -> str:\n    return a\n"), ["f"]);
+        assert_eq!(of("class A:\n    def g(self, a):\n        return a\n", "class A:\n    def g(self, a: int):\n        return a\n"), ["A.g"]);
+        assert!(of("def _f(a: int):\n    return a\n", "def _f(a: str):\n    return a\n").is_empty());
+        assert!(of("def f(a):\n    b = a\n    return b\n", "def f(a):\n    b: int = a\n    return b\n").is_empty());
+        // Nothing reads a hint alone in a plain class; a decorator or a base may.
+        let loose = |head: &str| !sorted("a.py", &format!("{head}\n    x = 1\n"), &format!("{head}\n    _k: int\n    x = 1\n")).loose.is_empty();
+        assert!(!loose("class A:") && loose("@d\nclass A:") && loose("class A(B):"));
+    }
+
+    #[test]
     fn a_shipped_testing_library_and_code_owners_are_neither_tests_nor_docs() {
-        for p in ["a_test.go", "pkg/testdata/a.go", "tests/helpers.py", "pkg/tests/test_a.py", "tests/data/a.json"] {
+        for p in ["a_test.go", "pkg/testdata/a.go", "tests/helpers.py", "pkg/tests/test_a.py", "tests/data/a.json", "a/test-data/x.pyi"] {
             assert!(is_test(p), "{p}");
         }
         for p in ["pkg/testing/util.py", "pkg/test/client.py", "test/server.go", "pkg/tests/base.py", "pkg/test/a.pyi"] {

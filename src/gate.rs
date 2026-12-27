@@ -133,7 +133,7 @@ pub struct Report {
     pub base: String,
     pub head: String,
     pub request: String,
-    /// The changed files by what they are: `docs`, `tests`, `same code`, `code`, `other`.
+    /// The changed files by what they are: `docs`, `tests`, `same code`, `code`, `version`, `other`.
     pub files: Vec<(String, &'static str)>,
     pub reasons: Vec<Reason>,
     pub evidence: Evidence,
@@ -210,13 +210,16 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
         let more = if paths.len() > 1 { format!(" (and {} more)", paths.len() - 1) } else { String::new() };
         report.reasons.push(Reason::new("not-code", format!("{}{more}: {why}", paths[0])));
     }
+    report.reasons.extend(changes.iter().filter_map(|c| if let Kind::Version(how) = &c.kind { Some(Reason::new("definition", how.clone())) } else { None }));
     report.reasons.extend(weaker::check(top, base, merged, changes));
     let code: Vec<&Change> = changes.iter().filter(|c| matches!(c.kind, Kind::Code(_))).collect();
     if code.is_empty() {
-        if report.reasons.is_empty() {
-            (report.reasons, report.evidence.tests) = alone::check(o, top, merged, changes)?;
+        if may_merge(&report.reasons) {
+            let (found, tests) = alone::check(o, top, merged, changes)?;
+            report.reasons.extend(found);
+            report.evidence.tests = tests;
         }
-        return Ok(());
+        return less(o, top, base, merged, changes, report);
     }
     // Even when a file above already stops the merge, the difference in behavior is what a
     // person wants to see first, so the code is run all the same.
@@ -242,14 +245,15 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
             continue;
         }
         let answer = match language {
-            crate::syntax::Language::Python => python::check(o, top, dir.path(), &old, &new, &files),
+            crate::syntax::Language::Python => python::check(o, top, dir.path(), &old, &new, &files, &python::Tests { base, changed: changes.iter().filter(|c| c.kind == Kind::Tests).map(|c| c.path.as_str()).collect() }),
             _ => {
                 // First the tests of the changed packages: most differences show there, in
-                // seconds. Only when they show none is the whole suite run, and only its
-                // answer can be a merge. Nor does the whole suite finish when a part did not.
+                // seconds. The whole suite is run when they show none, or only what the request
+                // may have asked for: only its answer can be a merge. Nor does the whole suite
+                // finish when a part did not.
                 let runs = |all: bool| golang::run(o, dir.path(), &old, &new, &files, all).map(|r| compare::judge(&files, &r));
                 let quick = runs(false);
-                if matches!(&quick, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED))) { quick } else { runs(true) }
+                if matches!(&quick, Ok((reasons, _)) if reasons.iter().any(|r| !r.function.is_empty() || r.text.contains(compare::UNFINISHED)) && !request::can_ask(reasons)) { quick } else { runs(true) }
             }
         };
         match answer {
@@ -270,6 +274,19 @@ fn check(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], 
     }
     found.extend(std::mem::take(&mut report.reasons));
     report.reasons = found;
+    less(o, top, base, merged, changes, report)
+}
+
+/// Whether nothing stops the merge for good yet.
+fn may_merge(reasons: &[Reason]) -> bool {
+    reasons.is_empty() || request::can_ask(reasons)
+}
+
+/// The last look, only for what would merge without it: whether the tests still check as much.
+fn less(o: &Options, top: &Path, base: &str, merged: &str, changes: &[Change], report: &mut Report) -> Result<(), String> {
+    if may_merge(&report.reasons) && changes.iter().any(|c| c.kind == Kind::Tests) {
+        report.reasons.extend(alone::less(o, top, base, merged, changes)?);
+    }
     Ok(())
 }
 

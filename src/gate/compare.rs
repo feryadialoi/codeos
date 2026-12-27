@@ -53,6 +53,11 @@ pub struct Side {
     /// The lines that ran and the lines that can run, per file.
     pub ran: HashMap<String, BTreeSet<usize>>,
     pub code: HashMap<String, BTreeSet<usize>>,
+    /// The tests that passed and how much each checked, when that was asked for.
+    pub checks: BTreeMap<String, usize>,
+    /// The parts of changed lines that run or not by themselves (`b` in `a or b`), numbered from
+    /// `PART` on in the two above, with a hash of the function and the code each is in.
+    pub parts: HashMap<String, BTreeMap<usize, String>>,
     /// Whether the run came to its end.
     pub ended: bool,
     /// The end of its output, to say why nothing ran.
@@ -70,6 +75,8 @@ pub struct Side {
     pub no_call: BTreeMap<String, String>,
 }
 
+const PART: usize = 1_000_000;
+
 #[derive(Debug, Clone, Default)]
 pub struct Runs {
     pub old: Side,
@@ -82,6 +89,9 @@ pub struct Runs {
     /// Later runs of what differed, old and new. Those with one number ran the same tests;
     /// 0 is what the first runs ran.
     pub more: Vec<(usize, Side, Side)>,
+    /// Changed test files that do not load with the old version, and why. There the old version
+    /// runs them as they were.
+    pub as_before: Vec<(String, String)>,
 }
 
 /// What the later runs say about a difference, the most certain first.
@@ -124,6 +134,11 @@ impl Runs {
         } else {
             Fate::Repeats
         }
+    }
+
+    /// Whether a test is in a file that the old version runs as it was.
+    fn is_as_before(&self, test: &str) -> bool {
+        self.as_before.iter().any(|(f, _)| test.strip_prefix(f.as_str()).is_some_and(|rest| rest.starts_with("::")))
     }
 
     fn fate_of(&self, name: &str, key: &str) -> Fate {
@@ -266,6 +281,8 @@ impl Side {
             if !passed {
                 *e = (false, s("why"));
             }
+        } else if let Some(t) = v["checks"].as_str() {
+            self.checks.insert(t.to_string(), v["n"].as_u64().unwrap_or(0) as usize);
         } else if let Some(all) = v["collected"].as_array() {
             self.collected = all.iter().filter_map(|t| t.as_str()).map(str::to_string).collect();
         } else if let Some(key) = v["reach"].as_str() {
@@ -273,6 +290,9 @@ impl Side {
             self.reach.push((key.to_string(), list("fns"), list("files")));
         } else if let Some(file) = v["loads"].as_str() {
             self.loads.entry(file.to_string()).or_insert_with(|| s("by"));
+        } else if let Some(file) = v["parts"].as_str() {
+            let of = v["of"].as_object().into_iter().flatten().filter_map(|(n, h)| Some((n.parse().ok()?, h.as_str()?.to_string())));
+            self.parts.entry(file.to_string()).or_default().extend(of);
         } else if let Some(f) = v["no"].as_str() {
             self.no_call.insert(f.to_string(), s("why"));
         } else if v.get("end").is_some() || v.get("lines").is_some() {
@@ -317,10 +337,11 @@ fn not_run(runs: &Runs) -> Vec<Reason> {
     if runs.all.is_some() {
         // A test that never enters what changed runs the same code in both versions. The ones
         // that do must all have been compared.
-        if let Some((side, which)) = [(&runs.old, "old"), (&runs.again, "old"), (&runs.new, "new")].into_iter().max_by_key(|s| s.0.unfinished(&runs.needed).count())
-            && let Some(test) = side.unfinished(&runs.needed).next()
+        let old_has: Vec<String> = runs.needed.iter().filter(|t| !runs.is_as_before(t) || first.collected.contains(t)).cloned().collect();
+        if let Some((side, which, of)) = [(&runs.old, "old", &old_has), (&runs.again, "old", &old_has), (&runs.new, "new", &runs.needed)].into_iter().max_by_key(|s| s.0.unfinished(s.2).count())
+            && let Some(test) = side.unfinished(of).next()
         {
-            out.push(Reason::new("not-run", format!("{} of {} tests that run what changed {UNFINISHED} in the {which} version (--timeout gives them more): {test}", side.unfinished(&runs.needed).count(), runs.needed.len())));
+            out.push(Reason::new("not-run", format!("{} of {} tests that run what changed {UNFINISHED} in the {which} version (--timeout gives them more): {test}", side.unfinished(of).count(), of.len())));
         }
     }
     out
@@ -333,7 +354,10 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
     e.failing = last.1.tests.iter().filter(|(t, r)| !r.0 && last.0.tests.get(*t).is_none_or(|o| !o.0)).map(|(t, _)| t.clone()).collect();
     let mut differences = Vec::new();
     let mut unchecked = Vec::new();
-    let is_new_api = |name: &str| !name.split("::").last().unwrap_or(name).split('.').any(|p| p.starts_with('_') && !p.starts_with("__"));
+    // A Go name for its own package only is seen through what uses it, as a Python `_name` is.
+    let is_go_public = |name: &str| name.rsplit(['.', ':']).next().unwrap_or(name).starts_with(char::is_uppercase);
+    let is_go = |name: &str| name.split("::").next().is_some_and(|p| p.ends_with(".go"));
+    let is_new_api = |name: &str| if is_go(name) { is_go_public(name) } else { !name.split("::").last().unwrap_or(name).split('.').any(|p| p.starts_with('_') && !p.starts_with("__")) };
 
     unchecked.extend(not_run(runs));
     for (fate, name) in runs.differing_tests() {
@@ -344,6 +368,14 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             Fate::Sometimes => unchecked.push(Reason::new("unsteady", format!("test {name} {} with the change, but that was not seen in every run", if *passed { "passes" } else { "fails" }))),
             Fate::Repeats | Fate::Open => differences.push((2, name.len(), Reason { kind: "test", text: format!("test {name} {}", if *passed { "passes only with the change" } else { "fails with the change" }), function: format!("test {name}"), input: String::new(), old: say(*before, was), new: say(*passed, why), ..Reason::default() })),
         }
+    }
+
+    for (file, why) in &runs.as_before {
+        let own = |s: &Side| s.tests.iter().filter(|(t, r)| r.0 && t.starts_with(&format!("{file}::"))).map(|t| t.0.clone()).collect::<BTreeSet<_>>();
+        let fresh = own(last.1).difference(&own(last.0)).count();
+        let mut r = Reason::new("test", format!("{file} loads only with the change ({fresh} of its tests are new), so the old version ran its old tests"));
+        (r.function, r.old, r.new) = (format!("test {file}"), format!("does not load: {why}"), "passes".into());
+        differences.push((4, 0, r));
     }
 
     let changed: BTreeMap<String, &super::classify::Function> = files.iter().flat_map(|c| c.functions.iter().filter(|f| f.changed).map(|f| (format!("{}::{}", c.path, f.name), f))).collect();
@@ -421,6 +453,11 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         if !was_defined && (b.contains_key("def") || here.is_some_and(|f| f.new.is_some())) && is_new_api(name) && !b.get("def").is_some_and(|d| imported(d.shown(), name)) && !runs.new.imports.contains_key(name) {
             unchecked.push(Reason::new("new", format!("{name} is new: there is no old answer to compare it with")));
         }
+        if is_go(name) && is_go_public(name) && here.is_some_and(|f| f.old.is_some() && f.new.is_none()) {
+            // Python says this itself, by what its modules define.
+            let of = Record { input: String::new(), answers: BTreeMap::from([(String::new(), "a public function".into())]), source: Source::Definition, random: String::new(), test: String::new(), ran: Vec::new() };
+            differences.push((1, 0, difference("definition", name, &of, None)));
+        }
         if let Some(f) = here
             && f.old.is_some()
             && f.new.is_some()
@@ -455,21 +492,37 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
         for d in &c.declarations {
             unchecked.push(Reason::new("declaration", format!("{}: {d} is declared differently", c.path)));
         }
+        for d in &c.new_declarations {
+            unchecked.push(Reason::new("new", format!("{}: {d} is new", c.path)));
+        }
+        if let Some(h) = c.hints.first() {
+            let more = if c.hints.len() > 1 { format!(" (and of {} more)", c.hints.len() - 1) } else { String::new() };
+            unchecked.push(Reason::new("hint", format!("{}: the type hints of {h}{more} are different, which the users' type checkers see", c.path)));
+        }
+        // Go counts lines only in functions. A file without any has run when its package has,
+        // and what it declares is said above.
+        let folder = |p: &str| p.rsplit_once('/').map_or("", |x| x.0).to_string();
+        let only_declares = c.path.ends_with(".go") && c.functions.iter().all(|f| f.new.is_none()) && runs.new.code.keys().any(|f| folder(f) == folder(&c.path));
         for (side, ranges, which) in [(&runs.new, &c.new_lines, ""), (&runs.old, &c.old_lines, "old ")] {
             let (Some(code), ran) = (side.code.get(&c.path), side.ran.get(&c.path)) else {
-                if which.is_empty() && !c.new_lines.is_empty() && side.passed() > 0 {
+                if which.is_empty() && !c.new_lines.is_empty() && side.passed() > 0 && !only_declares {
                     unchecked.push(Reason::new("not-compared", format!("no test loads {}", c.path)));
                 }
                 continue;
             };
             let made: BTreeSet<usize> = both_ran.iter().filter(|(old, l)| *old != which.is_empty() && l.0 == c.path).map(|(_, l)| l.1).collect();
             let has_run = |l: &usize| made.contains(l) || ran.is_some_and(|r| r.contains(l));
-            let missed: Vec<usize> = ranges.iter().flat_map(|&(x, y)| x..=y).filter(|l| code.contains(l) && !has_run(l)).collect();
+            // A part that is in the other version too, in the same code, did not change.
+            let other = if which.is_empty() { &runs.old } else { &runs.new };
+            let is_same = |l: &usize| *l >= PART && side.parts.get(&c.path).and_then(|p| p.get(l)).is_some_and(|h| other.parts.get(&c.path).is_some_and(|p| p.values().any(|o| o == h)));
+            let mut missed: Vec<usize> = code.iter().filter(|l| ranges.iter().any(|&(x, y)| (x..=y).contains(&(*l % PART))) && !has_run(l) && !is_same(l)).copied().collect();
+            missed.sort_by_key(|l| (l % PART, *l));
+            missed.dedup_by_key(|l| *l % PART);
             if which.is_empty() {
                 e.lines += ranges.iter().flat_map(|&(x, y)| x..=y).filter(has_run).count();
             }
             if let Some(first) = missed.first() {
-                unchecked.push(Reason::new("not-run-line", format!("{which}{}:{first} changed and no test runs it{}", c.path, if missed.len() > 1 { format!(" (and {} more lines)", missed.len() - 1) } else { String::new() })));
+                unchecked.push(Reason::new("not-run-line", format!("{which}{}:{} changed and no test runs {}{}", c.path, first % PART, if *first < PART { "it" } else { "all of it" }, if missed.len() > 1 { format!(" (and {} more lines)", missed.len() - 1) } else { String::new() })));
             }
         }
     }

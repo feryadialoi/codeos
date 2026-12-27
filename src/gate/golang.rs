@@ -34,25 +34,48 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
         without_module(o, work, old, new, files);
         for (tree, name) in [(old, "old"), (new, "new")] {
             swap(files, tree, &probe.join(name))?;
-            instrument(&probe, tree, files)?;
+            instrument(&probe, tree, &seen(tree)?, files)?;
+        }
+        for tree in [old, new] {
+            show(&probe, tree, new, files)?;
         }
     }
     if all && let Some(runs) = SAME.with(|l| l.borrow_mut().take()).filter(|l| l.0 == work).map(|l| l.1) {
         return Ok(runs);
     }
     // First only the tests' own calls: they decide, and nothing disturbs them.
-    let stage = |how: How| Stage { o, work, files, all, how };
-    let mut watch = stage(How::Watch);
+    let stage = |how: How, skip: &[BTreeSet<String>; 2]| Stage { o, work, files, all, how, skip: skip.clone() };
+    let mut skip: [BTreeSet<String>; 2] = Default::default();
+    let mut watch = stage(How::Watch, &skip);
     let mut first = watch.three(old, new)?;
     if first[..2].iter().any(|r| r.stale) && mend(o, work, old, files, all)? {
         first = watch.three(old, new)?;
     }
+    // A test that ends the whole process takes the ones after it along, often in every version
+    // (a panic for want of a network), or in the old one alone, when it was written for this
+    // change. The others run without it, and it runs alone.
+    let mut short: Vec<[Run; 3]> = Vec::new();
+    for _ in 0..6 {
+        let name = |t: &str| split_test(t).map(|x| x.1.to_string());
+        // Tests are left out by name: another package can have one of the same name.
+        let is_only = |t: &str| !first.iter().any(|r| r.side.tests.keys().any(|u| !same_test(u, t) && name(u) == name(t)));
+        let found: Vec<(usize, String)> = first.iter().enumerate().flat_map(|(i, r)| r.ends.iter().map(move |t| (i / 2, t.clone()))).filter(|(v, t)| !skip[*v].contains(t) && is_only(t)).collect();
+        if found.is_empty() {
+            break;
+        }
+        for (version, t) in found {
+            skip[version].insert(t);
+        }
+        watch = stage(How::Watch, &skip);
+        let next = watch.three(old, new)?;
+        short.push(std::mem::replace(&mut first, next));
+    }
     if first.iter().any(|r| r.map_race) {
         // Reading a map while the program writes it can end the process: once more, with less
         // of that.
-        let shallow = stage(How::Shallow).three(old, new)?;
+        let shallow = stage(How::Shallow, &skip).three(old, new)?;
         if !shallow.iter().any(|r| r.map_race) {
-            (first, watch) = (shallow, stage(How::Shallow));
+            (first, watch) = (shallow, stage(How::Shallow, &skip));
         }
     }
     // Tests that failed or ended their process in one run and not in another left calls
@@ -65,7 +88,14 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
             first = second;
         }
     }
-    let mut runs = watch.compare(first, old, new)?;
+    let mut runs = watch.compare(first, &short, old, new)?;
+    for (side, skip) in [(&mut runs.old, &skip[0]), (&mut runs.new, &skip[1])] {
+        if let Some(t) = skip.iter().find(|t| side.tests.get(*t).is_some_and(|x| x.0)) {
+            // Nobody knows what it called.
+            side.ended = false;
+            side.tail = format!("{t} passes alone and ends the process when the others run with it");
+        }
+    }
     for c in files {
         let text = |tree: &str| std::fs::read_to_string(probe.join(tree).join(&c.path)).unwrap_or_default();
         let (before, after) = (text("old"), text("new"));
@@ -75,11 +105,11 @@ pub fn run(o: &Options, work: &Path, old: &Path, new: &Path, files: &[&Change], 
     // Then changed inputs, when nothing stops the merge yet but too few inputs. They can leave
     // the program in a state in which its tests hang or fail, so only the calls count.
     if o.generate > 0 && super::compare::judge(files, &runs).0.iter().all(|r| r.kind == "not-compared") {
-        let made = stage(How::Generate);
+        let made = stage(How::Generate, &skip);
         let first = made.three(old, new)?;
         // Calls that end the new version and not the old one are a difference by themselves.
         let ends = first[2].partial && !first[0].partial && !first[1].partial;
-        let mut made = made.compare(first, old, new)?;
+        let mut made = made.compare(first, &[], old, new)?;
         runs.new.ended &= !ends;
         // An input that one of the tests uses as well has its answer already.
         let real: BTreeSet<(String, String)> = runs.old.records.iter().flat_map(|(f, of)| of.keys().map(|k| (f.clone(), k.clone()))).collect();
@@ -184,6 +214,9 @@ struct Stage<'a> {
     files: &'a [&'a Change],
     all: bool,
     how: How,
+    /// Tests that end their process in the old and in the new version, by their names with the
+    /// package in front.
+    skip: [BTreeSet<String>; 2],
 }
 
 const LOST: &str = "a run stopped unexpectedly";
@@ -200,8 +233,31 @@ impl Stage<'_> {
         Ok([a.map_err(|_| LOST)??, a2.map_err(|_| LOST)??, b?])
     }
 
+    fn skipped(&self, tree: &Path) -> &BTreeSet<String> {
+        &self.skip[usize::from(!is_old(tree))]
+    }
+
+    /// What the changed functions answered differently before a test ended the process: often
+    /// the very call that ended it.
+    fn add_differences(&self, runs: &mut Runs, short: &[Run; 3]) {
+        let cut = Cut { all: true, functions: BTreeSet::new() };
+        let [a, a2, b] = [0, 1, 2].map(|i| self.compared(&short[i], &cut));
+        for c in self.files {
+            for f in c.functions.iter().filter(|f| f.changed).map(|f| format!("{}::{}", c.path, f.name)) {
+                let (Some(x), Some(x2), Some(y)) = (a.records.get(&f), a2.records.get(&f), b.records.get(&f)) else { continue };
+                let keys: Vec<String> = x.iter().filter(|(k, r)| x2.get(*k).is_some_and(|s| s.answers == r.answers) && y.get(*k).is_some_and(|s| s.answers != r.answers) && !runs.old.records.get(&f).is_some_and(|of| of.contains_key(*k))).map(|(k, _)| k.clone()).collect();
+                for k in keys {
+                    for (side, of) in [(&mut runs.old, x), (&mut runs.again, x2), (&mut runs.new, y)] {
+                        side.records.entry(f.clone()).or_default().insert(k.clone(), of[&k].clone());
+                    }
+                }
+            }
+        }
+    }
+
     /// Turns the first runs into what is compared, and runs again what differs.
-    fn compare(&self, first: [Run; 3], old: &Path, new: &Path) -> Result<Runs, String> {
+    /// `short` are runs that a test cut short, from before it was left out.
+    fn compare(&self, first: [Run; 3], short: &[[Run; 3]], old: &Path, new: &Path) -> Result<Runs, String> {
         let [mut a, mut a2, mut b] = first;
         // Tests whose result with the probe says nothing.
         let mut plain: BTreeSet<String> = BTreeSet::new();
@@ -242,6 +298,9 @@ impl Stage<'_> {
             Ok((only.is_empty(), out))
         });
         forget_shared_state(&mut runs, &olds, &b, self.files);
+        for short in short {
+            self.add_differences(&mut runs, short);
+        }
         point_out(&mut runs);
         Ok(runs)
     }
@@ -363,6 +422,8 @@ struct Run {
     map_race: bool,
     /// A test file does not compile.
     stale: bool,
+    /// The tests that ended their process.
+    ends: BTreeSet<String>,
     /// Packages (folder of the module, import path) whose tests did not all come to an end.
     crashed: BTreeSet<(PathBuf, String)>,
 }
@@ -470,15 +531,40 @@ impl Stage<'_> {
     }
 }
 
-fn instrument(probe: &Path, tree: &Path, files: &[&Change]) -> Result<(), String> {
+fn instrument(probe: &Path, tree: &Path, seen: &Path, files: &[&Change]) -> Result<(), String> {
     let here: Vec<&str> = files.iter().map(|c| c.path.as_str()).filter(|f| tree.join(f).is_file()).collect();
     if here.is_empty() {
         return Ok(());
     }
     let list = probe.join("files");
     std::fs::write(&list, here.join("\n")).map_err(|e| e.to_string())?;
-    let out = Command::new(probe.join("instrument")).arg("-root").arg(tree).arg("-files").arg(format!("@{}", list.display())).arg("-gen").arg("-tests").arg("-runtime").arg(probe.join("runtime.go")).output().map_err(|e| e.to_string())?;
+    let out = Command::new(probe.join("instrument")).arg("-root").arg(tree).arg("-files").arg(format!("@{}", list.display())).arg("-also").arg(seen).arg("-gen").arg("-tests").arg("-runtime").arg(probe.join("runtime.go")).output().map_err(|e| e.to_string())?;
     if out.status.success() { Ok(()) } else { Err(format!("the probe: {}", String::from_utf8_lossy(&out.stderr).trim())) }
+}
+
+fn is_old(tree: &Path) -> bool {
+    tree.parent().is_some_and(|p| p.ends_with("old"))
+}
+
+/// The folder that the tests of a tree see instead of it.
+fn seen(tree: &Path) -> Result<PathBuf, String> {
+    let name = if is_old(tree) { "ol4" } else { "ne4" };
+    Ok(tree.parent().and_then(Path::parent).ok_or("no folder")?.join(name).join(tree.file_name().unwrap_or_default()))
+}
+
+/// Some tests read the project's own source files, to serve them or to print a line of them, and
+/// would see the change there. So the tests run in a copy of the tree, where both versions have
+/// the changed files as the new version has them. A test that fails there, one that checks the
+/// source say, runs again in the tree as it really is, and that result counts.
+fn show(probe: &Path, tree: &Path, new: &Path, files: &[&Change]) -> Result<(), String> {
+    let copy = seen(tree)?;
+    super::python::twin(tree, &copy.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy())?;
+    let both: Vec<&Change> = files.iter().copied().filter(|c| tree.join(&c.path).is_file() && new.join(&c.path).is_file()).collect();
+    swap(&both, &probe.join("new"), &copy)?;
+    super::trees::same_age(&copy);
+    use std::os::unix::fs::PermissionsExt;
+    let run = probe.join("there");
+    std::fs::write(&run, "#!/bin/sh\nhere=$(pwd)\ncase \"$here\" in \"$GATE_TREE\"*) cd \"$GATE_SEEN${here#\"$GATE_TREE\"}\" || exit 1 ;; esac\nunset GATE_TREE GATE_SEEN\nexec \"$@\"\n").and_then(|()| std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755))).map_err(|e| e.to_string())
 }
 
 /// The folder of the go.mod a file belongs to, relative to the tree, and the module's path.
@@ -703,11 +789,12 @@ fn module_path(tree: &Path) -> String {
 impl Stage<'_> {
 /// One run of the tests, or of `only` some by their names with the package in front.
 fn side(&self, tree: &Path, name: &str, only: &[String]) -> Result<Run, String> {
-    let Stage { o, work, files, all, how } = *self;
+    let Stage { o, work, files, all, how, .. } = *self;
     let stage = if all { "all" } else { "near" };
     let mut outs = Vec::new();
     let mut run = Run { side: Side { ended: true, ..Side::default() }, ..Run::default() };
     let s = &mut run.side;
+    let mut cut_short = false;
     let modules = packages(tree, files);
     if modules.is_empty() {
         s.tail = "no go.mod: only Go modules are run".into();
@@ -733,7 +820,11 @@ fn side(&self, tree: &Path, name: &str, only: &[String]) -> Result<Run, String> 
             .arg(format!("-timeout={}s", o.timeout.as_secs().max(2) - 1))
             .arg(format!("-coverpkg={}", packages.join(",")))
             .arg(format!("-coverprofile={}", cover.display()))
+            .arg(format!("-exec='{}'", work.join("goprobe/there").display()))
+            .env("GATE_TREE", tree)
+            .env("GATE_SEEN", seen(tree)?)
             .args(if only.is_empty() { None } else { Some(format!("-run={}", pattern(only))) })
+            .args(if self.skipped(tree).is_empty() || !only.is_empty() { None } else { Some(format!("-skip={}", pattern(&self.skipped(tree).iter().cloned().collect::<Vec<_>>()))) })
             .args(run_these)
             .current_dir(tree.join(&dir))
             // Collecting garbage empties the pools of the program at a moment that differs from
@@ -748,7 +839,17 @@ fn side(&self, tree: &Path, name: &str, only: &[String]) -> Result<Run, String> 
             .env("GATE_OUT", &out);
         let tail = wait(c, &log, o.timeout + std::time::Duration::from_secs(60))?;
         let text = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        let failed_to_build = read_tests(&text, &dir, s, &mut run.crashed);
+        let mut crashed = BTreeSet::new();
+        let failed_to_build = read_tests(&text, &dir, s, &mut crashed);
+        cut_short |= !crashed.is_empty();
+        for (dir, package) in crashed {
+            let by = ended_by(&text, &package);
+            // One that is known to do that runs alone afterwards, and nothing else with it.
+            if only.is_empty() || !by.as_ref().is_some_and(|t| self.skipped(tree).contains(t)) {
+                run.crashed.insert((dir, package));
+            }
+            run.ends.extend(by);
+        }
         if tail.contains("--timeout") || text.contains("panic: test timed out") {
             s.ended = false;
         }
@@ -760,7 +861,10 @@ fn side(&self, tree: &Path, name: &str, only: &[String]) -> Result<Run, String> 
         outs.push(out);
         read_cover(&std::fs::read_to_string(&cover).unwrap_or_default(), &module, &dir, s);
     }
-    run.partial = !run.side.ended || !run.crashed.is_empty();
+    if only.is_empty() {
+        run.side.tests.extend(self.skipped(tree).iter().map(|t| (t.clone(), (false, ENDS.to_string()))));
+    }
+    run.partial = !run.side.ended || cut_short;
     for out in outs {
         run.read(&out);
     }
@@ -773,25 +877,36 @@ fn plain(&self, tree: &Path, name: &str, tests: &BTreeSet<String>, whole: &BTree
     let mut run = Run { side: Side { ended: true, ..Side::default() }, ..Run::default() };
     let modules: BTreeMap<PathBuf, String> = files.iter().filter_map(|c| module(tree, &c.path)).collect();
     // Package, and its tests to run; no tests: all.
+    let mut alone: Vec<((PathBuf, String), BTreeSet<String>)> = Vec::new();
     let mut packages: BTreeMap<(PathBuf, String), BTreeSet<String>> = whole.iter().map(|w| (w.clone(), BTreeSet::new())).collect();
     for t in tests {
         let Some((package, test)) = split_test(t) else { continue };
         let Some(dir) = modules.iter().filter(|(_, m)| package == **m || package.starts_with(&format!("{m}/"))).max_by_key(|(_, m)| m.len()).map(|(d, _)| d.clone()) else { continue };
-        if !whole.contains(&(dir.clone(), package.to_string())) {
+        if self.skipped(tree).contains(t) {
+            alone.push(((dir, package.to_string()), BTreeSet::from([test.to_string()])));
+        } else if !whole.contains(&(dir.clone(), package.to_string())) {
             packages.entry((dir, package.to_string())).or_default().insert(test.to_string());
         }
     }
-    for (i, ((dir, package), tests)) in packages.into_iter().enumerate() {
+    for (i, ((dir, package), tests)) in packages.into_iter().chain(alone).enumerate() {
         let mut c = go(work, name)?;
         c.args(["test", "-json", "-vet=off", "-count=1", "-buildvcs=false"]).arg(format!("-timeout={}s", o.timeout.as_secs().max(2) - 1));
         if !tests.is_empty() {
-            c.arg(format!("-run=^({})$", tests.into_iter().collect::<Vec<_>>().join("|")));
+            c.arg(format!("-run=^({})$", tests.iter().cloned().collect::<Vec<_>>().join("|")));
+        } else if !self.skipped(tree).is_empty() {
+            c.arg(format!("-skip={}", pattern(&self.skipped(tree).iter().cloned().collect::<Vec<_>>())));
         }
         c.arg(&package).current_dir(tree.join(&dir));
         let log = work.join(format!("go-plain-{name}-{i}.log"));
         let tail = wait(c, &log, o.timeout + std::time::Duration::from_secs(60))?;
         let text = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        read_tests(&text, &dir, &mut run.side, &mut run.crashed);
+        let mut crashed = BTreeSet::new();
+        read_tests(&text, &dir, &mut run.side, &mut crashed);
+        let one = tests.first().map(|t| format!("{package}.{t}")).filter(|t| self.skipped(tree).contains(t));
+        match one {
+            Some(t) if !crashed.is_empty() => _ = run.side.tests.insert(t, (false, last_words(&text))),
+            _ => run.crashed.extend(crashed),
+        }
         if tail.contains("--timeout") || text.contains("panic: test timed out") {
             run.side.ended = false;
         }
@@ -801,38 +916,51 @@ fn plain(&self, tree: &Path, name: &str, tests: &BTreeSet<String>, whole: &BTree
 
 }
 
-/// Runs the packages of these test files three times at once, without the probe.
+/// Runs the packages of these test files three times, without the probe.
 pub fn alone(o: &Options, work: &Path, tree: &Path, files: &[&Change]) -> Result<Vec<Side>, String> {
     without_module(o, work, tree, tree, files);
+    let trees = super::alone::three(tree)?;
+    // One after the other: Go tests often listen on a fixed port.
+    trees.iter().enumerate().map(|(i, t)| packages_of(o, work, t, &format!("alone{i}"), files)).collect()
+}
+
+/// Runs the tests of two versions, each with its own files, and says which passed.
+pub fn counted(o: &Options, work: &Path, versions: [(&Path, &[&Change]); 2]) -> Result<[Side; 2], String> {
+    without_module(o, work, versions[0].0, versions[1].0, versions[1].1);
+    let one = |i: usize| {
+        let mut s = packages_of(o, work, versions[i].0, &format!("counted{i}"), versions[i].1)?;
+        s.checks = s.tests.iter().filter(|t| t.1.0).map(|t| (t.0.clone(), 0)).collect();
+        Ok::<_, String>(s)
+    };
+    Ok([one(0)?, one(1)?])
+}
+
+/// Runs the packages of these test files.
+fn packages_of(o: &Options, work: &Path, tree: &Path, name: &str, files: &[&Change]) -> Result<Side, String> {
     let mut modules: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
     for f in files {
         let (dir, _) = module(tree, &f.path).ok_or_else(|| format!("{} is in no Go module", f.path))?;
         let package = Path::new(&f.path).parent().and_then(|p| p.strip_prefix(&dir).ok()).unwrap_or(Path::new(""));
         modules.entry(dir).or_default().insert(format!("./{}", package.display()));
     }
-    let trees = super::alone::three(tree)?;
-    let one = |tree: &Path, name: String| {
-        let mut s = Side { ended: true, ..Side::default() };
-        for (i, (dir, packages)) in modules.iter().enumerate() {
-            let mut c = go(work, &name)?;
-            c.args(["test", "-json", "-vet=off", "-count=1", "-buildvcs=false"]).arg(format!("-timeout={}s", o.timeout.as_secs().max(2) - 1)).args(packages).current_dir(tree.join(dir));
-            let log = work.join(format!("go-alone-{name}-{i}.log"));
-            let tail = wait(c, &log, o.timeout + std::time::Duration::from_secs(60))?;
-            let text = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-            let mut crashed = BTreeSet::new();
-            let complaint = read_tests(&text, dir, &mut s, &mut crashed);
-            // A package can fail without a test that does: it does not build, or it exits.
-            let failed = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| v["Action"] == "fail" && v["Test"].is_null());
-            if tail.contains("--timeout") || text.contains("panic: test timed out") || failed && s.tests.values().all(|t| t.0) {
-                s.ended = false;
-            }
-            s.tail = complaint.unwrap_or(tail);
+    let mut s = Side { ended: true, ..Side::default() };
+    for (i, (dir, packages)) in modules.iter().enumerate() {
+        let mut c = go(work, name)?;
+        c.args(["test", "-json", "-vet=off", "-count=1", "-buildvcs=false"]).arg(format!("-timeout={}s", o.timeout.as_secs().max(2) - 1)).args(packages).current_dir(tree.join(dir));
+        let log = work.join(format!("go-alone-{name}-{i}.log"));
+        let tail = wait(c, &log, o.timeout + std::time::Duration::from_secs(60))?;
+        let text = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let mut crashed = BTreeSet::new();
+        let complaint = read_tests(&text, dir, &mut s, &mut crashed);
+        // A package can fail without a test that does: it does not build, or it exits.
+        let failed = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| v["Action"] == "fail" && v["Test"].is_null());
+        if tail.contains("--timeout") || text.contains("panic: test timed out") || failed && s.tests.values().all(|t| t.0) {
+            s.ended = false;
         }
-        s.passes = s.tests.values().filter(|t| t.0).count();
-        Ok::<_, String>(s)
-    };
-    // One after the other: Go tests often listen on a fixed port.
-    trees.iter().enumerate().map(|(i, t)| one(t, format!("alone{i}"))).collect()
+        s.tail = complaint.unwrap_or(tail);
+    }
+    s.passes = s.tests.values().filter(|t| t.0).count();
+    Ok(s)
 }
 
 /// Matches the test functions of these tests.
@@ -922,29 +1050,99 @@ fn read_tests(text: &str, dir: &Path, s: &mut Side, crashed: &mut BTreeSet<(Path
     complaint
 }
 
-/// Reads a cover profile: `path/file.go:3.20,5.2 2 1` is a block of code and whether it ran.
+const ENDS: &str = "ends the process of the tests";
+
+/// Why the process of some tests ended.
+fn last_words(text: &str) -> String {
+    let said = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v["Output"].as_str().map(|o| o.trim().to_string())).find(|o| o.starts_with("panic: ") || o.starts_with("fatal error: "));
+    said.map_or(ENDS.to_string(), |s| format!("{ENDS}: {s}"))
+}
+
+/// Whether two names are of one test or its parts.
+fn same_test(a: &str, b: &str) -> bool {
+    split_test(a) == split_test(b)
+}
+
+/// The test that ended the process of a package's tests: the one whose code panicked, else the
+/// only one that was running.
+fn ended_by(text: &str, package: &str) -> Option<String> {
+    let events: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).filter(|v: &Value| v["Package"] == package).collect();
+    let said: Vec<&str> = events.iter().filter_map(|v| v["Output"].as_str()).collect();
+    if said.iter().any(|o| o.starts_with("panic: test timed out")) {
+        return None;
+    }
+    // The first goroutine shown is the one that failed.
+    let of_test = |o: &&str| {
+        let rest = o.trim_start_matches("created by ").rsplit('/').next()?.split_once('.')?.1;
+        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        (!o.starts_with('\t') && ["Test", "Example", "Fuzz"].iter().any(|w| name.starts_with(w))).then_some(name)
+    };
+    let at = said.iter().position(|o| o.starts_with("panic: ") || o.starts_with("fatal error: "));
+    let known = |name: &String| events.iter().any(|v| v["Test"] == name.as_str());
+    let named = at.and_then(|i| said[i..].iter().skip_while(|o| !o.starts_with("goroutine ")).skip(1).take_while(|o| !o.trim().is_empty() && !o.starts_with("goroutine ")).find_map(of_test)).filter(known);
+    let mut running: BTreeSet<&str> = BTreeSet::new();
+    for v in &events {
+        let Some(t) = v["Test"].as_str().filter(|t| !t.contains('/')) else { continue };
+        match v["Action"].as_str() {
+            Some("run" | "cont") => _ = running.insert(t),
+            Some("pass" | "skip" | "pause") => _ = running.remove(t),
+            _ => {}
+        }
+    }
+    named.or_else(|| (running.len() == 1).then(|| running.first().map(|t| t.to_string()))?).map(|t| format!("{package}.{t}"))
+}
+
+/// Reads a cover profile: `path/file.go:3.20,5.2 2 1` is a block of code and whether it ran. Each
+/// package's tests say it again for all blocks.
 fn read_cover(text: &str, module: &str, dir: &Path, s: &mut Side) {
+    let mut blocks: BTreeMap<(&str, &str), bool> = BTreeMap::new();
     for l in text.lines().skip(1) {
         let Some((file, rest)) = l.rsplit_once(':') else { continue };
+        let Some(at) = rest.split(' ').next() else { continue };
+        *blocks.entry((file, at)).or_default() |= !rest.ends_with(" 0");
+    }
+    // One that is all on a line, beside others there, that did not run (`if a { return b }`).
+    let mut never: Vec<(String, usize)> = Vec::new();
+    for ((file, at), ran) in blocks {
         let Some(rel) = file.strip_prefix(module).map(|f| f.trim_start_matches('/')) else { continue };
-        let mut it = rest.split([',', ' ']);
+        let mut it = at.split(',');
         let line = |s: Option<&str>| s.and_then(|p| p.split('.').next()).and_then(|n| n.parse::<usize>().ok());
         let (Some(from), Some(to)) = (line(it.next()), line(it.next())) else { continue };
-        let ran = it.next_back().is_some_and(|n| n != "0");
         let file = dir.join(rel).display().to_string();
         // The block's last line is often only its brace, which the next block shares.
         let lines = from..=to.saturating_sub(1).max(from);
         s.code.entry(file.clone()).or_default().extend(lines.clone());
+        if from == to && !ran {
+            never.push((file.clone(), from));
+        }
         let hit = s.ran.entry(file).or_default();
         if ran {
             hit.extend(lines);
         }
+    }
+    for (file, line) in never {
+        s.ran.entry(file).or_default().remove(&line);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_test_that_ended_the_process_is_found() {
+        let line = |action: &str, test: &str, output: &str| format!("{}\n", serde_json::json!({ "Action": action, "Package": "a/b", "Test": test, "Output": output }));
+        let start = line("run", "TestA", "") + &line("pause", "TestA", "") + &line("run", "TestB", "") + &line("run", "TestB/x", "");
+        let by = |rest: String| ended_by(&(start.clone() + &rest), "a/b");
+        // Only TestB was running.
+        assert_eq!(by(String::new()).as_deref(), Some("a/b.TestB"));
+        // A goroutine that TestA left behind.
+        let panic = ["panic: no\n", "\n", "goroutine 9 [running]:\n", "a/b.F()\n", "\t/a/b.go:3 +0x1\n", "created by a/b.TestA.func1 in goroutine 7\n"].map(|o| line("output", "TestB", o)).concat();
+        assert_eq!(by(panic).as_deref(), Some("a/b.TestA"));
+        // Two at once, and nothing says which.
+        assert_eq!(by(line("cont", "TestA", "")), None);
+        assert_eq!(by(line("output", "TestB", "panic: test timed out after 1m0s\n")), None);
+    }
 
     #[test]
     fn reads_tests_and_the_lines_that_ran() {
@@ -958,6 +1156,10 @@ mod tests {
         assert_eq!(read_tests("# a\n./a.go:3:1: undefined: x\n", Path::new(""), &mut s, &mut crashed).as_deref(), Some("./a.go:3:1: undefined: x"));
         read_cover("mode: set\nexample.com/a/b/c.go:3.20,5.2 2 1\nexample.com/a/b/c.go:7.2,9.3 1 0\n", "example.com/a", Path::new("x"), &mut s);
         assert_eq!(s.ran["x/b/c.go"].iter().copied().collect::<Vec<_>>(), [3, 4]);
+        // Line 1 has a block of its own that never ran; line 2 ran in the second package's tests.
+        let mut one = Side::default();
+        read_cover("mode: set\na/c.go:1.2,1.9 1 1\na/c.go:1.10,1.20 1 0\na/c.go:2.2,2.9 1 0\na/c.go:2.2,2.9 1 1\n", "a", Path::new(""), &mut one);
+        assert_eq!(one.ran["c.go"].iter().copied().collect::<Vec<_>>(), [2]);
         assert!(s.code["x/b/c.go"].contains(&8));
         let log = "{\"Action\":\"output\",\"Package\":\"a\",\"Test\":\"TestC\",\"Output\":\"fatal error: stack overflow\\n\"}\n{\"Action\":\"fail\",\"Package\":\"a\",\"Test\":\"TestC\"}\n{\"Action\":\"fail\",\"Package\":\"a\"}\n";
         read_tests(log, Path::new("m"), &mut s, &mut crashed);
@@ -1023,14 +1225,14 @@ mod tests {
 
     fn change(function: &str) -> Change {
         let f = super::super::classify::Function { name: function.into(), old: Some((1, 2)), new: Some((1, 2)), changed: true };
-        Change { path: "a.go".into(), kind: super::super::classify::Kind::Code(crate::syntax::Language::Go), functions: vec![f], declarations: vec![], outside: false, assigned: vec![], loose: vec![], old_lines: vec![], new_lines: vec![], is_new: false }
+        Change { path: "a.go".into(), kind: super::super::classify::Kind::Code(crate::syntax::Language::Go), functions: vec![f], ..Change::default() }
     }
 
     /// The kinds of reasons, with the old version run twice and later runs of both.
     fn judged(old: &[&str], again: &[&str], new: &[&str], more: &[(&[&str], &[&str])], c: &Change) -> Vec<&'static str> {
         let o = Options::new(PathBuf::new());
         let files = [c];
-        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch };
+        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch, skip: Default::default() };
         let (a, a2, b) = (recorded(old), recorded(again), recorded(new));
         let cut = Cut::of(&[&a, &a2, &b]);
         let mut runs = Runs { old: stage.compared(&a, &cut), again: stage.compared(&a2, &cut), new: stage.compared(&b, &cut), ..Runs::default() };
@@ -1066,9 +1268,9 @@ mod tests {
         let c = change("G");
         let o = Options::new(PathBuf::new());
         let files = [&c];
-        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch };
+        let stage = Stage { o: &o, work: Path::new(""), files: &files, all: false, how: How::Watch, skip: Default::default() };
         let run = |partial| Run { partial, side: Side { ended: true, ..Side::default() }, ..recorded(&[X]) };
-        let finished = |runs: [Run; 3]| stage.compare(runs, Path::new(""), Path::new("")).unwrap().finished();
+        let finished = |runs: [Run; 3]| stage.compare(runs, &[], Path::new(""), Path::new("")).unwrap().finished();
         assert!(finished([run(false), run(false), run(false)]));
         assert!(!finished([run(true), run(false), run(false)]));
         assert!(!finished([run(false), run(false), run(true)]));

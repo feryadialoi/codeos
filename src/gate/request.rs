@@ -48,12 +48,13 @@ pub struct Verdict {
 
 /// The reasons a model may weigh: a difference that was seen, or a new function that ran.
 pub fn can_ask(reasons: &[Reason]) -> bool {
-    !reasons.is_empty() && reasons.iter().all(|r| matches!(r.kind, "answer" | "definition" | "declaration" | "new") || (r.kind == "test" && r.new == "passes"))
+    !reasons.is_empty() && reasons.iter().all(|r| matches!(r.kind, "answer" | "definition" | "declaration" | "new" | "hint" | "gone-test") || (r.kind == "test" && r.new == "passes"))
 }
 
 /// Why a change is for a person whatever a model would say of it: it is large, or it takes away
 /// something an old test expects, which is wanted behavior somebody wrote down.
-fn for_a_person(diff: &str) -> Option<String> {
+/// `excused` are the tests that go together with the private function they call.
+fn for_a_person(diff: &str, excused: &[&str]) -> Option<String> {
     let (mut path, mut head, mut lines) = ("", false, 0);
     let (mut gone, mut put): (Vec<&str>, Vec<&str>) = Default::default();
     for l in diff.lines() {
@@ -76,7 +77,7 @@ fn for_a_person(diff: &str) -> Option<String> {
     if lines > MOST_LINES {
         return Some(format!("{lines} changed lines of code are more than a model is asked about ({MOST_LINES})"));
     }
-    for t in put {
+    for t in put.into_iter().chain(excused.iter().flat_map(|b| b.lines()).map(str::trim)) {
         if let Some(i) = gone.iter().position(|g| *g == t) {
             gone.swap_remove(i);
         }
@@ -141,7 +142,8 @@ pub fn ask(request: &str, diff: &str, reasons: &[Reason], question: Option<&Path
     if diff.len() + request.len() > MOST {
         return Some(Err("the change is too large to compare with the request".into()));
     }
-    if let Some(why) = for_a_person(diff) {
+    let excused: Vec<&str> = reasons.iter().filter(|r| r.kind == "gone-test").map(|r| r.old.as_str()).collect();
+    if let Some(why) = for_a_person(diff, &excused) {
         return Some(Err(why));
     }
     if let Some(file) = question {
@@ -175,16 +177,18 @@ mod tests {
     #[test]
     fn a_large_change_or_a_lost_expectation_is_for_a_person() {
         let of = |path: &str, lines: &str| format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n{lines}");
-        assert_eq!(for_a_person(&of("shop.py", "-x = 1\n+x = 2\n+# why\n+\n")), None);
-        assert_eq!(for_a_person(&of("shop.py", &"+x = 1\n".repeat(20))), None);
-        assert!(for_a_person(&of("shop.py", &"+x = 1\n".repeat(21))).unwrap().starts_with("21 changed lines"));
+        assert_eq!(for_a_person(&of("shop.py", "-x = 1\n+x = 2\n+# why\n+\n"), &[]), None);
+        assert_eq!(for_a_person(&of("shop.py", &"+x = 1\n".repeat(20)), &[]), None);
+        assert!(for_a_person(&of("shop.py", &"+x = 1\n".repeat(21)), &[]).unwrap().starts_with("21 changed lines"));
         // New tests and moved ones are fine, however long; an old expectation that is gone is not.
-        assert_eq!(for_a_person(&of("tests/test_shop.py", &"+assert f(1) == 1\n".repeat(50))), None);
-        assert_eq!(for_a_person(&of("tests/test_shop.py", "-assert f(1) == 1\n+    assert f(1) == 1\n")), None);
-        assert!(for_a_person(&of("tests/test_shop.py", "-assert f(1) == 1\n+assert f(1) == 2\n")).unwrap().contains("assert f(1) == 1"));
-        assert!(for_a_person(&of("shop_test.go", "-\tif got != 1 {\n")).is_some());
+        assert_eq!(for_a_person(&of("tests/test_shop.py", &"+assert f(1) == 1\n".repeat(50)), &[]), None);
+        assert_eq!(for_a_person(&of("tests/test_shop.py", "-assert f(1) == 1\n+    assert f(1) == 1\n"), &[]), None);
+        assert!(for_a_person(&of("tests/test_shop.py", "-assert f(1) == 1\n+assert f(1) == 2\n"), &[]).unwrap().contains("assert f(1) == 1"));
+        assert!(for_a_person(&of("shop_test.go", "-\tif got != 1 {\n"), &[]).is_some());
+        // Of a test that goes with the function it called, its own lines are expected to go.
+        assert_eq!(for_a_person(&of("tests/test_shop.py", "-def test_a():\n-    assert _f(1) == 1\n"), &["def test_a():\n    assert _f(1) == 1"]), None);
         // A removed line that looks like a file header still counts.
-        assert!(for_a_person(&of("tests/test_shop.py", "--- x == 1\n")).is_some());
+        assert!(for_a_person(&of("tests/test_shop.py", "--- x == 1\n"), &[]).is_some());
     }
 
     #[test]
