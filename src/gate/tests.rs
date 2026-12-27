@@ -402,3 +402,34 @@ fn a_table_in_a_class_in_a_class_is_compared() {
     let g = r.gate();
     assert!(g.reasons.iter().any(|r| r.kind == "definition" && r.function == "sql.py::Dialect.Tokenizer.WORDS"), "{}", text(&g));
 }
+
+#[test]
+fn one_input_is_enough_only_for_a_function_that_takes_none() {
+    if !has_pytest() {
+        return;
+    }
+    let of = |params: &str, calls: &str| {
+        let code = |body: &str| format!("def f({params}):\n    return {body}\n");
+        let r = Repo::new(&[("a.py", &code("1 + 2")), ("test_a.py", &format!("import a\n\ndef test_f():\n    {calls}\n"))]);
+        r.git(&["checkout", "-q", "-b", "work"]);
+        r.commit("f", &[("a.py", &code("2 + 1"))]);
+        r.gate()
+    };
+    assert!(of("", "a.f()").merge());
+    assert!(of("x", "a.f(object); a.f(int); a.f(str)").merge());
+    let g = of("x", "a.f(object)");
+    assert_eq!(g.reasons[0].text, "a.py::f changed and was compared on 1 input only", "{}", text(&g));
+}
+
+#[test]
+fn a_program_that_keeps_its_environment_gets_the_same_input_in_both_versions() {
+    if !has_pytest() {
+        return;
+    }
+    let code = "import os\n\nclass Console:\n    def __init__(self):\n        self.environ = os.environ\n\n    def show(self, x):\n        return str(x)\n";
+    let r = Repo::new(&[("a.py", code), ("test_a.py", "import a\n\ndef test_a():\n    assert [a.Console().show(x) for x in (1, 2, 3)] == ['1', '2', '3']\n")]);
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.commit("Tidy", &[("a.py", &code.replace("        return str(x)\n", "        text = str(x)\n        return text\n"))]);
+    let g = r.gate();
+    assert!(g.merge(), "{}", text(&g));
+}

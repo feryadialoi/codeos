@@ -426,7 +426,7 @@ pub fn judge(files: &[&Change], runs: &Runs) -> (Vec<Reason>, Evidence) {
             && f.new.is_some()
             && !is_different
         {
-            let inputs = same.max(usize::from(same > 0 && a.values().any(|r| r.input.is_empty())) * ENOUGH);
+            let inputs = same.max(usize::from(same > 0 && a.values().any(|r| r.source != Source::Definition && r.input.is_empty())) * ENOUGH);
             if inputs == 0 && unsteady > 0 {
                 unchecked.push(Reason::new("unsteady", format!("{name} answers differently each time it runs")));
             } else if inputs == 0 {

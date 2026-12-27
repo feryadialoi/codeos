@@ -1316,7 +1316,9 @@ def _code_lines(code, into):
 
 # The changed lines of each file: only the code that holds one is watched, and only until its
 # changed lines have all run, so that the rest keeps its speed.
-CHANGED = {f: {n for a, b in of for n in range(a, b + 1)} for f, of in json.loads(os.environ.get("GATE_LINES", "{}")).items()}
+# Taken out of the environment: the two versions have other lines, and a program that keeps its
+# environment in a value would get another input in each.
+CHANGED = {f: {n for a, b in of for n in range(a, b + 1)} for f, of in json.loads(os.environ.pop("GATE_LINES", "{}")).items()}
 _left = {}
 
 
