@@ -46,9 +46,10 @@ pub struct Verdict {
     pub why: String,
 }
 
-/// The reasons a model may weigh: a difference that was seen, or a new function that ran.
+/// The reasons a model may weigh: a difference that was seen, or a new function that ran. A test
+/// that was written to find a difference and fails with the change shows one; nobody relied on it.
 pub fn can_ask(reasons: &[Reason]) -> bool {
-    !reasons.is_empty() && reasons.iter().all(|r| matches!(r.kind, "answer" | "definition" | "declaration" | "new" | "hint" | "gone-test") || (r.kind == "test" && r.new == "passes"))
+    !reasons.is_empty() && reasons.iter().all(|r| matches!(r.kind, "answer" | "definition" | "declaration" | "new" | "hint" | "gone-test") || (r.kind == "test" && (r.new == "passes" || r.written && r.new.starts_with("fails"))))
 }
 
 /// Why a change is for a person whatever a model would say of it: it is large, or it takes away
@@ -97,7 +98,7 @@ pub fn would_ask(request: &str, diff: &str, reasons: &[Reason]) -> bool {
     !request.trim().is_empty() && diff.len() + request.len() <= MOST && for_a_person(diff, &excused(reasons)).is_none()
 }
 
-fn body(request: &str, diff: &str, reasons: &[Reason]) -> Value {
+fn body(request: &str, diff: &str, reasons: &[Reason], written: &[(String, String)]) -> Value {
     let mut seen = String::new();
     for (i, r) in reasons.iter().enumerate() {
         if r.function.is_empty() {
@@ -105,6 +106,14 @@ fn body(request: &str, diff: &str, reasons: &[Reason]) -> Value {
         } else {
             seen.push_str(&format!("{}. {}\n   input: {}\n   old: {}\n   new: {}\n", i + 1, r.function, r.input, r.old, r.new));
         }
+    }
+    // What such a test did is only in its code.
+    let mut tests = String::new();
+    if reasons.iter().any(|r| r.kind == "test" && r.written) {
+        for (path, code) in written {
+            tests.push_str(&format!("<file path={path:?}>\n{code}\n</file>\n"));
+        }
+        tests = format!("\n\n<written_tests>\nA program had these written to find a difference; they are no part of the project or of the change. They were made from the old version's behavior, so one that fails shows a difference and does not say which version is right.\n{tests}</written_tests>");
     }
     json!({
         "model": MODEL,
@@ -123,7 +132,7 @@ fn body(request: &str, diff: &str, reasons: &[Reason]) -> Value {
                 "additionalProperties": false
             } }
         },
-        "messages": [{ "role": "user", "content": format!("<request>\n{request}\n</request>\n\n<diff>\n{diff}\n</diff>\n\n<differences>\n{seen}</differences>") }]
+        "messages": [{ "role": "user", "content": format!("<request>\n{request}\n</request>\n\n<diff>\n{diff}\n</diff>\n\n<differences>\n{seen}</differences>{tests}") }]
     })
 }
 
@@ -141,7 +150,7 @@ fn read(v: &Value) -> Result<Verdict, String> {
 
 /// Asks the model, or None when there is no key. With `question` the request to the model is
 /// written to that file instead, and nothing is sent.
-pub fn ask(request: &str, diff: &str, reasons: &[Reason], question: Option<&Path>) -> Option<Result<Verdict, String>> {
+pub fn ask(request: &str, diff: &str, reasons: &[Reason], written: &[(String, String)], question: Option<&Path>) -> Option<Result<Verdict, String>> {
     let key = std::env::var("ANTHROPIC_API_KEY").ok().filter(|k| !k.is_empty());
     if key.is_none() && question.is_none() {
         return None;
@@ -156,16 +165,27 @@ pub fn ask(request: &str, diff: &str, reasons: &[Reason], question: Option<&Path
         return Some(Err(why));
     }
     if let Some(file) = question {
-        let written = std::fs::write(file, format!("{:#}\n", body(request, diff, reasons)));
+        let written = std::fs::write(file, format!("{:#}\n", body(request, diff, reasons, written)));
         return Some(Err(written.map_or_else(|e| format!("{}: {e}", file.display()), |()| format!("the question is in {} and was not sent", file.display()))));
     }
-    let answer = crate::ai::send(&key?, &body(request, diff, reasons), 300, &AtomicBool::new(false));
+    let answer = crate::ai::send(&key?, &body(request, diff, reasons, written), 300, &AtomicBool::new(false));
     Some(answer.and_then(|v| read(&v.unwrap_or_default())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_written_test_may_be_weighed_and_its_code_is_shown() {
+        let mut r = Reason { new: "fails".into(), ..Reason::new("test", "test t fails with the change") };
+        assert!(!can_ask(std::slice::from_ref(&r)));
+        let files = [("t.py".to_string(), "def test_t(): pass".to_string())];
+        let asked = |r: &Reason| body("a", "b", std::slice::from_ref(r), &files).to_string().contains("def test_t");
+        assert!(!asked(&r));
+        r.written = true;
+        assert!(can_ask(std::slice::from_ref(&r)) && asked(&r));
+    }
 
     fn answer(stop: &str, text: Value) -> Value {
         json!({ "stop_reason": stop, "content": [{ "type": "text", "text": text.to_string() }] })

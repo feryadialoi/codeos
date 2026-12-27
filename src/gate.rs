@@ -209,7 +209,7 @@ pub fn run(o: &Options) -> Result<Report, String> {
     }
     if request::can_ask(&report.reasons) {
         let diff = trees::git(&top, &["diff", "--no-color", "--no-ext-diff", &base, &merged])?;
-        match request::ask(&report.request, &diff, &report.reasons, o.question.as_deref()) {
+        match request::ask(&report.request, &diff, &report.reasons, report.written.as_ref().map_or(&[], |w| w.files.as_slice()), o.question.as_deref()) {
             None => {}
             Some(Ok(v)) => {
                 if v.as_requested {
