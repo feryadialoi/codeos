@@ -333,7 +333,7 @@ fn main() -> io::Result<()> {
                     app.message = said;
                 }
             }
-            term.draw(|frame| ui::draw(frame, &mut app))?;
+            ui::draw_at_once(&mut term, |frame| ui::draw(frame, &mut app))?;
             // A block cursor in vim Normal and Visual modes, a bar while typing.
             if app.block_cursor() != block {
                 block = app.block_cursor();

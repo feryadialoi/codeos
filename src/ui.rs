@@ -27,6 +27,23 @@ pub(crate) fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
         .title(title)
 }
 
+/// Draws a frame that the terminal shows in one step, with the cursor hidden until it is at
+/// its place. Changed cells are written by moving the cursor to them, and a terminal that
+/// shows those moves makes it jump over the screen (Rex's Blaze effect draws a trail to each).
+pub fn draw_at_once<W: std::io::Write>(
+    term: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<W>>,
+    render: impl FnOnce(&mut Frame),
+) -> std::io::Result<()> {
+    use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+    use ratatui::crossterm::{execute, queue};
+    queue!(term.backend_mut(), BeginSynchronizedUpdate)?;
+    term.hide_cursor()?;
+    let drawn = term.draw(render).map(|_| ());
+    // Also after a failed frame, so the terminal does not wait for the rest of it.
+    execute!(term.backend_mut(), EndSynchronizedUpdate)?;
+    drawn
+}
+
 pub fn draw(frame: &mut Frame, app: &mut App) {
     app.zen_check();
     // Zen mode: no status bar, Explorer or tabs.
@@ -2240,6 +2257,24 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_is_shown_at_once_with_the_cursor_hidden_until_its_place() {
+        use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend};
+        let viewport = Viewport::Fixed(Rect::new(0, 0, 20, 5));
+        let mut out = Vec::new();
+        let mut term = Terminal::with_options(CrosstermBackend::new(&mut out), TerminalOptions { viewport }).unwrap();
+        draw_at_once(&mut term, |f| {
+            f.render_widget(Paragraph::new("one\n\ntwo"), f.area());
+            f.set_cursor_position(Position::new(4, 1));
+        })
+        .unwrap();
+        drop(term);
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.starts_with("\x1b[?2026h\x1b[?25l"), "{out:?}");
+        assert!(out.ends_with("\x1b[?25h\x1b[2;5H\x1b[?2026l"), "{out:?}");
+        assert_eq!(out.matches("\x1b[?25h").count(), 1, "{out:?}");
+    }
 
     #[test]
     fn a_passing_summary_is_not_a_failure() {
