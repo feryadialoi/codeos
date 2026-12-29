@@ -207,6 +207,32 @@ pub(crate) fn karate_command(root: &Path, targets: &[String]) -> Result<String, 
     Err("Can't run Karate here: no pom.xml (Maven) in the project and no karate command on PATH".into())
 }
 
+/// The tests/ target a Rust file belongs to, and its module in there or in the crate
+/// (`a::b::`, empty for a crate's own file). src/a/b.rs is module a::b. tests/foo.rs is the
+/// target foo, and so is tests/foo/main.rs; the other files in tests/foo/ are modules of it.
+/// A file in a folder that is no target (tests/common/mod.rs) has none: any target may use it.
+pub(crate) fn rust_target(root: &Path, rel: &Path) -> (Option<String>, String) {
+    let module = |rel: &Path| {
+        let m = rel.with_extension("").to_string_lossy().replace('/', "::");
+        let m = m.strip_suffix("::mod").unwrap_or(&m);
+        if matches!(m, "main" | "lib") { String::new() } else { format!("{m}::") }
+    };
+    let Ok(inside) = rel.strip_prefix("tests") else {
+        return (None, module(rel.strip_prefix("src").unwrap_or(rel)));
+    };
+    let mut parts = inside.components();
+    let first = parts.next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
+    let rest = parts.as_path();
+    if rest.as_os_str().is_empty() {
+        return (Some(first.trim_end_matches(".rs").to_string()), String::new());
+    }
+    let tests = root.join("tests");
+    if tests.join(&first).join("main.rs").is_file() || tests.join(format!("{first}.rs")).is_file() {
+        return (Some(first), module(rest));
+    }
+    (None, module(inside))
+}
+
 /// The shell command that runs the tests, and a label for it. `rel` is the file's path
 /// inside `root`.
 pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: usize, scope: Scope) -> Result<(String, String), String> {
@@ -215,17 +241,8 @@ pub fn command(language: Language, root: &Path, rel: &Path, text: &str, line: us
     let none_here = || "No test at the cursor. Run File Tests runs the whole file.".to_string();
     match language {
         Language::Rust => {
-            // tests/foo.rs is its own test target; src/a/b.rs is module a::b.
-            let mut target = String::new();
-            let module = if let Ok(t) = rel.strip_prefix("tests") {
-                target = format!(" --test {}", t.with_extension("").to_string_lossy());
-                String::new()
-            } else {
-                let m = rel.strip_prefix("src").unwrap_or(rel).with_extension("");
-                let m = m.to_string_lossy().replace('/', "::");
-                let m = m.trim_end_matches("::mod").to_string();
-                if matches!(m.as_str(), "main" | "lib") { String::new() } else { format!("{m}::") }
-            };
+            let (target, module) = rust_target(root, rel);
+            let target = target.map(|t| format!(" --test {t}")).unwrap_or_default();
             match scope {
                 Scope::Here => {
                     let name = rust_test(&lines, line).ok_or_else(none_here)?;
@@ -458,6 +475,28 @@ mod tests {
     }
 
     const RUST: &str = "fn helper() {}\n\n#[test]\nfn adds() {\n    assert_eq!(1, 1);\n}\n";
+
+    #[test]
+    fn a_rust_test_in_a_folder_runs_in_its_target() {
+        let root = std::env::temp_dir().join(format!("codeos-testrun-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for file in ["tests/resume.rs", "tests/resume/discord.rs", "tests/acp/main.rs", "tests/acp/editor/mod.rs", "tests/common/mod.rs"] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), RUST).unwrap();
+        }
+        let run = |rel: &str, scope| command(Language::Rust, &root, Path::new(rel), RUST, 4, scope).unwrap().0;
+        assert_eq!(run("tests/resume.rs", Scope::Here), "cargo test --test resume 'adds'");
+        assert_eq!(run("tests/resume.rs", Scope::File), "cargo test --test resume");
+        assert_eq!(run("tests/resume/discord.rs", Scope::Here), "cargo test --test resume 'adds'");
+        assert_eq!(run("tests/resume/discord.rs", Scope::File), "cargo test --test resume 'discord::'");
+        assert_eq!(run("tests/acp/main.rs", Scope::Here), "cargo test --test acp 'adds'");
+        assert_eq!(run("tests/acp/main.rs", Scope::File), "cargo test --test acp");
+        assert_eq!(run("tests/acp/editor/mod.rs", Scope::File), "cargo test --test acp 'editor::'");
+        // Shared by the targets, and none itself.
+        assert_eq!(run("tests/common/mod.rs", Scope::Here), "cargo test 'adds'");
+        assert_eq!(run("tests/common/mod.rs", Scope::File), "cargo test 'common::'");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn finds_the_test_under_the_cursor() {
