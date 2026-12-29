@@ -209,7 +209,7 @@ pub fn view_text(heading: &[String], name_status: &str, diff: &str, hint: &str) 
             (!paths.is_empty()).then(|| (status, paths.join(" → ")))
         })
         .collect();
-    t.push_str(&format!("#\n# {} files changed. {hint}\n", files.len()));
+    t.push_str(&format!("#\n# {} file{} changed. {hint}\n", files.len(), if files.len() == 1 { "" } else { "s" }));
     for (status, shown) in &files {
         t.push_str(&format!("#   {status}  {shown}\n"));
     }
@@ -584,7 +584,7 @@ fn commit_view(top: &Path, hash: &str) -> Result<(String, String), String> {
     let args = ["show", "--no-color", "--no-ext-diff", "--format=", "-M", "--diff-merges=first-parent"];
     let names = git(top, &[&args[..], &["--name-status", hash]].concat()).unwrap_or_default();
     let diff = git(top, &[&args[..], &[hash]].concat()).unwrap_or_default();
-    let text = view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · ]c [c hunks");
+    let text = view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · F7 next change");
     Ok((format!("Commit {}", f[0]), text))
 }
 
@@ -602,7 +602,7 @@ fn compare_view(top: &Path, reference: &str) -> Result<String, String> {
         }
     }
     let heading = vec![format!("Working tree compared with {reference}")];
-    Ok(view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · ]c [c hunks · r refresh"))
+    Ok(view_text(&heading, &names, &diff, "Enter on a file: its diff · Enter in a diff: the file · F7 next change · r refresh"))
 }
 
 /// "current · 3 days ago · subject" for a branch row.
@@ -774,9 +774,9 @@ pub(crate) mod tests {
         (title.to_string(), lines.iter().map(|l| l.to_string().trim_end().to_string()).collect())
     }
 
-    /// Whether a preview shows `text` as an added line (after its line numbers and sign).
+    /// Whether a preview shows `text` as a line of code (after its line number).
     pub(crate) fn shows_added(shown: &[String], text: &str) -> bool {
-        shown.iter().any(|l| l.ends_with(&format!("+ {text}")))
+        shown.iter().any(|l| l.ends_with(&format!("   {text}")))
     }
 
     pub(crate) fn text(app: &App) -> String {
@@ -816,7 +816,9 @@ pub(crate) mod tests {
         a.editor().unwrap().go_to_line(row, 0);
         keys(&mut a, "<cr>");
         let e = a.current().unwrap();
-        assert_eq!(t.lines().nth(e.line_of(e.cursor)), Some("diff --git a/b.txt b/b.txt"));
+        // Its header lines are one row, which the cursor rests on the last line of.
+        let m = crate::diffview::model(e);
+        assert_eq!(m.row_of(false, e.line_of(e.cursor)), m.row_of(false, diff_start(&t, "b.txt").unwrap()));
         let four = t.lines().position(|l| l == "+four").unwrap();
         a.editor().unwrap().go_to_line(four, 0);
         keys(&mut a, "<cr>");

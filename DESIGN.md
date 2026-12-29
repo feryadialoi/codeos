@@ -1014,6 +1014,17 @@ unified diff, so staging, accepting, comments and Enter read it as before; side 
 cursor rests on one line per row (the added one of a pair), so j and k move a row at a time.
 A .patch file opened from disk is still edited as text.
 
+Changed (2026-12-29, "i dont like to see so many symbol there", with JetBrains' diff as the
+model; `specs/diff-view.md`): git's symbols are gone from every diff. A file's header lines are
+one row (path, what happened in words, the change the cursor is in), `@@` is "7 unchanged
+lines, in fn draw", and colors say the rest: green came, blue changed, gray went. `+` and `-`
+show only where `COLORTERM` does not promise true color. The tab's text is still git's diff;
+`src/diffview.rs` maps its lines to rows, so a `@@` line at a file's top, or with nothing left
+out before it, has no row. Enter on unchanged lines puts them into the hunk below as context,
+read from the old file's blob, so the text stays a patch and `s` still stages one hunk. A
+review does not open them: its hunks are known by their lines, and it leaves decided hunks out.
+F7 and Shift+F7 go between changes, not hunks. Lists of files use words for M, A and U.
+
 Built: **Source Control as a tree** (2026-12-06). The changed files show under their folders
 in each section (MERGE CHANGES, STAGED, CHANGES), folders before files, by name; a folder
 holding only one folder shares its row (`src/git`). `h`/`l` and Enter close and open a

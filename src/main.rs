@@ -34,6 +34,7 @@ mod daemon;
 mod deps;
 mod dap;
 mod db;
+mod diffhead;
 mod diffview;
 mod debug;
 mod docs;

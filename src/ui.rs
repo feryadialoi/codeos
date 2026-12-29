@@ -464,14 +464,19 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
                 // The tree shows the folder above the file; the list after its name.
                 let dir = if scm.list { path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() } else { String::new() };
                 let icon = app.icons.file(path);
-                Line::from(vec![
+                let mut line = Line::from(vec![
                     Span::raw(format!("   {}", "  ".repeat(*depth))),
                     Span::styled(icon.glyph, Style::default().fg(icon.color)),
                     Span::raw(" "),
                     Span::styled(name, Style::default().fg(color)),
                     Span::styled(if dir.is_empty() { String::new() } else { format!("  {dir}") }, Style::default().fg(DIM)),
-                    Span::styled(format!(" {status}"), Style::default().fg(color)),
-                ])
+                ]);
+                // What happened to it, when the whole word fits; its color says it too.
+                let word = format!("  {}", crate::diffhead::word(*status));
+                if line.width() + word.len() <= inner.width as usize {
+                    line.push_span(Span::styled(word, Style::default().fg(DIM)));
+                }
+                line
             }
         };
         if i == scm.selected {
@@ -1105,7 +1110,7 @@ fn severity_color(severity: u8) -> Color {
 /// A diagnostic's message for the end of a line: two spaces, a marker and the first line of
 /// the message, cut with an ellipsis to fit `free` columns. None when it would not fit.
 /// `text` cut to `room` columns, ending in … when cut.
-fn cut_to(text: &str, room: usize) -> String {
+pub(crate) fn cut_to(text: &str, room: usize) -> String {
     if crate::editor::text_width(text) <= room {
         return text.to_string();
     }

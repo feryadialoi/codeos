@@ -22,7 +22,7 @@ The cursor starts on the first hunk.
 1. Press `a` to accept the hunk. CodeOS applies it to the files in your checkout.
 2. The cursor moves to the next hunk. Press `x` to reject it. The hunk is hidden from the review.
 3. Press `A` to accept every hunk of the file under the cursor, or `X` to reject every hunk of it.
-4. Press `]c` and `[c` to move to the next and previous hunk.
+4. Press `F7` and `Shift+F7` (or `]c` and `[c`) to move to the next and previous change.
 5. Press `r` to read the agent's work again. Hunks you already decided stay hidden, so you see only what is new.
 
 What happens to your files:
@@ -43,16 +43,16 @@ When a hunk is nearly right, ask the agent to change it.
 You see the comment under the hunk:
 
 ```
-# ▸ #1 open: use a TAX constant instead of 11
+ ▸ #1 open: use a TAX constant instead of 11
 ```
 
 3. Tell the agent you left comments. The agent reads them, changes its work, and marks each one done with a reply.
 4. Press `r` in the review. When the agent changed the hunk, the comment moves to the heading with the reply:
 
 ```
-# Comments on hunks that changed since:
-# ▸ #1 lib.rs:1 done: use a TAX constant instead of 11
-#   agent: added const TAX, total uses it
+ Comments on hunks that changed since:
+ ▸ #1 lib.rs:1 done: use a TAX constant instead of 11
+   agent: added const TAX, total uses it
 ```
 
 Comments are saved per branch in the repository's shared git folder (`<git common dir>/codeos/review/<branch>.json`). They never show in a diff or a commit.
@@ -121,7 +121,7 @@ The status bar says `Removed 1 annotation`. If there is none on the line, you se
 | `a` / `x` | same | In the review: accept or reject the hunk |
 | `A` / `X` | same | In the review: accept or reject every hunk of the file |
 | `c` | same | In the review: comment on the hunk |
-| `]c` `[c` | same | In the review: next or previous hunk |
+| `F7` / `Shift+F7`, `]c` `[c` | same | In the review: next or previous change |
 | `r` | same | In the review: read the agent's work again |
 | `Space N` | "Agent: Annotate Lines..." | Annotate the line or the selected lines |
 | | "Agent: Remove Annotations on Line" | Remove the annotations on the cursor's line |

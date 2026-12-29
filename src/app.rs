@@ -2122,18 +2122,21 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, ev: KeyEvent) {
-        // A diff side by side: the cursor rests on one line of each row (see diffview::snap).
-        let diff_before = (self.focus == Focus::Editor && self.diff_split_shown)
-            .then(|| self.current().filter(|e| crate::diffview::is_view(e)).map(|e| e.line_of(e.cursor)))
+        // A diff: the cursor rests on one line of each row (see diffview::snap).
+        let diff_before = (self.focus == Focus::Editor)
+            .then(|| self.current().filter(|e| crate::diffview::is_view(e)).map(|e| (e.line_of(e.cursor), e.file.text.clone())))
             .flatten();
         self.key_dispatch(ev);
-        if let Some(before) = diff_before
+        if let Some((before, text)) = diff_before
             && self.focus == Focus::Editor
             && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal)
-            && let Some(e) = self.editor()
-            && crate::diffview::is_view(e)
+            && self.current().is_some_and(crate::diffview::is_view)
         {
-            crate::diffview::snap(e, before, true);
+            let split = self.diff_split_shown;
+            let Some(e) = self.editor() else { return };
+            // In another text (lines opened, a hunk staged) the line before says nothing.
+            let before = e.file.text.is_instance(&text).then_some(before);
+            crate::diffview::snap(e, before, split);
         }
     }
 
@@ -2283,6 +2286,24 @@ impl App {
                 'r' => Action::RenamePath,
                 _ => Action::DeletePath,
             });
+            return;
+        }
+        // Any diff tab: F7 and ⇧F7 go to the next and previous change, as ]c and [c do.
+        if self.focus == Focus::Editor
+            && matches!(chord.mods, 0 | crate::keymap::SHIFT)
+            && chord.key == KeyCode::F(7)
+            && self.current().is_some_and(crate::diffview::is_view)
+        {
+            self.jump_diff_hunk(chord.mods == 0, 1);
+            return;
+        }
+        // Any diff tab: Enter on a row of unchanged lines opens them.
+        if self.focus == Focus::Editor
+            && chord.mods == 0
+            && chord.key == KeyCode::Enter
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+            && self.diff_unfold()
+        {
             return;
         }
         // Merge conflicts: in a conflict ⌥1 ⌥2 ⌥3 ⌥0 ⌥⏎ choose (they go to tabs and Code

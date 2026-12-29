@@ -4686,8 +4686,8 @@ mod tests {
         a.show_view("Compare main", diff, crate::gitview::View::Compare("main".into()), Some(0));
         a.diff_split_shown = true;
         let line = |a: &App| a.current().unwrap().line_of(a.current().unwrap().cursor);
-        // Rows: header lines, @@, (a 1 | a 3), (b 2 | b 4), ( | c 5), x.
-        keys(&mut a, "4j");
+        // Rows: the file, (a 1 | a 3), (b 2 | b 4), ( | c 5), x.
+        keys(&mut a, "j");
         assert_eq!(line(&a), 6, "the first pair rests on its added line");
         keys(&mut a, "j");
         assert_eq!(line(&a), 7);
@@ -4699,6 +4699,100 @@ mod tests {
         assert_eq!(line(&a), 8);
         keys(&mut a, "kk");
         assert_eq!(line(&a), 6);
+    }
+
+    #[test]
+    fn j_and_k_visit_every_row_of_a_diff_both_ways() {
+        // spec: diff-view.AC-005
+        let diff = "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -3,3 +3,3 @@\n a\n-b\n-c\n+B\n+C\n@@ -9,2 +9,1 @@\n i\n-j\ndiff --git a/z b/z\nindex 1..2 100644\n--- a/z\n+++ b/z\n@@ -1 +1 @@\n-1\n+2\n";
+        for split in [false, true] {
+            let mut a = app("x\n", 0);
+            a.show_view("Compare main", diff, crate::gitview::View::Compare("main".into()), Some(0));
+            a.diff_split_shown = split;
+            let row = |a: &App| {
+                let e = a.current().unwrap();
+                crate::diffview::model(e).row_of(split, e.line_of(e.cursor))
+            };
+            let mut walk = |key: &str| {
+                let mut rows = vec![row(&a)];
+                loop {
+                    keys(&mut a, key);
+                    if row(&a) == *rows.last().unwrap() {
+                        return rows;
+                    }
+                    rows.push(row(&a));
+                    assert!(rows.len() < 40, "{rows:?}");
+                }
+            };
+            let down = walk("j");
+            let mut up = walk("k");
+            up.reverse();
+            assert_eq!(down, up, "split {split}");
+            // The file, fold, 5 or 3 lines, fold, 2 lines, (space) file (sides) and 2 or 1 lines.
+            assert_eq!(down.len(), if split { 10 } else { 13 }, "split {split}: {down:?}");
+        }
+    }
+
+    #[test]
+    fn a_diff_opens_its_unchanged_lines_and_stages_one_hunk() {
+        // spec: diff-view.AC-006, diff-view.AC-008, diff-view.AC-009
+        use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        let key = |a: &mut App, code, mods| {
+            a.handle(Event::Key(KeyEvent::new(code, mods)));
+        };
+        let dir = crate::gitview::tests::repo();
+        let git = |args: &[&str]| crate::gitview::git(&dir, args).unwrap();
+        let lines = |change: bool| (1..=30).map(|i| if change && [2, 4, 25].contains(&i) { format!("L{i}\n") } else { format!("l{i}\n") }).collect::<String>();
+        std::fs::write(dir.join("a.txt"), lines(false)).unwrap();
+        git(&["add", "a.txt"]);
+        std::fs::write(dir.join("a.txt"), lines(true)).unwrap();
+        std::fs::write(dir.join("new.txt"), "n\n").unwrap();
+        let mut a = crate::gitview::tests::app_in(&dir, "a.txt");
+        a.run(crate::keymap::Action::ShowSourceControl);
+        let shown = |a: &mut App| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 40)).unwrap();
+            term.draw(|f| crate::ui::draw(f, a)).unwrap();
+            let b = term.backend().buffer().clone();
+            (0..40).map(|y| (0..110).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect::<String>()
+        };
+        let screen = shown(&mut a);
+        assert!(screen.contains("a.txt  Modified") && screen.contains("new.txt  New file"), "{screen}");
+        let row = a.scm.rows.iter().position(|r| matches!(r, crate::scm::Row::File { rel, staged: false, .. } if rel == "a.txt")).unwrap();
+        a.scm.selected = row;
+        a.scm_open_diff();
+        a.focus = crate::app::Focus::Editor;
+        let here = |a: &App| {
+            let e = a.current().unwrap();
+            e.file.text.line(e.line_of(e.cursor)).to_string()
+        };
+        // Two changes in one hunk, then the third.
+        let f7 = |a: &mut App| key(a, KeyCode::F(7), KeyModifiers::NONE);
+        f7(&mut a);
+        assert_eq!(here(&a), "-l2\n");
+        f7(&mut a);
+        assert_eq!(here(&a), "-l4\n");
+        f7(&mut a);
+        assert_eq!(here(&a), "-l25\n");
+        key(&mut a, KeyCode::F(7), KeyModifiers::SHIFT);
+        assert_eq!(here(&a), "-l4\n");
+        let screen = shown(&mut a);
+        assert!(screen.contains("14 unchanged lines") && screen.contains("change 2 of 3"), "{screen}");
+        // To the row of unchanged lines, and open it.
+        let fold = a.current().unwrap().file.text.to_string().lines().enumerate().filter(|(_, l)| l.starts_with("@@")).nth(1).unwrap().0;
+        a.editor().unwrap().go_to_line(fold, 0);
+        keys(&mut a, "<cr>");
+        assert_eq!(here(&a), " l8\n");
+        let screen = shown(&mut a);
+        assert!(!screen.contains("unchanged") && screen.contains("  15   l15"), "{screen}");
+        // s stages the last change only, and the tab shows what is left.
+        f7(&mut a);
+        assert_eq!(here(&a), "-l25\n");
+        keys(&mut a, "s");
+        let staged = git(&["show", ":a.txt"]);
+        assert!(staged.contains("L25\n") && staged.contains("l2\n") && staged.contains("l4\n"), "{staged}");
+        let screen = shown(&mut a);
+        assert!(screen.contains("2 changes") || screen.contains("of 2"), "{screen}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -5428,6 +5522,14 @@ mod tests {
         assert_eq!(a.current().unwrap().file.review_of.as_deref(), Some("agent"));
         let view = text(&a);
         assert!(view.contains("# 3 hunks in 2 files."), "{view}");
+        // spec: diff-view.AC-007
+        // Enter on the lines between two hunks opens nothing here.
+        let (first, second) = (a.current().unwrap().line_of(a.current().unwrap().cursor), view.lines().enumerate().filter(|(_, l)| l.starts_with("@@")).nth(1).unwrap().0);
+        a.editor().unwrap().go_to_line(second, 0);
+        keys(&mut a, "<cr>");
+        assert_eq!(text(&a), view);
+        assert!(a.message.as_deref().unwrap().contains("shows the changes only"), "{:?}", a.message);
+        a.editor().unwrap().go_to_line(first, 0);
         // The cursor starts on the first hunk (+B); a takes it into this checkout.
         keys(&mut a, "a");
         assert_eq!(std::fs::read_to_string(dir.join("a.rs")).unwrap(), LONG.replace("b\n", "B\n"));

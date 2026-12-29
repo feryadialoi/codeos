@@ -461,13 +461,16 @@ impl App {
         self.show_review(key);
     }
 
-    /// ]c and [c in a diff or review tab: the next or previous `@@` line, wrapping.
+    /// ]c and [c, F7 and ⇧F7 in a diff or review tab: the next or previous change, wrapping.
     pub fn jump_diff_hunk(&mut self, forward: bool, n: usize) {
+        let split = self.diff_split_shown;
         let Some(e) = self.editor() else { return };
-        let text = e.file.text.to_string();
-        let starts: Vec<usize> = text.lines().enumerate().filter(|(_, l)| l.starts_with("@@")).map(|(i, _)| i).collect();
+        let model = crate::diffview::model(e);
+        // Where the cursor rests on each change's first row.
+        let rows = model.rows(split);
+        let starts: Vec<usize> = model.changes().into_iter().map(|l| rows[model.row_of(split, l)].line()).collect();
         if starts.is_empty() {
-            self.message = Some("No hunks here".into());
+            self.message = Some("No changes here".into());
             return;
         }
         let mut line = e.line_of(e.cursor);
@@ -482,7 +485,7 @@ impl App {
         }
         e.go_to_line(line, 0);
         self.follow_cursor = true;
-        self.message = Some(format!("Hunk {} of {}", index + 1, starts.len()));
+        self.message = Some(format!("Change {} of {}", index + 1, starts.len()));
     }
 }
 

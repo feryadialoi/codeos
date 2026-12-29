@@ -50,10 +50,12 @@ If the file has unsaved edits, save it first: hunks compare the saved file with 
 ## 5. Read a diff
 
 1. In Source Control, move to a file and press Enter. Its diff opens in a tab.
-2. Removed lines are on red, added lines are on green, both in their syntax colors. Changed words are brighter. You see old and new line numbers.
-3. When the window is 160 columns or wider, the diff is side by side: old on the left, new on the right. On a narrow window it is one column.
+2. The first row names the file, what happened to it, and which change the cursor is in. Added lines are on green, changed lines on blue with the changed words brighter, deleted lines on gray. In one column, a changed line shows as the old line on gray with the new one on blue under it.
+3. When the window is 160 columns or wider, the diff is side by side: Before on the left, Now on the right. On a narrow window it is one column.
 4. Press `t` to switch between side by side and one column. The command name is "View: Diff Side by Side or One Column".
-5. Press Enter on a diff line to open the file at that line.
+5. Press `F7` to go to the next change and `Shift+F7` to the previous one. `]c` and `[c` do the same.
+6. Between changes a row says how many lines did not change, for example "7 unchanged lines". Press Enter on it to show them.
+7. Press Enter on a diff line to open the file at that line.
 
 ## 6. Stage, discard and commit
 
@@ -161,6 +163,7 @@ CodeOS does not let you commit while files are still under MERGE CHANGES.
 | `Space o` | | Focus Source Control, or back to the file or diff |
 | `s` `a` `d` `c` `p` `P` | same | In Source Control: stage, stage all, discard, commit, pull, push |
 | `t` | "View: Diff Side by Side or One Column" | In a diff: switch the layout |
+| `F7` / `Shift+F7` | | In a diff: next or previous change |
 | `gb` | `Ctrl+Alt+B` / `Cmd+Alt+B` | Toggle Blame |
 | `Space L` | "Git: File History" | The file's commits |
 | | "Git: Log" | The repository's commits |
