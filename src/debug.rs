@@ -65,7 +65,7 @@ pub(crate) fn plan(language: Language, root: &Path, path: &Path, text: &str, lin
     let cwd = root.to_string_lossy().to_string();
     match language {
         Language::Rust => {
-            let target = rel.strip_prefix("tests").ok().map(|t| t.with_extension("").to_string_lossy().to_string());
+            let target = testrun::rust_target(root, rel).0;
             match testrun::rust_test(&lines, line) {
                 Some(name) => {
                     let flag = target.as_ref().map(|t| format!(" --test {t}")).unwrap_or_default();

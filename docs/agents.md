@@ -790,7 +790,7 @@ FAILED fails in 0.1 s  (cargo test 'fails')
 
 | Language | Runs | A failure's place comes from |
 |---|---|---|
-| Rust | `cargo test <name>` (`--test <file>` under `tests/`) | `panicked at path:line:col` |
+| Rust | `cargo test <name>` (`--test <file>` under `tests/`, `--test <folder>` in a target's folder there) | `panicked at path:line:col` |
 | Go | `go test ./<dir> -v -run '^Name$'` | `file.go:line:` lines, and the first project frame of a panic |
 | Python | `python3 -m pytest -q file::Class::test` | `file.py:line: Error`, with the `E` lines |
 | JS/TS | `bun test`, `npx vitest run` or `npx jest`, `-t <name>` | the first stack frame outside `node_modules` |
