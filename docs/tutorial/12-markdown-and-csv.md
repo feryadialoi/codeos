@@ -55,7 +55,7 @@ Then put the cursor on the link `README.md` and press `gd` (vim) or `F12` (defau
 ## 4. Open the Markdown Preview
 
 1. Press `Space v` (vim) or `Ctrl+Alt+V` (default). All Commands name is "Markdown: Open Preview to the Side".
-2. You see the file rendered in a split to the right. It is drawn as text, so it works in any terminal and over SSH.
+2. You see the file rendered in a split to the right. It works in any terminal and over SSH.
 3. In the preview:
    - Paragraphs wrap to the width of the split.
    - Tables are drawn in boxes, and long cells wrap.
@@ -66,7 +66,7 @@ Then put the cursor on the link `README.md` and press `gd` (vim) or `F12` (defau
 
 ## 5. Draw diagrams in the preview
 
-Fenced diagram blocks are drawn as text in the preview. Add this to `notes.md`:
+Fenced diagram blocks are drawn in the preview. Add this to `notes.md`:
 
 ````markdown
 ```mermaid
@@ -87,6 +87,21 @@ The preview draws these kinds of blocks:
 | ```` ```openapi ```` | An OpenAPI or Swagger spec (JSON or YAML) as an index of operations, parameter tables and schema trees |
 
 A wide diagram scrolls sideways in the preview.
+
+### Real pictures
+
+In a terminal with kitty graphics (Rex, kitty, Ghostty), these are real pictures instead of text:
+
+| What | How to see it |
+|---|---|
+| A ```` ```mermaid ```` or ```` ```svg ```` block | `Space v` on the Markdown file |
+| A local image, `![Logo](logo.png)`, on a line of its own | `Space v` on the Markdown file |
+| An `.svg` file | `Space v`: its picture beside the text, drawn again as you type |
+| A `.png`, `.jpg`, `.gif` or `.webp` file | Open it as any file |
+
+- While you type a line the diagram cannot read yet, the last good picture stays, and the line under it says what is wrong.
+- Images on the web are never downloaded. They stay as `▣` and their text.
+- For text diagrams everywhere, set `pictures = false` in `config.toml`.
 
 ## 6. Print the preview in a terminal
 

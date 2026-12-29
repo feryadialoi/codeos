@@ -681,7 +681,8 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     let inner = block.inner(area);
     frame.render_widget(block, area);
     // Breadcrumbs take the first row; the text (and sticky scroll's headers) start under it.
-    let inner = if app.breadcrumbs && inner.height > 3 {
+    // A preview has no symbols: the bar would only say its title again.
+    let inner = if app.breadcrumbs && inner.height > 3 && !preview {
         crate::outline::draw_bar(frame, app, Rect { height: 1, ..inner }, tab);
         Rect { y: inner.y + 1, height: inner.height - 1, ..inner }
     } else {
@@ -1088,7 +1089,7 @@ fn severity_color(severity: u8) -> Color {
 /// A diagnostic's message for the end of a line: two spaces, a marker and the first line of
 /// the message, cut with an ellipsis to fit `free` columns. None when it would not fit.
 /// `text` cut to `room` columns, ending in … when cut.
-fn cut_to(text: &str, room: usize) -> String {
+pub(crate) fn cut_to(text: &str, room: usize) -> String {
     if crate::editor::text_width(text) <= room {
         return text.to_string();
     }

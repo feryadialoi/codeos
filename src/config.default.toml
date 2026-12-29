@@ -80,6 +80,10 @@
 # (folder › file › function › closure); a click on a part lists what is beside it.
 # breadcrumbs = true
 
+# true: image files, SVG and Mermaid diagrams are shown as pictures when the terminal can
+# (Rex, kitty, Ghostty). false: diagrams are drawn as text.
+# pictures = true
+
 # true: the cursor's line shows who last changed it, when, and the commit's title, in a
 # git repository. Git: Toggle Blame turns it off or on until the next start.
 # blame = true

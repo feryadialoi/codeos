@@ -244,6 +244,8 @@ pub struct App {
     pub symbols_asked: std::collections::HashMap<PathBuf, (u64, std::time::Instant)>,
     /// The path and the symbols around the cursor over the text (`breadcrumbs`).
     pub breadcrumbs: bool,
+    /// The pictures of the open previews.
+    pub pictures: crate::pictures::Pictures,
     /// `[markdown] viewer`: the command Markdown: Open Preview runs instead of the built-in one.
     pub markdown_viewer: Vec<String>,
     /// A program to give the whole terminal to until it quits (main.rs runs it between frames).
@@ -380,6 +382,7 @@ impl App {
             symbols: Default::default(),
             symbols_asked: Default::default(),
             breadcrumbs: true,
+            pictures: crate::pictures::Pictures::new(None),
             http: Default::default(),
             db: Default::default(),
             tasks: Default::default(),
@@ -432,6 +435,8 @@ impl App {
             file.set_path(path.clone());
             self.tabs.push(Editor::new(file));
             self.active = self.tabs.len() - 1;
+        } else if crate::pictures::is_image(&path) {
+            self.active = self.image_tab(&path);
         } else {
             match File::open(&path) {
                 Ok(mut file) => {
@@ -535,6 +540,7 @@ impl App {
     pub fn watch_poll(&mut self) -> bool {
         let mut dirs = self.explorer.shown.clone();
         dirs.extend(self.tabs.iter().filter_map(|e| e.file.path.as_deref()?.parent().map(Path::to_path_buf)));
+        dirs.extend(self.tabs.iter().flat_map(crate::preview::tab::files_of).filter_map(|p| p.parent().map(Path::to_path_buf)));
         // Git's index: staging or a commit in a terminal shows in Source Control.
         let index_dir = self.git.index_dir();
         dirs.extend(index_dir.clone());
@@ -567,6 +573,8 @@ impl App {
             if all || self.tabs.iter().any(|e| e.file.path.as_deref().and_then(Path::parent).is_some_and(|d| changed.contains(&real(d)))) {
                 self.disk_dirty = true;
             }
+            // A preview reads its file and its images again when it is drawn.
+            tree |= all || self.tabs.iter().flat_map(crate::preview::tab::files_of).any(|p| p.parent().is_some_and(|d| changed.contains(&real(d))));
             // Git's status (gutter marks, the Explorer's colors, Source Control) is read again on
             // a change in the project, to the index or to HEAD (staging, a commit, a checkout),
             // not on a timer. Inside .git only those two count: its lock files and objects

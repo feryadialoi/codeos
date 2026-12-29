@@ -74,6 +74,9 @@ mod lazygit;
 mod pr;
 mod http;
 mod markdown;
+mod diacritics;
+mod graphics;
+mod pictures;
 mod preview;
 mod mv;
 mod uninstall;
@@ -255,7 +258,9 @@ fn main() -> io::Result<()> {
     let config = Config::load();
 
     // Before the screen is taken over: the terminal answers on stdin.
-    theme::choose(&config.theme);
+    let asks = config::flag("pictures", true) && graphics::may_ask();
+    let answer = theme::choose(&config.theme, if asks { graphics::QUERY } else { "" });
+    let cell = graphics::cell_from(&answer);
     theme::set_transparent(config.transparent);
     let mut term = ratatui::init();
     save_panics();
@@ -269,6 +274,7 @@ fn main() -> io::Result<()> {
 
     let arg = open.clone();
     let mut app = App::new(root, open, keymap, problems, config);
+    app.pictures = pictures::Pictures::new(cell);
     app.breadcrumbs = config::flag("breadcrumbs", true);
     app.blame_on = config::flag("blame", true);
     app.script_init(&config::dir().join("init.lua"));
@@ -293,7 +299,7 @@ fn main() -> io::Result<()> {
             app.semantic_sync();
             app.diagnostic_sync();
             app.symbols_sync();
-            if app.lsp_poll() | app.lint_poll() | app.ai_poll() {
+            if app.lsp_poll() | app.lint_poll() | app.ai_poll() | app.pictures_poll() {
                 dirty = true;
             }
             if app.test_poll() || app.debug_poll() || app.flash_ended() || app.watch_poll() || app.terminal_poll() || app.save_timeout() || app.blame_poll() || app.git_job_poll() || app.float_poll() || app.git_jobs_poll() || app.tools_poll() {
@@ -328,12 +334,16 @@ fn main() -> io::Result<()> {
                 }
                 execute!(out, EnableMouseCapture, EnableBracketedPaste, SetCursorStyle::SteadyBar)?;
                 block = false;
+                // The program may have deleted the pictures: they are sent again.
+                app.pictures_clear(&mut out)?;
                 term.clear()?;
                 if said.is_some() {
                     app.message = said;
                 }
             }
+            app.pictures_before(&mut out)?;
             term.draw(|frame| ui::draw(frame, &mut app))?;
+            app.pictures_after(&mut out)?;
             // A block cursor in vim Normal and Visual modes, a bar while typing.
             if app.block_cursor() != block {
                 block = app.block_cursor();
@@ -346,6 +356,7 @@ fn main() -> io::Result<()> {
 
     app.save_session();
     app.save_undo_all();
+    let _ = app.pictures_clear(&mut out);
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }
@@ -386,6 +397,10 @@ fn save_panics() {
         );
         let saved = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
             && std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).is_ok();
+        // A picture that cannot be drawn is not the editor's end: its text stays.
+        if pictures::drawing() {
+            return;
+        }
         restore(info);
         if saved {
             eprintln!("\nCodeOS crashed. The details are saved in {}", path.display());

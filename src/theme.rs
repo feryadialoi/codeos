@@ -423,9 +423,11 @@ pub fn set_transparent(on: bool) {
 }
 
 /// Chooses the theme at startup: a name from THEMES, or "auto" (the terminal's background).
-pub fn choose(setting: &str) {
+/// `also` is asked of the terminal in the same go; returns all it answered.
+pub fn choose(setting: &str, also: &str) -> String {
     // Asked whatever the setting: the row color of "dark" and "light" comes from it too.
-    let bg = terminal_background();
+    let answer = ask_terminal(also).unwrap_or_default();
+    let bg = parse_background(&answer);
     if let Some((r, g, b)) = bg {
         TERMINAL_BG.store(0x0100_0000 | ((r as u32 >> 8) << 16) | ((g as u32 >> 8) << 8) | (b as u32 >> 8), Ordering::Relaxed);
     }
@@ -434,6 +436,7 @@ pub fn choose(setting: &str) {
         AUTO.store(if light { 2 } else { 1 }, Ordering::Relaxed);
     }
     set(setting);
+    answer
 }
 
 /// Whether the background is light: the theme's own background, else the terminal's when it
@@ -542,16 +545,16 @@ pub fn parse_background(answer: &str) -> Option<(u16, u16, u16)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
-/// Asks the terminal for its background color. A Device Attributes query follows, which
-/// every terminal answers, so a terminal that ignores the first is not waited on.
-fn terminal_background() -> Option<(u16, u16, u16)> {
+/// Asks the terminal `also` and its background color. A Device Attributes query follows,
+/// which every terminal answers, so a terminal that ignores the others is not waited on.
+fn ask_terminal(also: &str) -> Option<String> {
     use ratatui::crossterm::terminal;
     if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         return None;
     }
     terminal::enable_raw_mode().ok()?;
     let mut out = std::io::stdout();
-    let _ = out.write_all(b"\x1b]11;?\x1b\\\x1b[c");
+    let _ = write!(out, "{also}\x1b]11;?\x1b\\\x1b[c");
     let _ = out.flush();
     let mut answer = Vec::new();
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
@@ -577,7 +580,7 @@ fn terminal_background() -> Option<(u16, u16, u16)> {
         }
     }
     let _ = terminal::disable_raw_mode();
-    parse_background(&String::from_utf8_lossy(&answer))
+    Some(String::from_utf8_lossy(&answer).into_owned())
 }
 
 #[cfg(test)]

@@ -580,6 +580,11 @@ impl PreviewCache {
         if self.path.as_deref() != Some(path) || self.mtime != mtime {
             self.path = Some(path.to_path_buf());
             self.mtime = mtime;
+            if crate::pictures::is_image(path) {
+                let about = crate::pictures::describe(path);
+                self.content = Some(Preview { styled: vec![about.clone().into()], lines: vec![about] });
+                return self.content.as_ref();
+            }
             self.content = meta
                 .filter(|m| m.is_file() && m.len() <= 1_000_000)
                 .and_then(|_| std::fs::read(path).ok())

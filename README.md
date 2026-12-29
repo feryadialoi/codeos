@@ -30,7 +30,7 @@ the final say on what they change.
 | 🌿 **Git built in** | Gutter markers, hunk stage and reset, a Source Control view, blame, and zdiff3 merge conflicts |
 | 🤖 **Made for agents** | `codeos refs`, `def`, `hover`, `calls`, `impact`, `context`, `rename`, `test` and `debug` as commands and as MCP tools, grep-like output or `--json` |
 | 👀 **Review Agent Work** | Accept or reject an agent's changes hunk by hunk, and comment on a hunk for the agent to fix |
-| 📝 **Markdown and CSV** | Markdown read rendered (tables, task boxes, highlighted code blocks) and CSV as an aligned table, both on `Space m`, still editable; a Markdown Preview beside the text (`Space v`) that draws Mermaid, C4 and OpenAPI blocks as text diagrams |
+| 📝 **Markdown and CSV** | Markdown read rendered (tables, task boxes, highlighted code blocks) and CSV as an aligned table, both on `Space m`, still editable; a Markdown Preview beside the text (`Space v`) that draws Mermaid, C4 and OpenAPI blocks; Mermaid, SVG and images as real pictures in Rex, kitty and Ghostty, as text elsewhere |
 | 🎨 **Themes and Lua** | Bundled themes that follow your terminal, your own theme files, remappable keys and `init.lua` |
 
 ## 📸 Showcase
@@ -191,8 +191,7 @@ their text without the URL, quotes, rules and aligned tables. Each line stays on
 the cursor's line shows raw, so editing works as usual.
 
 **Markdown Preview:** `Space v` (`Ctrl+Alt+V`, "Markdown: Open Preview to the Side") opens
-the file rendered in a split to the right, drawn as text so it works in any terminal and over
-SSH. Paragraphs wrap to the split, tables are boxed and their cells wrap, code blocks sit in a
+the file rendered in a split to the right. It works in any terminal and over SSH. Paragraphs wrap to the split, tables are boxed and their cells wrap, code blocks sit in a
 box with their language's colors, and GitHub alerts (`> [!NOTE]`) show their kind. Fenced
 diagrams are drawn as text: Mermaid flowchart, sequence, class, state, ER, C4 (Context,
 Container, Component, Dynamic, Deployment) and architecture, ```c4 and C4-PlantUML blocks,
@@ -201,6 +200,14 @@ parameter tables and schema trees. The preview follows the text's cursor and red
 type; a wide diagram scrolls sideways. `codeos preview <file.md>` prints the same in a terminal,
 and with no file it reads a pipe: `codeos graph src/a.rs:3:7 --format mermaid | codeos preview`.
 Agents get it as the MCP tool `preview`.
+
+**Pictures:** in a terminal with kitty graphics (Rex, kitty, Ghostty) the preview draws Mermaid
+diagrams, ```svg blocks and local images (`![](image.png)` on a line of its own) as real
+pictures; images on the web are never downloaded and stay their text. While a diagram is half
+typed, the last good picture stays with the error under it. A PNG, JPEG, GIF (first frame) or
+WebP file opens in a tab that shows it, and `Space v` on an SVG shows its picture beside the
+text. Other terminals show the text diagrams; `pictures = false` in config.toml does so
+everywhere.
 
 A Markdown viewer of your own can take its place: with `[markdown] viewer = "glow -p"` in
 config.toml, `Space v` runs that command on the file instead. A terminal viewer (`glow -p`,
@@ -434,7 +441,7 @@ there).
 | `Tab`, `Alt+→` / `Ctrl+→` while a dim AI suggestion shows | Take it, or its next word (`ai_completion` in config.toml) |
 | typing `(` or `,`, `Shift+Ctrl+Space` | Parameter hints for the call the cursor is in |
 | `Ctrl+Alt+Q`, vim `Space m` | Doc comments: reading mode / editing mode |
-| `Ctrl+Alt+V`, vim `Space v` | Markdown: Open Preview to the Side (diagrams, tables and OpenAPI drawn as text) |
+| `Ctrl+Alt+V`, vim `Space v` | Markdown: Open Preview to the Side (diagrams, tables, OpenAPI and local images); also an SVG's picture |
 | `Alt+Cmd+[` / `Alt+Cmd+]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`), vim `za zc zo zM zR`, or a click on `▾` / `▸` at the left of the gutter | Fold / Unfold; Fold All and Unfold All in All Commands |
 
 ### Run and debug
@@ -566,6 +573,7 @@ wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
 sticky_scroll = false   # no scope headers pinned at the top of the editor (on by default)
 breadcrumbs = false   # no path and symbol bar over the text (on by default)
+pictures = false      # diagrams as text and no images, also where the terminal can show them (on by default)
 relative_numbers = true   # line numbers count from the cursor's line
 inline_diagnostics = false   # no diagnostic messages at the end of lines
 highlight_references = false   # no highlight of the other uses of the symbol under the cursor

@@ -177,7 +177,7 @@ impl App {
         let tabs: Vec<Tab> = self
             .tabs
             .iter()
-            .filter_map(|e| Some(Tab { path: e.file.path.clone()?, cursor: e.cursor, scroll: e.scroll_line }))
+            .filter_map(|e| Some(Tab { path: e.file.path.clone().or_else(|| crate::preview::tab::image_of(e).map(Into::into))?, cursor: e.cursor, scroll: e.scroll_line }))
             .filter(|t| t.path.is_file())
             .collect();
         state.projects.insert(self.session_root(), (tabs, self.active));

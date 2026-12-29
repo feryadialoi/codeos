@@ -11,19 +11,77 @@ pub mod openapi;
 pub mod table;
 pub mod tab;
 
-use std::path::PathBuf;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::graphics;
+use crate::pictures::{self, Ask, Pictures, Thumb, What};
 use crate::theme::theme;
 use canvas::{spans_width, width as text_width};
+
+/// The most rows of an image and of a diagram inside a text.
+const IMAGE_ROWS: u16 = 30;
+const DIAGRAM_ROWS: u16 = 100;
 
 /// A rendered document: its lines and, for each, the source line it came from.
 #[derive(Default, Clone)]
 pub struct Doc {
     pub lines: Vec<Line<'static>>,
     pub source: Vec<usize>,
+    /// The pictures it asked for, in order.
+    pub pictures: Vec<Picture>,
+}
+
+/// A picture of a document: the one it asked for, and the one it shows meanwhile or for good.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub key: u64,
+    pub shown: Option<(u64, Thumb)>,
+    /// The file it is of, to look for changes.
+    pub file: Option<PathBuf>,
+}
+
+/// What pictures a document can have. Without `on` it is text only.
+#[derive(Default)]
+pub struct Look<'a> {
+    on: Option<&'a Pictures>,
+    /// The folder of the document, for its images.
+    dir: PathBuf,
+    /// The pictures the document had before: shown until the new ones are ready.
+    before: Vec<Picture>,
+    asked: RefCell<Vec<Picture>>,
+}
+
+impl<'a> Look<'a> {
+    pub fn new(on: &'a Pictures, source: &Path, before: Vec<Picture>) -> Look<'a> {
+        Look { on: on.on().then_some(on), dir: source.parent().map(Path::to_path_buf).unwrap_or_default(), before, asked: RefCell::default() }
+    }
+
+    /// Why the picture last asked for cannot be drawn.
+    fn problem(&self) -> Option<String> {
+        self.on?.problem(self.asked.borrow().last()?.key)
+    }
+
+    /// The picture to show for `ask`: it, or while it is not ready or cannot be drawn (a
+    /// line half typed) the one that was in its place, so the preview does not jump.
+    fn picture(&self, ask: Ask) -> Option<Thumb> {
+        let file = match &ask.what {
+            What::File(path, _) => Some(path.clone()),
+            _ => None,
+        };
+        let on = self.on?;
+        let (key, state) = on.show(ask)?;
+        let mut asked = self.asked.borrow_mut();
+        let shown = match state {
+            pictures::Shown::Ready(t) => Some((key, t)),
+            _ => self.before.get(asked.len()).and_then(|p| p.shown).filter(|(old, _)| on.has(*old)),
+        };
+        asked.push(Picture { key, shown, file });
+        shown.map(|(_, t)| t)
+    }
 }
 
 impl Doc {
@@ -46,15 +104,25 @@ impl Doc {
         self.source.iter().position(|&s| s >= line).unwrap_or(self.source.len().saturating_sub(1))
     }
 
-    /// The text of every line, as the preview tab holds it.
+    /// The text of every line, as the preview tab holds it. A picture's cells are spaces.
     pub fn text(&self) -> String {
-        self.lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        let text = |s: &Span| if graphics::is_cell(s) { " ".to_string() } else { s.content.to_string() };
+        self.lines.iter().map(|l| l.spans.iter().map(text).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The rows of a picture after `left` columns, for `n` source lines from `at` on.
+    fn push_picture(&mut self, t: Thumb, left: usize, at: usize, n: usize) {
+        for row in 0..t.rows {
+            let mut spans = if left > 0 { vec![Span::raw(" ".repeat(left))] } else { Vec::new() };
+            spans.extend(graphics::row(t.id, row, t.cols));
+            self.push(Line::from(spans), at + row as usize * n / t.rows.max(1) as usize);
+        }
     }
 }
 
 /// What a preview was rendered from: the source tab's revision (or the file on disk, by
-/// modified time and length) and the split's width.
-pub type DrawnFrom = (Option<u64>, Option<(std::time::SystemTime, u64)>, usize);
+/// modified time and length), the split's width and the pictures' state (`tab::pictures_of`).
+pub type DrawnFrom = (Option<u64>, Option<(std::time::SystemTime, u64)>, usize, u64);
 
 /// A preview tab's link to the file it shows.
 #[derive(Clone)]
@@ -76,6 +144,14 @@ pub fn cut(line: &Line<'static>, left: usize, width: usize) -> Line<'static> {
     let mut out = Vec::new();
     let mut col = 0;
     for s in &line.spans {
+        if graphics::is_cell(s) {
+            // A picture's cell is a character and its marks: whole or not at all.
+            if col >= left && col < left + width {
+                out.push(s.clone());
+            }
+            col += 1;
+            continue;
+        }
         let mut piece = String::new();
         for ch in s.content.chars() {
             let w = text_width(ch.encode_utf8(&mut [0; 4]));
@@ -98,8 +174,51 @@ pub fn dim() -> Style {
     Style::default().fg(Color::DarkGray)
 }
 
-/// A whole Markdown document, `width` columns wide.
+/// A whole Markdown document as text, `width` columns wide.
 pub fn render(text: &str, width: usize) -> Doc {
+    render_with(text, width, &Look::default())
+}
+
+/// Under the last good picture: why the text as it is now has none.
+fn problem_line(why: &str, width: usize) -> Line<'static> {
+    let text = format!("⚠ Not drawn yet: {why}");
+    Line::styled(crate::ui::cut_to(&text, width), Style::default().fg(Color::Yellow))
+}
+
+/// An image or SVG alone in its tab, in the middle of `width` columns and `height` rows, with
+/// what it is under it. `svg` is an SVG's text as it is in the editor.
+pub fn picture(source: &Path, svg: Option<String>, width: usize, height: usize, look: &Look) -> Doc {
+    let mut doc = Doc::default();
+    let about = if pictures::is_image(source) { pictures::describe(source) } else { String::new() };
+    let what = svg.map_or_else(|| What::File(source.to_path_buf(), crate::file::stamp(source)), What::Svg);
+    let most = |n: usize| n.clamp(1, graphics::MOST_CELLS as usize) as u16;
+    let ask = Ask { what, cols: most(width), rows: most(height.saturating_sub(2)), alone: true };
+    let left = |w: usize| width.saturating_sub(w) / 2;
+    match (look.picture(ask), look.problem()) {
+        (Some(t), problem) => {
+            doc.push_picture(t, left(t.cols as usize), 0, 1);
+            doc.push(problem.map_or_else(Line::default, |why| problem_line(&why, width)), 0);
+        }
+        (None, problem) => {
+            let why = match problem {
+                Some(why) => format!("This picture cannot be drawn: {why}"),
+                None if look.on.is_none() => "No picture: pictures are turned off in config.toml, or this terminal cannot show them (Rex, kitty and Ghostty can)".into(),
+                None => "Drawing...".into(),
+            };
+            for l in wrap(&[Span::styled(why, dim())], width) {
+                doc.push(Line::from(l), 0);
+            }
+        }
+    }
+    doc.pictures = look.asked.take();
+    // Under the picture, or at the left as the words that stand for it.
+    let indent = if doc.pictures.iter().any(|p| p.shown.is_some()) { left(text_width(&about)) } else { 0 };
+    doc.push(Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled(about, dim())]), 0);
+    doc
+}
+
+/// A whole Markdown document, `width` columns wide, with the pictures `look` has.
+pub fn render_with(text: &str, width: usize, look: &Look) -> Doc {
     let lines: Vec<String> = text.lines().map(crate::ui::expand_tabs).collect();
     let mut doc = Doc::default();
     let mut start = 0;
@@ -119,11 +238,12 @@ pub fn render(text: &str, width: usize) -> Doc {
         }
         start = end + 2;
     }
-    blocks(&lines[start.min(lines.len())..], start, width.max(20), 0, &mut doc);
+    blocks(&lines[start.min(lines.len())..], start, width.max(20), 0, &mut doc, look);
     while doc.lines.last().is_some_and(|l| spans_width(&l.spans) == 0) {
         doc.lines.pop();
         doc.source.pop();
     }
+    doc.pictures = look.asked.take();
     doc
 }
 
@@ -201,7 +321,7 @@ fn dedent(lines: &[String], by: usize) -> Vec<String> {
 }
 
 /// The blocks of `lines`, which start at source line `base`, nested `depth` lists deep.
-fn blocks(lines: &[String], base: usize, width: usize, depth: usize, doc: &mut Doc) {
+fn blocks(lines: &[String], base: usize, width: usize, depth: usize, doc: &mut Doc, look: &Look) {
     let mut i = 0;
     while i < lines.len() {
         let line = &lines[i];
@@ -231,7 +351,7 @@ fn blocks(lines: &[String], base: usize, width: usize, depth: usize, doc: &mut D
             }
             let body = dedent(&lines[i + 1..end.min(lines.len())], indent);
             doc.gap();
-            fence(info, &body, width, at, doc);
+            fence(info, &body, width, at, doc, look);
             doc.gap();
             i = end + 1;
             continue;
@@ -282,7 +402,7 @@ fn blocks(lines: &[String], base: usize, width: usize, depth: usize, doc: &mut D
                 })
                 .collect();
             doc.gap();
-            quote(&inner, at, width, depth, doc);
+            quote(&inner, at, width, depth, doc, look);
             doc.gap();
             i = end;
             continue;
@@ -328,7 +448,7 @@ fn blocks(lines: &[String], base: usize, width: usize, depth: usize, doc: &mut D
                 while body.len() > 1 && body.last().is_some_and(|l| l.trim().is_empty()) {
                     body.pop();
                 }
-                item(&body, number, base + i, width, depth, doc);
+                item(&body, number, base + i, width, depth, doc, look);
                 // The next item, after blank lines (which make the list loose, drawn with gaps).
                 let mut after = end;
                 while after < lines.len() && lines[after].trim().is_empty() {
@@ -378,7 +498,7 @@ fn blocks(lines: &[String], base: usize, width: usize, depth: usize, doc: &mut D
             heading_lines(level, &text.join(" "), width, at, doc);
             i = end + 1;
         } else {
-            paragraph(&lines[i..end], at, width, Style::default(), doc);
+            paragraph(&lines[i..end], at, width, Style::default(), doc, look);
             i = end;
         }
     }
@@ -404,7 +524,21 @@ fn heading_lines(level: usize, text: &str, width: usize, at: usize, doc: &mut Do
 }
 
 /// Text lines joined and wrapped; a line ending in two spaces or a backslash breaks there.
-fn paragraph(lines: &[String], at: usize, width: usize, base: Style, doc: &mut Doc) {
+fn paragraph(lines: &[String], at: usize, width: usize, base: Style, doc: &mut Doc, look: &Look) {
+    // An image on a line of its own is drawn between the text before and after it.
+    for (i, l) in lines.iter().enumerate() {
+        let Some(path) = look.on.and_then(|_| local_image(l, &look.dir)) else { continue };
+        let ask = Ask { what: What::File(path.clone(), crate::file::stamp(&path)), cols: width.min(graphics::MOST_CELLS as usize) as u16, rows: IMAGE_ROWS, alone: false };
+        let Some(t) = look.picture(ask) else { continue };
+        if i > 0 {
+            paragraph(&lines[..i], at, width, base, doc, &Look::default());
+        }
+        doc.push_picture(t, 0, at + i, 1);
+        if i + 1 < lines.len() {
+            paragraph(&lines[i + 1..], at + i + 1, width, base, doc, look);
+        }
+        return;
+    }
     for (k, part) in paragraph_parts(lines).into_iter().enumerate() {
         for l in wrap(&crate::docs::inline(&images(&part), base), width) {
             doc.push(Line::from(l), at + k);
@@ -429,6 +563,22 @@ fn paragraph_parts(lines: &[String]) -> Vec<String> {
     }
     parts.retain(|p| !p.is_empty());
     parts
+}
+
+/// The file of an image that is all a line has, `![alt](path)` (also inside a link) or
+/// `<img src="path">`; None for one on the web or not there.
+fn local_image(line: &str, dir: &Path) -> Option<PathBuf> {
+    static ALONE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"^(?:\[?!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)(?:\]\([^)]*\))?|<img\s[^>]*?src="([^"]+)"[^>]*>)$"#).unwrap()
+    });
+    let found = ALONE.captures(line.trim())?;
+    let link = found.get(1).or(found.get(2))?.as_str();
+    if link.contains("://") || link.starts_with("data:") || link.starts_with("//") {
+        return None;
+    }
+    let link = link.split(['?', '#']).next()?.replace("%20", " ");
+    let path = dir.join(link);
+    ((pictures::is_image(&path) || pictures::is_svg(&path)) && path.is_file()).then_some(path)
 }
 
 /// ![alt](url) as a marker and its alt text.
@@ -516,7 +666,7 @@ fn indented(sub: Doc, first: Vec<Span<'static>>, by: usize, doc: &mut Doc) {
     }
 }
 
-fn item(body: &[String], number: Option<&str>, at: usize, width: usize, depth: usize, doc: &mut Doc) {
+fn item(body: &[String], number: Option<&str>, at: usize, width: usize, depth: usize, doc: &mut Doc, look: &Look) {
     let accent = Style::default().fg(theme().accent);
     let mut body = body.to_vec();
     let mut done = false;
@@ -534,7 +684,7 @@ fn item(body: &[String], number: Option<&str>, at: usize, width: usize, depth: u
     };
     let by = text_width(&marker.content);
     let mut sub = Doc::default();
-    blocks(&body, at, width.saturating_sub(by).max(10), depth + 1, &mut sub);
+    blocks(&body, at, width.saturating_sub(by).max(10), depth + 1, &mut sub, look);
     // An item with no blank line in it keeps its paragraph and nested list together.
     if !body.iter().any(|l| l.trim().is_empty()) {
         let keep: Vec<bool> = sub.lines.iter().map(|l| spans_width(&l.spans) > 0).collect();
@@ -545,7 +695,8 @@ fn item(body: &[String], number: Option<&str>, at: usize, width: usize, depth: u
     }
     if done {
         for l in &mut sub.lines {
-            for s in &mut l.spans {
+            // The color of a picture's cells is its id.
+            for s in l.spans.iter_mut().filter(|s| !graphics::is_cell(s)) {
                 s.style = s.style.fg(Color::DarkGray);
             }
         }
@@ -557,7 +708,7 @@ fn item(body: &[String], number: Option<&str>, at: usize, width: usize, depth: u
 }
 
 /// A block quote, or a GitHub alert (> [!NOTE]) with its title in the alert's color.
-fn quote(inner: &[String], at: usize, width: usize, depth: usize, doc: &mut Doc) {
+fn quote(inner: &[String], at: usize, width: usize, depth: usize, doc: &mut Doc, look: &Look) {
     let alert = inner.first().and_then(|l| {
         let t = l.trim();
         let kind = t.strip_prefix("[!")?.strip_suffix(']')?.to_ascii_uppercase();
@@ -576,7 +727,7 @@ fn quote(inner: &[String], at: usize, width: usize, depth: usize, doc: &mut Doc)
     let bar_style = alert.as_ref().map_or(dim(), |(_, c)| Style::default().fg(*c));
     let mut sub = Doc::default();
     let body = if alert.is_some() { &inner[1..] } else { inner };
-    blocks(body, at + usize::from(alert.is_some()), width.saturating_sub(2).max(10), depth, &mut sub);
+    blocks(body, at + usize::from(alert.is_some()), width.saturating_sub(2).max(10), depth, &mut sub, look);
     if let Some((title, color)) = &alert {
         sub.lines.insert(0, Line::styled(title.clone(), Style::default().fg(*color).add_modifier(Modifier::BOLD)));
         sub.source.insert(0, at);
@@ -589,9 +740,22 @@ fn quote(inner: &[String], at: usize, width: usize, depth: usize, doc: &mut Doc)
 }
 
 /// A fenced block: a diagram or an API when its language is one, else code in a box.
-fn fence(info: &str, body: &[String], width: usize, at: usize, doc: &mut Doc) {
+fn fence(info: &str, body: &[String], width: usize, at: usize, doc: &mut Doc, look: &Look) {
     let lang = info.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
     let src = body.join("\n");
+    let what = match lang.as_str() {
+        "mermaid" | "mmd" => Some(What::Mermaid(src.clone())),
+        "svg" | "xml" | "html" if src.trim_start().starts_with("<svg") => Some(What::Svg(src.clone())),
+        _ => None,
+    };
+    let ask = |what| Ask { what, cols: width.min(graphics::MOST_CELLS as usize) as u16, rows: DIAGRAM_ROWS, alone: false };
+    if let Some(t) = what.and_then(|w| look.picture(ask(w))) {
+        doc.push_picture(t, 0, at + 1, body.len());
+        if let Some(why) = look.problem() {
+            doc.push(problem_line(&why, width), at + body.len());
+        }
+        return;
+    }
     let drawn = match lang.as_str() {
         "mermaid" | "mmd" => Some(mermaid::render(&src, width)),
         "c4" | "c4plantuml" => Some(mermaid::c4::render(&src, width)),

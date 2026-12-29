@@ -16,9 +16,8 @@ a comprehensive workflow tool around the code, beyond editing alone.
 
 - **TUI first.** The main mode is a plain terminal UI drawn in text cells with ratatui. It
   works on any terminal and over SSH.
-- **Kitty graphics only where text cells fall short.** Examples: image and SVG previews from
-  the Explorer, a rendered markdown preview (the MarkdownOS one-row strip approach), and
-  later charts or diagrams. When the terminal lacks the kitty graphics protocol, those panes
+- **Kitty graphics only where text cells fall short.** Images, SVG and Mermaid diagrams in the
+  previews (section 5, Pictures), and later charts. When the terminal lacks the kitty graphics protocol, those panes
   fall back to text. Editing never depends on kitty.
 - **Speak the user's language.** Names come from what VS Code and IntelliJ show their users,
   never from vim, emacs or editor internals (see section 2).
@@ -818,9 +817,21 @@ the graph kinds (flowchart, state, class, ER, C4, architecture) go through `grap
 layered layout: cycles turned, longest-path ranks, long edges cut into dummies, barycenter
 ordering with clusters kept between their frame sides in declared order, positions pulled to
 neighbors, frames straightened and hugging, and a track row per bending edge in each gap,
-with labels on the track or beside the line into the target. Kitty graphics are not used, so
-the preview works over SSH and in any terminal (section 1 keeps them for later). `codeos
-preview` prints the same output.
+with labels on the track or beside the line into the target. This text is what a terminal
+without kitty graphics shows, and what `codeos preview` prints.
+
+Built: **Pictures** (`src/graphics.rs`, `src/pictures.rs`, `specs/pictures.md`; both started as
+copies of AgentOS's until one crate serves both). An image is uploaded once and shown by
+placeholder characters: ordinary text cells holding the picture's row and column, with its id
+as their color. So scrolling, splits and pop-ups need nothing, and only `preview::cut` knows
+that such a cell is kept whole. A preview asks `Pictures::show` for a picture while it is
+rendered; one thread draws (merman for Mermaid, resvg for SVG, image for the rest) and reports
+over a channel the main loop drains. Until it is ready, or when the text is broken, the
+picture that was in its place stays, else the text. Uploads and deletions are written between
+frames, never inside `term.draw`; a picture no tab shows is deleted after the frame. The
+terminal is asked for graphics in the same question as its background color, so starting has
+no extra wait. An image file is a preview tab with no text tab beside it. `pictures = false`
+turns it all off.
 
 Built: **CSV and TSV** (`src/csv.rs`). `Language::Csv`/`Tsv` have no grammar: `highlight`
 hands them to `csv::spans`, which colors field i with the i-th of six theme colors, quotes,
@@ -917,7 +928,6 @@ language server (`restart_language_server`); `lsp_sync` starts it again and reop
 
 ### Later
 - Split Editor: below as well as right, own cursor per split on the same tab
-- Kitty panes: image and SVG preview, markdown preview
 - Git: fetch on a timer, credentials prompts
 
 ## 6. Distribution
