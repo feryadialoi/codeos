@@ -471,37 +471,47 @@ fn blend(a: Rgb, b: Rgb, part: f32) -> Rgb {
     (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
 }
 
-fn surface_rgb() -> Option<Rgb> {
+/// The background moved toward black on a light one (`light` of the way), toward white on a
+/// dark one (`dark`). None in the simple UI and when the background is not known.
+fn tint(light: f32, dark: f32) -> Option<Rgb> {
     let ground = ground().filter(|_| rich())?;
-    let light = luminance(ground.0 as u16 * 257, ground.1 as u16 * 257, ground.2 as u16 * 257) > 0.5;
-    Some(if light { blend(ground, (0, 0, 0), 0.04) } else { blend(ground, (255, 255, 255), 0.05) })
+    let is_light = luminance(ground.0 as u16 * 257, ground.1 as u16 * 257, ground.2 as u16 * 257) > 0.5;
+    Some(if is_light { blend(ground, (0, 0, 0), light) } else { blend(ground, (255, 255, 255), dark) })
+}
+
+fn raised_rgb() -> Option<Rgb> {
+    // Less on a dark background, where dim text would get lost in it.
+    tint(0.11, 0.08)
 }
 
 /// The color of a panel in the rich UI, a little off the background. None in the simple UI,
 /// and when the background is not known: panels are bordered cards then.
 pub fn surface() -> Option<Color> {
-    surface_rgb().map(|(r, g, b)| Color::Rgb(r, g, b))
+    tint(0.05, 0.035).map(|(r, g, b)| Color::Rgb(r, g, b))
 }
 
-/// The background of the selected item of a list in a panel: `row`, or in the rich UI a
-/// stronger tint, since the surface under it is already close to `row`.
+/// The color of a pop-up in the rich UI: a step past `surface`, so that it stands out from a
+/// panel under it too.
+pub fn raised() -> Option<Color> {
+    raised_rgb().map(|(r, g, b)| Color::Rgb(r, g, b))
+}
+
+/// The background of the selected item of a list: `row`, or in the rich UI a step past
+/// `raised`, since the panel or pop-up under it is already close to `row`.
 pub fn selected() -> Color {
-    let Some(s) = surface_rgb() else { return row() };
-    let dark = luminance(s.0 as u16 * 257, s.1 as u16 * 257, s.2 as u16 * 257) <= 0.5;
-    let (r, g, b) = if dark { blend(s, (255, 255, 255), 0.13) } else { blend(s, (0, 0, 0), 0.10) };
-    Color::Rgb(r, g, b)
+    tint(0.21, 0.17).map_or_else(row, |(r, g, b)| Color::Rgb(r, g, b))
 }
 
-/// The accent color fading into the surface: all of it at 1, None once nothing is left.
+/// The accent color fading into a pop-up: all of it at 1, None once nothing is left.
 pub fn glow(part: f32) -> Option<Color> {
-    let (surface, t) = (surface_rgb().filter(|_| part > 0.0)?, theme());
+    let (raised, t) = (raised_rgb().filter(|_| part > 0.0)?, theme());
     let accent = match t.palette.as_ref().map_or(t.accent, |p| through(p, t.accent, false)) {
         Color::Rgb(r, g, b) => (r, g, b),
         Color::Cyan => (0, 150, 170),
         Color::Magenta => (150, 80, 190),
         _ => (60, 110, 220),
     };
-    let (r, g, b) = blend(surface, accent, part.min(1.0));
+    let (r, g, b) = blend(raised, accent, part.min(1.0));
     Some(Color::Rgb(r, g, b))
 }
 

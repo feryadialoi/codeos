@@ -91,7 +91,7 @@ Bundled themes: `dark` and `light` (they follow the terminal's own colors), `one
 
 ### The rich UI
 
-CodeOS has two UI styles. `simple` (the default) is the lightweight one: panels are cards with a border. `rich` has no borders: a panel is a slightly different shade of the background, and a pop-up ends in a line of the accent color.
+CodeOS has two UI styles. `simple` (the default) is the lightweight one: panels are cards with a border. `rich` has no borders: a panel is a slightly different shade of the background, and a pop-up is a stronger shade that ends in a line of the accent color.
 
 1. Open All Commands (`Space Space` in vim) and run **View: Toggle Rich UI**. It switches at once and is saved.
 2. Run it again to go back.

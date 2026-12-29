@@ -53,30 +53,57 @@ pub fn draw_at_once<W: std::io::Write>(
     drawn
 }
 
-/// The card inside a card (a picker's preview): in the rich UI the plain background in it.
+/// A pop-up: a card with the focus, in the rich UI in a shade of its own.
+fn popup_card<'a>(title: Line<'a>) -> Block<'a> {
+    let block = card(title, true);
+    match crate::theme::raised() {
+        Some(raised) => block.style(Style::default().bg(raised)),
+        None => block,
+    }
+}
+
+/// A plain column at each side of a pop-up in the rich UI, so that text it covers in part
+/// does not run into it.
+fn margins(frame: &mut Frame, rect: Rect) {
+    if crate::theme::surface().is_none() {
+        return;
+    }
+    let area = frame.area();
+    for x in [rect.left().checked_sub(1), Some(rect.right())].into_iter().flatten() {
+        frame.render_widget(Clear, Rect::new(x, rect.y, 1, rect.height).intersection(area));
+    }
+}
+
+/// A card that is no panel in the rich UI (a picker's preview, the welcome screen): it has
+/// the plain background there.
 fn inset<'a>(title: Line<'a>) -> Block<'a> {
     let block = card(title, false);
     if crate::theme::surface().is_some() { block.style(Style::default().bg(Color::Reset)) } else { block }
 }
 
-/// The free edges of a side or bottom panel in the rich UI: half a row under it and a column
-/// at its right stay plain, so two panels that touch do not read as one.
-fn edges(frame: &mut Frame, rect: Rect) {
+/// The gaps between a side or bottom panel and what is beside it in `body` in the rich UI:
+/// half a row under it and a column at its right stay plain, so two panels that touch do not
+/// read as one. An edge of `body` has nothing beside it and gets no gap.
+fn edges(frame: &mut Frame, rect: Rect, body: Rect) {
     let Some(surface) = crate::theme::surface() else { return };
     if rect.is_empty() {
         return;
     }
     let buf = frame.buffer_mut();
-    for x in rect.left()..rect.right() {
-        if let Some(cell) = buf.cell_mut((x, rect.bottom() - 1)) {
-            cell.set_symbol("▀").set_fg(surface).set_bg(Color::Reset);
+    if rect.bottom() < body.bottom() {
+        for x in rect.left()..rect.right() {
+            if let Some(cell) = buf.cell_mut((x, rect.bottom() - 1)) {
+                cell.set_symbol("▀").set_fg(surface).set_bg(Color::Reset);
+            }
         }
     }
-    for y in rect.top()..rect.bottom() {
-        if let Some(cell) = buf.cell_mut((rect.right() - 1, y)) {
-            cell.set_bg(Color::Reset);
-            if cell.symbol() == "▀" {
-                cell.set_symbol(" ");
+    if rect.right() < body.right() {
+        for y in rect.top()..rect.bottom() {
+            if let Some(cell) = buf.cell_mut((rect.right() - 1, y)) {
+                cell.set_bg(Color::Reset);
+                if cell.symbol() == "▀" {
+                    cell.set_symbol(" ");
+                }
             }
         }
     }
@@ -120,7 +147,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         } else {
             draw_explorer(frame, app, left);
         }
-        edges(frame, left);
+        edges(frame, left, body);
         app.layout.explorer_edge = Rect::new(left.right() - 1, left.y, 1, left.height);
         right
     } else {
@@ -132,7 +159,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         let size = (main.height * 2 / 5).clamp(6, 24);
         let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(main);
         draw_terminal(frame, app, panel);
-        edges(frame, panel);
+        edges(frame, panel, body);
         top
     } else {
         main
@@ -155,7 +182,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             } else {
                 draw_test_results(frame, app, panel);
             }
-            edges(frame, panel);
+            edges(frame, panel, body);
             top
         } else {
             editor
@@ -166,7 +193,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             let size = (app.quickfix.entries.len() as u16 + 2).clamp(3, 12).min(editor.height / 2);
             let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
             crate::quickfix::draw(frame, app, panel);
-            edges(frame, panel);
+            edges(frame, panel, body);
             top
         } else {
             editor
@@ -176,7 +203,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             let size = (editor.width / 4).clamp(24, 40);
             let [left, panel] = Layout::horizontal([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
             crate::outline::draw(frame, app, panel);
-            edges(frame, panel);
+            edges(frame, panel, body);
             left
         } else {
             editor
@@ -258,7 +285,7 @@ fn draw_popup(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Clear, rect);
     let more = rows > height.saturating_sub(2) as usize;
     let hint = if more { " wheel scrolls · Esc " } else { " Esc " };
-    let block = card(Line::from(format!(" {} ", popup.title)), true).title(Line::from(hint).right_aligned().fg(DIM));
+    let block = popup_card(Line::from(format!(" {} ", popup.title))).title(Line::from(hint).right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     glow(frame, rect);
@@ -641,7 +668,14 @@ fn draw_editors(frame: &mut Frame, app: &mut App, area: Rect) {
     for (&k, &rect) in shown.iter().zip(areas.iter()) {
         let tab = app.panes[k];
         app.layout.panes.push((rect, k));
-        draw_editor(frame, app, rect, tab, k);
+        // Without frames (the rich UI), a line of the pop-ups' shade stands between two splits.
+        let line = crate::theme::raised().filter(|_| rect.right() < area.right() && rect.width > 1);
+        let text = Rect { width: rect.width - line.is_some() as u16, ..rect };
+        if let Some(color) = line {
+            let column = Rect { x: text.right(), width: 1, ..rect };
+            frame.render_widget(Block::default().style(Style::default().bg(color)), column);
+        }
+        draw_editor(frame, app, text, tab, k);
     }
 }
 
@@ -1457,7 +1491,8 @@ const LOGO_COLORS: [Color; 6] = [
 ];
 
 fn draw_welcome(frame: &mut Frame, area: Rect) {
-    let block = card(Line::default(), false);
+    // On the plain background in the rich UI, as the text of a file is.
+    let block = inset(Line::default());
     let inner = block.inner(area);
     frame.render_widget(block, area);
     // Single letters: no terminal keeps them, unlike ⌘ and many ⌃ keys.
@@ -1604,11 +1639,12 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         let rect = Rect::new(main.right().saturating_sub(width + 2), main.y + 2, width, if replace { 5 } else { 3 });
         frame.render_widget(Clear, rect);
         let title = if replace || replacing { "Replace" } else { "Find" };
-        let block = card(Line::from(format!(" {} {title} ", icons.search())), true)
+        let block = popup_card(Line::from(format!(" {} {title} ", icons.search())))
             .title(Line::from(format!(" {find_status} ")).right_aligned());
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
         glow(frame, rect);
+        margins(frame, rect);
         if replace {
             let [query, input, hint] = Layout::vertical([Constraint::Length(1); 3]).areas(inner);
             frame.render_widget(
@@ -1633,10 +1669,11 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     let height = if wide { (main.height * 7 / 10).max(8).min(main.height) } else { (3 + rows + if rows > 0 { 1 } else { 0 }).min(main.height) };
     let rect = Rect::new(main.x + main.width.saturating_sub(width) / 2, main.y + 1, width, height);
     frame.render_widget(Clear, rect);
-    let block = card(Line::from(format!(" {} ", p.mode.title())).bold(), true);
+    let block = popup_card(Line::from(format!(" {} ", p.mode.title())).bold());
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     glow(frame, rect);
+    margins(frame, rect);
     draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), Rect { height: 1, ..inner }, p.normal);
     if rows == 0 {
         return;
@@ -1873,11 +1910,12 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
     let height = area.height.saturating_sub(2).max(5);
     let rect = Rect::new(area.x + area.width.saturating_sub(width) / 2, area.y + 1, width, height);
     frame.render_widget(Clear, rect);
-    let block = card(Line::from(" Keyboard Shortcuts ").bold(), true)
+    let block = popup_card(Line::from(" Keyboard Shortcuts ").bold())
         .title(Line::from(" type to filter · Esc to close ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     glow(frame, rect);
+    margins(frame, rect);
     draw_input(frame, &query, query.chars().count(), "Filter: save, cursor, vim, delete ...", Rect { height: 1, ..inner }, false);
     let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
 
@@ -1929,7 +1967,7 @@ fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area
     let height = (rows as u16 + 2).min(area.height);
     let rect = Rect::new(area.x + 1, area.bottom().saturating_sub(height), area.width.saturating_sub(2), height);
     frame.render_widget(Clear, rect);
-    let block = card(Line::from(format!(" {key} … ")).bold(), true).title(Line::from(" Esc to cancel ").right_aligned().fg(DIM));
+    let block = popup_card(Line::from(format!(" {key} … ")).bold()).title(Line::from(" Esc to cancel ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     glow(frame, rect);
@@ -1959,9 +1997,10 @@ fn draw_undo_tree(frame: &mut Frame, app: &App, area: Rect) {
     let width = 52.min(area.width / 2).max(24);
     let rect = Rect::new(area.right() - width, area.y, width, area.height);
     frame.render_widget(Clear, rect);
-    let block = card(Line::from(" Undo Tree "), true).title_bottom(Line::from(" j k  Enter keep  Esc back ").right_aligned().fg(DIM));
+    let block = popup_card(Line::from(" Undo Tree ")).title_bottom(Line::from(" j k  Enter keep  Esc back ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
+    margins(frame, rect);
     let height = inner.height as usize;
     let first = p.selected.saturating_sub(height.saturating_sub(1));
     let lines: Vec<Line> = p
@@ -1996,7 +2035,7 @@ fn draw_spell(frame: &mut Frame, app: &App, area: Rect) {
     let x = at.x.min(area.right().saturating_sub(width)).max(area.x);
     let rect = Rect::new(x, y, width, height);
     frame.render_widget(Clear, rect);
-    let block = card(Line::from(format!(" {} ", p.word)), true).title(Line::from(" Esc ").right_aligned().fg(DIM));
+    let block = popup_card(Line::from(format!(" {} ", p.word))).title(Line::from(" Esc ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     let lines: Vec<Line> = p
@@ -2039,7 +2078,7 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
     let rect = Rect::new(x, y, width, height);
     frame.render_widget(Clear, rect);
     let title = format!(" {} of {} ", list.selected + 1, list.shown.len());
-    let block = card(Line::from(""), true).title(Line::from(title).right_aligned().fg(DIM));
+    let block = popup_card(Line::from("")).title(Line::from(title).right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     let room = inner.width as usize;
@@ -2095,7 +2134,7 @@ fn draw_terminal(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(block, area);
     app.layout.terminal = inner;
     let Some(t) = app.terminals.get_mut(app.terminal_active) else { return };
-    if let Some(at) = draw_screen(frame, t, inner, focused) {
+    if let Some(at) = draw_screen(frame, t, inner, focused, crate::theme::surface()) {
         app.layout.cursor = Some(at);
     }
 }
@@ -2105,15 +2144,17 @@ fn draw_float(frame: &mut Frame, app: &mut App) {
     let area = crate::lazygit::float_rect(frame.area());
     let Some(t) = app.gitv.float.as_mut() else { return };
     frame.render_widget(Clear, area);
-    let block = card(Line::from(" lazygit ").bold(), true).title(Line::from(" q quits and closes it ").right_aligned().fg(DIM));
+    let block = popup_card(Line::from(" lazygit ").bold()).title(Line::from(" q quits and closes it ").right_aligned().fg(DIM));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     glow(frame, area);
-    draw_screen(frame, t, inner, true);
+    margins(frame, area);
+    draw_screen(frame, t, inner, true, crate::theme::raised());
 }
 
-/// A terminal's screen in `inner`, sized to it; the cursor's place when it is shown there.
-fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect, focused: bool) -> Option<Position> {
+/// A terminal's screen in `inner`, sized to it, on the `panel` color in the rich UI; the
+/// cursor's place when it is shown there.
+fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect, focused: bool, panel: Option<Color>) -> Option<Position> {
     t.resize(inner.height, inner.width);
     let Ok(parser) = t.parser.lock() else { return None };
     let screen = parser.screen();
@@ -2163,11 +2204,11 @@ fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect
     }
     frame.render_widget(Paragraph::new(lines), inner);
     // The program's own background is the panel's.
-    if let Some(surface) = crate::theme::surface() {
+    if let Some(panel) = panel {
         for at in inner.intersection(frame.area()).positions() {
             let cell = &mut frame.buffer_mut()[at];
             if cell.bg == Color::Reset {
-                cell.set_bg(surface);
+                cell.set_bg(panel);
             }
         }
     }
@@ -2345,7 +2386,10 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
     let x = at.x.saturating_sub(2).min(area.right().saturating_sub(width)).max(area.x);
     let rect = Rect::new(x, y, width, height);
     frame.render_widget(Clear, rect);
-    let block = card(Line::from(""), false);
+    let mut block = card(Line::from(""), false);
+    if let Some(raised) = crate::theme::raised() {
+        block = block.style(Style::default().bg(raised));
+    }
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     frame.render_widget(Paragraph::new(lines), inner);
@@ -2414,6 +2458,42 @@ mod tests {
         let list = app.layout.palette_list;
         assert_eq!(buf[(list.right() - 1, list.y)].bg, crate::theme::selected());
         assert_ne!(Some(crate::theme::selected()), crate::theme::surface());
+    }
+
+    #[test]
+    fn panes_and_pop_ups_that_touch_in_the_rich_ui_stand_apart() {
+        for ground in [(255, 255, 255), (30, 30, 46)] {
+            crate::theme::TEST_GROUND.set(Some(ground));
+            crate::theme::set_rich(true);
+            let (surface, raised) = (crate::theme::surface(), crate::theme::raised());
+            assert!(surface != raised && Some(crate::theme::selected()) != raised);
+
+            // spec: surfaces.AC-006
+            // The welcome screen is plain and without a title; a pop-up over it and the
+            // Explorer has its own shade and a plain column at each side.
+            let mut app = rich_app("apart");
+            app.tabs.clear();
+            let (text, buf) = rich_screen(&mut app);
+            assert!(!text.contains("Welcome"), "{text}");
+            assert_eq!(buf[(60, 2)].bg, Color::Reset);
+            app.run(Action::ShowShortcuts);
+            let (text, buf) = rich_screen(&mut app);
+            let row = text.lines().nth(3).unwrap();
+            assert_eq!(row.chars().count(), 130);
+            let left = (0..130).find(|&x| Some(buf[(x, 3)].bg) == raised).unwrap();
+            assert_eq!(Some(buf[(0, 3)].bg), surface);
+            assert_eq!((buf[(left - 1, 3)].bg, buf[(left - 1, 3)].symbol()), (Color::Reset, " "));
+
+            // spec: surfaces.AC-007
+            // Two splits have a line between them; the Explorer goes down to the status bar.
+            let mut app = rich_app("splits");
+            app.run(Action::SplitEditor);
+            let (_, buf) = rich_screen(&mut app);
+            assert_eq!(app.layout.panes.len(), 2);
+            let line = app.layout.panes[0].0.right() - 1;
+            assert!((3..20).all(|y| Some(buf[(line, y)].bg) == raised));
+            assert_eq!((Some(buf[(1, 22)].bg), buf[(1, 22)].symbol()), (surface, " "));
+        }
     }
 
     #[test]
