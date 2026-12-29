@@ -67,6 +67,8 @@ pub struct Diag {
     pub severity: String,
     pub code: String,
     pub message: String,
+    /// An error drawn on its code; empty for a warning.
+    pub rendered: String,
 }
 
 /// A changed function and one caller of it in a file the tests did not run.
@@ -117,7 +119,7 @@ impl Lsp {
     pub fn to_json(&self) -> Value {
         json!({
             "diagnostics": self.diagnostics.iter().map(|d| json!({
-                "path": d.path, "line": d.line, "column": d.column, "severity": d.severity, "code": d.code, "message": d.message,
+                "path": d.path, "line": d.line, "column": d.column, "severity": d.severity, "code": d.code, "message": d.message, "rendered": d.rendered,
             })).collect::<Vec<_>>(),
             "untested_callers": self.untested.iter().map(|u| json!({
                 "function": u.function, "path": u.path, "line": u.line,
@@ -135,7 +137,7 @@ impl Lsp {
         let s = |x: &Value| x.as_str().unwrap_or("").to_string();
         let n = |x: &Value| x.as_u64().unwrap_or(0) as usize;
         Lsp {
-            diagnostics: v["diagnostics"].as_array().into_iter().flatten().map(|d| Diag { path: s(&d["path"]), line: n(&d["line"]), column: n(&d["column"]), severity: s(&d["severity"]), code: s(&d["code"]), message: s(&d["message"]) }).collect(),
+            diagnostics: v["diagnostics"].as_array().into_iter().flatten().map(|d| Diag { path: s(&d["path"]), line: n(&d["line"]), column: n(&d["column"]), severity: s(&d["severity"]), code: s(&d["code"]), message: s(&d["message"]), rendered: s(&d["rendered"]) }).collect(),
             untested: v["untested_callers"]
                 .as_array()
                 .into_iter()
@@ -352,10 +354,12 @@ pub fn lsp_part(sessions: &mut Sessions, a: &query::Args) -> Result<Output, Stri
                 for f in broken {
                     lsp.notes.push(format!("{}:{}:{}: {}: {}", f.place.path, f.place.line, f.place.column, if f.source.is_empty() { "language server" } else { &f.source }, f.message.lines().next().unwrap_or("")));
                 }
+                let drawings = crate::annotate_diag::drawings(&found);
                 lsp.diagnostics = found
                     .into_iter()
-                    .filter(|f| matches!(f.severity, "error" | "warning"))
-                    .map(|f| Diag { path: f.place.path, line: f.place.line, column: f.place.column, severity: f.severity.to_string(), code: f.code, message: f.message.lines().next().unwrap_or("").to_string() })
+                    .zip(drawings)
+                    .filter(|(f, _)| matches!(f.severity, "error" | "warning"))
+                    .map(|(f, drawing)| Diag { path: f.place.path, line: f.place.line, column: f.place.column, severity: f.severity.to_string(), code: f.code, message: f.message.lines().next().unwrap_or("").to_string(), rendered: if f.severity == "error" { drawing } else { String::new() } })
                     .collect();
             }
             Err(e) => lsp.notes.push(format!("diagnostics: {e}")),
@@ -667,11 +671,17 @@ pub fn text(r: &Report, verbose: bool) -> String {
         out.push_str(&section(&r.files.iter().map(|f| format!("{f}\n")).collect::<String>()));
     }
     out.push_str("\nDiagnostics\n");
-    let mut diags: String = r.lsp.diagnostics.iter().map(|d| format!("{}:{}:{}  {}  {}\n", d.path, d.line, d.column, d.severity, d.message)).collect();
+    let mut diags = String::new();
+    for d in &r.lsp.diagnostics {
+        diags.push_str(&format!("{}:{}:{}  {}  {}\n{}", d.path, d.line, d.column, d.severity, d.message, d.rendered));
+        if !d.rendered.is_empty() {
+            diags.push('\n');
+        }
+    }
     for n in &r.lsp.notes {
         diags.push_str(&format!("(not checked) {n}\n"));
     }
-    out.push_str(&section(&diags));
+    out.push_str(&section(diags.trim_end()));
     out.push_str("\nTests\n");
     out.push_str(&section(&tests_text(r, verbose)));
     if !r.related.is_empty() {
@@ -856,7 +866,7 @@ mod tests {
     }
 
     fn diag(severity: &str) -> Diag {
-        Diag { path: "src/a.rs".into(), line: 4, column: 9, severity: severity.into(), code: "E0308".into(), message: "mismatched types".into() }
+        Diag { path: "src/a.rs".into(), line: 4, column: 9, severity: severity.into(), code: "E0308".into(), message: "mismatched types".into(), rendered: String::new() }
     }
 
     fn report(diags: Vec<Diag>, tests: Vec<bool>) -> Report {
@@ -894,6 +904,18 @@ mod tests {
         assert!(clean.contains("\nUntested callers\n  (none)\n"));
         let nothing = Report { files: vec![], lsp: Lsp::default(), tests: Changed { files: vec![], outcomes: vec![], untested: vec![] }, shapes: vec![], related: vec![], written: vec![], reached: vec![] };
         assert_eq!(text(&nothing, false), "VERIFY PASSED  nothing changed\n");
+    }
+
+    #[test]
+    fn an_error_is_drawn_on_its_code_and_a_warning_is_a_line() {
+        // spec: annotated-diagnostics.AC-012
+        let mut error = diag("error");
+        error.rendered = "  |\n4 | let x\n  |     ^\n".into();
+        let r = report(vec![error, diag("warning")], vec![true]);
+        let t = text(&r, false);
+        assert!(t.contains("\nDiagnostics\n  src/a.rs:4:9  error  mismatched types\n    |\n  4 | let x\n    |     ^\n\n  src/a.rs:4:9  warning  mismatched types\n\nTests\n"), "{t}");
+        // It crosses the daemon as JSON.
+        assert_eq!(Lsp::from_json(&r.lsp.to_json()), r.lsp);
     }
 
     #[test]

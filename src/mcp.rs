@@ -179,7 +179,7 @@ fn tools() -> Value {
         },
         {
             "name": "diagnostics",
-            "description": "Errors and warnings in files once the language server has checked them. Use after editing.",
+            "description": "Errors and warnings in files once the language server has checked them, each drawn on its code with the related places. Use after editing.",
             "inputSchema": { "type": "object", "properties": { "files": files() }, "required": ["files"] },
             "annotations": read_only,
         },

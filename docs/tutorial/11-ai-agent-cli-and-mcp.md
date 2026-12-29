@@ -99,11 +99,25 @@ Run `codeos diagnostics` on one or more files:
 ```
 $ codeos diagnostics src/main.rs web/app.ts
 src/main.rs:3:18  error E0308  mismatched types [rustc]
+  |
+3 |     let n: i32 = "x";
+  |            ---   ^^^ expected `i32`, found `&str`
+  |            |
+  |            expected due to this
+
+web/app.ts:2:7  error 2741  Property 'age' is missing in type '{ name: string; }' but required in type 'User'. [ts]
+  |
+1 | interface User { name: string; age: number }
+  |                                --- 'age' is declared here.
+2 | const u: User = {
+  |       ^
 ```
+
+Each error and warning is drawn on its code, whatever the language: `^` marks the error, `-` a related place and why it matters. Edits, `codeos verify` and `codeos problems` draw errors too.
 
 The command exits 0 whatever it finds. With `--json`, read the `errors` field.
 
-To check the whole project instead of named files, run `codeos problems [<dir>] [--severity error|warning]`. It lists every error and warning, also in files nobody opened, then a count line such as `1 error, 1 warning in 1 file` (the first 500 problems, and it says when there are more).
+To check the whole project instead of named files, run `codeos problems [<dir>] [--severity error|warning]`. It lists every error and warning, also in files nobody opened, then a count line such as `1 error, 1 warning in 1 file` (the first 500 problems, the first 20 errors drawn, and it says when there are more).
 
 ## 6. Verify a change
 

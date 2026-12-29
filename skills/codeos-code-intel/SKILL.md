@@ -79,8 +79,18 @@ $ codeos refs src/api.rs:40:8
 src/api.rs:40:8  pub fn load(id: u64) -> Result<User> {
 src/http.rs:112:20  let user = api::load(id)?;
 $ codeos diagnostics src/api.rs
-src/api.rs:41:9  error E0308  mismatched types [rustc]
+src/api.rs:41:18  error E0308  mismatched types [rustc]
+   |
+41 |     let n: u32 = "a";
+   |            ---   ^^^ expected `u32`, found `&str`
+   |            |
+   |            expected due to this
 ```
+
+Errors and warnings are drawn on their code, in every language: `^` marks the error, `-` a
+related place with why it matters, `:::` another file, and `=` the rest of the message. That
+is often enough to fix it without opening the file. For the lines alone:
+`codeos diagnostics <file> | grep -E '^[^ ]+:[0-9]+:[0-9]+  '`.
 
 Add `--json` for one object to parse:
 
@@ -90,7 +100,7 @@ Add `--json` for one object to parse:
 - context: `{"ok":true,"budget","tokens","symbol":{"name","kind","path","line"},"docs","source":{"path","start_line","total_lines","shown_lines","text"},"types":[{"path","line","header"}],"callers":[{"name","path","line","calls","text"}],"tests":[..as impact..],"cut":[{"section","omitted","at"}]}`
 - impact: `{"ok":true,"symbol":..,"callers":[..as calls..],"tests":[{"path","line","name","command"}],"files":[{"path","refs"}]}`
 - symbols: `{"ok":true,"symbols":[{"name","kind","container","path","line","column"}]}`
-- diagnostics: `{"ok":true,"errors":N,"warnings":N,"diagnostics":[{"path","line","column","severity","code","source","message","text"}]}`
+- diagnostics: `{"ok":true,"errors":N,"warnings":N,"diagnostics":[{"path","line","column","end_line","end_column","severity","code","source","message","text","related":[{"path","line","column","end_line","end_column","message","text"}],"rendered"}]}` (`rendered`: the drawing, when there is one)
 - problems: `{"ok":true,"errors":N,"warnings":N,"files":N,"total":N,"shown":N,"truncated":bool,"notes":[..],"problems":[..as diagnostics]}`
 - edit: `{"ok":true,"op","symbol","path","first","last","errors":N,"warnings":N,"diagnostics":[..as diagnostics]}`
 - rename: `{"ok":true,"edits":N,"files":[{"path","edits"}],"leftovers":[{"path","line","text"}]}`

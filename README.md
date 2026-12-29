@@ -285,6 +285,7 @@ the final say over what lands in your checkout.
 |---|---|---|
 | Agent | Definitions, type definitions, references, implementations, hover, symbols, diagnostics | `codeos def`, `typedef`, `refs`, `impl`, `hover`, `symbols`, `diagnostics` |
 | Agent | Find code by its syntax tree, no language server: `$A.unwrap()`, `if err != nil { return $ERR }`, or a tree-sitter query; the nodes around a position | `codeos find <path>... <pattern> [--lang L]`, `codeos syntax <file>:<line>:<col>` |
+| Agent | Errors and warnings drawn on the code as rustc does it, for every language: the lines involved, a mark under each place and why it matters | `codeos diagnostics <file>...`, MCP `diagnostics`; also after every edit and in `verify` and `problems` |
 | Agent | Every error and warning in the project, like the Problems view | `codeos problems [<dir>] [--severity error\|warning]`, MCP `problems` |
 | Agent | Who calls a function, or what it calls, as a tree | `codeos calls <file>:<line>:<col> [--outgoing] [--depth N]` |
 | Agent | Before changing a function: its callers, tests that reach it, files that use it | `codeos impact <file>:<line>:<col> [--depth N]` |

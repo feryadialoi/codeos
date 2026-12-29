@@ -346,20 +346,45 @@ checked them (for Rust that includes `cargo check`, for TypeScript `tsc`).
 ```
 $ codeos diagnostics src/main.rs web/app.ts
 src/main.rs:3:18  error E0308  mismatched types [rustc]
-web/app.ts:2:41  error 2551  Property 'lenght' does not exist on type 'string'. Did you mean 'length'? [ts]
+  |
+3 |     let n: i32 = "x";
+  |            ---   ^^^ expected `i32`, found `&str`
+  |            |
+  |            expected due to this
+
+web/app.ts:2:35  error 2322  Type 'string' is not assignable to type 'number'. [ts]
+  |
+2 | const c: Conf = { port: "x" };
+  |                   ^^^^
+  |
+ ::: web/lib.ts:1:25
+  |
+1 | export interface Conf { port: number }
+  |                         ---- The expected type comes from property 'port' which is declared here on type 'Conf'
 ```
 
-Each line is `path:line:column  severity code  first line of the message [source]`.
+Each error and warning has its line, `path:line:column  severity code  first line of the
+message [source]`, then a drawing on the code, then an empty line. In the drawing `^` marks
+the error, `-` a related place the server names (with why it matters), `:::` a place in
+another file, and `=` the rest of the message. For Rust it is rustc's own drawing, `help:`
+suggestions included. Info and hints stay one line, and so does a second report of the same
+error. A drawing has at most 60 lines. Only the first lines:
+`codeos diagnostics <file> | grep -E '^[^ ]+:[0-9]+:[0-9]+  '`.
 Files of different languages are asked of their own servers in one call.
 
 ```json
 {"ok": true, "servers": ["rust-analyzer"], "errors": 1, "warnings": 0,
- "diagnostics": [{"path": "src/main.rs", "line": 3, "column": 18, "severity": "error",
-   "code": "E0308", "source": "rustc", "message": "mismatched types\n...", "text": "let n: i32 = \"x\";"}]}
+ "diagnostics": [{"path": "src/main.rs", "line": 3, "column": 18, "end_line": 3, "end_column": 21,
+   "severity": "error", "code": "E0308", "source": "rustc", "message": "mismatched types\n...",
+   "text": "let n: i32 = \"x\";",
+   "related": [{"path": "src/main.rs", "line": 3, "column": 12, "end_line": 3, "end_column": 15,
+     "message": "expected due to this", "text": "let n: i32 = \"x\";"}],
+   "rendered": "  |\n3 |     let n: i32 = \"x\";\n..."}]}
 ```
 
 `severity` is `error`, `warning`, `info` or `hint`; `message` is the full message; `text` is
-the line. The command exits 0 whatever it finds: read `errors` to decide.
+the line; `rendered` is the drawing, when there is one. The command exits 0 whatever it
+finds: read `errors` to decide.
 
 ### codeos find
 
@@ -459,7 +484,8 @@ the source files under `<dir>` (the current folder by default; the files Go to F
 `.gitignore` is honored). A server that answers `workspace/diagnostic` is asked once; for the
 others every file is opened in its server and its diagnostics collected as `diagnostics`
 does, so for Rust the `cargo check` results are in. `--severity` lists only errors or only
-warnings. Paths are relative to `<dir>`.
+warnings. Paths are relative to `<dir>`. The first 20 errors are drawn on their code as
+`diagnostics` does (left out of the example); later errors and warnings are a line each.
 
 ```
 $ codeos problems
@@ -832,7 +858,8 @@ The command to run after editing: is my change OK? One call replaces `diagnostic
 `VERIFY FAILED` with the counts, then three sections:
 
 - **Diagnostics**: errors and warnings of the changed files that have a language server, as
-  `path:line:column  severity  message`.
+  `path:line:column  severity  message`; errors are drawn on their code as `diagnostics`
+  does (left out of the example).
 - **Tests**: the tests of the changed files, run and formatted as `codeos test --changed`
   does (the summary line, then each failing run with its `path:line` and message).
 - **Untested callers**: the changed functions (found from `git diff -U0`, against the merge
@@ -859,7 +886,7 @@ Untested callers
 The exit code is 0 only when there are no errors and every test passed; warnings and
 untested callers are listed but do not fail it. With nothing changed it says so and exits 0.
 `--json` gives one object: `ok`, `passed`, `files`, `errors`, `warnings`, `diagnostics`
-(`path`, `line`, `column`, `severity`, `code`, `message`), `tests` (as `codeos test
+(`path`, `line`, `column`, `severity`, `code`, `message`, `rendered`), `tests` (as `codeos test
 --changed --json`), `untested_callers` (`function`, `path`, `line`, `caller`,
 `caller_path`, `caller_line`), `functions`, `examined`, `capped` and `notes` (what could
 not be checked, such as a language server that is not installed). The tests run in your

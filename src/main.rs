@@ -2,6 +2,7 @@
 
 mod actions;
 mod annotate;
+mod annotate_diag;
 mod app;
 mod cliout;
 mod codemode;

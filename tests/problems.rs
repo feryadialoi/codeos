@@ -29,6 +29,12 @@ fn fixture(name: &str, files: &[(&str, &str)]) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+/// The lines of the answer without the drawings: the problems (`path:line:column`) and the
+/// count line.
+fn undrawn(out: &str) -> Vec<&str> {
+    out.lines().filter(|l| l.starts_with("src/") || l.starts_with("main.go") || l.starts_with("util/") || l.contains(" in ")).collect()
+}
+
 /// A Rust crate whose `src/util.rs` nobody opens: a use of a moved value (only `cargo check`
 /// finds it), then an unused variable.
 fn rust_crate() -> PathBuf {
@@ -67,7 +73,7 @@ fn a_rust_crate_lists_the_error_and_the_warning_of_a_file_nobody_opened() {
     std::fs::remove_dir_all(&dir).ok();
     let Some((ok, out, err)) = out else { return };
     assert!(ok, "{err}");
-    let lines: Vec<&str> = out.lines().collect();
+    let lines = undrawn(&out);
     assert_eq!(lines.len(), 3, "{out}");
     // The error is what cargo check finds (E0382, borrow of a moved value), the warning is on a later line.
     assert!(lines[0].starts_with("src/util.rs:4:") && lines[0].contains("error") && lines[0].contains("E0382"), "{out}");
@@ -83,7 +89,7 @@ fn a_go_module_lists_both_problems_sorted_by_file() {
     std::fs::remove_dir_all(&dir).ok();
     let Some((ok, out, err)) = out else { return };
     assert!(ok, "{err}");
-    let lines: Vec<&str> = out.lines().collect();
+    let lines = undrawn(&out);
     assert_eq!(lines.len(), 3, "{out}");
     assert!(lines[0].starts_with("main.go:4:") && lines[0].contains("error") && lines[0].contains("undefined: missing"), "{out}");
     assert!(lines[1].starts_with("util/util.go:6:") && lines[1].contains("warning") && lines[1].contains("printf"), "{out}");
@@ -101,7 +107,7 @@ fn severity_lists_only_errors_or_only_warnings_and_refuses_other_values() {
     let from_above = problems(dir.parent().unwrap(), &[dir.file_name().unwrap().to_str().unwrap(), "--json"]);
     std::fs::remove_dir_all(&dir).ok();
     let (Some(errors), Some(warnings), Some(info), Some(from_above)) = (errors, warnings, info, from_above) else { return };
-    assert_eq!(errors.1, "main.go:4:9  error UndeclaredName  undefined: missing [compiler]\n1 error, 0 warnings in 1 file\n", "{}", errors.2);
+    assert_eq!(errors.1, "main.go:4:9  error UndeclaredName  undefined: missing [compiler]\n  |\n4 |     return missing + 1\n  |            ^^^^^^^\n\n1 error, 0 warnings in 1 file\n", "{}", errors.2);
     assert!(warnings.1.starts_with("util/util.go:6:") && warnings.1.ends_with("0 errors, 1 warning in 1 file\n"), "{}", warnings.1);
     assert!(!info.0 && info.2.contains("--severity needs error or warning"), "{}", info.2);
     let json: serde_json::Value = serde_json::from_str(&from_above.1).unwrap();

@@ -12,11 +12,15 @@ use serde_json::{Value, json};
 
 use crate::cli::{Sessions, full_path, project_root};
 use crate::lsp::{self, Pending};
-use crate::query::{Found, Output, Texts, collect_diagnostics, found_json, found_of, line_of, sort_found};
+use crate::annotate_diag;
+use crate::query::{Found, Output, Texts, collect_diagnostics, found_json, found_of, sort_found};
 use crate::syntax::Language;
 
 /// Problems listed; the count line still counts all of them.
 pub const CAP: usize = 500;
+
+/// Errors drawn on their code; the later ones are a line each.
+const DRAWN: usize = 20;
 
 /// The files of `dir` a language server can check, from the file list Go to File uses
 /// (`.gitignore` honored, `.git` left out).
@@ -60,8 +64,25 @@ pub(crate) fn render(found: &[Found], notes: &[String], servers: &[String], cap:
     let warnings = found.iter().filter(|f| f.severity == "warning").count();
     let files = found.iter().map(|f| f.place.path.as_str()).collect::<BTreeSet<_>>().len();
     let shown = found.len().min(cap);
-    let mut text: String = found.iter().take(cap).map(line_of).collect();
+    // Drawn: the first errors of those listed.
+    let mut drawings = annotate_diag::drawings(&found[..shown]);
+    let mut drawn = 0;
+    let mut left = 0;
+    for (f, d) in found.iter().zip(&mut drawings) {
+        if f.severity != "error" || drawn == DRAWN {
+            left += usize::from(f.severity == "error" && !d.is_empty());
+            d.clear();
+        }
+        drawn += usize::from(!d.is_empty());
+    }
+    let mut text = annotate_diag::text(&found[..shown], &drawings);
+    if !drawings.last().is_none_or(String::is_empty) {
+        text.push('\n');
+    }
     text.push_str(&format!("{}, {} in {}\n", plural(errors, "error"), plural(warnings, "warning"), plural(files, "file")));
+    if left > 0 {
+        text.push_str(&format!("Only the first {DRAWN} errors are drawn: codeos diagnostics <file> draws the rest\n"));
+    }
     if found.len() > cap {
         text.push_str(&format!("Showing the first {cap} of {} problems\n", found.len()));
     }
@@ -77,7 +98,7 @@ pub(crate) fn render(found: &[Found], notes: &[String], servers: &[String], cap:
         "shown": shown,
         "truncated": found.len() > cap,
         "notes": notes,
-        "problems": found.iter().take(cap).map(found_json).collect::<Vec<_>>(),
+        "problems": found.iter().zip(&drawings).map(|(f, d)| found_json(f, d)).collect::<Vec<_>>(),
     });
     Output { text, json }
 }
@@ -142,7 +163,7 @@ pub fn query(sessions: &mut Sessions, dir: Option<&str>, severity: Option<&str>)
     }
 
     // Ask: the files of a server that has no project report one by one, per project.
-    let mut raw: Vec<(PathBuf, Found)> = Vec::new();
+    let mut raw: Vec<Found> = Vec::new();
     let mut servers: BTreeSet<String> = BTreeSet::new();
     let mut by_root: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     let mut whole: Vec<(&str, PathBuf)> = Vec::new();
@@ -167,7 +188,7 @@ pub fn query(sessions: &mut Sessions, dir: Option<&str>, severity: Option<&str>)
         match collect_diagnostics(sessions, &names) {
             Ok((list, names)) => {
                 servers.extend(names);
-                raw.extend(list.into_iter().map(|f| (root.clone(), f)));
+                raw.extend(list);
             }
             Err(e) => {
                 notes.insert(format!("{}: {e}", root.display()));
@@ -176,9 +197,9 @@ pub fn query(sessions: &mut Sessions, dir: Option<&str>, severity: Option<&str>)
     }
     for (spec, first) in whole {
         match workspace_problems(sessions, &first) {
-            Ok((root, program, list)) => {
+            Ok((program, list)) => {
                 servers.insert(program);
-                raw.extend(list.into_iter().map(|f| (root.clone(), f)));
+                raw.extend(list);
             }
             Err(e) => {
                 notes.insert(format!("{spec}: {e}"));
@@ -188,7 +209,7 @@ pub fn query(sessions: &mut Sessions, dir: Option<&str>, severity: Option<&str>)
 
     // Errors and warnings under dir, paths relative to it; a server failing is no finding.
     let mut found: Vec<Found> = Vec::new();
-    for (root, mut f) in raw {
+    for mut f in raw {
         if !matches!(f.severity, "error" | "warning") || severity.is_some_and(|s| s != f.severity) {
             continue;
         }
@@ -196,27 +217,27 @@ pub fn query(sessions: &mut Sessions, dir: Option<&str>, severity: Option<&str>)
             notes.insert(format!("{}: {}", if f.source.is_empty() { "language server" } else { &f.source }, f.message.lines().next().unwrap_or("")));
             continue;
         }
-        let Ok(rel) = root.join(&f.place.path).strip_prefix(&dir).map(|p| p.display().to_string()) else { continue };
-        f.place.path = rel;
-        found.push(f);
+        if f.rebase(&dir) {
+            found.push(f);
+        }
     }
     sort_found(&mut found);
     let notes: Vec<String> = notes.into_iter().collect();
     Ok(render(&found, &notes, &servers.into_iter().collect::<Vec<_>>(), CAP))
 }
 
-/// The server's `workspace/diagnostic` report for its project: the project root, the
-/// server's name and the diagnostics, once it has loaded and its checks have gone quiet.
-fn workspace_problems(sessions: &mut Sessions, first: &Path) -> Result<(PathBuf, String, Vec<Found>), String> {
+/// The server's `workspace/diagnostic` report for its project: the server's name and the
+/// diagnostics, once it has loaded and its checks have gone quiet.
+fn workspace_problems(sessions: &mut Sessions, first: &Path) -> Result<(String, Vec<Found>), String> {
     let session = sessions.for_path(first)?;
     session.settle(Duration::from_secs(3))?;
     let report = session.ask("workspace/diagnostic", |_| json!({ "previousResultIds": [] }), || Pending::References)?;
     let mut texts = Texts::new(session);
     let mut out = Vec::new();
     for (path, items) in workspace_items(&report) {
-        out.extend(items.iter().map(|d| found_of(session, &mut texts, &path, d)));
+        out.extend(items.iter().filter(|d| !annotate_diag::repeats(d, &items)).map(|d| found_of(session, &mut texts, &path, d)));
     }
-    Ok((session.root.clone(), session.program.clone(), out))
+    Ok((session.program.clone(), out))
 }
 
 #[cfg(test)]
@@ -225,7 +246,7 @@ mod tests {
     use crate::query::Place;
 
     fn found(path: &str, line: usize, severity: &'static str) -> Found {
-        Found { place: Place { path: path.into(), line, column: 1, text: String::new() }, file: PathBuf::new(), raw: Value::Null, severity, code: String::new(), source: "rustc".into(), message: format!("problem {line}") }
+        Found { place: Place { path: path.into(), line, column: 1, text: String::new() }, span: None, related: Vec::new(), root: PathBuf::new(), base: PathBuf::new(), file: PathBuf::new(), raw: Value::Null, severity, code: String::new(), source: "rustc".into(), message: format!("problem {line}") }
     }
 
     #[test]
@@ -259,6 +280,23 @@ mod tests {
         let few = render(&many[..500], &[], &[], CAP);
         assert!(!few.text.contains("Showing the first"), "{}", few.text);
         assert_eq!(few.json["truncated"], false);
+    }
+
+    #[test]
+    fn the_first_20_errors_are_drawn_and_the_rest_are_lines() {
+        // spec: annotated-diagnostics.AC-011
+        let text = ropey::Rope::from_str("let x = 1;\n");
+        let drawn = |i: usize, severity| Found { span: Some(crate::annotate_diag::Span { text: text.clone(), start: 4, end: 5 }), ..found("src/a.rs", i, severity) };
+        let mut many: Vec<Found> = (1..=30).map(|i| drawn(i, "error")).collect();
+        many.insert(0, drawn(1, "warning"));
+        let out = render(&many, &[], &[], CAP);
+        assert_eq!(out.text.matches("let x = 1;").count(), 20, "{}", out.text);
+        assert_eq!(out.text.lines().filter(|l| l.starts_with("src/a.rs:")).count(), 31);
+        assert!(out.text.ends_with("30 errors, 1 warning in 1 file\nOnly the first 20 errors are drawn: codeos diagnostics <file> draws the rest\n"), "{}", out.text);
+        assert_eq!(out.json["problems"].as_array().unwrap().iter().filter(|p| p["rendered"].is_string()).count(), 20);
+
+        let few = render(&many[1..3], &[], &[], CAP);
+        assert!(!few.text.contains("Only the first") && few.text.ends_with("^\n\n2 errors, 0 warnings in 1 file\n"), "{}", few.text);
     }
 
     #[test]

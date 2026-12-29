@@ -848,7 +848,8 @@ impl Server {
                 "window": { "workDoneProgress": true },
                 "textDocument": {
                     "synchronization": { "didSave": true },
-                    "publishDiagnostics": { "relatedInformation": false },
+                    "publishDiagnostics": { "relatedInformation": true },
+                    "diagnostic": { "relatedInformation": true },
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": { "linkSupport": false },
                     "references": {},

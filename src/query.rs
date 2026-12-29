@@ -13,6 +13,7 @@ use std::time::Duration;
 use ropey::Rope;
 use serde_json::{Value, json};
 
+use crate::annotate_diag::{self, Span};
 use crate::cli::{Session, Sessions, char_at, full_path, parse_target};
 use crate::lsp::{self, Pending};
 
@@ -45,7 +46,8 @@ Usage:
                                                    members of its types, with their lines
                                                    (--all: every symbol, imports and locals too)
   codeos symbols <file> --query <text> [--json]    Symbols in the whole project
-  codeos diagnostics <file>... [--json]            Errors and warnings, after the server checks
+  codeos diagnostics <file>... [--json]            Errors and warnings, each drawn on its
+                                                   code, after the server checks
   codeos problems [<dir>] [--severity error|warning] [--json]
                                                    Every error and warning in the project, files
                                                    nobody opened too (first 500)
@@ -124,6 +126,18 @@ impl Texts {
             }
             _ => Place { path: shown, line: line0 + 1, column: position["character"].as_u64().unwrap_or(0) as usize + 1, text: String::new() },
         }
+    }
+
+    /// An LSP range in the text of `path`, when that can be read and has the line.
+    fn span(&mut self, session: &Session, path: &Path, range: &Value) -> Option<Span> {
+        self.place(session, path, &range["start"]);
+        let text = self.files.get(path)?.clone()?;
+        if range["start"]["line"].as_u64()? as usize >= text.len_lines() {
+            return None;
+        }
+        let start = lsp::from_position(&text, &range["start"], self.utf8);
+        let end = lsp::from_position(&text, &range["end"], self.utf8).max(start);
+        Some(Span { text, start, end })
     }
 }
 
@@ -482,9 +496,22 @@ fn symbols(sessions: &mut Sessions, file: &str, query: Option<&str>, all: bool) 
     Ok(Output { text, json })
 }
 
+/// Another place a diagnostic names, and what the server says about it.
+pub(crate) struct Related {
+    pub(crate) place: Place,
+    pub(crate) span: Option<Span>,
+    pub(crate) message: String,
+}
+
 /// One diagnostic as printed.
 pub(crate) struct Found {
     pub(crate) place: Place,
+    /// Its range, unless the file cannot be read.
+    pub(crate) span: Option<Span>,
+    pub(crate) related: Vec<Related>,
+    /// The project's folder, and the folder its paths are shown relative to.
+    pub(crate) root: PathBuf,
+    pub(crate) base: PathBuf,
     /// The file and the server's own diagnostic object, to ask for its quick fixes.
     pub(crate) file: PathBuf,
     pub(crate) raw: Value,
@@ -492,6 +519,24 @@ pub(crate) struct Found {
     pub(crate) code: String,
     pub(crate) source: String,
     pub(crate) message: String,
+}
+
+impl Found {
+    /// A path the server gave (relative to the project, maybe with `:line:column`), as shown.
+    pub(crate) fn shown_path(&self, path: &str) -> String {
+        let full = self.root.join(path);
+        full.strip_prefix(&self.base).unwrap_or(&full).display().to_string()
+    }
+
+    /// Shows its paths relative to `dir`; false when its file is not under it.
+    pub(crate) fn rebase(&mut self, dir: &Path) -> bool {
+        self.base = dir.to_path_buf();
+        self.place.path = self.shown_path(&self.place.path);
+        for i in 0..self.related.len() {
+            self.related[i].place.path = self.shown_path(&self.related[i].place.path);
+        }
+        !Path::new(&self.place.path).is_absolute()
+    }
 }
 
 /// The diagnostics the servers have for `files`, sorted, and the servers' names.
@@ -517,7 +562,7 @@ pub(crate) fn collect_diagnostics(sessions: &mut Sessions, files: &[String]) -> 
         for path in mine {
             let list = raw_diagnostics(session, &path);
             let mut texts = Texts::new(session);
-            found.extend(list.iter().map(|d| found_of(session, &mut texts, &path, d)));
+            found.extend(list.iter().filter(|d| !annotate_diag::repeats(d, &list)).map(|d| found_of(session, &mut texts, &path, d)));
         }
     }
     sort_found(&mut found);
@@ -532,8 +577,21 @@ pub(crate) fn found_of(session: &Session, texts: &mut Texts, path: &Path, d: &Va
         Value::Number(n) => n.to_string(),
         _ => String::new(),
     };
+    let related = d["relatedInformation"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let (file, range) = (lsp::uri_to_path(r["location"]["uri"].as_str()?)?, &r["location"]["range"]);
+            Some(Related { place: texts.place(session, &file, &range["start"]), span: texts.span(session, &file, range), message: r["message"].as_str().unwrap_or("").to_string() })
+        })
+        .collect();
     Found {
         place,
+        span: texts.span(session, path, &d["range"]),
+        related,
+        root: session.root.clone(),
+        base: session.root.clone(),
         file: path.to_path_buf(),
         raw: d.clone(),
         severity: severity_name(d["severity"].as_u64().unwrap_or(1)),
@@ -565,14 +623,15 @@ pub(crate) fn raw_diagnostics(session: &mut Session, path: &Path) -> Vec<Value> 
 
 pub(crate) fn diagnostics(sessions: &mut Sessions, files: &[String]) -> Result<Output, String> {
     let (found, servers) = collect_diagnostics(sessions, files)?;
-    let text = found.iter().map(line_of).collect();
+    let drawings = annotate_diag::drawings(&found);
+    let text = annotate_diag::text(&found, &drawings);
     let errors = found.iter().filter(|f| f.severity == "error").count();
     let warnings = found.iter().filter(|f| f.severity == "warning").count();
     let json = json!({
         "servers": servers,
         "errors": errors,
         "warnings": warnings,
-        "diagnostics": found.iter().map(found_json).collect::<Vec<_>>(),
+        "diagnostics": found.iter().zip(&drawings).map(|(f, d)| found_json(f, d)).collect::<Vec<_>>(),
     });
     Ok(Output { text, json })
 }
@@ -588,12 +647,33 @@ pub(crate) fn line_of(f: &Found) -> String {
     format!("{}:{}:{}  {}  {first}{source}\n", f.place.path, f.place.line, f.place.column, tags.join(" "))
 }
 
-/// A diagnostic as `--json` shows it.
-pub(crate) fn found_json(f: &Found) -> Value {
-    json!({
-        "path": f.place.path, "line": f.place.line, "column": f.place.column,
-        "severity": f.severity, "code": f.code, "source": f.source, "message": f.message, "text": f.place.text,
-    })
+/// A diagnostic as `--json` shows it, with its drawing when it has one.
+pub(crate) fn found_json(f: &Found, drawing: &str) -> Value {
+    // Where a range ends; where it starts when the file cannot be read.
+    let end = |span: &Option<Span>, start: &Place| match span {
+        Some(s) => {
+            let line = s.text.char_to_line(s.end);
+            (line + 1, s.end - s.text.line_to_char(line) + 1)
+        }
+        None => (start.line, start.column),
+    };
+    let (end_line, end_column) = end(&f.span, &f.place);
+    let related: Vec<Value> = f
+        .related
+        .iter()
+        .map(|r| {
+            let (end_line, end_column) = end(&r.span, &r.place);
+            json!({ "path": r.place.path, "line": r.place.line, "column": r.place.column, "end_line": end_line, "end_column": end_column, "message": r.message, "text": r.place.text })
+        })
+        .collect();
+    let mut out = json!({
+        "path": f.place.path, "line": f.place.line, "column": f.place.column, "end_line": end_line, "end_column": end_column,
+        "severity": f.severity, "code": f.code, "source": f.source, "message": f.message, "text": f.place.text, "related": related,
+    });
+    if !drawing.is_empty() {
+        out["rendered"] = drawing.into();
+    }
+    out
 }
 
 #[cfg(test)]
