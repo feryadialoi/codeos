@@ -1457,7 +1457,7 @@ const LOGO_COLORS: [Color; 6] = [
 ];
 
 fn draw_welcome(frame: &mut Frame, area: Rect) {
-    let block = card(Line::from(" Welcome "), false);
+    let block = card(Line::default(), false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     // Single letters: no terminal keeps them, unlike ⌘ and many ⌃ keys.
