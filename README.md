@@ -565,6 +565,7 @@ mode = "default"   # VS Code style keys; "vim" (the default) is vim keys with Sp
 format_on_save = true   # Save formats first (the language's formatter, else the language server)
 theme = "one-dark"   # a bundled theme or a theme file's name; "auto" (the default) follows the terminal
 transparent = true   # bundled themes leave the background to a transparent terminal
+ui = "rich"          # panels without borders on a tinted background; "simple" (the default) is bordered cards
 wrap = true          # long lines wrap
 inlay_hints = false  # no inlay hints
 sticky_scroll = false   # no scope headers pinned at the top of the editor (on by default)

@@ -186,6 +186,7 @@ actions! {
     RunTask = "task.run", "Task: Run Task...";
     RerunTask = "task.rerun", "Task: Rerun Last";
     ToggleZen = "view.zen", "View: Zen Mode";
+    ToggleRichUi = "view.toggleRichUi", "View: Toggle Rich UI";
     ToggleDiffLayout = "view.diffLayout", "View: Diff Side by Side or One Column";
     ToggleScmTree = "scm.viewAsTree", "Source Control: View as Tree or List";
     ToggleMaximize = "view.maximizeSplit", "View: Maximize Split";

@@ -259,6 +259,7 @@ fn main() -> io::Result<()> {
     // Before the screen is taken over: the terminal answers on stdin.
     theme::choose(&config.theme);
     theme::set_transparent(config.transparent);
+    theme::set_rich(config::rich_ui());
     let mut term = ratatui::init();
     save_panics();
     let mut out = io::stdout();

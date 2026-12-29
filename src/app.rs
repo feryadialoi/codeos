@@ -1744,6 +1744,7 @@ impl App {
             Action::RunTask => self.pick_task(),
             Action::RerunTask => self.rerun_task(),
             Action::ToggleZen => self.toggle_zen(),
+            Action::ToggleRichUi => self.toggle_rich_ui(),
             Action::ToggleMaximize => self.toggle_maximize(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),

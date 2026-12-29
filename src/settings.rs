@@ -8,6 +8,7 @@ use crate::palette::{Item, Mode, Palette, Target};
 pub const SETTINGS: &[(&str, &str)] = &[
     ("theme", "Color theme"),
     ("transparent", "Transparent background"),
+    ("ui", "UI style"),
     ("mode", "Keys"),
     ("format_on_save", "Format on save"),
     ("wrap", "Word wrap"),
@@ -29,12 +30,20 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("zen_width", "Zen mode width"),
 ];
 
+/// Switches the rich UI on or off; what keeps it from showing, if something does.
+fn set_rich_ui(on: bool) -> Option<String> {
+    crate::theme::set_rich(on);
+    (on && crate::theme::surface().is_none())
+        .then(|| "this terminal does not tell its background color: choose a theme that has its own, such as one-dark".into())
+}
+
 impl App {
     /// A setting's value now, as config.toml writes it.
     pub(crate) fn setting_value(&self, key: &str) -> String {
         let on = |b: bool| if b { "true" } else { "false" }.to_string();
         match key {
             "theme" => self.theme_setting.clone(),
+            "ui" => if crate::theme::rich() { "rich" } else { "simple" }.into(),
             "mode" => if self.vim.is_some() { "vim" } else { "default" }.into(),
             "format_on_save" => on(self.format_on_save),
             "wrap" => on(self.wrap),
@@ -78,6 +87,12 @@ impl App {
         });
     }
 
+    /// View: Toggle Rich UI: the same switch as in Settings, without the list.
+    pub fn toggle_rich_ui(&mut self) {
+        self.next_setting("ui");
+        self.palette = None;
+    }
+
     pub fn open_settings(&mut self) {
         self.palette = Some(Palette::new(Mode::Settings, self.settings_items(), String::new()));
     }
@@ -97,6 +112,7 @@ impl App {
                     Some(_) => "auto",
                 }
             }
+            "ui" => if now == "rich" { "simple" } else { "rich" },
             "mode" => if now == "vim" { "default" } else { "vim" },
             "icons" => if now == "none" { "nerd" } else { "none" },
             "ai_completion" => if now == "claude" { "off" } else { "claude" },
@@ -116,6 +132,7 @@ impl App {
                 self.theme_setting = next.into();
                 crate::theme::set(next);
             }
+            "ui" => problem = set_rich_ui(next == "rich"),
             "mode" => {
                 // toggle_vim saves the mode itself.
                 self.toggle_vim();

@@ -164,6 +164,11 @@ Consecutive typed characters merge into one undo step.
 
 UI style follows the other tools: bordered cards with the title set into the top border,
 colors from theme keys rather than raw hex, no solid colored bars at the left edge of rows.
+That is `ui = "simple"`, the default. `ui = "rich"` (View: Toggle Rich UI) is opt-in and
+follows AgentOS: `card` in `ui.rs` gives a surface of the same size instead (the background
+with 5% white or 4% black mixed in, `theme::surface`), so keys, mouse and layout do not
+change. The editor has no frame, panels that touch have a plain edge between them, and a
+pop-up ends in the accent color. Without a known background it stays `simple`.
 
 ## 5. Scope
 
