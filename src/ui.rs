@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState};
+use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Focus};
@@ -20,11 +20,61 @@ pub(crate) const DIM: Color = Color::DarkGray;
 /// of its line.
 const GHOST_ROW: usize = usize::MAX / 4;
 
+/// A panel: a bordered card, or in the rich UI a surface of the same size, its title in the
+/// accent color when it has the focus.
 pub(crate) fn card<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
+    if let Some(surface) = crate::theme::surface() {
+        return Block::bordered()
+            .border_set(ratatui::symbols::border::EMPTY)
+            .style(Style::default().bg(surface))
+            .title_style(Style::default().fg(if focused { theme().accent } else { DIM }))
+            .title(title);
+    }
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if focused { theme().accent } else { DIM }))
         .title(title)
+}
+
+/// The card inside a card (a picker's preview): in the rich UI the plain background in it.
+fn inset<'a>(title: Line<'a>) -> Block<'a> {
+    let block = card(title, false);
+    if crate::theme::surface().is_some() { block.style(Style::default().bg(Color::Reset)) } else { block }
+}
+
+/// The free edges of a side or bottom panel in the rich UI: half a row under it and a column
+/// at its right stay plain, so two panels that touch do not read as one.
+fn edges(frame: &mut Frame, rect: Rect) {
+    let Some(surface) = crate::theme::surface() else { return };
+    if rect.is_empty() {
+        return;
+    }
+    let buf = frame.buffer_mut();
+    for x in rect.left()..rect.right() {
+        if let Some(cell) = buf.cell_mut((x, rect.bottom() - 1)) {
+            cell.set_symbol("▀").set_fg(surface).set_bg(Color::Reset);
+        }
+    }
+    for y in rect.top()..rect.bottom() {
+        if let Some(cell) = buf.cell_mut((rect.right() - 1, y)) {
+            cell.set_bg(Color::Reset);
+            if cell.symbol() == "▀" {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+}
+
+/// The lower edge of a pop-up in the rich UI: the accent color, fading to the right.
+fn glow(frame: &mut Frame, rect: Rect) {
+    let Some(y) = rect.bottom().checked_sub(1) else { return };
+    for x in rect.left()..rect.right() {
+        let at = (x - rect.x) as f32 / rect.width as f32;
+        let Some(color) = crate::theme::glow(1.0 - at * 1.6) else { return };
+        if let Some(cell) = frame.buffer_mut().cell_mut((x, y)) {
+            cell.set_symbol("▄").set_fg(color);
+        }
+    }
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -53,6 +103,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         } else {
             draw_explorer(frame, app, left);
         }
+        edges(frame, left);
         app.layout.explorer_edge = Rect::new(left.right() - 1, left.y, 1, left.height);
         right
     } else {
@@ -64,6 +115,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         let size = (main.height * 2 / 5).clamp(6, 24);
         let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(main);
         draw_terminal(frame, app, panel);
+        edges(frame, panel);
         top
     } else {
         main
@@ -86,6 +138,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             } else {
                 draw_test_results(frame, app, panel);
             }
+            edges(frame, panel);
             top
         } else {
             editor
@@ -96,6 +149,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             let size = (app.quickfix.entries.len() as u16 + 2).clamp(3, 12).min(editor.height / 2);
             let [top, panel] = Layout::vertical([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
             crate::quickfix::draw(frame, app, panel);
+            edges(frame, panel);
             top
         } else {
             editor
@@ -105,6 +159,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             let size = (editor.width / 4).clamp(24, 40);
             let [left, panel] = Layout::horizontal([Constraint::Min(1), Constraint::Length(size)]).areas(editor);
             crate::outline::draw(frame, app, panel);
+            edges(frame, panel);
             left
         } else {
             editor
@@ -189,6 +244,7 @@ fn draw_popup(frame: &mut Frame, app: &mut App, area: Rect) {
     let block = card(Line::from(format!(" {} ", popup.title)), true).title(Line::from(hint).right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
+    glow(frame, rect);
     // Long docs scroll with the wheel, down to where the last row reaches the bottom.
     let scroll = popup.scroll.min(rows.saturating_sub(inner.height as usize));
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }).scroll((scroll as u16, 0)), inner);
@@ -460,7 +516,7 @@ fn draw_scm(frame: &mut Frame, app: &mut App, area: Rect) {
         if i == scm.selected {
             selected_width = line.width();
             if focused {
-                line = line.style(Style::default().bg(crate::theme::row()));
+                line = line.style(Style::default().bg(crate::theme::selected()));
             }
         }
         lines.push(line);
@@ -539,7 +595,8 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
             app.layout.tab_close.push((Rect::new(mark_x, area.y, 1, 1), i));
         }
         spans.extend(label);
-        spans.push(Span::styled("│", Style::default().fg(DIM)));
+        let between = if crate::theme::surface().is_some() { " " } else { "│" };
+        spans.push(Span::styled(between, Style::default().fg(DIM)));
         x += width + 1;
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -677,12 +734,25 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
     }
     // Zen: no border and no breadcrumbs.
     let zen = app.zen;
-    let block = if zen { Block::default() } else { card(Line::from(title), focused) };
+    // The rich UI has no frame around the text: a title only when the breadcrumbs do not say
+    // it, and the last column for the scrollbar.
+    let plain = !zen && crate::theme::surface().is_some();
+    let block = match (zen, plain) {
+        (true, _) => Block::default(),
+        (_, true) if app.breadcrumbs && !app.maximized => Block::default().padding(Padding::right(1)),
+        (_, true) => Block::default().title(Line::from(title)).padding(Padding::right(1)),
+        _ => card(Line::from(title), focused),
+    };
     let inner = block.inner(area);
     frame.render_widget(block, area);
     // Breadcrumbs take the first row; the text (and sticky scroll's headers) start under it.
     let inner = if app.breadcrumbs && inner.height > 3 {
-        crate::outline::draw_bar(frame, app, Rect { height: 1, ..inner }, tab);
+        let bar = Rect { height: 1, ..inner };
+        crate::outline::draw_bar(frame, app, bar, tab);
+        // Without a frame, the split with the focus is the one whose bar is not dim.
+        if plain && app.panes.len() > 1 && !is_focused_pane {
+            frame.buffer_mut().set_style(bar, Style::default().fg(DIM));
+        }
         Rect { y: inner.y + 1, height: inner.height - 1, ..inner }
     } else {
         inner
@@ -974,11 +1044,12 @@ fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect, tab: usize, pane: u
         let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
             .end_symbol(None)
-            .track_symbol(Some("│"))
+            .track_symbol(Some(if plain { " " } else { "│" }))
             .track_style(Style::default().fg(if focused { theme().accent } else { DIM }))
             .thumb_symbol("┃")
-            .thumb_style(Style::default().fg(Color::Gray));
-        frame.render_stateful_widget(bar, area.inner(Margin::new(0, 1)), &mut state);
+            .thumb_style(Style::default().fg(if plain { DIM } else { Color::Gray }));
+        let beside = if plain { Rect { width: area.width, ..inner } } else { area.inner(Margin::new(0, 1)) };
+        frame.render_stateful_widget(bar, beside, &mut state);
     }
 
     if is_focused_pane {
@@ -1515,6 +1586,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
             .title(Line::from(format!(" {find_status} ")).right_aligned());
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
+        glow(frame, rect);
         if replace {
             let [query, input, hint] = Layout::vertical([Constraint::Length(1); 3]).areas(inner);
             frame.render_widget(
@@ -1542,12 +1614,15 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
     let block = card(Line::from(format!(" {} ", p.mode.title())).bold(), true);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
+    glow(frame, rect);
     draw_input(frame, &p.input, p.cursor, p.mode.placeholder(), Rect { height: 1, ..inner }, p.normal);
     if rows == 0 {
         return;
     }
     let rule = Rect { y: inner.y + 1, height: 1, ..inner };
-    frame.render_widget(Paragraph::new("─".repeat(rule.width as usize)).style(Style::default().fg(DIM)), rule);
+    if crate::theme::surface().is_none() {
+        frame.render_widget(Paragraph::new("─".repeat(rule.width as usize)).style(Style::default().fg(DIM)), rule);
+    }
     let body = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
     let (list, preview) = if stacked {
         let [l, r] = Layout::vertical([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(body);
@@ -1621,7 +1696,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
             }
             let mut line = Line::from(spans);
             if selected {
-                line = line.style(Style::default().bg(crate::theme::row()));
+                line = line.style(Style::default().bg(crate::theme::selected()));
             }
             lines.push(line);
             continue;
@@ -1670,11 +1745,16 @@ fn draw_palette(frame: &mut Frame, app: &mut App, main: Rect) {
         }
         let mut line = Line::from(spans);
         if selected {
-            line = line.style(Style::default().bg(crate::theme::row()));
+            line = line.style(Style::default().bg(crate::theme::selected()));
         }
         lines.push(line);
     }
     frame.render_widget(Paragraph::new(lines), list);
+    // The rich UI marks the whole row, not only its text.
+    if crate::theme::surface().is_some() && p.selected >= p.scroll && p.selected - p.scroll < list.height as usize {
+        let row = Rect { y: list.y + (p.selected - p.scroll) as u16, height: 1, ..list };
+        frame.buffer_mut().set_style(row, Style::default().bg(crate::theme::selected()));
+    }
 }
 
 /// The width from which the pickers draw a preview pane.
@@ -1697,7 +1777,7 @@ fn draw_preview(
         }
         None => Line::from(" Preview "),
     };
-    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::default().fg(DIM)).title(title);
+    let block = inset(title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let preview = shown.as_ref().and_then(|(path, _)| {
@@ -1730,7 +1810,7 @@ fn draw_preview(
 fn draw_git_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     let shown = app.git_preview();
     let title = shown.as_ref().map_or(" Preview ".to_string(), |(t, _)| t.to_string());
-    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::default().fg(DIM)).title(title);
+    let block = inset(Line::from(title));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     match shown {
@@ -1775,6 +1855,7 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
         .title(Line::from(" type to filter · Esc to close ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
+    glow(frame, rect);
     draw_input(frame, &query, query.chars().count(), "Filter: save, cursor, vim, delete ...", Rect { height: 1, ..inner }, false);
     let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
 
@@ -1829,6 +1910,7 @@ fn draw_follow_ups(frame: &mut Frame, key: &str, keys: &[(String, String)], area
     let block = card(Line::from(format!(" {key} … ")).bold(), true).title(Line::from(" Esc to cancel ").right_aligned().fg(DIM));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
+    glow(frame, rect);
     let mut lines = Vec::new();
     for r in 0..rows {
         let mut spans = Vec::new();
@@ -1875,7 +1957,7 @@ fn draw_undo_tree(frame: &mut Frame, app: &App, area: Rect) {
                 Span::styled(format!("{:>7}  ", r.age), Style::default().fg(Color::Gray)),
                 Span::styled(r.summary.clone(), Style::default().fg(theme().strong)),
             ]);
-            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+            if i == p.selected { line.style(Style::default().bg(crate::theme::selected())) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1901,7 +1983,7 @@ fn draw_spell(frame: &mut Frame, app: &App, area: Rect) {
         .enumerate()
         .map(|(i, item)| {
             let line = Line::from(vec![Span::styled(format!(" {} ", i + 1), Style::default().fg(theme().accent)), Span::styled(item.clone(), Style::default().fg(theme().strong))]);
-            if i == p.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+            if i == p.selected { line.style(Style::default().bg(crate::theme::selected())) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1955,7 +2037,7 @@ fn draw_completion(frame: &mut Frame, app: &App, area: Rect) {
                 spans.push(Span::styled(detail, Style::default().fg(DIM)));
             }
             let line = Line::from(spans);
-            if first + n == list.selected { line.style(Style::default().bg(crate::theme::row())) } else { line }
+            if first + n == list.selected { line.style(Style::default().bg(crate::theme::selected())) } else { line }
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -2004,6 +2086,7 @@ fn draw_float(frame: &mut Frame, app: &mut App) {
     let block = card(Line::from(" lazygit ").bold(), true).title(Line::from(" q quits and closes it ").right_aligned().fg(DIM));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    glow(frame, area);
     draw_screen(frame, t, inner, true);
 }
 
@@ -2057,6 +2140,15 @@ fn draw_screen(frame: &mut Frame, t: &mut crate::terminal::Terminal, inner: Rect
         lines.push(Line::from(spans));
     }
     frame.render_widget(Paragraph::new(lines), inner);
+    // The program's own background is the panel's.
+    if let Some(surface) = crate::theme::surface() {
+        for at in inner.intersection(frame.area()).positions() {
+            let cell = &mut frame.buffer_mut()[at];
+            if cell.bg == Color::Reset {
+                cell.set_bg(surface);
+            }
+        }
+    }
     if focused && !screen.hide_cursor() && screen.scrollback() == 0 {
         let (r, c) = screen.cursor_position();
         if r < inner.height && c < inner.width {
@@ -2163,7 +2255,7 @@ fn draw_debug(frame: &mut Frame, app: &mut App, area: Rect) {
     for (n, (i, f)) in d.frames.iter().enumerate().skip(stack_at).take(stack.height.saturating_sub(1) as usize).enumerate() {
         let place = f.path.as_ref().map(|p| format!("{}:{}", p.file_name().unwrap_or_default().to_string_lossy(), f.line + 1)).unwrap_or_default();
         let selected = i == d.frame;
-        let style = if selected { Style::default().fg(theme().strong).bg(crate::theme::row()) } else { Style::default().fg(Color::Gray) };
+        let style = if selected { Style::default().fg(theme().strong).bg(crate::theme::selected()) } else { Style::default().fg(Color::Gray) };
         lines.push(Line::from(vec![
             Span::styled(if selected { " ▶ " } else { "   " }, Style::default().fg(Color::Yellow)),
             Span::styled(f.name.clone(), style),
@@ -2240,6 +2332,76 @@ fn draw_signature(frame: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The screen of a project with one open file, and its cells.
+    fn rich_screen(app: &mut App) -> (String, ratatui::buffer::Buffer) {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(130, 24)).unwrap();
+        term.draw(|f| draw(f, app)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let text = (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
+        (text, buf)
+    }
+
+    fn rich_app(name: &str) -> App {
+        let dir = std::env::temp_dir().join(format!("codeos-rich-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.go"), "package a\n").unwrap();
+        let file = dir.join("a.go");
+        let mut app = App::new(dir, Some(file), crate::keymap::Keymap::defaults(), Vec::new(), crate::config::Config::for_tests());
+        app.show_explorer = true;
+        app
+    }
+
+    #[test]
+    fn the_rich_ui_switches_on_and_off_while_running() {
+        // spec: surfaces.AC-001
+        // spec: surfaces.AC-002
+        // spec: surfaces.AC-003
+        crate::theme::TEST_GROUND.set(Some((30, 30, 46)));
+        let mut app = rich_app("switch");
+        let (simple, _) = rich_screen(&mut app);
+        assert!(simple.contains('╭'), "{simple}");
+        app.run(Action::ToggleRichUi);
+        assert_eq!(app.message.as_deref(), Some("UI style: rich (saved)"));
+        assert!(app.palette.is_none());
+        let (rich, buf) = rich_screen(&mut app);
+        assert!(!rich.contains(['╭', '│', '╰']), "{rich}");
+        assert!(rich.contains("a.go") && rich.contains("package a"), "{rich}");
+        // The Explorer is a surface, the text stands on the plain background.
+        assert_eq!(Some(buf[(1, 3)].bg), crate::theme::surface());
+        assert_eq!(buf[(app.layout.text.x + 2, app.layout.text.y)].bg, Color::Reset);
+        // A plain column stands between the Explorer and what is beside it.
+        assert_eq!(buf[(app.layout.explorer_edge.x, 3)].bg, Color::Reset);
+        app.run(Action::ToggleRichUi);
+        // As it was, but for the status bar's message.
+        let panels = |s: &str| s.rsplit_once('\n').unwrap().0.to_string();
+        assert_eq!(panels(&rich_screen(&mut app).0), panels(&simple));
+    }
+
+    #[test]
+    fn a_pop_up_in_the_rich_ui_marks_the_selected_row_and_ends_in_a_glow() {
+        // spec: surfaces.AC-004
+        crate::theme::TEST_GROUND.set(Some((255, 255, 255)));
+        crate::theme::set_rich(true);
+        let mut app = rich_app("popup");
+        app.run(Action::GoToFile);
+        let (text, buf) = rich_screen(&mut app);
+        assert!(text.contains("Go to File") && !text.contains(['╭', '─']), "{text}");
+        assert!(text.contains('▄'), "{text}");
+        let list = app.layout.palette_list;
+        assert_eq!(buf[(list.right() - 1, list.y)].bg, crate::theme::selected());
+        assert_ne!(Some(crate::theme::selected()), crate::theme::surface());
+    }
+
+    #[test]
+    fn the_rich_ui_without_a_known_background_stays_cards_and_says_why() {
+        // spec: surfaces.AC-005
+        let mut app = rich_app("unknown");
+        app.run(Action::ToggleRichUi);
+        assert!(app.message.as_deref().unwrap().contains("does not tell its background"), "{:?}", app.message);
+        assert!(rich_screen(&mut app).0.contains('╭'));
+    }
 
     #[test]
     fn a_passing_summary_is_not_a_failure() {

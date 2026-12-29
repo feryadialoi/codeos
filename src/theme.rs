@@ -343,6 +343,8 @@ static FOLLOWS_AUTO: AtomicBool = AtomicBool::new(false);
 static TERMINAL_BG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// `transparent = true`: a bundled theme leaves the background to the terminal.
 static TRANSPARENT: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
+static RICH: AtomicBool = AtomicBool::new(false);
 
 /// Themes from files in the config folder's `themes/` (see `themefile`), by name.
 static USER: RwLock<Vec<(&'static str, &'static Theme)>> = RwLock::new(Vec::new());
@@ -420,6 +422,87 @@ pub fn auto_known() -> bool {
 
 pub fn set_transparent(on: bool) {
     TRANSPARENT.store(on, Ordering::Relaxed);
+}
+
+/// `ui = "rich"`: panels are surfaces in a tint of the background instead of bordered cards.
+pub fn set_rich(on: bool) {
+    #[cfg(test)]
+    TEST_RICH.set(on);
+    #[cfg(not(test))]
+    RICH.store(on, Ordering::Relaxed);
+}
+
+// Tests run side by side: each has its own switch and terminal background, so one that draws
+// the rich UI does not change the screens of the others.
+#[cfg(test)]
+thread_local! {
+    static TEST_RICH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static TEST_GROUND: std::cell::Cell<Option<(u8, u8, u8)>> = const { std::cell::Cell::new(None) };
+}
+
+type Rgb = (u8, u8, u8);
+
+/// Whether the rich UI was asked for; `surface` says whether it can be drawn.
+pub fn rich() -> bool {
+    #[cfg(test)]
+    return TEST_RICH.get();
+    #[cfg(not(test))]
+    RICH.load(Ordering::Relaxed)
+}
+
+/// The background there is: the theme's own unless it is left to the terminal, else the
+/// terminal's when it told.
+fn ground() -> Option<Rgb> {
+    if cfg!(test) {
+        #[cfg(test)]
+        return TEST_GROUND.get();
+    }
+    if let Some(Palette { bg: Color::Rgb(r, g, b), .. }) = theme().palette
+        && !TRANSPARENT.load(Ordering::Relaxed)
+    {
+        return Some((r, g, b));
+    }
+    let bg = TERMINAL_BG.load(Ordering::Relaxed);
+    (bg != 0).then_some(((bg >> 16) as u8, (bg >> 8) as u8, bg as u8))
+}
+
+fn blend(a: Rgb, b: Rgb, part: f32) -> Rgb {
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * part).round() as u8;
+    (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
+}
+
+fn surface_rgb() -> Option<Rgb> {
+    let ground = ground().filter(|_| rich())?;
+    let light = luminance(ground.0 as u16 * 257, ground.1 as u16 * 257, ground.2 as u16 * 257) > 0.5;
+    Some(if light { blend(ground, (0, 0, 0), 0.04) } else { blend(ground, (255, 255, 255), 0.05) })
+}
+
+/// The color of a panel in the rich UI, a little off the background. None in the simple UI,
+/// and when the background is not known: panels are bordered cards then.
+pub fn surface() -> Option<Color> {
+    surface_rgb().map(|(r, g, b)| Color::Rgb(r, g, b))
+}
+
+/// The background of the selected item of a list in a panel: `row`, or in the rich UI a
+/// stronger tint, since the surface under it is already close to `row`.
+pub fn selected() -> Color {
+    let Some(s) = surface_rgb() else { return row() };
+    let dark = luminance(s.0 as u16 * 257, s.1 as u16 * 257, s.2 as u16 * 257) <= 0.5;
+    let (r, g, b) = if dark { blend(s, (255, 255, 255), 0.13) } else { blend(s, (0, 0, 0), 0.10) };
+    Color::Rgb(r, g, b)
+}
+
+/// The accent color fading into the surface: all of it at 1, None once nothing is left.
+pub fn glow(part: f32) -> Option<Color> {
+    let (surface, t) = (surface_rgb().filter(|_| part > 0.0)?, theme());
+    let accent = match t.palette.as_ref().map_or(t.accent, |p| through(p, t.accent, false)) {
+        Color::Rgb(r, g, b) => (r, g, b),
+        Color::Cyan => (0, 150, 170),
+        Color::Magenta => (150, 80, 190),
+        _ => (60, 110, 220),
+    };
+    let (r, g, b) = blend(surface, accent, part.min(1.0));
+    Some(Color::Rgb(r, g, b))
 }
 
 /// Chooses the theme at startup: a name from THEMES, or "auto" (the terminal's background).
