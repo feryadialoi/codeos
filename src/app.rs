@@ -188,6 +188,8 @@ pub struct App {
     /// Scroll the Editor to the cursor at the next draw (not after a wheel scroll).
     pub follow_cursor: bool,
     pub quit: bool,
+    /// The folder to start again in after quitting (src/worktrees.rs).
+    pub reopen: Option<PathBuf>,
     /// A second Quit or Close press confirms dropping unsaved changes.
     pub(crate) confirm: Option<Action>,
     /// Find: the last query, and where the cursor was when Find opened.
@@ -352,6 +354,7 @@ impl App {
             layout: Layout::default(),
             follow_cursor: true,
             quit: false,
+            reopen: None,
             confirm: None,
             find_query: String::new(),
             replacing: false,
@@ -1013,7 +1016,7 @@ impl App {
             }
             Mode::References | Mode::Problems | Mode::CodeActions | Mode::Surround | Mode::CallHierarchy { .. } | Mode::Todos | Mode::Tool(_) => Vec::new(),
             // The git pickers are opened by their commands, which list what they show.
-            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Worktrees | Mode::Stashes | Mode::StashMessage => return,
             Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
             Mode::Diagnostics { severity } => self.diagnostic_items(severity),
             Mode::Keymaps => self.keymap_items(),
@@ -1383,7 +1386,7 @@ impl App {
                     self.pr_verdict_accept(target);
                 }
             }
-            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes => {
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Worktrees | Mode::Stashes => {
                 let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
                 self.git_picker_accept(mode, target);
             }
@@ -1829,6 +1832,7 @@ impl App {
             Action::GitLog => self.git_log(),
             Action::CompareWithBranch => self.compare_picker(),
             Action::Branches => self.branch_picker(),
+            Action::Worktrees => self.worktree_picker(),
             Action::StashChanges => self.stash_prompt(),
             Action::StashList => self.stash_list(),
             Action::Lazygit => self.open_lazygit(),

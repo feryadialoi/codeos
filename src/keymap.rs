@@ -108,6 +108,7 @@ actions! {
     GitLog = "git.log", "Git: Log";
     CompareWithBranch = "git.compareWithBranch", "Git: Compare with Branch...";
     Branches = "git.branches", "Git: Branches...";
+    Worktrees = "git.worktrees", "Git: Worktrees...";
     StashChanges = "git.stash", "Git: Stash Changes...";
     StashList = "git.stashList", "Git: Stash List...";
     Lazygit = "git.lazygit", "Git: Open lazygit";

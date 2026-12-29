@@ -52,6 +52,7 @@ pub enum Entry {
     Commit(Commit),
     Ref(Branch),
     Stash(crate::branches::Stash),
+    Worktree(crate::worktrees::Worktree),
     Pr(crate::pr::PullRequest),
     /// A verdict for the review of pull request number .0.
     Verdict(u64, crate::pr::Verdict),
@@ -120,6 +121,10 @@ pub enum Done {
     /// A picker preview: its key, title and text.
     Preview(String, String, String),
     Pr(crate::pr::Done),
+    /// What each listed worktree holds.
+    Work(Vec<(PathBuf, crate::worktrees::Work)>),
+    /// A worktree was made (its folder) or deleted, and what to say; or why not.
+    Worktree(Result<(Option<PathBuf>, String), String>),
 }
 
 /// Runs git in `dir`: its output, or its whole error text (git explains over several lines).
@@ -399,6 +404,8 @@ impl App {
                 self.gitv.preview = Some((key, title, lines));
             }
             Done::Pr(d) => self.apply_pr_done(d),
+            Done::Work(found) => self.apply_work(found),
+            Done::Worktree(d) => self.apply_worktree(d),
         }
     }
 
@@ -635,6 +642,7 @@ fn preview_of(top: &Path, mode: Mode, entry: &Entry) -> Option<(String, String)>
                 .ok()?;
             Some((format!(" {} ", s.name), text))
         }
+        Entry::Worktree(w) => crate::worktrees::preview(w),
         Entry::Pr(_) | Entry::Verdict(..) => None,
         Entry::Ref(b) => {
             let text = git(top, &["log", "--no-color", "-n", "40", "--format=%h %as %an  %s", &b.name]).ok()?;

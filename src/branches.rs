@@ -115,6 +115,11 @@ impl App {
             self.message = Some(format!("Already on {}", b.name));
             return;
         }
+        // git has a branch in one worktree at a time: where it is, instead of an error.
+        let local = if b.remote { b.name.split_once('/').map_or(b.name.as_str(), |(_, l)| l) } else { &b.name };
+        if self.show_worktree_of(local) {
+            return;
+        }
         if !self.unsaved_guard("switching branches") {
             return;
         }
@@ -300,6 +305,11 @@ impl App {
             Mode::Branches => match (chord.mods, chord.key, typed) {
                 (CTRL, KeyCode::Char('n'), _) => self.create_branch(),
                 (CTRL, KeyCode::Char('d'), _) => self.delete_branch(armed),
+                (CTRL, KeyCode::Char('t'), _) => {
+                    if let Some(Entry::Ref(b)) = self.selected_entry() {
+                        self.worktree_of(&b);
+                    }
+                }
                 (_, _, Some('d')) if normal && pending_d => self.delete_branch(armed),
                 (_, _, Some('d')) if normal => {
                     self.gitv.armed = armed;
@@ -307,6 +317,20 @@ impl App {
                 }
                 _ => return false,
             },
+            Mode::Worktrees => {
+                let selected = self.selected_entry().and_then(|e| if let Entry::Worktree(w) = e { Some(w) } else { None });
+                match (chord.mods, chord.key, typed, selected) {
+                    (CTRL, KeyCode::Char('n'), ..) => self.create_worktree(),
+                    (0, KeyCode::Enter, _, Some(w)) => self.open_worktree(&w, armed),
+                    (CTRL, KeyCode::Char('d'), _, Some(w)) => self.delete_worktree(&w, armed),
+                    (_, _, Some('d'), Some(w)) if normal && pending_d => self.delete_worktree(&w, armed),
+                    (_, _, Some('d'), _) if normal => {
+                        self.gitv.armed = armed;
+                        self.gitv.pending_d = true;
+                    }
+                    _ => return false,
+                }
+            }
             Mode::Stashes => {
                 let Some(p) = self.palette.as_mut() else { return false };
                 match (chord.mods, chord.key, typed) {

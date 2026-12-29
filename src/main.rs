@@ -115,6 +115,7 @@ mod textobj;
 mod ui;
 mod verify;
 mod vim;
+mod worktrees;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -353,6 +354,13 @@ fn main() -> io::Result<()> {
     let _ = execute!(out, DisableMouseCapture, DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
     let _ = out.flush();
     ratatui::restore();
+    if let Some(folder) = app.reopen.take() {
+        // Language servers, terminals and the debugger end with the editor, then the same
+        // program starts in the other folder, in this process's place.
+        drop(app);
+        let this = std::env::current_exe()?;
+        return Err(std::os::unix::process::CommandExt::exec(std::process::Command::new(this).arg(&folder).current_dir(&folder)));
+    }
     result
 }
 

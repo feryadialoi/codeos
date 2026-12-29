@@ -1025,6 +1025,13 @@ read from the old file's blob, so the text stays a patch and `s` still stages on
 review does not open them: its hunks are known by their lines, and it leaves decided hunks out.
 F7 and Shift+F7 go between changes, not hunks. Lists of files use words for M, A and U.
 
+Built: **worktrees** (2026-12-29, JetBrains' Worktrees tab as the model; `specs/worktrees.md`,
+`src/worktrees.rs`). A picker lists them at once; what each holds takes a `git status`, so it
+follows from a thread. Opening one replaces the process (`exec` after the editor has shut
+down) rather than changing the folder of a running editor, whose language servers, watcher,
+terminals and git state all belong to one folder. Deleting runs `git worktree remove` without
+`--force` and is refused for whatever git could not bring back.
+
 Built: **Source Control as a tree** (2026-12-06). The changed files show under their folders
 in each section (MERGE CHANGES, STAGED, CHANGES), folders before files, by name; a folder
 holding only one folder shares its row (`src/git`). `h`/`l` and Enter close and open a

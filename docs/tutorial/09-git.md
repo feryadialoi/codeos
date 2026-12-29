@@ -124,6 +124,19 @@ To see the commits of the whole repository, run "Git: Log" in All Commands. It w
 
 If a switch would overwrite uncommitted changes, CodeOS refuses it and names the files. Nothing is stashed or discarded for you.
 
+### Worktrees
+
+A worktree is a second folder of the same repository with another branch checked out, so you can work on two branches without switching.
+
+1. Run "Git: Worktrees..." in All Commands. You see each worktree's branch and what it holds: uncommitted changes, and commits main does not have. The preview names its folder and lists both.
+2. Press Enter to open one. CodeOS starts again in that folder, with the tabs it had there. Save your files first: with unsaved edits it stays.
+3. To make one, type a branch name and press `Ctrl+N`. A new name makes a new branch. The folder goes beside the project: `fix/tax` in `shop` becomes `shop-fix-tax`.
+4. To delete one, press `Ctrl+D` (or `dd` in Normal mode) twice. The folder goes, ignored files too; the branch stays.
+
+CodeOS does not delete the main worktree, the open one, a locked one, or one with uncommitted changes or commits on no branch.
+
+In the Branches list, `Ctrl+T` makes a worktree of the selected branch. Enter on a branch that another worktree holds shows that worktree.
+
 ## 11. Resolve a merge conflict
 
 CodeOS reads git's conflict markers, also the base section of `diff3` and `zdiff3`. To get the base section, set git's conflict style:
@@ -168,6 +181,7 @@ CodeOS does not let you commit while files are still under MERGE CHANGES.
 | `Space L` | "Git: File History" | The file's commits |
 | | "Git: Log" | The repository's commits |
 | `Space V` | "Git: Branches..." | Branches |
+| | "Git: Worktrees..." | Worktrees |
 | `]x` `[x` | `F7` / `Shift+F7` | Next or previous conflict |
 | `g1` `g2` `g3` `g0` | `Alt+1` `Alt+2` `Alt+3` `Alt+0` | Keep yours, theirs, both, the base |
 
