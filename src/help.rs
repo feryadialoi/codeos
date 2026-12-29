@@ -308,6 +308,7 @@ fn all_rows(app: &App) -> Vec<Row> {
     row(&mut rows, "Space V", "Branches: Enter switches (refused if changes would be overwritten), Ctrl+N new from the typed name, Ctrl+D or dd deletes after asking");
     row(&mut rows, "Ctrl+T", "In Branches: a worktree of the selected branch, in a folder beside the project");
     row(&mut rows, "Enter  Ctrl+N  Ctrl+D", "In Git: Worktrees: open it in place of this folder, new from the typed name, delete its folder after asking");
+    row(&mut rows, "Ctrl+R", "In Git: Worktrees: review its work here, hunk by hunk (Review Agent Work)");
     row(&mut rows, "Enter  p  dd", "In Git: Stash List: apply, pop, drop (asks first)");
     row(&mut rows, "Space J", "lazygit in a floating window (brew install lazygit); quitting it reloads git state and files");
     row(&mut rows, "c  S  r", "In a pull request (Git: Pull Requests): comment on the line, submit the review (comment, approve, request changes), read it again");

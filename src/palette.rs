@@ -172,7 +172,7 @@ impl Mode {
             Mode::GitHistory | Mode::GitLog => "Filter commits   (moving shows the diff, Enter opens the whole commit)",
             Mode::GitRefs => "Compare the working tree with a branch",
             Mode::Branches => "Switch branch   (Ctrl+N new branch of the typed name · Ctrl+T worktree of it · Ctrl+D delete)",
-            Mode::Worktrees => "Open worktree   (Ctrl+N new one of the typed branch · Ctrl+D delete)",
+            Mode::Worktrees => "Open worktree   (Ctrl+N new of the typed branch · Ctrl+R review · Ctrl+D delete)",
             Mode::Stashes => "Enter apply · p pop · dd drop · j/k move · Esc close",
             Mode::StashMessage => "Stash message (Enter stashes every change, new files too)",
             Mode::PullRequests => "Filter open pull requests",

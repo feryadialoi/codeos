@@ -51,3 +51,7 @@ flowchart TD
   - AC-007: Given a branch without a worktree, when Ctrl+T is pressed, then it has one, selected
     in the Worktrees list. Given a branch with one, when Enter is pressed, then the Worktrees
     list shows it selected.
+- R-006: Ctrl+R opens Review Agent Work on the selected worktree.
+  - AC-008: Given a worktree with a change, when Ctrl+R is pressed on it, then its review opens
+    and `a` accepts the change into the open folder. Given the open worktree or one with nothing
+    new, then a message says so and the list stays.

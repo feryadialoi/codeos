@@ -131,7 +131,8 @@ A worktree is a second folder of the same repository with another branch checked
 1. Run "Git: Worktrees..." in All Commands. You see each worktree's branch and what it holds: uncommitted changes, and commits main does not have. The preview names its folder and lists both.
 2. Press Enter to open one. CodeOS starts again in that folder, with the tabs it had there. Save your files first: with unsaved edits it stays.
 3. To make one, type a branch name and press `Ctrl+N`. A new name makes a new branch. The folder goes beside the project: `fix/tax` in `shop` becomes `shop-fix-tax`.
-4. To delete one, press `Ctrl+D` (or `dd` in Normal mode) twice. The folder goes, ignored files too; the branch stays.
+4. To read what one holds and accept it into this folder, press `Ctrl+R`. Its review opens (see [10. Agents: review and annotations](10-agents-review-and-annotations.md)).
+5. To delete one, press `Ctrl+D` (or `dd` in Normal mode) twice. The folder goes, ignored files too; the branch stays.
 
 CodeOS does not delete the main worktree, the open one, a locked one, or one with uncommitted changes or commits on no branch.
 

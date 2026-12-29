@@ -251,7 +251,7 @@ pub fn render(label: &str, what: &str, base: &str, diff: &str, decided: &HashSet
     if left == 0 {
         text.push_str("# Nothing left to review. r reads it again.\n");
     } else {
-        text.push_str(&format!("# {left} hunks in {files} files. a accept · x reject · c comment · A X the whole file · ]c [c move · r refresh\n"));
+        text.push_str(&format!("# {left} hunks in {files} files. a accept · x reject · c comment · A X the whole file · F7 next change · r refresh\n"));
     }
     // Comments whose hunk changed since (the agent's fix) or was decided: their place.
     let elsewhere: Vec<&Comment> = comments.iter().filter(|c| !shown.contains(&c.id) && (!c.done || c.reply.is_some())).collect();
@@ -329,6 +329,15 @@ impl App {
         self.reviews.insert(key.clone(), State { source, decided });
         self.show_review(&key);
         self.focus = Focus::Editor;
+    }
+
+    /// Opens the review tab of the worktree at `path`.
+    pub(crate) fn open_review_of(&mut self, path: &Path) {
+        let Some(top) = self.git.top.clone() else { return };
+        self.review_sources = sources(&top);
+        if let Some(i) = self.review_sources.iter().position(|s| s.worktree.as_deref() == Some(path)) {
+            self.open_review(i);
+        }
     }
 
     /// Builds (or rebuilds) the review tab of `key`, keeping its cursor line.

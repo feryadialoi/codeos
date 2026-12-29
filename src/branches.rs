@@ -322,6 +322,7 @@ impl App {
                 match (chord.mods, chord.key, typed, selected) {
                     (CTRL, KeyCode::Char('n'), ..) => self.create_worktree(),
                     (0, KeyCode::Enter, _, Some(w)) => self.open_worktree(&w, armed),
+                    (CTRL, KeyCode::Char('r'), _, Some(w)) => self.review_worktree(&w),
                     (CTRL, KeyCode::Char('d'), _, Some(w)) => self.delete_worktree(&w, armed),
                     (_, _, Some('d'), Some(w)) if normal && pending_d => self.delete_worktree(&w, armed),
                     (_, _, Some('d'), _) if normal => {

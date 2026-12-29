@@ -245,6 +245,28 @@ impl App {
         self.quit = true;
     }
 
+    /// ⌃R: Review Agent Work on that worktree: what it has that this checkout does not.
+    pub(crate) fn review_worktree(&mut self, w: &Worktree) {
+        let Some(top) = self.git.top.clone() else { return };
+        if w.here {
+            self.message = Some(format!("{} is open here: Source Control shows its changes", w.name()));
+            return;
+        }
+        if !w.path.is_dir() {
+            self.message = Some(format!("{} is gone", w.path.display()));
+            return;
+        }
+        let mine = git(&top, &["rev-parse", "HEAD"]).unwrap_or_default();
+        match work(w, mine.trim()) {
+            Err(e) => self.message = Some(format!("Not reviewed: {e}")),
+            Ok(k) if k.changes == 0 && k.ahead == 0 => self.message = Some(format!("{} has nothing to review: its commits are all here", w.name())),
+            Ok(_) => {
+                self.palette = None;
+                self.open_review_of(&w.path);
+            }
+        }
+    }
+
     /// ⌃N: a worktree of the typed name.
     pub(crate) fn create_worktree(&mut self) {
         let name = self.palette.as_ref().map(|p| p.input.trim().to_string()).unwrap_or_default();
@@ -505,6 +527,32 @@ mod tests {
         select(&mut a, "mine");
         keys(&mut a, "<c-d><c-d>");
         assert!(said(&a).contains("open here") && all.join("mine").is_dir(), "{}", said(&a));
+        std::fs::remove_dir_all(all).ok();
+    }
+
+    #[test]
+    fn ctrl_r_reviews_the_selected_worktree() {
+        // spec: worktrees.AC-008
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (all, dir) = shop();
+        for b in ["feat", "same"] {
+            run(&dir, &["worktree", "add", "-q", "-b", b, all.join(b).to_str().unwrap()]);
+        }
+        std::fs::write(all.join("feat/a.txt"), "changed there\n").unwrap();
+        let mut a = app_in(&dir, "a.txt");
+        for (branch, why) in [("main", "open here"), ("same", "nothing to review")] {
+            open_list(&mut a);
+            select(&mut a, branch);
+            a.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+            assert!(a.palette.is_some() && said(&a).contains(why), "{branch}: {}", said(&a));
+        }
+        select(&mut a, "feat");
+        a.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        assert!(a.palette.is_none(), "{}", said(&a));
+        assert_eq!(a.current().unwrap().file.review_of.as_deref(), Some("feat"));
+        // a there accepts the change into this checkout, as from Space A.
+        keys(&mut a, "a");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "changed there\n");
         std::fs::remove_dir_all(all).ok();
     }
 
