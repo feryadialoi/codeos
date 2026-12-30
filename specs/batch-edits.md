@@ -93,6 +93,7 @@ flowchart TD
   becomes `new`),
   `{file, create}` (a new file with that text; it must not exist; missing folders are made) and
   `{file, append}` (text added to the end of the file, after a line end if the file lacks one).
+  `file` may be a list of paths with `old`, `from` or `append`: the same edit for each file.
   Later edits see the result of earlier ones, also in the same file.
   - AC-001: Given three files and edits that replace in each, cut a range, create a file and
     append to another, when applied, then every file holds the expected text.
@@ -102,6 +103,8 @@ flowchart TD
   - AC-004: Given `from` and `to` markers, when applied, then the text from the start of
     `from` to the end of `to` is replaced; a `to` before `from`, a missing marker or a `from`
     that occurs twice fails the call.
+  - AC-021: Given an edit whose `file` is a list of three files, when applied, then each file
+    has the change; when it fails in two, then both are named and nothing is written.
   - AC-005: Given two edits on one file where the second matches text the first wrote, then
     it applies.
 - R-002: A failing edit fails the whole call before any file is written. The answer names the
@@ -118,7 +121,7 @@ flowchart TD
   - AC-009: Given a batch whose last edit fails, then no file changed, no file was created
     and no temporary file is left.
 - R-003: The answer is a short diff per file (changed lines with two lines of context, at most
-  200 lines in all) and one line per edit (number, kind, replacements); `--json` and run_code
+  120 lines and 6000 bytes in all, each line cut at 200 characters) and one line per edit (number, kind, replacements); `--json` and run_code
   give `ok`, `files` (`path`, `created`, `edits`, `added`, `removed`, `diff`) and `diagnostics`.
   `dry_run` does everything but write, and says so.
   - AC-010: Given a dry run, when it finishes, then it names the diff and every file is as it

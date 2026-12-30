@@ -685,6 +685,7 @@ The JSON is `{"edits": [...]}` or the list itself. An edit is one of:
 | `{file, create}` | A new file with that text; it must not exist, folders are made |
 | `{file, append}` | Adds text to the end of the file |
 
+`file` can be a list of paths with `old`, `from` or `append`: the same edit in each file (`{"file": ["README.md", "docs/a.md"], "old": "v1", "new": "v2", "count": "all"}`).
 Edits apply in order, and a later one sees the text an earlier one wrote. Why it beats a script:
 
 - One call for many edits over many files, and nothing is written until every edit applies.
@@ -707,7 +708,7 @@ A failed call:
 
 ```
 $ codeos edit files < edits.json
-Nothing was changed: 1 of 3 edits failed.
+Nothing was changed: 1 failure in 3 edits.
 edit 2 (src/top/console.rs, replace): old is not in the file
 Nearest text, line 41:
        41          f.set("model", "opus").expect("model");

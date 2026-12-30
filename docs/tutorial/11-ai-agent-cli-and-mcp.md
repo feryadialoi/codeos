@@ -182,7 +182,7 @@ codeos edit files --check <<'E'
 E
 ```
 
-The other forms are `{file, from, to, new}` (replace a range from one marker to another), `{file, symbol, new}`, `{file, create}` and `{file, append}`, and `old` can be a regex with `regex: true`. `--dry-run` prints the diff and writes nothing. A program in `run_code` can read files with `tools.read_file` and `tools.list_files` and send the computed edits as one `tools.edit_files` call.
+`file` can be a list of paths, for the same edit in each. The other forms are `{file, from, to, new}` (replace a range from one marker to another), `{file, symbol, new}`, `{file, create}` and `{file, append}`, and `old` can be a regex with `regex: true`. `--dry-run` prints the diff and writes nothing. A program in `run_code` can read files with `tools.read_file` and `tools.list_files` and send the computed edits as one `tools.edit_files` call.
 
 To format only the lines you changed, run `codeos format <file> --changed`. It asks the language server to format each changed range and never touches the rest of the file; a server that cannot format ranges is named and the file stays as it was.
 

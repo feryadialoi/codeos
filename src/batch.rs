@@ -37,8 +37,10 @@ names the edit, with the nearest text. --dry-run prints the diff and writes noth
 adds the diagnostics of the changed files. Paths stay inside the project folder, unless
 --allow-outside. Line endings, permissions and symlinks are kept.";
 
-/// The most diff lines printed; --json has all of them.
-const DIFF_LINES: usize = 200;
+/// The most diff lines and bytes printed, and the longest printed line; --json has all of it.
+const DIFF_LINES: usize = 120;
+const DIFF_BYTES: usize = 6000;
+const LINE_CHARS: usize = 200;
 /// The most lines named for a match that is too common.
 const SHOWN_MATCHES: usize = 5;
 /// Biggest file `read_file` returns.
@@ -62,6 +64,8 @@ enum Kind {
 
 #[derive(Debug, Clone)]
 struct Edit {
+    /// Its place in the request, from 1; a list of files makes one edit for each, with this number.
+    index: usize,
     file: String,
     kind: Kind,
 }
@@ -81,6 +85,8 @@ impl Kind {
 
 pub struct Request {
     edits: Vec<Edit>,
+    /// How many edits the request lists (a list of files in one edit counts once).
+    listed: usize,
     pub dry_run: bool,
     pub check: bool,
     pub allow_outside: bool,
@@ -131,12 +137,13 @@ pub fn parse(args: &Value) -> Result<Request, String> {
     let flag = |k: &str| args.get(k).and_then(Value::as_bool).unwrap_or(false);
     let mut edits = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        edits.push(parse_edit(item).map_err(|e| format!("edit {}: {e}", i + 1))?);
+        edits.extend(parse_edit(item, i + 1).map_err(|e| format!("edit {}: {e}", i + 1))?);
     }
-    Ok(Request { edits, dry_run: flag("dry_run"), check: flag("check"), allow_outside: flag("allow_outside") })
+    Ok(Request { edits, listed: items.len(), dry_run: flag("dry_run"), check: flag("check"), allow_outside: flag("allow_outside") })
 }
 
-fn parse_edit(item: &Value) -> Result<Edit, String> {
+/// One edit of the request: several when `file` is a list.
+fn parse_edit(item: &Value, index: usize) -> Result<Vec<Edit>, String> {
     let map = item.as_object().ok_or("an edit is an object such as {file, old, new}")?;
     if let Some(k) = map.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(format!("unknown key {k:?}; the keys are {}", KEYS.join(", ")));
@@ -148,7 +155,11 @@ fn parse_edit(item: &Value) -> Result<Edit, String> {
             Some(_) => Err(format!("{k} must be a string")),
         }
     };
-    let file = text("file")?.filter(|f| !f.is_empty()).ok_or("file is required")?;
+    let files: Vec<String> = match map.get("file") {
+        Some(Value::String(f)) if !f.is_empty() => vec![f.clone()],
+        Some(Value::Array(list)) if !list.is_empty() => list.iter().map(|f| f.as_str().filter(|f| !f.is_empty()).map(String::from).ok_or("file lists hold file names")).collect::<Result<_, _>>()?,
+        _ => return Err("file is required: a path, or a list of paths for the same edit".into()),
+    };
     let (old, from, symbol, create, append) = (text("old")?, text("from")?, text("symbol")?, text("create")?, text("append")?);
     let given = [old.is_some(), from.is_some(), symbol.is_some(), create.is_some(), append.is_some()].iter().filter(|g| **g).count();
     if given != 1 {
@@ -194,7 +205,10 @@ fn parse_edit(item: &Value) -> Result<Edit, String> {
     if !matches!(kind, Kind::Range { .. }) && map.contains_key("to") {
         return Err("to goes with from".into());
     }
-    Ok(Edit { file, kind })
+    if files.len() > 1 && matches!(kind, Kind::Create(_) | Kind::Symbol { .. }) {
+        return Err("a list of files goes with old, from and append, not create or symbol".into());
+    }
+    Ok(files.into_iter().map(|file| Edit { index, file, kind: kind.clone() }).collect())
 }
 
 /// One file as the batch sees it.
@@ -305,20 +319,26 @@ fn nearest(text: &str, old: &str) -> String {
             }
         }
     }
-    let words = |s: &str| s.split_whitespace().map(String::from).collect::<HashSet<String>>();
-    let target = words(&want.join(" "));
+    // How much of `old` (as three-character pieces) a window of lines holds.
+    let grams = |s: &str| {
+        let c: Vec<char> = s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().chars().collect();
+        c.windows(3).map(|w| w.iter().collect::<String>()).collect::<HashSet<String>>()
+    };
+    let target = grams(&want.join(" "));
     let mut best = (0.0f64, 0usize);
     for s in 0..lines.len() {
-        let w = words(&window(s).join(" "));
-        let union = target.union(&w).count();
-        if union > 0 {
-            let score = target.intersection(&w).count() as f64 / union as f64;
-            if score > best.0 {
-                best = (score, s);
-            }
+        let w = grams(&window(s).join(" "));
+        if target.is_empty() || w.is_empty() {
+            continue;
+        }
+        let both = target.intersection(&w).count() as f64;
+        // Containment first, the share of the window that is `old` breaks ties.
+        let score = both / target.len() as f64 + both / (w.len() as f64) * 0.01;
+        if score > best.0 {
+            best = (score, s);
         }
     }
-    if best.0 >= 0.4 {
+    if best.0 >= 0.6 {
         format!("Nearest text, line {}:\n{}", best.1 + 1, show(best.1))
     } else {
         "No text like it in the file.".to_string()
@@ -326,9 +346,11 @@ fn nearest(text: &str, old: &str) -> String {
 }
 
 fn line_list(lines: &[usize]) -> String {
-    let shown: Vec<String> = lines.iter().take(SHOWN_MATCHES).map(|l| l.to_string()).collect();
-    let more = lines.len().saturating_sub(SHOWN_MATCHES);
-    format!("lines {}{}", shown.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
+    let mut distinct = lines.to_vec();
+    distinct.dedup();
+    let shown: Vec<String> = distinct.iter().take(SHOWN_MATCHES).map(|l| l.to_string()).collect();
+    let more = distinct.len().saturating_sub(SHOWN_MATCHES);
+    format!("line{} {}{}", if distinct.len() == 1 { "" } else { "s" }, shown.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
 /// Applies one edit to the file's text in memory.
@@ -392,7 +414,7 @@ fn apply_one(doc: &mut Doc, edit: &Edit, index: usize, sessions: &mut Sessions) 
             }
             let (rope, syms) = symedit::symbols_of(sessions, &doc.path)?;
             let raw = if doc.crlf { doc.text.replace('\n', "\r\n") } else { doc.text.clone() };
-            if rope.to_string() != raw {
+            if rope != raw.as_str() {
                 return Err("the file changed on disk".into());
             }
             let sym = symedit::resolve(&syms, symbol, &doc.shown)?;
@@ -431,8 +453,8 @@ fn plan(req: &Request, place: &Place, sessions: &mut Sessions) -> Result<Vec<Doc
     let mut at: HashMap<PathBuf, usize> = HashMap::new();
     let mut failures: Vec<String> = Vec::new();
     let mut failed: HashSet<PathBuf> = HashSet::new();
-    for (n, edit) in req.edits.iter().enumerate() {
-        let index = n + 1;
+    for edit in &req.edits {
+        let index = edit.index;
         let fail = |why: String, failures: &mut Vec<String>| failures.push(format!("edit {index} ({}, {}): {why}", edit.file, edit.kind.name()));
         let path = match resolve(place, &edit.file, req.allow_outside) {
             Ok(p) => p,
@@ -481,7 +503,14 @@ fn plan(req: &Request, place: &Place, sessions: &mut Sessions) -> Result<Vec<Doc
     if failures.is_empty() {
         Ok(docs)
     } else {
-        Err(format!("Nothing was changed: {} of {} edits failed.\n{}", failures.len(), req.edits.len(), failures.join("\n")))
+        Err(format!(
+            "Nothing was changed: {} failure{} in {} edit{}.\n{}",
+            failures.len(),
+            if failures.len() == 1 { "" } else { "s" },
+            req.listed,
+            if req.listed == 1 { "" } else { "s" },
+            failures.join("\n")
+        ))
     }
 }
 
@@ -630,7 +659,7 @@ fn run_with(req: &Request, place: &Place, sessions: &mut Sessions, use_daemon: b
         commit(&changed, fail_at)?;
     }
     let all: Vec<Changes> = changed.iter().map(|d| changes(d)).collect();
-    let edits = req.edits.len();
+    let edits = req.listed;
     let mut text = format!(
         "{edits} edit{} over {} file{} {}\n",
         if edits == 1 { "" } else { "s" },
@@ -644,21 +673,22 @@ fn run_with(req: &Request, place: &Place, sessions: &mut Sessions, use_daemon: b
             text.push_str(&format!("  {:>3}  {}  {}  {} replacement{}{lines}\n", n.index, d.shown, n.kind, n.replacements, if n.replacements == 1 { "" } else { "s" }));
         }
     }
-    let mut budget = DIFF_LINES;
-    let mut cut = false;
-    for c in &all {
+    let (mut lines_left, mut bytes_left, mut cut) = (DIFF_LINES, DIFF_BYTES, false);
+    'diffs: for c in &all {
         for line in c.diff.lines() {
-            if budget == 0 {
+            let line: String = if line.chars().count() > LINE_CHARS { line.chars().take(LINE_CHARS).chain("...".chars()).collect() } else { line.to_string() };
+            if lines_left == 0 || line.len() + 1 > bytes_left {
                 cut = true;
-                break;
+                break 'diffs;
             }
-            text.push_str(line);
+            text.push_str(&line);
             text.push('\n');
-            budget -= 1;
+            lines_left -= 1;
+            bytes_left -= line.len() + 1;
         }
     }
     if cut {
-        text.push_str(&format!("(diff cut at {DIFF_LINES} lines; --json has all of it)\n"));
+        text.push_str("(diff cut; --json has all of it)\n");
     }
     let files: Vec<Value> = docs
         .iter()
@@ -932,6 +962,22 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_files_gets_the_same_edit() {
+        // spec: batch-edits.AC-021
+        let p = project();
+        for n in ["a.md", "b.md", "c.md"] {
+            write(&p, n, "Old name, old name.\n");
+        }
+        let out = go(&p, json!([{ "file": ["a.md", "b.md", "c.md"], "old": "Old name", "new": "New name" }])).unwrap();
+        assert!(out.text.starts_with("1 edit over 3 files applied"), "{}", out.text);
+        assert_eq!(read(&p, "c.md"), "New name, old name.\n");
+        let e = refused(go(&p, json!([{ "file": ["a.md", "b.md"], "old": "Old name", "new": "x" }])));
+        assert!(e.contains("2 failures in 1 edit") && e.contains("edit 1 (a.md, replace)") && e.contains("edit 1 (b.md, replace)"), "{e}");
+        assert!(parse(&json!({ "edits": [{ "file": ["a", "b"], "create": "x" }] })).is_err());
+        assert_eq!(read(&p, "a.md"), "New name, old name.\n");
+    }
+
+    #[test]
     fn a_later_edit_sees_what_an_earlier_one_wrote() {
         // spec: batch-edits.AC-005
         let p = project();
@@ -947,6 +993,9 @@ mod tests {
         write(&p, "f.rs", "fn a() {}\nlet total = compute_the_sum(items);\nfn z() {}\n");
         let e = refused(go(&p, json!([{ "file": "f.rs", "old": "let total = compute_the_total(items);", "new": "" }])));
         assert!(e.contains("old is not in the file") && e.contains("Nearest text, line 2") && e.contains("compute_the_sum"), "{e}");
+        write(&p, "g.md", "A long line that says Review Agent Work in the middle of the text.\n");
+        let e = refused(go(&p, json!([{ "file": "g.md", "old": "Review Agent Wrok", "new": "" }])));
+        assert!(e.contains("Nearest text, line 1") && e.contains("Review Agent Work"), "{e}");
         let e = refused(go(&p, json!([{ "file": "f.rs", "old": "zebra crossing", "new": "" }])));
         assert!(e.contains("No text like it"), "{e}");
     }
@@ -984,7 +1033,7 @@ mod tests {
                 { "file": "b.txt", "old": "not there", "new": "x" },
             ]),
         ));
-        assert!(e.contains("edit 4 (b.txt, replace)") && e.contains("1 of 4 edits failed"), "{e}");
+        assert!(e.contains("edit 4 (b.txt, replace)") && e.contains("1 failure in 4 edits"), "{e}");
         assert_eq!((read(&p, "a.txt"), read(&p, "b.txt")), ("a\n".to_string(), "b\n".to_string()));
         assert_eq!(files_of(&p), ["a.txt", "b.txt"]);
     }
@@ -999,6 +1048,20 @@ mod tests {
         assert_eq!(out.json["files"][0]["added"], 1);
         assert_eq!(read(&p, "a.txt"), "a\nb\n");
         assert_eq!(files_of(&p), ["a.txt"]);
+    }
+
+    #[test]
+    fn a_long_diff_is_cut_in_the_answer_but_whole_in_json() {
+        // spec: batch-edits.AC-010
+        let p = project();
+        write(&p, "big.txt", &"line with old text\n".repeat(400));
+        write(&p, "wide.txt", &format!("{}old\n", "x".repeat(500)));
+        let out = go(&p, json!([{ "file": "big.txt", "old": "old", "new": "new", "count": "all" }, { "file": "wide.txt", "old": "old", "new": "new" }])).unwrap();
+        assert!(out.text.len() < 7000 && out.text.contains("(diff cut; --json has all of it)"), "{} bytes", out.text.len());
+        assert_eq!(out.json["files"][0]["added"], 400);
+        assert!(out.json["files"][0]["diff"].as_str().unwrap().lines().count() > 400);
+        let wide = go(&p, json!([{ "file": "wide.txt", "old": "new", "new": "again" }])).unwrap();
+        assert!(wide.text.lines().all(|l| l.chars().count() <= 210), "{}", wide.text);
     }
 
     #[test]

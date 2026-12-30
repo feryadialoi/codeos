@@ -455,7 +455,7 @@ fn edit_files_tool(annotations: Value) -> Value {
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "file": { "type": "string" },
+                                    "file": { "type": ["string", "array"], "items": { "type": "string" }, "description": "A path, or a list of paths for the same edit" },
                                     "old": { "type": "string" },
                                     "new": { "type": "string" },
                                     "count": { "type": ["integer", "string"], "description": "Times old must occur: 1 (default), n or \"all\"" },

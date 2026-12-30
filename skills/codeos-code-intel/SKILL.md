@@ -85,7 +85,7 @@ codeos edit files --check <<'E'
 E
 ```
 
-Other forms: `{file, from, to, new}` replaces from the start of one marker to the end of
+`file` can be a list of paths (the same edit in each). Other forms: `{file, from, to, new}` replaces from the start of one marker to the end of
 another, `{file, symbol, new}` a symbol, `{file, create}` a new file, `{file, append}` text at
 the end; `"regex": true` makes `old` a regex (`$1` in `new`). `--dry-run` shows the diff only.
 For an edit computed from file text, send one `run_code` that reads with
