@@ -329,6 +329,33 @@ impl App {
         self.follow_cursor = true;
     }
 
+    /// Enter in a diff tab on a row of unchanged lines: shows them in place. False when the
+    /// cursor is on another row.
+    pub fn diff_unfold(&mut self) -> bool {
+        let Some(e) = self.current().filter(|e| crate::diffview::is_view(e)) else { return false };
+        let Some((at, count, blob)) = crate::diffview::fold_at(e, e.line_of(e.cursor)) else { return false };
+        if e.file.review_of.is_some() {
+            self.message = Some("A review shows the changes only; open the file to read around them".into());
+            return true;
+        }
+        let text = e.file.text.to_string();
+        let old = blob.and_then(|b| crate::gitview::git(&self.git.top.clone()?, &["cat-file", "blob", &b]).ok());
+        let Some(open) = old.and_then(|o| crate::diffview::unfold(&text, at, count, &o)) else {
+            self.message = Some("These lines are not in this repository; open the file to read them".into());
+            return true;
+        };
+        let mut file = File::view(e.file.title.clone().unwrap_or_default(), Rope::from_str(&open), e.file.language);
+        file.indent = crate::file::Indent::Spaces(4);
+        file.diff_of = e.file.diff_of.clone();
+        let mut new = Editor::new(file);
+        new.scroll_line = e.scroll_line;
+        new.go_to_line(at + 1, 0);
+        let active = self.active;
+        self.tabs[active] = new;
+        self.follow_cursor = true;
+        true
+    }
+
     /// In a diff tab: opens the file at the line under the cursor (a removed line: where it
     /// was, which is near enough).
     pub fn scm_diff_enter(&mut self) {
@@ -378,7 +405,7 @@ impl App {
             return;
         }
         let Some(patch) = hunk_patch(&diff, line) else {
-            self.message = Some("Put the cursor in a hunk (from its @@ line down)".into());
+            self.message = Some("Put the cursor on a change".into());
             return;
         };
         let mut args = vec!["apply", "--cached", "--whitespace=nowarn"];
@@ -522,7 +549,7 @@ impl App {
                 (rel, staged, 'U', None)
             } else {
                 let Some(patch) = hunk_patch(&text, line) else {
-                    self.message = Some("Put the cursor in a hunk (from its @@ line down)".into());
+                    self.message = Some("Put the cursor on a change".into());
                     return;
                 };
                 (rel, staged, 'M', Some(patch))

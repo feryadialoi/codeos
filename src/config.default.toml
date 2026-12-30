@@ -27,6 +27,11 @@
 # background image or transparency shows through.
 # transparent = false
 
+# "simple": panels are cards with a border, the lightweight look. "rich": panels have no
+# border, only a slightly different background. "rich" needs a true color terminal that tells
+# its background, or a theme with its own background; without one the cards stay.
+# ui = "simple"
+
 # File and folder icons. "nerd" needs a Nerd Font in the terminal; "none" when the icons show
 # as boxes or question marks.
 # icons = "nerd"

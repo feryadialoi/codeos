@@ -108,6 +108,7 @@ actions! {
     GitLog = "git.log", "Git: Log";
     CompareWithBranch = "git.compareWithBranch", "Git: Compare with Branch...";
     Branches = "git.branches", "Git: Branches...";
+    Worktrees = "git.worktrees", "Git: Worktrees...";
     StashChanges = "git.stash", "Git: Stash Changes...";
     StashList = "git.stashList", "Git: Stash List...";
     Lazygit = "git.lazygit", "Git: Open lazygit";
@@ -185,6 +186,7 @@ actions! {
     RunTask = "task.run", "Task: Run Task...";
     RerunTask = "task.rerun", "Task: Rerun Last";
     ToggleZen = "view.zen", "View: Zen Mode";
+    ToggleRichUi = "view.toggleRichUi", "View: Toggle Rich UI";
     ToggleDiffLayout = "view.diffLayout", "View: Diff Side by Side or One Column";
     ToggleScmTree = "scm.viewAsTree", "Source Control: View as Tree or List";
     ToggleMaximize = "view.maximizeSplit", "View: Maximize Split";

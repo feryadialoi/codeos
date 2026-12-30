@@ -188,6 +188,8 @@ pub struct App {
     /// Scroll the Editor to the cursor at the next draw (not after a wheel scroll).
     pub follow_cursor: bool,
     pub quit: bool,
+    /// The folder to start again in after quitting (src/worktrees.rs).
+    pub reopen: Option<PathBuf>,
     /// A second Quit or Close press confirms dropping unsaved changes.
     pub(crate) confirm: Option<Action>,
     /// Find: the last query, and where the cursor was when Find opened.
@@ -354,6 +356,7 @@ impl App {
             layout: Layout::default(),
             follow_cursor: true,
             quit: false,
+            reopen: None,
             confirm: None,
             find_query: String::new(),
             replacing: false,
@@ -1021,7 +1024,7 @@ impl App {
             }
             Mode::References | Mode::Problems | Mode::CodeActions | Mode::Surround | Mode::CallHierarchy { .. } | Mode::Todos | Mode::Tool(_) => Vec::new(),
             // The git pickers are opened by their commands, which list what they show.
-            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes | Mode::StashMessage => return,
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Worktrees | Mode::Stashes | Mode::StashMessage => return,
             Mode::PullRequests | Mode::PrComment | Mode::PrVerdict | Mode::PrReviewBody => return,
             Mode::Diagnostics { severity } => self.diagnostic_items(severity),
             Mode::Keymaps => self.keymap_items(),
@@ -1391,7 +1394,7 @@ impl App {
                     self.pr_verdict_accept(target);
                 }
             }
-            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Stashes => {
+            Mode::GitHistory | Mode::GitLog | Mode::GitRefs | Mode::Branches | Mode::Worktrees | Mode::Stashes => {
                 let target = palette.selected_item().and_then(|i| if let Target::Git(n) = i.target { Some(n) } else { None });
                 self.git_picker_accept(mode, target);
             }
@@ -1749,6 +1752,7 @@ impl App {
             Action::RunTask => self.pick_task(),
             Action::RerunTask => self.rerun_task(),
             Action::ToggleZen => self.toggle_zen(),
+            Action::ToggleRichUi => self.toggle_rich_ui(),
             Action::ToggleMaximize => self.toggle_maximize(),
             Action::StartDebugging => self.start_debugging(),
             Action::StopDebugging => self.stop_debugging(),
@@ -1837,6 +1841,7 @@ impl App {
             Action::GitLog => self.git_log(),
             Action::CompareWithBranch => self.compare_picker(),
             Action::Branches => self.branch_picker(),
+            Action::Worktrees => self.worktree_picker(),
             Action::StashChanges => self.stash_prompt(),
             Action::StashList => self.stash_list(),
             Action::Lazygit => self.open_lazygit(),
@@ -2130,18 +2135,21 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, ev: KeyEvent) {
-        // A diff side by side: the cursor rests on one line of each row (see diffview::snap).
-        let diff_before = (self.focus == Focus::Editor && self.diff_split_shown)
-            .then(|| self.current().filter(|e| crate::diffview::is_view(e)).map(|e| e.line_of(e.cursor)))
+        // A diff: the cursor rests on one line of each row (see diffview::snap).
+        let diff_before = (self.focus == Focus::Editor)
+            .then(|| self.current().filter(|e| crate::diffview::is_view(e)).map(|e| (e.line_of(e.cursor), e.file.text.clone())))
             .flatten();
         self.key_dispatch(ev);
-        if let Some(before) = diff_before
+        if let Some((before, text)) = diff_before
             && self.focus == Focus::Editor
             && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal)
-            && let Some(e) = self.editor()
-            && crate::diffview::is_view(e)
+            && self.current().is_some_and(crate::diffview::is_view)
         {
-            crate::diffview::snap(e, before, true);
+            let split = self.diff_split_shown;
+            let Some(e) = self.editor() else { return };
+            // In another text (lines opened, a hunk staged) the line before says nothing.
+            let before = e.file.text.is_instance(&text).then_some(before);
+            crate::diffview::snap(e, before, split);
         }
     }
 
@@ -2291,6 +2299,24 @@ impl App {
                 'r' => Action::RenamePath,
                 _ => Action::DeletePath,
             });
+            return;
+        }
+        // Any diff tab: F7 and ⇧F7 go to the next and previous change, as ]c and [c do.
+        if self.focus == Focus::Editor
+            && matches!(chord.mods, 0 | crate::keymap::SHIFT)
+            && chord.key == KeyCode::F(7)
+            && self.current().is_some_and(crate::diffview::is_view)
+        {
+            self.jump_diff_hunk(chord.mods == 0, 1);
+            return;
+        }
+        // Any diff tab: Enter on a row of unchanged lines opens them.
+        if self.focus == Focus::Editor
+            && chord.mods == 0
+            && chord.key == KeyCode::Enter
+            && self.vim.as_ref().is_none_or(|v| v.mode == crate::vim::Mode::Normal && v.idle())
+            && self.diff_unfold()
+        {
             return;
         }
         // Merge conflicts: in a conflict ⌥1 ⌥2 ⌥3 ⌥0 ⌥⏎ choose (they go to tabs and Code

@@ -50,10 +50,12 @@ If the file has unsaved edits, save it first: hunks compare the saved file with 
 ## 5. Read a diff
 
 1. In Source Control, move to a file and press Enter. Its diff opens in a tab.
-2. Removed lines are on red, added lines are on green, both in their syntax colors. Changed words are brighter. You see old and new line numbers.
-3. When the window is 160 columns or wider, the diff is side by side: old on the left, new on the right. On a narrow window it is one column.
+2. The first row names the file, what happened to it, and which change the cursor is in. Added lines are on green, changed lines on blue with the changed words brighter, deleted lines on gray. In one column, a changed line shows as the old line on gray with the new one on blue under it.
+3. When the window is 160 columns or wider, the diff is side by side: Before on the left, Now on the right. On a narrow window it is one column.
 4. Press `t` to switch between side by side and one column. The command name is "View: Diff Side by Side or One Column".
-5. Press Enter on a diff line to open the file at that line.
+5. Press `F7` to go to the next change and `Shift+F7` to the previous one. `]c` and `[c` do the same.
+6. Between changes a row says how many lines did not change, for example "7 unchanged lines". Press Enter on it to show them.
+7. Press Enter on a diff line to open the file at that line.
 
 ## 6. Stage, discard and commit
 
@@ -122,6 +124,20 @@ To see the commits of the whole repository, run "Git: Log" in All Commands. It w
 
 If a switch would overwrite uncommitted changes, CodeOS refuses it and names the files. Nothing is stashed or discarded for you.
 
+### Worktrees
+
+A worktree is a second folder of the same repository with another branch checked out, so you can work on two branches without switching.
+
+1. Run "Git: Worktrees..." in All Commands. You see each worktree's branch and what it holds: uncommitted changes, and commits main does not have. The preview names its folder and lists both.
+2. Press Enter to open one. CodeOS starts again in that folder, with the tabs it had there. Save your files first: with unsaved edits it stays.
+3. To make one, type a branch name and press `Ctrl+N`. A new name makes a new branch. The folder goes beside the project: `fix/tax` in `shop` becomes `shop-fix-tax`.
+4. To read what one holds and accept it into this folder, press `Ctrl+R`. Its review opens (see [10. Agents: review and annotations](10-agents-review-and-annotations.md)).
+5. To delete one, press `Ctrl+D` (or `dd` in Normal mode) twice. The folder goes, ignored files too; the branch stays.
+
+CodeOS does not delete the main worktree, the open one, a locked one, or one with uncommitted changes or commits on no branch.
+
+In the Branches list, `Ctrl+T` makes a worktree of the selected branch. Enter on a branch that another worktree holds shows that worktree.
+
 ## 11. Resolve a merge conflict
 
 CodeOS reads git's conflict markers, also the base section of `diff3` and `zdiff3`. To get the base section, set git's conflict style:
@@ -161,10 +177,12 @@ CodeOS does not let you commit while files are still under MERGE CHANGES.
 | `Space o` | | Focus Source Control, or back to the file or diff |
 | `s` `a` `d` `c` `p` `P` | same | In Source Control: stage, stage all, discard, commit, pull, push |
 | `t` | "View: Diff Side by Side or One Column" | In a diff: switch the layout |
+| `F7` / `Shift+F7` | | In a diff: next or previous change |
 | `gb` | `Ctrl+Alt+B` / `Cmd+Alt+B` | Toggle Blame |
 | `Space L` | "Git: File History" | The file's commits |
 | | "Git: Log" | The repository's commits |
 | `Space V` | "Git: Branches..." | Branches |
+| | "Git: Worktrees..." | Worktrees |
 | `]x` `[x` | `F7` / `Shift+F7` | Next or previous conflict |
 | `g1` `g2` `g3` `g0` | `Alt+1` `Alt+2` `Alt+3` `Alt+0` | Keep yours, theirs, both, the base |
 

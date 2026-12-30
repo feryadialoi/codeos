@@ -251,7 +251,7 @@ pub fn render(label: &str, what: &str, base: &str, diff: &str, decided: &HashSet
     if left == 0 {
         text.push_str("# Nothing left to review. r reads it again.\n");
     } else {
-        text.push_str(&format!("# {left} hunks in {files} files. a accept · x reject · c comment · A X the whole file · ]c [c move · r refresh\n"));
+        text.push_str(&format!("# {left} hunks in {files} files. a accept · x reject · c comment · A X the whole file · F7 next change · r refresh\n"));
     }
     // Comments whose hunk changed since (the agent's fix) or was decided: their place.
     let elsewhere: Vec<&Comment> = comments.iter().filter(|c| !shown.contains(&c.id) && (!c.done || c.reply.is_some())).collect();
@@ -329,6 +329,15 @@ impl App {
         self.reviews.insert(key.clone(), State { source, decided });
         self.show_review(&key);
         self.focus = Focus::Editor;
+    }
+
+    /// Opens the review tab of the worktree at `path`.
+    pub(crate) fn open_review_of(&mut self, path: &Path) {
+        let Some(top) = self.git.top.clone() else { return };
+        self.review_sources = sources(&top);
+        if let Some(i) = self.review_sources.iter().position(|s| s.worktree.as_deref() == Some(path)) {
+            self.open_review(i);
+        }
     }
 
     /// Builds (or rebuilds) the review tab of `key`, keeping its cursor line.
@@ -461,13 +470,16 @@ impl App {
         self.show_review(key);
     }
 
-    /// ]c and [c in a diff or review tab: the next or previous `@@` line, wrapping.
+    /// ]c and [c, F7 and ⇧F7 in a diff or review tab: the next or previous change, wrapping.
     pub fn jump_diff_hunk(&mut self, forward: bool, n: usize) {
+        let split = self.diff_split_shown;
         let Some(e) = self.editor() else { return };
-        let text = e.file.text.to_string();
-        let starts: Vec<usize> = text.lines().enumerate().filter(|(_, l)| l.starts_with("@@")).map(|(i, _)| i).collect();
+        let model = crate::diffview::model(e);
+        // Where the cursor rests on each change's first row.
+        let rows = model.rows(split);
+        let starts: Vec<usize> = model.changes().into_iter().map(|l| rows[model.row_of(split, l)].line()).collect();
         if starts.is_empty() {
-            self.message = Some("No hunks here".into());
+            self.message = Some("No changes here".into());
             return;
         }
         let mut line = e.line_of(e.cursor);
@@ -482,7 +494,7 @@ impl App {
         }
         e.go_to_line(line, 0);
         self.follow_cursor = true;
-        self.message = Some(format!("Hunk {} of {}", index + 1, starts.len()));
+        self.message = Some(format!("Change {} of {}", index + 1, starts.len()));
     }
 }
 

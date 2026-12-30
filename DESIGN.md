@@ -163,6 +163,11 @@ Consecutive typed characters merge into one undo step.
 
 UI style follows the other tools: bordered cards with the title set into the top border,
 colors from theme keys rather than raw hex, no solid colored bars at the left edge of rows.
+That is `ui = "simple"`, the default. `ui = "rich"` (View: Toggle Rich UI) is opt-in and
+follows AgentOS: `card` in `ui.rs` gives a surface of the same size instead (the background
+with 5% white or 4% black mixed in, `theme::surface`), so keys, mouse and layout do not
+change. The editor has no frame, panels that touch have a plain edge between them, and a
+pop-up ends in the accent color. Without a known background it stays `simple`.
 
 ## 5. Scope
 
@@ -1023,6 +1028,24 @@ in a diff tab (View: Diff Side by Side or One Column) switches. The tab's text s
 unified diff, so staging, accepting, comments and Enter read it as before; side by side the
 cursor rests on one line per row (the added one of a pair), so j and k move a row at a time.
 A .patch file opened from disk is still edited as text.
+
+Changed (2026-12-29, "i dont like to see so many symbol there", with JetBrains' diff as the
+model; `specs/diff-view.md`): git's symbols are gone from every diff. A file's header lines are
+one row (path, what happened in words, the change the cursor is in), `@@` is "7 unchanged
+lines, in fn draw", and colors say the rest: green came, blue changed, gray went. `+` and `-`
+show only where `COLORTERM` does not promise true color. The tab's text is still git's diff;
+`src/diffview.rs` maps its lines to rows, so a `@@` line at a file's top, or with nothing left
+out before it, has no row. Enter on unchanged lines puts them into the hunk below as context,
+read from the old file's blob, so the text stays a patch and `s` still stages one hunk. A
+review does not open them: its hunks are known by their lines, and it leaves decided hunks out.
+F7 and Shift+F7 go between changes, not hunks. Lists of files use words for M, A and U.
+
+Built: **worktrees** (2026-12-29, JetBrains' Worktrees tab as the model; `specs/worktrees.md`,
+`src/worktrees.rs`). A picker lists them at once; what each holds takes a `git status`, so it
+follows from a thread. Opening one replaces the process (`exec` after the editor has shut
+down) rather than changing the folder of a running editor, whose language servers, watcher,
+terminals and git state all belong to one folder. Deleting runs `git worktree remove` without
+`--force` and is refused for whatever git could not bring back.
 
 Built: **Source Control as a tree** (2026-12-06). The changed files show under their folders
 in each section (MERGE CHANGES, STAGED, CHANGES), folders before files, by name; a folder

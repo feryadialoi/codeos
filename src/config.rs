@@ -287,6 +287,9 @@ impl Config {
                     None => {}
                     Some(None) => config.problems.push("spell: use \"off\", \"markdown\" or \"comments\"".into()),
                 }
+                if let Some(other) = table.get("ui").filter(|v| !matches!(v.as_str(), Some("simple" | "rich"))) {
+                    config.problems.push(format!("ui = {other}: use \"simple\" or \"rich\""));
+                }
                 python_table(&table, &mut config.problems);
                 config.markdown_viewer = markdown_viewer(&table, &mut config.problems);
                 match table.get("mode").and_then(|v| v.as_str()) {
@@ -313,6 +316,12 @@ impl Config {
 pub fn flag(key: &str, default: bool) -> bool {
     let text = std::fs::read_to_string(dir().join("config.toml")).unwrap_or_default();
     flag_in(&text, key, default)
+}
+
+/// `ui = "rich"` in config.toml; anything else is the simple UI.
+pub fn rich_ui() -> bool {
+    let text = std::fs::read_to_string(dir().join("config.toml")).unwrap_or_default();
+    text.parse::<toml::Table>().is_ok_and(|t| t.get("ui").and_then(|v| v.as_str()) == Some("rich"))
 }
 
 fn flag_in(text: &str, key: &str, default: bool) -> bool {

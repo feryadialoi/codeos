@@ -34,6 +34,7 @@ mod daemon;
 mod deps;
 mod dap;
 mod db;
+mod diffhead;
 mod diffview;
 mod debug;
 mod docs;
@@ -117,6 +118,7 @@ mod textobj;
 mod ui;
 mod verify;
 mod vim;
+mod worktrees;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -262,6 +264,7 @@ fn main() -> io::Result<()> {
     let answer = theme::choose(&config.theme, if asks { graphics::QUERY } else { "" });
     let cell = graphics::cell_from(&answer);
     theme::set_transparent(config.transparent);
+    theme::set_rich(config::rich_ui());
     let mut term = ratatui::init();
     save_panics();
     let mut out = io::stdout();
@@ -342,7 +345,7 @@ fn main() -> io::Result<()> {
                 }
             }
             app.pictures_before(&mut out)?;
-            term.draw(|frame| ui::draw(frame, &mut app))?;
+            ui::draw_at_once(&mut term, |frame| ui::draw(frame, &mut app))?;
             app.pictures_after(&mut out)?;
             // A block cursor in vim Normal and Visual modes, a bar while typing.
             if app.block_cursor() != block {
@@ -363,6 +366,13 @@ fn main() -> io::Result<()> {
     let _ = execute!(out, DisableMouseCapture, DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
     let _ = out.flush();
     ratatui::restore();
+    if let Some(folder) = app.reopen.take() {
+        // Language servers, terminals and the debugger end with the editor, then the same
+        // program starts in the other folder, in this process's place.
+        drop(app);
+        let this = std::env::current_exe()?;
+        return Err(std::os::unix::process::CommandExt::exec(std::process::Command::new(this).arg(&folder).current_dir(&folder)));
+    }
     result
 }
 

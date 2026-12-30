@@ -464,7 +464,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(e.text.clone(), if current { Style::default().add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::Gray) }),
             ]);
             if i == qf.selected && focused {
-                line = line.style(Style::default().bg(crate::theme::row()));
+                line = line.style(Style::default().bg(crate::theme::selected()));
             }
             line
         })

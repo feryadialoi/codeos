@@ -89,6 +89,15 @@ Tabs in the panel:
 
 Bundled themes: `dark` and `light` (they follow the terminal's own colors), `one-dark`, `gruvbox-dark`, `gruvbox-light`, `jetbrains-dark`, `jetbrains-light`, `darcula`. `auto` (the default) picks dark or light from the terminal's background. Set one in `config.toml` with `theme = "one-dark"`. With `transparent = true`, the bundled themes leave the background to the terminal.
 
+### The rich UI
+
+CodeOS has two UI styles. `simple` (the default) is the lightweight one: panels are cards with a border. `rich` has no borders: a panel is a slightly different shade of the background, and a pop-up is a stronger shade that ends in a line of the accent color.
+
+1. Open All Commands (`Space Space` in vim) and run **View: Toggle Rich UI**. It switches at once and is saved.
+2. Run it again to go back.
+
+It is also **UI style** in Preferences: Settings, and `ui = "rich"` in `config.toml`. The rich UI needs a true color terminal that tells its background color, or a theme with its own background such as `one-dark`; otherwise the cards stay and CodeOS says why.
+
 ## 8. Make your own theme
 
 1. Create a theme file with every key filled in:

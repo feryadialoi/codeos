@@ -624,7 +624,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::raw(" "),
                 Span::styled(s.name.clone(), name),
             ]);
-            if Some(k) == row && (focused || here) { line.style(Style::default().bg(crate::theme::row())) } else { line }
+            if Some(k) == row && (focused || here) { line.style(Style::default().bg(crate::theme::selected())) } else { line }
         })
         .collect();
     o.rows = rows;
