@@ -66,7 +66,7 @@ and `std::fs::write` and never imports `std::fs::File` by name.
 | `⌘S` | Save |
 | `⌘F` `⌘⇧F` | Find in File, Find in Project |
 | `⌘W` | Close Editor |
-| `⌘Q` | Quit (asks again when files have unsaved changes) |
+| `⌘Q` | Quit (asks once for all files with unsaved changes; quitting again drops them) |
 
 ### Modern keyboard workflow
 
@@ -541,7 +541,7 @@ theme and wrap changed, `theme = "dark"   # keep this comment` kept its comment.
 
 Built: **vim's `:` commands**. The `:` prompt (Go to Line) also takes `q`, `q!`, `w`, `wq`,
 `x`, `wa`, `qa`, `qa!` and `wqa`. `:q` closes the tab and quits on the last one, as vim
-quits with its last window, and refuses unsaved changes like Close does; `:wq` and `:x`
+quits with its last window, and asks once about unsaved changes like Close does; `:wq` and `:x`
 write without format on save so the close never waits on a server. A number still goes
 to that line.
 

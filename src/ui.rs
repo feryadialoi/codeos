@@ -1619,7 +1619,12 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             _ => right.push(Span::styled("Plain Text ", dim)),
         }
     }
-    let right_width: u16 = right.iter().map(|s| s.content.width() as u16).sum();
+    let mut right_width: u16 = right.iter().map(|s| s.content.width() as u16).sum();
+    // A message is read whole: the right side gives way when both do not fit.
+    let left_width: usize = left.iter().map(|s| s.content.width()).sum();
+    if app.message.is_some() && left_width + right_width as usize > area.width as usize {
+        right_width = 0;
+    }
     let [l, r] = Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(area);
     frame.render_widget(Paragraph::new(Line::from(left)), l);
     frame.render_widget(Paragraph::new(Line::from(right)), r);

@@ -50,7 +50,7 @@ CodeOS has two key modes. Vim mode is the default.
 1. Press `i` and type some text.
 2. Press `Esc` to go back to Normal mode.
 3. Press `Space w` to save.
-4. Press `Space q` to close the editor. `:w`, `:q` and `:wq` also work.
+4. Press `Space q` to close the editor. `:w`, `:q` and `:wq` also work. `Space Q` quits CodeOS. If files have unsaved changes it asks once for all of them: press it again to quit without saving, or type `:wqa` to save them all and quit.
 
 **Default mode** (`mode = "default"`): VS Code style keys, no modes. You type at once.
 

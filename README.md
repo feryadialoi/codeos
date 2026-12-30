@@ -392,7 +392,7 @@ there).
 
 | Command | Action |
 |---|---|
-| `:q` `:q!` `:w` `:wq` `:x` `:wa` `:qa` `:qa!` | Close (quits on the last tab), write, or both, as in vim; `:` with a number goes to that line |
+| `:q` `:q!` `:w` `:wq` `:x` `:wa` `:qa` `:qa!` `:wqa` | Close (quits on the last tab), write, or both, as in vim; `:` with a number goes to that line. With unsaved changes, quitting (`:qa`, `Space Q`, `Ctrl+Q`) asks once for all files together: do it again to quit without saving, or `:wqa` saves them all |
 | `:s/old/new/`, `:%s/old/new/gi`, `:3,$s#a#b#g` | Substitute with vim's pattern syntax (`\(` `\|` `\<`, `&`, `\1`); one undo step |
 | `:d :m :t :y :j :> :< :norm :sort :e` | Line commands on a range (`N . $ % 'a '<,'> /pat/ +N`), e.g. `:'<,'>m0`, `:%norm A;`, `:sort u` |
 | `:g/pat/cmd`, `:v/pat/cmd` | Run a command on the lines that match (or don't), e.g. `:g/TODO/d`; one undo step |

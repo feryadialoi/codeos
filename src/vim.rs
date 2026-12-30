@@ -4971,19 +4971,9 @@ mod tests {
         let mut a = app("abc\n", 0);
         keys(&mut a, "x");
         assert!(a.current().unwrap().file.is_dirty());
-        // :q refuses unsaved changes, :wq writes and (last tab) quits.
-        // As nvim: :q refuses every time, with E37 and no "press again".
+        // :q asks about unsaved changes, :wq writes and (last tab) quits.
         keys(&mut a, ":q<cr>");
-        assert!(!a.quit && a.message.as_deref().unwrap_or("").starts_with("E37: No write since last change"));
-        keys(&mut a, ":q<cr>");
-        assert!(!a.quit);
-        // Space q (Close Editor) twice, and ⌃Q twice, refuse too.
-        keys(&mut a, " q");
-        keys(&mut a, " q");
-        assert!(a.current().is_some() && a.message.as_deref().unwrap_or("").starts_with("E37"));
-        a.handle(ratatui::crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)));
-        a.handle(ratatui::crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)));
-        assert!(!a.quit);
+        assert!(!a.quit && a.message.as_deref().unwrap_or("").contains("unsaved: quit again"));
         keys(&mut a, ":wq<cr>");
         let path = a.current().unwrap().file.path.clone().unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), "bc\n");
@@ -4994,6 +4984,66 @@ mod tests {
         assert_eq!(b.current().unwrap().line_of(b.current().unwrap().cursor), 2);
         keys(&mut b, ":q!<cr>");
         assert!(b.quit);
+    }
+
+    /// Three files, each with unsaved changes.
+    fn three_unsaved() -> App {
+        let mut a = app("abc\n", 0);
+        keys(&mut a, "x");
+        for name in ["b.txt", "c.txt"] {
+            let path = a.root.join(name);
+            std::fs::write(&path, "abc\n").unwrap();
+            a.open(&path);
+            keys(&mut a, "x");
+        }
+        assert_eq!(a.tabs.iter().filter(|e| e.file.is_dirty()).count(), 3);
+        a
+    }
+
+    #[test]
+    fn quitting_again_drops_the_changes_of_every_file_at_once() {
+        // Ctrl+Q, :qa and Space Q each ask once, for all three files together.
+        for quit in ["<c-q>", ":qa<cr>", " Q"] {
+            let mut a = three_unsaved();
+            keys(&mut a, quit);
+            assert!(!a.quit && a.message.as_deref().unwrap_or("").starts_with("3 unsaved files: quit again"), "{quit}: {:?}", a.message);
+            keys(&mut a, quit);
+            assert!(a.quit, "{quit}");
+        }
+        // Asked one way, answered another.
+        let mut a = three_unsaved();
+        keys(&mut a, "<c-q>:qa<cr>");
+        assert!(a.quit);
+        // Something else in between: it asks again.
+        let mut a = three_unsaved();
+        keys(&mut a, "<c-q>l<c-q>");
+        assert!(!a.quit);
+        keys(&mut a, "<c-q>");
+        assert!(a.quit);
+    }
+
+    #[test]
+    fn closing_again_drops_the_changes_of_that_file_only() {
+        for close in [":q<cr>", " q"] {
+            let mut a = three_unsaved();
+            keys(&mut a, close);
+            assert!(a.tabs.len() == 3 && a.message.as_deref().unwrap_or("").contains("unsaved: close again"), "{close}: {:?}", a.message);
+            keys(&mut a, close);
+            assert_eq!(a.tabs.len(), 2, "{close}");
+            // The next file is asked about on its own.
+            keys(&mut a, close);
+            assert_eq!(a.tabs.len(), 2, "{close}");
+        }
+    }
+
+    #[test]
+    fn save_all_and_quit_never_drops_a_file_it_could_not_save() {
+        let mut a = app("abc\n", 0);
+        a.run(Action::NewFile);
+        keys(&mut a, "ihello<esc>");
+        keys(&mut a, ":wqa<cr>");
+        keys(&mut a, ":wqa<cr>");
+        assert!(!a.quit && a.message.as_deref().unwrap_or("").contains("unsaved: quit again"));
     }
 
     #[test]

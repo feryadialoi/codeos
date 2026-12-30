@@ -77,6 +77,13 @@ pub struct Layout {
     pub crumbs: Vec<(Rect, usize, crate::outline::Crumb)>,
 }
 
+/// What was asked about unsaved changes: quitting, or closing the tab with this number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leave {
+    Quit,
+    Close(usize),
+}
+
 pub struct App {
     pub root: PathBuf,
     pub tabs: Vec<Editor>,
@@ -190,8 +197,12 @@ pub struct App {
     pub quit: bool,
     /// The folder to start again in after quitting (src/worktrees.rs).
     pub reopen: Option<PathBuf>,
-    /// A second Quit or Close press confirms dropping unsaved changes.
+    /// A second press of Move to Trash or Discard confirms it.
     pub(crate) confirm: Option<Action>,
+    /// Quit or Close asked about unsaved changes: doing it again drops them.
+    leaving: Option<Leave>,
+    /// The key or click being handled asked that.
+    leaving_new: bool,
     /// Find: the last query, and where the cursor was when Find opened.
     pub find_query: String,
     find_origin: usize,
@@ -358,6 +369,8 @@ impl App {
             quit: false,
             reopen: None,
             confirm: None,
+            leaving: None,
+            leaving_new: false,
             find_query: String::new(),
             replacing: false,
             replacing_project: false,
@@ -714,7 +727,7 @@ impl App {
         self.confirm = Some(Action::DeletePath);
     }
 
-    fn close_editor(&mut self, confirmed: bool) {
+    fn close_editor(&mut self, force: bool) {
         // A file shown in another split too: only this split closes, as vim's :q closes the
         // window and keeps the buffer.
         self.sync_panes();
@@ -724,18 +737,10 @@ impl App {
             return;
         }
         let Some(editor) = self.tabs.get(self.active) else { return };
-        if editor.file.is_dirty() && !confirmed && self.vim_enabled() {
-            // As nvim: refuse, and :w saves or :q! throws the changes away.
-            self.message = Some("E37: No write since last change (add ! to override)".into());
-            return;
-        }
-        if editor.file.is_dirty() && !confirmed {
-            self.message = Some(format!(
-                "{} has unsaved changes. Press {} again to close it without saving.",
-                editor.file.name(),
-                self.keymap.shortcut_label(Action::CloseEditor)
-            ));
-            self.confirm = Some(Action::CloseEditor);
+        let (dirty, name) = (editor.file.is_dirty(), editor.file.name());
+        if dirty && !force && !self.asked_to(Leave::Close(self.active)) {
+            let save = if self.vim_enabled() { ", :w to save" } else { "" };
+            self.message = Some(format!("{name} unsaved: close again to lose changes{save}"));
             return;
         }
         let removed = self.active;
@@ -802,6 +807,8 @@ impl App {
                 }
                 self.active = active;
                 if cmd != "wa" && cmd != "wall" {
+                    // It means to save: a file it could not save is always asked about.
+                    self.leaving = None;
                     self.quit(false);
                 }
             }
@@ -813,30 +820,39 @@ impl App {
         true
     }
 
-    fn quit(&mut self, confirmed: bool) {
-        let dirty = self.tabs.iter().filter(|e| e.file.is_dirty()).count();
-        if dirty > 0 && !confirmed && self.vim_enabled() {
-            // As nvim: E37 for the one open file, E162 naming a changed file otherwise; :wqa
-            // saves them all, :qa! throws the changes away.
-            let current = self.tabs.len() == 1;
-            let name = self.tabs.iter().find(|e| e.file.is_dirty()).map(|e| e.file.name()).unwrap_or_default();
-            self.message = Some(if current {
-                "E37: No write since last change (add ! to override)".to_string()
-            } else {
-                format!("E162: No write since last change for buffer \"{name}\"")
-            });
-            return;
-        }
-        if dirty > 0 && !confirmed {
-            let files = if dirty == 1 { "1 file has".to_string() } else { format!("{dirty} files have") };
-            self.message = Some(format!(
-                "{files} unsaved changes. Press {} again to quit without saving.",
-                self.keymap.shortcut_label(Action::Quit)
-            ));
-            self.confirm = Some(Action::Quit);
+    /// Quits. With unsaved changes it asks once for all the files together; quitting again,
+    /// with any of the quit keys or commands, drops them all.
+    fn quit(&mut self, force: bool) {
+        let dirty: Vec<String> = self.tabs.iter().filter(|e| e.file.is_dirty()).map(|e| e.file.name()).collect();
+        if !dirty.is_empty() && !force && !self.asked_to(Leave::Quit) {
+            let what = match dirty.as_slice() {
+                [one] => format!("{one} unsaved"),
+                all => format!("{} unsaved files", all.len()),
+            };
+            let save = if self.vim_enabled() { ", :wqa to save" } else { "" };
+            self.message = Some(format!("{what}: quit again to lose changes{save}"));
             return;
         }
         self.quit = true;
+    }
+
+    /// Whether leaving unsaved changes this way was just asked about. If not, it is now.
+    fn asked_to(&mut self, leave: Leave) -> bool {
+        if self.leaving.take() == Some(leave) {
+            return true;
+        }
+        self.leaving = Some(leave);
+        self.leaving_new = true;
+        false
+    }
+
+    /// After a key or click: the question about unsaved changes ends, unless it was asked just
+    /// now or this key is on the way to the answer (`:` and its text, Space of Space q).
+    fn leaving_check(&mut self) {
+        let on_the_way = self.palette.is_some() || self.vim.as_ref().is_some_and(|v| !v.pending.is_empty());
+        if !std::mem::take(&mut self.leaving_new) && !on_the_way {
+            self.leaving = None;
+        }
     }
 
     // ---- splits ----------------------------------------------------------------------
@@ -1719,8 +1735,8 @@ impl App {
                     self.open_palette(Mode::SaveAs);
                 }
             }
-            Action::CloseEditor => self.close_editor(confirmed),
-            Action::Quit => self.quit(confirmed),
+            Action::CloseEditor => self.close_editor(false),
+            Action::Quit => self.quit(false),
             Action::CommandPalette => self.open_palette(Mode::Commands),
             Action::ShowShortcuts => {
                 // Context first: the sections for where the user is, before the palette closes.
@@ -2100,10 +2116,16 @@ impl App {
                 {
                     keys.push(ev);
                 }
-                self.key(ev)
+                self.key(ev);
+                self.leaving_check();
             }
             Event::Paste(text) => self.paste_text(&text),
-            Event::Mouse(ev) => self.mouse(ev),
+            Event::Mouse(ev) => {
+                self.mouse(ev);
+                if matches!(ev.kind, MouseEventKind::Down(_)) {
+                    self.leaving_check();
+                }
+            }
             _ => {}
         }
         self.snippet_check();
