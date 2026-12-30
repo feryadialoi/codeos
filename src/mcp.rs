@@ -1193,6 +1193,19 @@ mod tests {
     }
 
     #[test]
+    fn the_docs_and_the_skill_promote_edit_files() {
+        // spec: batch-edits.AC-020
+        let read = |f: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap();
+        for f in ["docs/agents.md", "docs/tutorial/11-ai-agent-cli-and-mcp.md", "skills/codeos-code-intel/SKILL.md"] {
+            let text = read(f);
+            assert!(text.contains("python3 - <<") && text.contains("codeos edit files") && text.contains("edit_files"), "{f} has no before and after example");
+        }
+        assert!(read("README.md").contains("codeos edit files") && read("README.md").contains("edit_files"));
+        assert!(read("src/main.rs").contains("codeos edit files"));
+        assert!(INSTRUCTIONS.contains("edit_files") && INSTRUCTIONS.contains("Python"));
+    }
+
+    #[test]
     fn a_program_computes_edits_from_file_text_and_sends_them_as_one_call() {
         // spec: batch-edits.AC-017
         let dir = pinned_project("computed");

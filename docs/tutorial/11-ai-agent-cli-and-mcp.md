@@ -152,6 +152,38 @@ To move or rename a file and update `mod` lines and imports, run `codeos mv <fro
 
 To rearrange code the way Refactor / Quick Fix does (Rust, Go, Java), run `codeos edit structural <action> <file>:<line>:<col>`. The actions are `split-args`, `join-args`, `arg-left`, `arg-right`, `statement-up`, `statement-down`, `remove-surrounding` and `surround --with if`. `codeos edit structural list <file>:<line>:<col>` names the ones that apply at that position. The file is saved and the lines changed are printed.
 
+To change text in several places or files in one step, run `codeos edit files` with the edits as JSON on stdin. It replaces writing a Python script or `sed -i`: every edit says how many times its text must occur (1 unless you say), nothing is written unless all edits apply, a wrong match names the edit and shows the nearest text, and `--check` adds the diagnostics of the changed files. In MCP it is the tool `edit_files`.
+
+Before, a Python script:
+
+```sh
+python3 - <<'E'
+def sub(f, pairs):
+    s = open(f).read()
+    for a, b in pairs:
+        assert s.count(a) == 1, (f, s.count(a), a[:60]); s = s.replace(a, b)
+    open(f, 'w').write(s)
+sub('src/events.rs', [('marks.join("   ")', 'marks.join("  ")')])
+sub('src/top/console.rs', [('f.set("model", "opus")', 'f.set("model", "sonnet")')])
+sub('README.md', [('three marks', 'two marks')])
+E
+cargo check
+```
+
+After, one call that changes all three files or none, and names the failing edit:
+
+```sh
+codeos edit files --check <<'E'
+{"edits": [
+  {"file": "src/events.rs", "old": "marks.join(\"   \")", "new": "marks.join(\"  \")"},
+  {"file": "src/top/console.rs", "old": "f.set(\"model\", \"opus\")", "new": "f.set(\"model\", \"sonnet\")"},
+  {"file": "README.md", "old": "three marks", "new": "two marks"}
+]}
+E
+```
+
+The other forms are `{file, from, to, new}` (replace a range from one marker to another), `{file, symbol, new}`, `{file, create}` and `{file, append}`, and `old` can be a regex with `regex: true`. `--dry-run` prints the diff and writes nothing. A program in `run_code` can read files with `tools.read_file` and `tools.list_files` and send the computed edits as one `tools.edit_files` call.
+
 To format only the lines you changed, run `codeos format <file> --changed`. It asks the language server to format each changed range and never touches the rest of the file; a server that cannot format ranges is named and the file stays as it was.
 
 To use the language server's quick fixes and refactors (add a missing import, extract a variable), list them with `codeos fix <file>:<line>:<col>` (add `--end <line>:<col>` for a selection), then apply one with `--apply <number|exact title>`:
@@ -288,6 +320,7 @@ The install script registers the server for you, and `codeos update` refreshes t
 | `organize_imports` | `codeos imports` |
 | `code_actions`, `apply_code_action` | `codeos fix`, `codeos fix --apply` |
 | `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param`, `move_symbol` | `codeos edit replace`, `insert-after`, `insert-before`, `rename-param`, `add-param`, `remove-param`, `move-symbol` |
+| `edit_files` | `codeos edit files` |
 | `structural_edit` | `codeos edit structural` |
 | `safe_delete` | `codeos edit safe-delete` |
 | `review_comments`, `review_done` | `codeos review comments`, `review done` |
@@ -385,6 +418,7 @@ Codex, agy, opencode and pi read skills from `~/.agents/skills`. The install scr
 | `codeos deps <file>` | The project files it imports, the packages it uses, and the files that import it |
 | `codeos edit replace\|insert-after\|insert-before <file> <symbol> [--text-file F]` | Edit a symbol by name |
 | `codeos edit rename-param <file> <symbol> <param> <new_name>` | Rename a parameter |
+| `codeos edit files [--dry-run] [--check]` | Edits over many files as JSON on stdin, all or none (instead of a Python script or sed) |
 | `codeos edit structural <action> <file>:<line>:<col> [--with <template>]` | Split or join arguments, move an argument or statement, surround, remove surrounding |
 | `codeos edit add-param <file> <symbol> <param-text> --at <index> --value <expr>`, `remove-param <file> <symbol> <param-name>` | Add or remove a parameter and update every call |
 | `codeos edit safe-delete <file> <symbol> [--force]` | Delete a symbol only when nothing uses it |

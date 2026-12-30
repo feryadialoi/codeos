@@ -4,7 +4,7 @@ CodeOS has two halves for working with coding agents (Claude Code, Codex, agy, o
 ComOS workers):
 
 1. **For the agent:** answers from the language server (`codeos refs`, `def`, `hover`,
-   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `verify`, `rename`, `edit`), as commands or as MCP tools (`codeos mcp`). The
+   `calls`, `impact`, `context`, `symbols`, `diagnostics`, `verify`, `rename`, `edit`, `edit files`), as commands or as MCP tools (`codeos mcp`). The
    agent gets what the compiler knows instead of what grep finds.
 2. **For the person:** Review Agent Work (`Space A` in the editor). Each agent works in
    its own git worktree or branch; the person reviews the work hunk by hunk and accepts or
@@ -637,6 +637,86 @@ src/lib.rs:26:9  error E0425  cannot find value `undefined_name` in this scope [
 "diagnostics": [...as codeos diagnostics]}`; `rename-param` adds `param`, `new_name`, `edits`,
 `files` and `leftovers`. The command exits 0 when the edit was made: read `errors`.
 
+#### codeos edit files
+
+Many edits over many files in one call, all or none. Use it instead of a Python script,
+`sed -i` or a chain of Edit calls: it is what those scripts were for, with the safety they
+lack. Over MCP it is the tool `edit_files`.
+
+Before, a Python script:
+
+```sh
+python3 - <<'E'
+def sub(f, pairs):
+    s = open(f).read()
+    for a, b in pairs:
+        assert s.count(a) == 1, (f, s.count(a), a[:60]); s = s.replace(a, b)
+    open(f, 'w').write(s)
+sub('src/events.rs', [('marks.join("   ")', 'marks.join("  ")')])
+sub('src/top/console.rs', [('f.set("model", "opus")', 'f.set("model", "sonnet")')])
+sub('README.md', [('three marks', 'two marks')])
+E
+cargo check
+```
+
+After, one call that changes all three files or none, and names the failing edit:
+
+```sh
+codeos edit files --check <<'E'
+{"edits": [
+  {"file": "src/events.rs", "old": "marks.join(\"   \")", "new": "marks.join(\"  \")"},
+  {"file": "src/top/console.rs", "old": "f.set(\"model\", \"opus\")", "new": "f.set(\"model\", \"sonnet\")"},
+  {"file": "README.md", "old": "three marks", "new": "two marks"}
+]}
+E
+```
+
+```
+codeos edit files [--dry-run] [--check] [--json] [--allow-outside] [--edits-file F]   (JSON on stdin)
+```
+
+The JSON is `{"edits": [...]}` or the list itself. An edit is one of:
+
+| Edit | What it does |
+|---|---|
+| `{file, old, new, count?, regex?}` | Replaces exact text. `count` is how many times `old` must occur: 1 by default, a number, or `"all"` (one or more). With `regex: true`, `old` is a regex and `new` may use `$1` or `${name}` |
+| `{file, from, to, new}` | Replaces from the start of `from` (which must occur once) to the end of the first `to` after it. Put the markers in `new` to keep them |
+| `{file, symbol, new}` | Replaces a symbol by name path, like `codeos edit replace` (needs the language server, and the file not changed earlier in the same call) |
+| `{file, create}` | A new file with that text; it must not exist, folders are made |
+| `{file, append}` | Adds text to the end of the file |
+
+Edits apply in order, and a later one sees the text an earlier one wrote. Why it beats a script:
+
+- One call for many edits over many files, and nothing is written until every edit applies.
+- Every `old` has an exact count (default 1). A text that is missing or occurs too often fails
+  the whole call, names the edit and shows the nearest text, or the lines that match when
+  whitespace is ignored, or the lines it occurs on.
+- It works on any text file, with no language server: Rust, TOML, JS, CSS, HTML, Markdown.
+- `--check` adds the diagnostics of the changed files that have a language server, and
+  names the files that have none. `--dry-run` shows the diff and writes nothing.
+- The answer is a short diff, not an opaque script. Files are written through a temporary
+  file and a rename; if one rename fails the others are put back. A file that changed on disk
+  while the edits were applied fails the call. Permissions, symlinks (the target changes),
+  line endings (CRLF files stay CRLF; give `old` and `new` with `\n`) and a missing final
+  newline are kept. A file that is not UTF-8 fails the call. Paths must stay inside the
+  project folder (the nearest folder with `.git`) unless `--allow-outside` or MCP
+  `allow_outside: true`.
+- An editor with the file open reloads it, or warns when it has unsaved edits.
+
+A failed call:
+
+```
+$ codeos edit files < edits.json
+Nothing was changed: 1 of 3 edits failed.
+edit 2 (src/top/console.rs, replace): old is not in the file
+Nearest text, line 41:
+       41          f.set("model", "opus").expect("model");
+```
+
+`--json`: `{"ok", "dry_run", "files": [{path, created, edits: [{index, kind, replacements, lines}], added, removed, diff}], "errors", "warnings", "diagnostics", "not_checked"}`.
+For an edit computed from the text of files, use `run_code` (see [MCP server](#mcp-server)):
+it reads files with `tools.read_file` and `tools.list_files` and sends one `tools.edit_files`.
+
 #### codeos edit structural
 
 The editor's structural edits (Refactor / Quick Fix, `Space a`) at a position, for Rust, Go
@@ -1005,6 +1085,7 @@ rather than run commands. Each tool answers with the text the command prints, an
 | `move_symbol` | `file`, `symbol`, `to`, `dry_run` (optional) | `codeos edit move-symbol` |
 | `safe_delete` | `file`, `symbol`, `force` (optional) | `codeos edit safe-delete` |
 | `move` | `from`, `to`, `dry_run` (optional) | `codeos mv` |
+| `edit_files` | `edits`, `dry_run`, `check`, `allow_outside` (the last three optional) | `codeos edit files` |
 | `structural_edit` | `file`, `line`, `column`, `action`, `with`, `end_line` (the last two optional) | `codeos edit structural` |
 | `deps` | `file` | `codeos deps` |
 | `format` | `files`, `changed`, `base` (both optional) | `codeos format` |
@@ -1036,12 +1117,14 @@ has a JSON form gives it, the same as the command's `--json` without `ok` (`refs
 `{server, references: [{path, line, column, text}]}`); the others give their text. A tool
 error, or a refusal such as `safe_delete` finding uses, is thrown and can be caught.
 `console.log` lines come back as `logs`. The answer is JSON with `result`, `logs`,
-`tool_calls` and, when the program failed, `error`. The sandbox (QuickJS) has no files,
-network or timers. Limits: 30 s of script time (time inside tool calls not counted), 50 tool
+`tool_calls` and, when the program failed, `error`. The sandbox (QuickJS) has no file access
+of its own, no network and no timers; it reads project files with `tools.read_file({file})`
+(`{path, text}`) and `tools.list_files({pattern?})` (`{files}`, git-ignored files left out) and
+writes only through `tools.edit_files`, all or none, inside the project folder. Limits: 30 s of script time (time inside tool calls not counted), 50 tool
 calls, 100 KiB of output, 64 MiB of memory.
 
 The queries go through the project's [daemon](#the-background-daemon), so they are as fast
-as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `structural_edit`, `format`, `organize_imports` and `apply_code_action` change and save files, `debug_snapshot` and `test` run code, and
+as the commands. `rename`, `replace_symbol`, the `insert_*` tools, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `edit_files`, `structural_edit`, `format`, `organize_imports` and `apply_code_action` change and save files, `debug_snapshot` and `test` run code, and
 `review_done` marks a comment; `run_code` does what the tools it calls do; the others only read.
 
 **Registering it.** `codeos mcp install` registers the server with each agent it finds:
@@ -1167,6 +1250,15 @@ git diff --name-only origin/main -- '*.rs' '*.ts' \
 
 ```sh
 codeos refs --json src/api.rs:40:8 | jq -r '.references[].path' | sort -u
+```
+
+**Change text in several files at once** (instead of a Python script or `sed -i`):
+
+```sh
+codeos edit files --check <<'E'
+{"edits": [{"file": "Cargo.toml", "old": "version = \"0.4.1\"", "new": "version = \"0.4.2\""},
+           {"file": "README.md", "old": "0.4.1", "new": "0.4.2", "count": "all"}]}
+E
 ```
 
 **Warm the servers when an agent session starts** (Claude Code SessionStart hook, ComOS

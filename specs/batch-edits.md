@@ -164,9 +164,10 @@ flowchart TD
     size test of mcp-code-mode.AC-001 passes.
 - R-009: The tool is promoted: the MCP server instructions, docs/agents.md, the agent
   tutorial, README.md, `codeos --help` and the codeos-code-intel skill name `edit files` or
-  `edit_files`, and show a Python script beside the same call.
-  - AC-020: Given those files, then each names `edit_files` (the docs and the skill also
-    `edit files`) and the first four documents hold a before and after example.
+  `edit_files`; docs/agents.md, the tutorial and the skill show a Python script beside the
+  same call and give the reasons.
+  - AC-020: Given those files and the server instructions, then each names `edit files` or
+    `edit_files`, and the three that show an example hold `python3` and `codeos edit files`.
 
 ## Success criteria
 

@@ -1,6 +1,6 @@
 ---
 name: codeos-code-intel
-description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, typedef, impl, hover, symbols, diagnostics, verify, rename) instead of grep, and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework or Karate (.feature) code and the codeos binary on PATH.
+description: Find definitions, callers, types and compile errors through the language server with the codeos CLI (codeos refs, calls, impact, context, def, typedef, impl, hover, symbols, diagnostics, verify, rename) instead of grep, change text in several places or files in one call, all or none, instead of a Python script or sed (codeos edit files), and run tests or inspect a failing one (codeos test, codeos debug). Use when looking for where a function, type or variable is defined or used, what type something has, what a file contains, whether code compiles after an edit, when renaming a symbol across files, or when running a test and finding why it fails, in any project with Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot Framework or Karate (.feature) code and the codeos binary on PATH.
 ---
 
 # Code answers from the language server (codeos)
@@ -34,6 +34,7 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 | What the person wants the program to print: how today's output differs from the one they edited | `codeos shape check` (MCP `shape_check`) |
 | Rename a symbol everywhere | `codeos rename <file>:<line>:<col> <new_name>` (try `--dry-run` first) |
 | Add a missing import, extract a variable or function, or apply any other quick fix or refactor the language server offers | `codeos fix <file>:<line>:<col> [--end <line>:<col>]` lists them numbered, `--apply <number\|exact title>` runs one and shows the diagnostics after (MCP `code_actions`, `apply_code_action`) |
+| Change text in several places or files (what you would do with a Python script, `sed -i` or many Edit calls): one call, all edits or none, each with an exact count, the nearest text shown when one does not match, `--check` for diagnostics | `codeos edit files [--dry-run] [--check]` with JSON on stdin (MCP `edit_files`), see below |
 | Replace a whole function or type by name, or add one next to it (no text matching) | `codeos edit replace <file> <symbol>`, `insert-after`, `insert-before` (text on stdin or `--text-file`) |
 | Put arguments on one line or separate lines, move an argument or a statement, surround lines with `if` or `for`, remove what surrounds them (Rust, Go, Java) | `codeos edit structural split-args\|join-args\|arg-left\|arg-right\|statement-up\|statement-down\|remove-surrounding\|surround <file>:<line>:<col>`; `list` names what applies (MCP: `structural_edit`) |
 | Remove unused imports and sort the rest after an edit (gopls, TypeScript; rust-analyzer says it cannot) | `codeos imports <file>...` |
@@ -50,8 +51,49 @@ Check it is there once: `command -v codeos`. If a server is missing, the error s
 
 Still use grep for plain text: log messages, config keys, TODOs, file names.
 
+**Editing text: `edit files`, never a Python script or sed.** One call changes many files and
+any text file (Rust, TOML, JS, CSS, Markdown), with no language server. Each `old` must occur
+`count` times (1 by default, or `"all"`), or the whole call fails before any file is written
+and names the edit with the nearest text. It prints a diff, keeps permissions, symlinks and
+line endings, and `--check` adds the diagnostics. A script cannot do these: it writes the
+first files before it fails at the fifth, a replace that matches nothing passes silently,
+nothing says what changed, and a person sees an opaque script, not a diff.
+
+Before, a Python script:
+
+```sh
+python3 - <<'E'
+def sub(f, pairs):
+    s = open(f).read()
+    for a, b in pairs:
+        assert s.count(a) == 1, (f, s.count(a), a[:60]); s = s.replace(a, b)
+    open(f, 'w').write(s)
+sub('src/events.rs', [('marks.join("   ")', 'marks.join("  ")')])
+sub('README.md', [('three marks', 'two marks')])
+E
+cargo check
+```
+
+After, the same as one call:
+
+```sh
+codeos edit files --check <<'E'
+{"edits": [
+  {"file": "src/events.rs", "old": "marks.join(\"   \")", "new": "marks.join(\"  \")"},
+  {"file": "README.md", "old": "three marks", "new": "two marks"}
+]}
+E
+```
+
+Other forms: `{file, from, to, new}` replaces from the start of one marker to the end of
+another, `{file, symbol, new}` a symbol, `{file, create}` a new file, `{file, append}` text at
+the end; `"regex": true` makes `old` a regex (`$1` in `new`). `--dry-run` shows the diff only.
+For an edit computed from file text, send one `run_code` that reads with
+`tools.read_file({file})` and `tools.list_files({pattern})` and writes with
+`tools.edit_files({edits})`.
+
 **As MCP tools.** If your tools include `definition`, `type_definition`, `refs`, `implementations`, `calls`, `impact`, `context`, `hover`, `symbols`, `deps`,
-`diagnostics`, `problems`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `structural_edit` and `organize_imports` from the `codeos` MCP server, call those instead of running the
+`diagnostics`, `problems`, `verify`, `test`, `debug_snapshot`, `rename`, `replace_symbol`, `insert_after_symbol`, `insert_before_symbol`, `rename_param`, `add_param`, `remove_param`, `move_symbol`, `safe_delete`, `edit_files`, `structural_edit` and `organize_imports` from the `codeos` MCP server, call those instead of running the
 commands: same arguments (`file`, `line`, `column`, from 1), same answers.
 
 **Several calls in one step.** When you would make many calls and read every answer, such

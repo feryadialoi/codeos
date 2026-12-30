@@ -741,7 +741,7 @@ pub fn list_files(args: &Value) -> Result<Output, String> {
         None => None,
     };
     let mut found: Vec<String> = Vec::new();
-    let walk = ignore::WalkBuilder::new(&place.root).hidden(false).require_git(false).filter_entry(|e| e.file_name() != ".git").build();
+    let walk = ignore::WalkBuilder::new(&place.root).hidden(false).parents(false).git_global(false).require_git(false).filter_entry(|e| e.file_name() != ".git").build();
     for entry in walk.flatten() {
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
