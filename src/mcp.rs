@@ -19,11 +19,15 @@ const PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "Language server answers and safe edits for the code in this project (Rust, Go, Python, TypeScript/JavaScript, Java, Swift, HTML, Robot, Karate). \
 Prefer them to grep and text edits: refs skips other symbols with the same name, rename and the symbol edits fix every use. \
 Lines and columns count from 1, columns in characters on the symbol's name; paths may be relative to the project. \
-The first call in a project waits for its server to start. run_code chains several tools in one call.";
+The first call in a project waits for its server to start. run_code chains several tools in one call. \
+To change text in several places or files, send one edit_files call (exact old text with a count, a range, a symbol, create, append), never a Python script or sed.";
+
+const EDIT_FILES_DESCRIPTION: &str = "Many edits over many files in one call, all or none, instead of a Python script, sed or several Edit calls. {file, old, new, count?}, {file, from, to, new}, {file, symbol, new}, {file, create}, {file, append}. A wrong match fails the call and shows the nearest text.";
 
 const RUN_CODE_DESCRIPTION: &str = "Runs a JavaScript async function body that calls the tools above as `await tools.<name>(args)`, with the same arguments, and returns only what it returns and console.logs. \
 Use it to chain or filter several calls in one step. Query tools give JSON (refs: {references: [{path, line, column, text}]}), others their text; a tool error is thrown. \
-No files, network or timers; 30 s of script time, 50 tool calls, 100 KiB output.";
+For edits computed from file text: tools.read_file({file}) gives {path, text}, tools.list_files({pattern?}) the project's files, and tools.edit_files writes them. \
+No other files, network or timers; 30 s of script time, 50 tool calls, 100 KiB output.";
 
 fn position_schema(extra: Value) -> Value {
     let mut props = json!({
@@ -301,6 +305,7 @@ fn tools() -> Value {
             })),
             "annotations": edit,
         },
+        edit_files_tool(destructive.clone()),
         {
             "name": "replace_symbol",
             "description": "Replaces a whole function, type or method, its docs and attributes included, found by name path. Prefer it to text edits for whole symbols.",
@@ -434,6 +439,44 @@ fn tools() -> Value {
             "annotations": destructive,
         },
     ])
+}
+
+/// The `edit_files` tool, built apart: it is too deep for the `json!` of the whole list.
+fn edit_files_tool(annotations: Value) -> Value {
+    json!({
+                "name": "edit_files",
+                "description": EDIT_FILES_DESCRIPTION,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "edits": {
+                            "type": "array",
+                            "description": "Applied in order, all or none",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "file": { "type": "string" },
+                                    "old": { "type": "string" },
+                                    "new": { "type": "string" },
+                                    "count": { "type": ["integer", "string"], "description": "Times old must occur: 1 (default), n or \"all\"" },
+                                    "regex": { "type": "boolean" },
+                                    "from": { "type": "string" },
+                                    "to": { "type": "string", "description": "With from: the range ends after it" },
+                                    "symbol": { "type": "string" },
+                                    "create": { "type": "string", "description": "A new file with this text" },
+                                    "append": { "type": "string" },
+                                },
+                                "required": ["file"],
+                            },
+                        },
+                        "dry_run": { "type": "boolean" },
+                        "check": { "type": "boolean", "description": "Add the diagnostics of the changed files" },
+                        "allow_outside": { "type": "boolean", "description": "Allow files outside the project folder" },
+                    },
+                    "required": ["edits"],
+                },
+                "annotations": annotations,
+            })
 }
 
 fn text_result(text: String, error: bool) -> Value {
@@ -656,6 +699,12 @@ fn call(name: &str, args: &Value, sessions: &mut Sessions) -> Value {
 /// Runs one tool for a run_code script: its JSON form when it has one, else its text; an error
 /// or a refusal is thrown in the script.
 fn script_call(name: &str, args: &Value, sessions: &mut Sessions) -> Result<Value, String> {
+    // A program stays inside the project folder.
+    let mut args = args.clone();
+    if let Some(map) = args.as_object_mut() {
+        map.remove("allow_outside");
+    }
+    let args = &args;
     let a = answer(name, args, sessions)?;
     if a.refused {
         return Err(a.text);
@@ -693,6 +742,15 @@ fn answer(name: &str, args: &Value, sessions: &mut Sessions) -> Result<Answer, S
         let top = crate::shape::top(args["dir"].as_str().filter(|d| !d.is_empty()).map(std::path::Path::new));
         let names: Vec<String> = args["names"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default();
         return crate::shape::check(&top, &names).map(|c| Answer::text(crate::shape::text(&c)));
+    }
+    if name == "edit_files" {
+        return crate::batch::tool(args, sessions).map(Answer::from);
+    }
+    if name == "read_file" {
+        return crate::batch::read_file(args).map(Answer::from);
+    }
+    if name == "list_files" {
+        return crate::batch::list_files(args).map(Answer::from);
     }
     if name == "structural_edit" {
         return crate::structcli::tool(args).map(Answer::from);
@@ -1083,7 +1141,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut s).is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut s).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "preview", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports", "run_code"]);
+        assert_eq!(names, ["definition", "type_definition", "refs", "implementations", "hover", "calls", "impact", "graph", "preview", "context", "symbols", "deps", "diagnostics", "problems", "debug_snapshot", "test", "verify", "shape_check", "review_comments", "review_done", "code_actions", "apply_code_action", "rename", "edit_files", "replace_symbol", "insert_after_symbol", "insert_before_symbol", "rename_param", "add_param", "remove_param", "move_symbol", "safe_delete", "move", "structural_edit", "find", "syntax", "format", "organize_imports", "run_code"]);
         let missing = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), &mut s).unwrap();
         assert_eq!(missing["error"]["code"], -32601);
     }
@@ -1109,6 +1167,75 @@ mod tests {
             let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap();
             assert!(text.contains("run_code") && text.contains("await tools."), "{f} does not describe run_code with an example");
         }
+    }
+
+    /// A project folder with a `.git` marker, and this thread's tools pinned to it.
+    fn pinned_project(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("codeos-mcp-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let dir = std::fs::canonicalize(dir).unwrap();
+        crate::batch::pin(&dir);
+        dir
+    }
+
+    fn run_script(code: &str, s: &mut Sessions) -> Value {
+        let reply = call("run_code", &json!({ "code": code }), s);
+        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn edit_files_is_listed_with_its_edits_required() {
+        // spec: batch-edits.AC-019
+        let all = tools();
+        let t = all.as_array().unwrap().iter().find(|t| t["name"] == "edit_files").expect("edit_files is listed");
+        assert_eq!(t["inputSchema"]["required"], json!(["edits"]));
+        assert!(t["description"].as_str().unwrap().contains("instead of a Python script, sed"));
+    }
+
+    #[test]
+    fn a_program_computes_edits_from_file_text_and_sends_them_as_one_call() {
+        // spec: batch-edits.AC-017
+        let dir = pinned_project("computed");
+        for (n, v) in [("one", 1), ("two", 2), ("three", 3)] {
+            std::fs::write(dir.join(format!("{n}.md")), format!("# {n}\nversion: {v}\n")).unwrap();
+        }
+        std::fs::write(dir.join("keep.txt"), "version: 0\n").unwrap();
+        let mut s = Sessions::default();
+        let code = "const edits = [];\n\
+            for (const f of (await tools.list_files({ pattern: '*.md' })).files) {\n\
+              const m = (await tools.read_file({ file: f })).text.match(/version: (\\d+)/);\n\
+              edits.push({ file: f, old: m[0], new: 'version: ' + (Number(m[1]) * 10) });\n\
+            }\n\
+            const r = await tools.edit_files({ edits });\n\
+            return r.files.map((x) => x.path + ' +' + x.added);";
+        let body = run_script(code, &mut s);
+        assert_eq!(body["error"], Value::Null, "{body}");
+        assert_eq!(body["tool_calls"], 5, "{body}");
+        assert_eq!(std::fs::read_to_string(dir.join("two.md")).unwrap(), "# two\nversion: 20\n");
+        assert_eq!(std::fs::read_to_string(dir.join("keep.txt")).unwrap(), "version: 0\n");
+        // One edit of the list fails: none is written.
+        let code = "await tools.edit_files({ edits: [{ file: 'one.md', old: 'version: 10', new: 'v' }, { file: 'two.md', old: 'version: 20', new: 'v' }, { file: 'three.md', old: 'nope', new: 'v' }] });";
+        let body = run_script(code, &mut s);
+        assert!(body["error"].as_str().unwrap().contains("Nothing was changed"), "{body}");
+        assert_eq!(std::fs::read_to_string(dir.join("one.md")).unwrap(), "# one\nversion: 10\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_program_cannot_leave_the_project() {
+        // spec: batch-edits.AC-018
+        let dir = pinned_project("outside");
+        let outside = std::env::temp_dir().join(format!("codeos-mcp-outside-file-{}.txt", std::process::id()));
+        std::fs::write(&outside, "x\n").unwrap();
+        let mut s = Sessions::default();
+        let body = run_script(&format!("return await tools.read_file({{ file: {:?} }});", outside.to_string_lossy()), &mut s);
+        assert!(body["error"].as_str().unwrap().contains("outside the project folder"), "{body}");
+        let code = format!("await tools.edit_files({{ allow_outside: true, edits: [{{ file: {:?}, old: 'x', new: 'y' }}] }});", outside.to_string_lossy());
+        let body = run_script(&code, &mut s);
+        assert!(body["error"].as_str().unwrap().contains("outside the project folder"), "{body}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "x\n");
+        std::fs::remove_file(&outside).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

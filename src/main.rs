@@ -8,6 +8,7 @@ mod cliout;
 mod codemode;
 mod imports;
 mod bend2;
+mod batch;
 mod bendcheck;
 mod calls;
 mod codeaction;
@@ -157,6 +158,7 @@ Usage: codeos [PATH]
        codeos syntax <file>:<line>:<column> [--json]
        codeos imports <file>... [--json]
        codeos edit replace | insert-after | insert-before | rename-param | add-param | remove-param <file> <symbol> ...
+       codeos edit files [--dry-run] [--check] [--json] < edits.json   (many edits over many files, all or none)
        codeos edit structural <action> <file>:<line>:<column> [--with <template>] [--json]
        codeos format <file>... [--changed] [--base <ref>] [--json]
        codeos lsp status | install <name>...

@@ -29,6 +29,7 @@ use crate::query::{self, Output};
 
 pub const USAGE: &str = "\
 Usage:
+  codeos edit files [--dry-run] [--check] [--json] [--edits-file F]   (edits as JSON on stdin; codeos edit files --help)
   codeos edit replace <file> <symbol> [--text-file F] [--json]
   codeos edit insert-after <file> <symbol> [--text-file F] [--json]
   codeos edit insert-before <file> <symbol> [--text-file F] [--json]
@@ -393,6 +394,9 @@ pub(crate) fn name_start(rope: &Rope, sym: &Sym, utf8: bool) -> usize {
 pub fn run(list: &[String]) -> i32 {
     if list.first().is_some_and(|a| a == "structural") {
         return crate::structcli::run(&list[1..]);
+    }
+    if list.first().is_some_and(|a| a == "files") {
+        return crate::batch::cli(&list[1..]);
     }
     if list.is_empty() || list.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
