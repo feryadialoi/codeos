@@ -16,9 +16,12 @@ files touched are Rust (140 mentions), JS (92), Markdown (80), shell (71), CSS (
 call, an exact count for each, small edits inside a function, files without a language
 server, ranges and regex, and the check in the same step.
 
-What the brief assumed and the transcript corrected: it counted 130 scripts and 103 Edit
-calls; a looser count gives 207 and 223 (the counting rule differs, the conclusion does not).
-"0 CodeOS edit tools" holds: the CodeOS calls were two `symbols`.
+What the brief assumed and the transcript corrected: it counted 130 scripts, 115 of them with
+more than one file, and 103 Edit calls. Counting Python that writes a file after `.replace` or
+`re.sub` gives 165 scripts, 160 of them naming more than one file (an upper bound: the
+command's other file names count too); counting every Bash call that runs Python to write
+gives 207; Edit calls are 223. The conclusion holds, the numbers were low. "0 CodeOS edit
+tools" holds: the CodeOS calls were two `symbols`.
 
 ## Systems
 

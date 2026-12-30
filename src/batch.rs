@@ -893,6 +893,7 @@ mod tests {
     #[test]
     fn edits_over_three_files_with_every_form() {
         // spec: batch-edits.AC-001
+        // spec: batch-edits.FL-001
         let p = project();
         write(&p, "a.rs", "fn one() {}\nfn two() {}\n");
         write(&p, "b.toml", "name = \"x\"\n[a]\nk = 1\n[b]\nk = 2\n");
@@ -1021,6 +1022,7 @@ mod tests {
     #[test]
     fn a_failing_last_edit_changes_nothing() {
         // spec: batch-edits.AC-009
+        // spec: batch-edits.FL-001
         let p = project();
         write(&p, "a.txt", "a\n");
         write(&p, "b.txt", "b\n");
@@ -1041,6 +1043,7 @@ mod tests {
     #[test]
     fn a_dry_run_shows_the_diff_and_writes_nothing() {
         // spec: batch-edits.AC-010
+        // spec: batch-edits.FL-001
         let p = project();
         write(&p, "a.txt", "a\nb\n");
         let out = go_with(&p, json!({ "edits": [{ "file": "a.txt", "old": "b", "new": "B" }, { "file": "n.txt", "create": "x" }], "dry_run": true }), None).unwrap();
@@ -1078,6 +1081,7 @@ mod tests {
     #[test]
     fn a_failing_rename_puts_the_files_back() {
         // spec: batch-edits.AC-012
+        // spec: batch-edits.FL-001
         let p = project();
         write(&p, "a.txt", "a\n");
         write(&p, "b.txt", "b\n");
